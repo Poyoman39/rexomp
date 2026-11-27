@@ -13,6 +13,7 @@ struct Blocks {
 
 #[derive(Deserialize)]
 pub struct Block {
+    pub block_id: String,
     pub window_id: String,
     label: String,
 }
@@ -75,4 +76,9 @@ pub fn new_window(label: &str, cwd: &str, command: &str) -> Result<()> {
         &["window", "new", label, "-c", cwd, "--json", "--", command],
     )
     .map(drop)
+}
+
+pub fn send(block: &str, text: &str) -> Result<()> {
+    run("rex", &["send", "-b", block, "--", text])?;
+    run("rex", &["send-key", "-b", block, "enter"]).map(drop)
 }

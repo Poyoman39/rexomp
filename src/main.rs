@@ -28,6 +28,11 @@ enum Action {
         #[command(subcommand)]
         action: WorktreeAction,
     },
+    #[command(about = "Type a message into the director pane")]
+    Report {
+        #[arg(required = true)]
+        message: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -59,6 +64,12 @@ fn execute(action: Option<Action>) -> Result<()> {
         Some(Action::Worktree {
             action: WorktreeAction::New { branch },
         }) => worktree::new(&branch),
+        Some(Action::Report { message }) => rex::send(
+            &rex::director()?
+                .ok_or("no Director pane in this Rex session")?
+                .block_id,
+            &message.join(" "),
+        ),
     }
 }
 
