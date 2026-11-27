@@ -40,3 +40,7 @@ pub fn project_name(root: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
+
+pub fn add_worktree(path: &str, branch: &str) -> Result<()> {
+    run("git", &["worktree", "add", "-b", branch, path]).map(drop)
+}

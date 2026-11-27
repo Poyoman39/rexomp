@@ -4,6 +4,7 @@ mod preview;
 mod rex;
 mod startup;
 mod update;
+mod worktree;
 
 use clap::{Parser, Subcommand};
 use std::error::Error;
@@ -22,6 +23,17 @@ struct Cli {
 enum Action {
     #[command(about = "Show the Notion tickets and the worktrees")]
     Preview,
+    #[command(about = "Manage worktrees")]
+    Worktree {
+        #[command(subcommand)]
+        action: WorktreeAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorktreeAction {
+    #[command(about = "Create a worktree on a new branch and open it in a new tab")]
+    New { branch: String },
 }
 
 fn run(program: &str, args: &[&str]) -> Result<String> {
@@ -44,6 +56,9 @@ fn execute(action: Option<Action>) -> Result<()> {
     match action {
         None => startup::run(),
         Some(Action::Preview) => preview::run(),
+        Some(Action::Worktree {
+            action: WorktreeAction::New { branch },
+        }) => worktree::new(&branch),
     }
 }
 
