@@ -1,0 +1,8 @@
+# Requirements
+
+- Lightweight: a native binary, no Electron-like app.
+- Does not replace the text editor; hands the work over to it when a task grows.
+- Takes and handles small tasks fast, without opening the editor.
+- Watches the Notion tickets assigned to the user and handles them quickly.
+- Lists every active worktree and creates new ones on demand, without blocking the user.
+- Uses Rex sessions, tabs and panes: a main tab opens one tab per worktree or task.

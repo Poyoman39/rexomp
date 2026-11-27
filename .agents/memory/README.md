@@ -1,0 +1,19 @@
+# rexomp — project memory
+
+Decisions and context gathered while designing the project. One idea per file.
+
+## Goal
+
+A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.superlogical.com/rex/docs) and drives [omp](https://github.com/can1357/oh-my-pi) agents. It is the entry point for new worktrees, quick tasks and fixes. The text editor stays the place for complex work.
+
+## Layout
+
+- [`requirements.md`](requirements.md): what the tool must do.
+- [`decisions/product/`](decisions/product/): product decisions, one per file.
+  - [`name.md`](decisions/product/name.md)
+  - [`license.md`](decisions/product/license.md)
+- [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
+  - [`language.md`](decisions/tech/language.md)
+- [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
+  - [`rex-omp.md`](knowledge/rex-omp.md)
+- [`open-questions.md`](open-questions.md): questions not settled yet.
