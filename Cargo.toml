@@ -1,6 +1,6 @@
 [package]
 name = "rexomp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Lightweight Rust workflow hub on top of Rex and omp: worktrees, quick tasks and Notion tickets."
 repository = "https://github.com/Poyoman39/rexomp"
