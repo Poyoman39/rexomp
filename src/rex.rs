@@ -70,10 +70,14 @@ pub fn split_right(block: &str, label: &str, cwd: &str, command: &[&str]) -> Res
     .map(drop)
 }
 
-pub fn new_window(label: &str, cwd: &str, command: &str) -> Result<()> {
+pub fn new_window(label: &str, cwd: &str, command: &[&str]) -> Result<()> {
     run(
         "rex",
-        &["window", "new", label, "-c", cwd, "--json", "--", command],
+        &[
+            &["window", "new", label, "-c", cwd, "--json", "--"],
+            command,
+        ]
+        .concat(),
     )
     .map(drop)
 }
