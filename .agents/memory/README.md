@@ -21,6 +21,8 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
   - [`director-reports.md`](decisions/tech/director-reports.md)
+  - [`distribution.md`](decisions/tech/distribution.md)
+  - [`auto-update.md`](decisions/tech/auto-update.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)
 - [`open-questions.md`](open-questions.md): questions not settled yet.
