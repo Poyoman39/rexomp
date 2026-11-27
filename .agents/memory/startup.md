@@ -5,7 +5,7 @@ What `rexomp` does when the user launches it inside a Rex terminal.
 1. Takes over the current Rex session (the one holding `$REX_BLOCK`); it does not create a new one.
 2. Renames that session `<project> - rexomp`, where `<project>` is the name of the directory it was launched from. Example: launched in `~/code/lempire`, the session becomes `lempire - rexomp`.
 3. Sets up the layout of the current tab:
-   - **Left: the director.** An omp agent that never codes. It waits for the user's commands to manage worktrees and tasks, opens a Rex session for each piece of work, and receives the reports those sessions send back when they finish.
+   - **Left: the director.** An omp agent that never codes. It waits for the user's commands to manage worktrees and tasks, opens one tab per worktree in the current session, and receives the reports those tabs send back when they finish.
    - **Right: the preview.** A read-only overview of the Notion tickets assigned to the user and of the active git worktrees.
 
 ```
