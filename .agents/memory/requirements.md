@@ -8,3 +8,4 @@
 - Uses Rex sessions, tabs and panes: a main tab opens one tab per worktree or task.
 - Installs with one command: a `curl … | sh` line shown at the top of the README.
 - Updates itself automatically, without the user running the install again.
+- Shows each subagent of a worktree tab in its own pane of that tab, so the user can follow its progress live.
