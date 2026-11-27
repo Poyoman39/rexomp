@@ -1,6 +1,8 @@
 mod git;
 mod notion;
 mod preview;
+mod rex;
+mod startup;
 mod update;
 
 use clap::{Parser, Subcommand};
@@ -40,10 +42,7 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 
 fn execute(action: Option<Action>) -> Result<()> {
     match action {
-        None => {
-            println!("Hello, world!");
-            Ok(())
-        }
+        None => startup::run(),
         Some(Action::Preview) => preview::run(),
     }
 }

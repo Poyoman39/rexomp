@@ -1,0 +1,70 @@
+use crate::{Result, run};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Session {
+    label: String,
+}
+
+#[derive(Deserialize)]
+struct Blocks {
+    blocks: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+pub struct Block {
+    pub window_id: String,
+    label: String,
+}
+
+pub fn session_label() -> Result<String> {
+    Ok(serde_json::from_str::<Session>(&run("rex", &["session", "inspect", "--json"])?)?.label)
+}
+
+pub fn director() -> Result<Option<Block>> {
+    Ok(
+        serde_json::from_str::<Blocks>(&run("rex", &["block", "ls", "--json", "--short=false"])?)?
+            .blocks
+            .into_iter()
+            .find(|block| block.label == "Director"),
+    )
+}
+
+pub fn rename_session(label: &str) -> Result<()> {
+    run("rex", &["session", "rename", label]).map(drop)
+}
+
+pub fn rename_block(block: &str, label: &str) -> Result<()> {
+    run("rex", &["block", "rename", block, label]).map(drop)
+}
+
+pub fn focus(target: &str) -> Result<()> {
+    run("rex", &["focus", target]).map(drop)
+}
+
+pub fn split_right(block: &str, label: &str, cwd: &str, command: &[&str]) -> Result<()> {
+    run(
+        "rex",
+        &[
+            &[
+                "split",
+                "-b",
+                block,
+                "--split",
+                "right",
+                "--ratio",
+                "40",
+                "--label",
+                label,
+                "-c",
+                cwd,
+                "--focus=false",
+                "--json",
+                "--",
+            ],
+            command,
+        ]
+        .concat(),
+    )
+    .map(drop)
+}

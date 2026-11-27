@@ -1,4 +1,5 @@
 use crate::{Result, run};
+use std::path::{Path, PathBuf};
 
 pub struct Worktree {
     pub path: String,
@@ -21,4 +22,21 @@ pub fn worktrees() -> Result<Vec<Worktree>> {
             })
         })
         .collect())
+}
+
+pub fn root() -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        worktrees()?
+            .into_iter()
+            .next()
+            .ok_or("no git worktree found")?
+            .path,
+    ))
+}
+
+pub fn project_name(root: &Path) -> String {
+    root.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
