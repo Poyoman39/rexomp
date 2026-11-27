@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/pistache.png" alt="Pistache, the rexomp mascot" width="160"></p>
+
 # rexomp
 
 Lightweight Rust workflow hub on top of Rex and omp: worktrees, quick tasks and Notion tickets.
