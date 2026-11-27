@@ -6,6 +6,7 @@ description = "Lightweight Rust workflow hub on top of Rex and omp: worktrees, q
 repository = "https://github.com/Poyoman39/rexomp"
 
 [dependencies]
+axoupdater = { version = "0.10.3", features = ["blocking"] }
 
 [profile.dist]
 inherits = "release"
