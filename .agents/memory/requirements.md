@@ -7,3 +7,4 @@
 - Lists every active worktree and creates new ones on demand, without blocking the user.
 - Uses Rex sessions, tabs and panes: a main tab opens one tab per worktree or task.
 - Installs with one command: a `curl … | sh` line shown at the top of the README.
+- Updates itself automatically, without the user running the install again.
