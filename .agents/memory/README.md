@@ -9,6 +9,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
 ## Layout
 
 - [`requirements.md`](requirements.md): what the tool must do.
+- [`startup.md`](startup.md): what happens when rexomp starts.
 - [`decisions/product/`](decisions/product/): product decisions, one per file.
   - [`name.md`](decisions/product/name.md)
   - [`license.md`](decisions/product/license.md)
