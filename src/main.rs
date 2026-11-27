@@ -59,9 +59,9 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 }
 
 fn execute(action: Option<Action>) -> Result<()> {
-    config::load()?;
+    let found = config::load()?;
     match action {
-        None => startup::run(),
+        None => startup::run(found),
         Some(Action::Preview) => preview::run(),
         Some(Action::Worktree {
             action: WorktreeAction::New { branch },

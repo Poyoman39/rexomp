@@ -1,11 +1,11 @@
-use crate::{Result, git, rex};
+use crate::{Result, config, git, rex};
 use std::env;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 const SUFFIX: &str = " - rexomp";
 
-pub fn run() -> Result<()> {
+pub fn run(config_found: bool) -> Result<()> {
     let block =
         env::var("REX_BLOCK").map_err(|_| "rexomp must run inside Rex (REX_BLOCK is not set)")?;
     if rex::session_label()?.ends_with(SUFFIX) {
@@ -16,6 +16,9 @@ pub fn run() -> Result<()> {
         );
     }
     let root = git::root()?;
+    if !config_found {
+        config::setup()?;
+    }
     let exe = env::current_exe()?.to_string_lossy().into_owned();
     rex::rename_session(&format!("{}{SUFFIX}", git::project_name(&root)))?;
     rex::rename_block(&block, "Director")?;
