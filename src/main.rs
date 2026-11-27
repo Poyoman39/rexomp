@@ -1,3 +1,4 @@
+mod config;
 mod git;
 mod notion;
 mod preview;
@@ -58,6 +59,7 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 }
 
 fn execute(action: Option<Action>) -> Result<()> {
+    config::load()?;
     match action {
         None => startup::run(),
         Some(Action::Preview) => preview::run(),
