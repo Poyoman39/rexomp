@@ -13,6 +13,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
 - [`decisions/product/`](decisions/product/): product decisions, one per file.
   - [`name.md`](decisions/product/name.md)
   - [`license.md`](decisions/product/license.md)
+  - [`preview-rendering.md`](decisions/product/preview-rendering.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
