@@ -1,6 +1,7 @@
 use crate::{Result, run};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct Worktree {
     pub path: String,
     pub branch: Option<String>,
@@ -43,4 +44,21 @@ pub fn project_name(root: &Path) -> String {
 
 pub fn add_worktree(path: &str, branch: &str) -> Result<()> {
     run("git", &["worktree", "add", "-b", branch, path]).map(drop)
+}
+
+pub fn uncommitted(path: &str) -> Result<usize> {
+    Ok(run("git", &["-C", path, "status", "--porcelain"])?
+        .lines()
+        .count())
+}
+
+pub fn unpushed(path: &str) -> Option<usize> {
+    run("git", &["-C", path, "log", "--oneline", "@{u}.."])
+        .ok()
+        .map(|log| log.lines().count())
+}
+
+pub fn remove_worktree(path: &str, force: bool) -> Result<()> {
+    let flags: &[&str] = if force { &["--force"] } else { &[] };
+    run("git", &[&["worktree", "remove"], flags, &[path]].concat()).map(drop)
 }

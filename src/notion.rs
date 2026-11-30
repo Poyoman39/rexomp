@@ -15,7 +15,16 @@ struct List<T> {
 
 #[derive(Deserialize)]
 struct Page {
+    id: String,
+    url: String,
     properties: HashMap<String, Property>,
+}
+
+#[derive(Clone)]
+pub struct Ticket {
+    pub id: String,
+    pub title: String,
+    pub url: String,
 }
 
 #[derive(Deserialize)]
@@ -93,7 +102,7 @@ pub fn titles(notion: &Notion) -> Vec<String> {
         .collect()
 }
 
-pub fn tickets(notion: &Notion) -> Vec<Result<Vec<String>>> {
+pub fn tickets(notion: &Notion) -> Vec<Result<Vec<Ticket>>> {
     notion
         .sources
         .iter()
@@ -101,7 +110,7 @@ pub fn tickets(notion: &Notion) -> Vec<Result<Vec<String>>> {
         .collect()
 }
 
-fn query(token: &str, source: &Source) -> Result<Vec<String>> {
+fn query(token: &str, source: &Source) -> Result<Vec<Ticket>> {
     Ok(call::<List<Page>>(
         Client::new()
             .post(format!("{API}/databases/{}/query", source.database))
@@ -110,11 +119,14 @@ fn query(token: &str, source: &Source) -> Result<Vec<String>> {
     )?
     .results
     .into_iter()
-    .map(|page| {
-        page.properties
+    .map(|page| Ticket {
+        title: page
+            .properties
             .into_values()
             .find(|property| !property.title.is_empty())
-            .map_or_else(|| "Untitled".to_owned(), |property| plain(property.title))
+            .map_or_else(|| "Untitled".to_owned(), |property| plain(property.title)),
+        id: page.id,
+        url: page.url,
     })
     .collect())
 }

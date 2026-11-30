@@ -4,6 +4,14 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Session {
     label: String,
+    #[serde(default)]
+    windows: Vec<Window>,
+}
+
+#[derive(Deserialize)]
+struct Window {
+    window_id: String,
+    label: String,
 }
 
 #[derive(Deserialize)]
@@ -20,6 +28,20 @@ pub struct Block {
 
 pub fn session_label() -> Result<String> {
     Ok(serde_json::from_str::<Session>(&run("rex", &["session", "inspect", "--json"])?)?.label)
+}
+
+pub fn window(label: &str) -> Result<Option<String>> {
+    Ok(
+        serde_json::from_str::<Session>(&run("rex", &["session", "inspect", "--json"])?)?
+            .windows
+            .into_iter()
+            .find(|window| window.label == label)
+            .map(|window| window.window_id),
+    )
+}
+
+pub fn close_window(window: &str) -> Result<()> {
+    run("rex", &["window", "close", window]).map(drop)
 }
 
 pub fn director() -> Result<Option<Block>> {

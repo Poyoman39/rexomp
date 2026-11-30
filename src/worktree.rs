@@ -56,7 +56,28 @@ fn script(main: &Path, worktree: &str, tasks: &[zed::Task]) -> String {
     )
 }
 
-pub fn new(branch: &str, zed_tasks: Option<&Path>) -> Result<()> {
+pub struct Created {
+    pub path: String,
+    pub warning: Option<String>,
+}
+
+pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
+    let system = format!(
+        "You work in the git worktree of branch `{branch}`. When your task is finished, run `{} report \"{branch}: <one-line summary>\"` so the Rexomp director is told.",
+        env::current_exe()?.to_string_lossy()
+    );
+    rex::new_window(
+        branch,
+        path,
+        &[
+            &["omp", "--append-system-prompt", &system][..],
+            &prompt.into_iter().collect::<Vec<_>>(),
+        ]
+        .concat(),
+    )
+}
+
+pub fn create(branch: &str, zed_tasks: Option<&Path>, prompt: Option<&str>) -> Result<Created> {
     let root = git::root()?;
     let path = root
         .with_file_name(format!(
@@ -66,27 +87,15 @@ pub fn new(branch: &str, zed_tasks: Option<&Path>) -> Result<()> {
         ))
         .to_string_lossy()
         .into_owned();
-    let tasks = zed_tasks
+    let (tasks, warning) = zed_tasks
         .map(|file| zed::init_tasks(&root.join(file)))
         .transpose()
-        .unwrap_or_else(|error| {
-            eprintln!("rexomp: worktree init skipped: {error}");
-            None
-        })
-        .unwrap_or_default();
+        .map_or_else(
+            |error| (Vec::new(), Some(format!("worktree init skipped: {error}"))),
+            |tasks| (tasks.unwrap_or_default(), None),
+        );
     git::add_worktree(&path, branch)?;
-    let block = rex::new_window(
-        branch,
-        &path,
-        &[
-            "omp",
-            "--append-system-prompt",
-            &format!(
-                "You work in the git worktree of branch `{branch}`. When your task is finished, run `{} report \"{branch}: <one-line summary>\"` so the Rexomp director is told.",
-                env::current_exe()?.to_string_lossy()
-            ),
-        ],
-    )?;
+    let block = open(branch, &path, prompt)?;
     if !tasks.is_empty() {
         rex::split_right(
             &block,
@@ -95,6 +104,14 @@ pub fn new(branch: &str, zed_tasks: Option<&Path>) -> Result<()> {
             &["sh", "-c", &script(&root, &path, &tasks)],
         )?;
     }
-    println!("{path}");
+    Ok(Created { path, warning })
+}
+
+pub fn new(branch: &str, zed_tasks: Option<&Path>) -> Result<()> {
+    let created = create(branch, zed_tasks, None)?;
+    if let Some(warning) = created.warning {
+        eprintln!("rexomp: {warning}");
+    }
+    println!("{}", created.path);
     Ok(())
 }

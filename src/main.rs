@@ -65,23 +65,15 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 
 fn execute(action: Option<Action>) -> Result<()> {
     let config = config::load()?;
+    let zed_tasks = config
+        .as_ref()
+        .and_then(|config| config.worktree.as_ref()?.init.as_ref()?.zed_tasks.clone());
     match action {
         None => startup::run(config.is_some()),
-        Some(Action::Preview) => preview::run(config.and_then(|config| config.notion)),
+        Some(Action::Preview) => preview::run(config.and_then(|config| config.notion), zed_tasks),
         Some(Action::Worktree {
             action: WorktreeAction::New { branch },
-        }) => worktree::new(
-            &branch,
-            config.as_ref().and_then(|config| {
-                config
-                    .worktree
-                    .as_ref()?
-                    .init
-                    .as_ref()?
-                    .zed_tasks
-                    .as_deref()
-            }),
-        ),
+        }) => worktree::new(&branch, zed_tasks.as_deref()),
         Some(Action::Report { message }) => rex::send(
             &rex::director()?
                 .ok_or("no Director pane in this Rex session")?

@@ -1,0 +1,45 @@
+mod actions;
+mod app;
+mod view;
+
+use crate::Result;
+use crate::config::Notion;
+use app::App;
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
+use ratatui::crossterm::execute;
+use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const REFRESH: Duration = Duration::from_secs(5);
+
+fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+    while !app.quit {
+        app.refresh();
+        let deadline = Instant::now() + REFRESH;
+        while !app.quit
+            && let Some(timeout) = deadline.checked_duration_since(Instant::now())
+        {
+            terminal.draw(|frame| view::draw(frame, app))?;
+            if event::poll(timeout)? {
+                match event::read()? {
+                    Event::Key(key) => app.key(key),
+                    Event::Mouse(mouse) => app.mouse(mouse),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn run(notion: Option<Notion>, zed_tasks: Option<PathBuf>) -> Result<()> {
+    let mut app = App::new(notion, zed_tasks);
+    ratatui::run(|terminal| {
+        execute!(io::stdout(), EnableMouseCapture)?;
+        let result = event_loop(terminal, &mut app);
+        execute!(io::stdout(), DisableMouseCapture)?;
+        result
+    })
+}
