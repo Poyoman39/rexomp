@@ -228,6 +228,37 @@ fn outline(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, state
         .render(area, buffer);
 }
 
+fn shrink(area: Rect) -> Rect {
+    Rect::new(
+        area.x + 1,
+        area.y,
+        area.width.saturating_sub(2),
+        area.height,
+    )
+}
+
+fn place(inner: Rect, buttons: &[Button]) -> impl Iterator<Item = (Rect, &Button)> {
+    buttons
+        .iter()
+        .scan((inner.x, inner.y), move |(x, y), button| {
+            let wraps = *x > inner.x && x.saturating_add(button.width()) > inner.right();
+            let (left, top) = if wraps {
+                (inner.x, y.saturating_add(HEIGHT))
+            } else {
+                (*x, *y)
+            };
+            *x = left.saturating_add(button.width() + 1);
+            *y = top;
+            Some((Rect::new(left, top, button.width(), HEIGHT), button))
+        })
+}
+
+pub fn height(width: u16, buttons: &[Button]) -> u16 {
+    place(shrink(Rect::new(0, 0, width, u16::MAX)), buttons)
+        .last()
+        .map_or(0, |(rect, _)| rect.bottom())
+}
+
 pub fn row(
     frame: &mut Frame,
     area: Rect,
@@ -236,22 +267,11 @@ pub fn row(
     hover: Option<Position>,
     selected: Option<usize>,
 ) -> Vec<(Rect, KeyCode)> {
-    let inner = Rect::new(
-        area.x + 1,
-        area.y,
-        area.width.saturating_sub(2),
-        area.height,
-    );
-    buttons
-        .iter()
-        .scan(inner.x, |x, button| {
-            let rect = Rect::new(*x, inner.y, button.width(), HEIGHT);
-            *x = x.saturating_add(button.width() + 1);
-            Some((rect, button))
-        })
+    let inner = shrink(area);
+    place(inner, buttons)
         .filter(|(rect, _)| {
             inner.contains(Position::new(rect.right().saturating_sub(1), rect.y))
-                && rect.height <= inner.height
+                && rect.bottom() <= inner.bottom()
         })
         .enumerate()
         .map(|(index, (rect, button))| {

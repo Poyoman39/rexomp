@@ -239,16 +239,16 @@ pub fn buttons(app: &App) -> Vec<Button> {
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
+    let row = buttons(app);
     let [branch, buttons_area, list, status, footer] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(button::HEIGHT),
+        Constraint::Length(button::height(frame.area().width, &row)),
         Constraint::Fill(1),
         Constraint::Length(2),
         Constraint::Length(1),
     ])
     .areas(frame.area());
     frame.render_widget(branch_line(app), branch);
-    let row = buttons(app);
     let selected = app.focus.button(0, row.len());
     app.buttons = button::row(frame, buttons_area, &row, app.theme, app.hover, selected);
     let block = Block::bordered()

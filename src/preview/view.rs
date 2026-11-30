@@ -25,11 +25,7 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
     let buttons = if active { app.buttons() } else { Vec::new() };
     let [list, bar] = Layout::vertical([
         Constraint::Fill(1),
-        Constraint::Length(if buttons.is_empty() {
-            0
-        } else {
-            button::HEIGHT
-        }),
+        Constraint::Length(button::height(inner.width, &buttons)),
     ])
     .areas(inner);
     app.areas.lists[panel.index()] = list;
@@ -46,14 +42,12 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
         let selected = app.focus.button(App::bar_zone(panel), buttons.len());
         app.areas.buttons = button::row(frame, bar, &buttons, app.theme, app.hover, selected);
         if app.extras_loading() {
-            let x = app
+            let (x, y) = app
                 .areas
                 .buttons
-                .iter()
-                .map(|(area, _)| area.right() + 1)
-                .max()
-                .unwrap_or(bar.x);
-            let spot = Rect::new(x, bar.y + 1, 1, 1).intersection(bar);
+                .last()
+                .map_or((bar.x, bar.y + 1), |(area, _)| (area.right() + 1, area.y + 1));
+            let spot = Rect::new(x, y, 1, 1).intersection(bar);
             frame.render_widget(Line::from(ui::spinner().to_string()).cyan(), spot);
         }
     }
