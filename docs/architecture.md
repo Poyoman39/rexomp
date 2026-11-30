@@ -986,7 +986,7 @@ plugins/examples/         deploy-panel (python), hello (bash) — docs/tests onl
 1. built-in defaults;
 2. global `$XDG_CONFIG_HOME/rexomp/config.toml`;
 3. the global per-project table `[projects."<root path>"]` in the same file;
-4. project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`;
+4. project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`, `<project>` being the display name (§12.4);
 5. repo `<root>/.rexomp.toml` (committed, team);
 6. repo-local `<root>/.rexomp.local.toml` (git-ignored);
 7. env `REXOMP_<SECTION>__<KEY>`.
@@ -1002,6 +1002,13 @@ plugins/examples/         deploy-panel (python), hello (bash) — docs/tests onl
 
 - The repo layers (5, 6) may not enable plugins or set `plugins.*.command`. Repo files cannot make rexomp run new code (§16.5).
 - Missing config is never an error (P8).
+- An invalid value is ignored with its file, line and column, and the lower layers keep the key. A file that does not parse is skipped, or replaced by its last good version in a long-lived process. Reading is bounded by a 500 ms deadline, past which the defaults apply. A bad file never blocks a launch.
+- Rexomp never writes any config file.
+
+**Coexistence with rexomp 0.x** until the cutover: the global file is the one rexomp 0.x reads too.
+
+- Its 0.x settings (`notion`, `persona`, `assistant`, `screensaver`, `work`, `preview`, `worktree.init`, `worktree.tasks`, `worktree.init_pane_percent`, `ui.icons`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command` and `ui.button_style` mean the same in both.
+- 0.x per-project tables (`[projects."<root>"]`) replace whole tables; rexomp-next deep-merges them, so an empty table no longer turns a 0.x feature off there.
 
 ```toml
 [user]
@@ -1018,6 +1025,10 @@ branch_template = "{slug}"
 
 [worktree]
 location = "auto"               # auto | sibling | zed
+# dir = "~/worktrees"           # optional base dir of either layout, `~` or relative to the root
+
+[timeouts]                      # §12.1 deadlines, in ms: rex_ms, git_ms, git_worktree_ms, fetch_interactive_ms,
+rex_ms = 3000                   # fetch_background_ms, gh_ms, omp_config_ms, omp_usage_ms
 
 [ui]
 button_style = "two-tone"
