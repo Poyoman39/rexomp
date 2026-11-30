@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Poyoman39/rexomp/releases/latest"><img src="https://img.shields.io/github/v/release/Poyoman39/rexomp" alt="Latest release"></a>
-  <a href="COPYING.LESSER"><img src="https://img.shields.io/badge/license-LGPL--3.0-blue" alt="License: LGPL v3"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
 </p>
 
 ## Install
@@ -51,4 +51,4 @@ Pistache is a Branchiosaurus Rex: half π, half T-rex, all appetite. Leave your 
 
 ---
 
-[Documentation](docs/README.md) · [Releases](https://github.com/Poyoman39/rexomp/releases) · LGPL v3: see [COPYING.LESSER](COPYING.LESSER) and [COPYING](COPYING).
+[Documentation](docs/README.md) · [Releases](https://github.com/Poyoman39/rexomp/releases) · Apache-2.0: see [LICENSE](LICENSE).
