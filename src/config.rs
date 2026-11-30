@@ -1,14 +1,23 @@
-use crate::{Result, run};
+use crate::{Result, git, run};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize, Serialize)]
 pub struct Config {
+    pub notion: Option<Notion>,
+    pub worktree: Option<Worktree>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, Project>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Project {
     pub notion: Option<Notion>,
     pub worktree: Option<Worktree>,
 }
@@ -25,16 +34,59 @@ pub struct Init {
 
 #[derive(Deserialize, Serialize)]
 pub struct Notion {
-    #[serde(default)]
-    pub token: String,
+    pub token: Option<String>,
     #[serde(default)]
     pub sources: Vec<Source>,
+}
+
+impl Notion {
+    pub fn is_off(&self) -> bool {
+        self.token.is_none() && self.sources.is_empty()
+    }
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct Source {
     pub database: String,
     pub filter: Value,
+}
+
+fn canonical(path: &str) -> PathBuf {
+    let expanded = path
+        .strip_prefix("~/")
+        .and_then(|rest| Some(env::home_dir()?.join(rest)))
+        .unwrap_or_else(|| PathBuf::from(path));
+    expanded.canonicalize().unwrap_or(expanded)
+}
+
+fn resolve(config: Config, project: Option<&Path>) -> Config {
+    let entry = project.and_then(|project| {
+        config
+            .projects
+            .into_iter()
+            .find(|(key, _)| canonical(key) == project)
+            .map(|(_, entry)| entry)
+    });
+    let (notion, worktree) = match entry {
+        Some(Project { notion, worktree }) => {
+            (notion.or(config.notion), worktree.or(config.worktree))
+        }
+        None => (config.notion, config.worktree),
+    };
+    Config {
+        notion: notion.map(|notion| {
+            if notion.is_off() {
+                notion
+            } else {
+                Notion {
+                    token: env::var("REXOMP_NOTION_TOKEN").ok().or(notion.token),
+                    ..notion
+                }
+            }
+        }),
+        worktree,
+        projects: BTreeMap::new(),
+    }
 }
 
 pub fn path() -> Result<PathBuf> {
@@ -60,13 +112,10 @@ pub fn load() -> Result<Option<Config>> {
     .map(|path| {
         let config: Config = toml::from_str(&fs::read_to_string(&path)?)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        Ok(Config {
-            notion: config.notion.map(|notion| Notion {
-                token: env::var("REXOMP_NOTION_TOKEN").unwrap_or(notion.token),
-                ..notion
-            }),
-            ..config
-        })
+        let project = git::root()
+            .ok()
+            .map(|root| root.canonicalize().unwrap_or(root));
+        Ok(resolve(config, project.as_deref()))
     })
     .transpose()
 }

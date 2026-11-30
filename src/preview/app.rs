@@ -69,6 +69,9 @@ pub struct App {
 }
 
 fn rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
+    if notion.is_some_and(Notion::is_off) {
+        return vec![Row::Heading("Notion is off for this project.".to_owned())];
+    }
     notion.map_or_else(
         || {
             vec![Row::Error(format!(

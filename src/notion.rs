@@ -95,7 +95,7 @@ pub fn titles(notion: &Notion) -> Vec<String> {
         .map(|source| {
             call::<Database>(
                 Client::new().get(format!("{API}/databases/{}", source.database)),
-                &notion.token,
+                notion.token.as_deref().unwrap_or_default(),
             )
             .map_or_else(|_| source.database.clone(), |found| plain(found.title))
         })
@@ -106,7 +106,7 @@ pub fn tickets(notion: &Notion) -> Vec<Result<Vec<Ticket>>> {
     notion
         .sources
         .iter()
-        .map(|source| query(&notion.token, source))
+        .map(|source| query(notion.token.as_deref().unwrap_or_default(), source))
         .collect()
 }
 

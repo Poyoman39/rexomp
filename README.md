@@ -51,6 +51,16 @@ Worktree init (opt-in): Rexomp runs the tasks of a Zed `tasks.json` that have th
 zed_tasks = ".zed/tasks.json"
 ```
 
+Per-project settings: a `[projects."<folder>"]` entry applies to the repository whose main worktree is that folder, and to all its worktrees. Its `notion` or `worktree` table replaces the top-level one of the same name, and an empty table turns it off:
+
+```toml
+[projects."~/code/rexomp"]
+notion = {}
+
+[projects."~/code/other"]
+worktree = { init = { zed_tasks = ".zed/tasks.json" } }
+```
+
 ## Notion setup
 
 Run `rexomp setup`: an agent asks for the link of the Notion page where you see your issues, reads its views, turns the ones you pick into sources, creates the token and writes `~/.config/rexomp/config.toml`, asking before anything it does in Notion. It can reuse the token and user id of an old `~/.rexomp`.
