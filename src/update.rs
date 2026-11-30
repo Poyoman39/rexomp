@@ -1,7 +1,11 @@
 use crate::{Result, prompt, whats_new};
 use axoupdater::{AxoUpdater, AxoupdateError};
+use std::env;
 use std::io::{self, IsTerminal};
+use std::os::unix::process::CommandExt;
 use std::process::Command;
+
+const UPDATED: &str = "REXOMP_UPDATED";
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const INSTALL: &str = "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh | sh";
@@ -31,7 +35,13 @@ fn receipt() -> Result<Receipt> {
 fn automatic() -> Result<()> {
     match receipt()? {
         Receipt::Ours(mut updater) => {
-            updater.run_sync()?;
+            if updater.run_sync()?.is_some() {
+                let error = Command::new(env::current_exe()?)
+                    .args(env::args_os().skip(1))
+                    .env(UPDATED, "1")
+                    .exec();
+                return Err(error.into());
+            }
         }
         Receipt::Other(prefix) => eprintln!(
             "rexomp: not updating: the install receipt points to {prefix}, not this binary. Reinstall with the curl line to fix it."
@@ -42,6 +52,9 @@ fn automatic() -> Result<()> {
 }
 
 pub fn run() {
+    if env::var_os(UPDATED).is_some() {
+        return;
+    }
     if let Err(error) = automatic() {
         eprintln!("rexomp: update failed: {error}");
     }
