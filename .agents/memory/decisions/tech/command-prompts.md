@@ -1,0 +1,3 @@
+# Command prompts
+
+Decided: the config's `[prompts]` table holds extra instructions per plugin command, keyed by command name (`finish`, `new-worktree`). When the plugin is installed, each extra prompt is appended to its command's text after a blank line, then `{{rexomp}}` is replaced by the executable path, so extra prompts can call Rexomp. A project entry's `prompts` table replaces the top-level one, like every other table. The built-in commands stay generic (for example `/rexomp:finish` only finishes the work and reports); project-specific steps such as a ticket workflow live in the project's prompts.

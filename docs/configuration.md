@@ -30,9 +30,20 @@ The editor is `zed` unless the config says otherwise:
 command = "code"
 ```
 
+## Command prompts
+
+`[prompts]` appends extra instructions to Rexomp's omp commands, keyed by command name (`finish`, `new-worktree`). Each text is added after the command's own text and may use `{{rexomp}}` for the path of the Rexomp executable:
+
+```toml
+[prompts]
+finish = '''
+Before reporting, run the project's tests and fix any failure.
+'''
+```
+
 ## Per-project settings
 
-A `[projects."<folder>"]` entry applies to the repository whose main worktree is that folder, and to all its worktrees. Each table in it (`notion`, `worktree`, `editor`, `persona`, `assistant`, `ui`, `screensaver`, `preview`, `work`) replaces the top-level table of the same name, and an empty table turns it off:
+A `[projects."<folder>"]` entry applies to the repository whose main worktree is that folder, and to all its worktrees. Each table in it (`notion`, `worktree`, `editor`, `persona`, `assistant`, `ui`, `screensaver`, `preview`, `work`, `prompts`) replaces the top-level table of the same name, and an empty table turns it off:
 
 ```toml
 [projects."~/code/my-app"]

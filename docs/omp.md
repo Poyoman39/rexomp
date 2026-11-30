@@ -7,7 +7,7 @@ Rexomp starts [omp](https://github.com/can1357/oh-my-pi) agents: the **director*
 
 ## Plugin command and skill
 
-Inside Rexomp's omp sessions (director, work tabs, setup), `/rexomp:new-worktree <task>` proposes a branch name, asks you to confirm it and starts the work in a new tab; `/rexomp:finish` wraps up the ticket (see [Notion](notion.md#ticket-workflow)). The `rexomp` skill lists Rexomp's commands. They come from a plugin directory Rexomp writes to `~/.local/share/rexomp/omp-plugin` and passes with `--plugin-dir`; a plain `omp` does not see them.
+Inside Rexomp's omp sessions (director, work tabs, setup), `/rexomp:new-worktree <task>` proposes a branch name, asks you to confirm it and starts the work in a new tab; `/rexomp:finish` finishes the worktree's work, follows the project's extra instructions if any (see [Configuration](configuration.md#command-prompts)) and reports to the director. The `rexomp` skill lists Rexomp's commands. They come from a plugin directory Rexomp writes to `~/.local/share/rexomp/omp-plugin` and passes with `--plugin-dir`; a plain `omp` does not see them.
 
 ## Personas
 

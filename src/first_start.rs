@@ -111,6 +111,7 @@ fn manual() -> Result<()> {
         screensaver: None,
         work: None,
         preview: None,
+        prompts: None,
         projects: Default::default(),
     })?;
     println!("Wrote {}", path.display());

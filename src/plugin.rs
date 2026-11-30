@@ -1,4 +1,4 @@
-use crate::{Result, persona};
+use crate::{Result, config, persona};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -29,6 +29,14 @@ fn install(exe: &str) -> Result<PathBuf> {
     FILES.iter().try_for_each(|(name, text)| -> Result<()> {
         let path = root.join(name);
         fs::create_dir_all(path.parent().ok_or("no plugin directory")?)?;
+        let prompt = name
+            .strip_prefix("commands/")
+            .and_then(|file| file.strip_suffix(".md"))
+            .and_then(|command| config::tuning().prompts.get(command));
+        let text = prompt.map_or_else(
+            || text.to_string(),
+            |prompt| format!("{text}\n\n{prompt}"),
+        );
         fs::write(&path, text.replace("{{rexomp}}", exe))
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(())

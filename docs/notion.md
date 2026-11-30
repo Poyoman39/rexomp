@@ -58,5 +58,5 @@ set_by = { property = "Reason", values = { "code bug" = { Status = { select = { 
 
 - `on_start.set` is applied when a worktree starts from that ticket (preview `Start work`, `worktree new --ticket`).
 - `rexomp ticket finish` refuses while a `require`d property is empty, then applies `on_finish.set` and the `set_by` entry matching the current value of its property.
-- `rexomp ticket show`, `ticket set <property> <json>` and `ticket comment <text>` read and write the worktree's ticket; `/rexomp:finish` lets the agent draft the required values, confirm them with you and write them.
+- `rexomp ticket show`, `ticket set <property> <json>` and `ticket comment <text>` read and write the worktree's ticket; `/rexomp:finish` can walk through them when a `prompts.finish` extra prompt asks it to, for example: `finish = "Run {{rexomp}} ticket show, draft the empty required fields, confirm them with me, write them with {{rexomp}} ticket set, then run {{rexomp}} ticket finish."`
 - Values are Notion API property values. Writes need the integration's "Update content" capability, comments "Insert comments".

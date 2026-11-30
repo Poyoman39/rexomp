@@ -20,6 +20,7 @@ pub struct Config {
     pub screensaver: Option<Screensaver>,
     pub work: Option<Work>,
     pub preview: Option<Preview>,
+    pub prompts: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, Project>,
 }
@@ -35,6 +36,7 @@ pub struct Project {
     pub screensaver: Option<Screensaver>,
     pub work: Option<Work>,
     pub preview: Option<Preview>,
+    pub prompts: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -148,6 +150,7 @@ pub struct Tuning {
     pub assistant: Assistant,
     pub screensaver: Screensaver,
     pub ui: Ui,
+    pub prompts: BTreeMap<String, String>,
 }
 
 static TUNING: OnceLock<Tuning> = OnceLock::new();
@@ -175,6 +178,9 @@ pub fn tune(config: Option<&Config>) {
             .unwrap_or_default(),
         screensaver: config
             .and_then(|config| config.screensaver.clone())
+            .unwrap_or_default(),
+        prompts: config
+            .and_then(|config| config.prompts.clone())
             .unwrap_or_default(),
     });
 }
@@ -289,6 +295,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         screensaver,
         work,
         preview,
+        prompts,
         projects,
     } = config;
     let entry = project
@@ -318,6 +325,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         screensaver: entry.screensaver.or(screensaver),
         work: entry.work.or(work),
         preview: entry.preview.or(preview),
+        prompts: entry.prompts.or(prompts),
         projects: BTreeMap::new(),
     }
 }
