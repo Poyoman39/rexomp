@@ -109,6 +109,7 @@ fn manual() -> Result<()> {
     let sources = sources(&token, &user, 1)?;
     let path = config::write(&Config {
         notion: Some(Notion { token, sources }),
+        worktree: None,
     })?;
     println!("Wrote {}", path.display());
     Ok(())

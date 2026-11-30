@@ -8,6 +8,7 @@ mod setup;
 mod startup;
 mod update;
 mod worktree;
+mod zed;
 
 use clap::{Parser, Subcommand};
 use std::error::Error;
@@ -69,7 +70,18 @@ fn execute(action: Option<Action>) -> Result<()> {
         Some(Action::Preview) => preview::run(config.and_then(|config| config.notion)),
         Some(Action::Worktree {
             action: WorktreeAction::New { branch },
-        }) => worktree::new(&branch),
+        }) => worktree::new(
+            &branch,
+            config.as_ref().and_then(|config| {
+                config
+                    .worktree
+                    .as_ref()?
+                    .init
+                    .as_ref()?
+                    .zed_tasks
+                    .as_deref()
+            }),
+        ),
         Some(Action::Report { message }) => rex::send(
             &rex::director()?
                 .ok_or("no Director pane in this Rex session")?

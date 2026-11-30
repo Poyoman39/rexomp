@@ -10,6 +10,17 @@ use std::path::PathBuf;
 #[derive(Deserialize, Serialize)]
 pub struct Config {
     pub notion: Option<Notion>,
+    pub worktree: Option<Worktree>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Worktree {
+    pub init: Option<Init>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Init {
+    pub zed_tasks: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -54,6 +65,7 @@ pub fn load() -> Result<Option<Config>> {
                 token: env::var("REXOMP_NOTION_TOKEN").unwrap_or(notion.token),
                 ..notion
             }),
+            ..config
         })
     })
     .transpose()

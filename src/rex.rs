@@ -70,16 +70,24 @@ pub fn split_right(block: &str, label: &str, cwd: &str, command: &[&str]) -> Res
     .map(drop)
 }
 
-pub fn new_window(label: &str, cwd: &str, command: &[&str]) -> Result<()> {
-    run(
+#[derive(Deserialize)]
+struct Created {
+    block_ids: Vec<String>,
+}
+
+pub fn new_window(label: &str, cwd: &str, command: &[&str]) -> Result<String> {
+    serde_json::from_str::<Created>(&run(
         "rex",
         &[
             &["window", "new", label, "-c", cwd, "--json", "--"],
             command,
         ]
         .concat(),
-    )
-    .map(drop)
+    )?)?
+    .block_ids
+    .into_iter()
+    .next()
+    .ok_or_else(|| "rex window new returned no block".into())
 }
 
 pub fn send(block: &str, text: &str) -> Result<()> {
