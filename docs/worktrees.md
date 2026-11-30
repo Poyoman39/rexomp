@@ -8,7 +8,7 @@ The worktree goes where Zed would put it: `../worktrees/<project>/<branch>/<proj
 
 ## Tabs
 
-The main tab is named `★ <project>`. A worktree tab shows the branch type as a tag: `feat/login` → `[feat] login`, for `feat`, `fix`, `perf`, `refactor` and `chore`; any other branch shows as `· <branch>`, and prepared worktrees get `⚗` in front. Rexomp remembers each branch's tab, so `Open tab` focuses it even after a rename.
+The main tab is named after the project (`ui.main_tab_prefix` puts something in front, empty by default). A worktree tab shows the branch type as a tag: `feat/login` → `[feat] login`, for `feat`, `fix`, `perf`, `refactor` and `chore`; any other branch shows as `· <branch>`, and prepared worktrees get `⚗` in front. Rexomp remembers each branch's tab, so `Open tab` focuses it even after a rename.
 
 ## Worktree init
 

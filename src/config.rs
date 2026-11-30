@@ -47,10 +47,12 @@ pub struct Persona {
     pub name: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone, Default)]
 pub struct Ui {
     pub button_style: Option<String>,
     pub icons: Option<bool>,
+    #[serde(default)]
+    pub main_tab_prefix: String,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -145,6 +147,7 @@ pub struct Tuning {
     pub worktree: Worktree,
     pub assistant: Assistant,
     pub screensaver: Screensaver,
+    pub ui: Ui,
 }
 
 static TUNING: OnceLock<Tuning> = OnceLock::new();
@@ -155,6 +158,9 @@ pub fn tuning() -> &'static Tuning {
 
 pub fn tune(config: Option<&Config>) {
     let _ = TUNING.set(Tuning {
+        ui: config
+            .and_then(|config| config.ui.clone())
+            .unwrap_or_default(),
         preview: config
             .and_then(|config| config.preview.clone())
             .unwrap_or_default(),

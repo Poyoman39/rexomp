@@ -29,10 +29,15 @@ fn state(here: Option<&str>) -> Result<State> {
         .as_ref()
         .map(|block| block.window_id.as_str())
         .or(here);
+    let project = git::root().map(|root| git::project_name(&root)).ok();
+    let names: Vec<String> = project
+        .iter()
+        .flat_map(|project| [main_label(project), format!("★ {project}")])
+        .collect();
     let old_main = rex::windows()?
         .into_iter()
         .filter(|window| {
-            window.label.starts_with("★ ") && Some(window.window_id.as_str()) != main_window
+            names.contains(&window.label) && Some(window.window_id.as_str()) != main_window
         })
         .collect();
     Ok(State {
@@ -104,8 +109,12 @@ pub fn clean() -> Result<()> {
     Ok(())
 }
 
+fn main_label(project: &str) -> String {
+    format!("{}{project}", crate::config::tuning().ui.main_tab_prefix)
+}
+
 fn name_main_tab(window: &str, project: &str) -> Result<()> {
-    let label = format!("★ {project}");
+    let label = main_label(project);
     if rex::windows()?
         .iter()
         .any(|found| found.window_id == window && found.label == label)

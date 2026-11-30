@@ -65,6 +65,7 @@ Tunable values, with their defaults.
 | `screensaver.idle_minutes` | `10` | Idle time before the screensaver (`0` = off) |
 | `ui.button_style` | `"two-tone"` | Button style, or `"outline"` |
 | `ui.icons` | `true` | Nerd Font icons on buttons and Work sections; `false` shows the key letter instead |
+| `ui.main_tab_prefix` | `""` | Text put before the project name in the main tab's name |
 
 ## Screensaver
 
