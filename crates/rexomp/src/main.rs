@@ -1,10 +1,26 @@
-use clap::Parser;
+use std::process::ExitCode;
 
-/// Development build of rexomp's next architecture (docs/architecture.md). It has no commands yet.
+use clap::{Parser, Subcommand};
+
+mod cli;
+
+/// Development build of rexomp's next architecture (docs/architecture.md).
 #[derive(Parser)]
 #[command(name = "rexomp-next", version)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
 
-fn main() {
-    Cli::parse();
+#[derive(Subcommand)]
+enum Command {
+    Core(cli::core::Args),
+    Debug(cli::debug::Args),
+}
+
+fn main() -> ExitCode {
+    match Cli::parse().command {
+        Command::Core(args) => cli::core::run(args),
+        Command::Debug(args) => cli::debug::run(args),
+    }
 }
