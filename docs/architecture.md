@@ -423,7 +423,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
   - `mv <a> <b>`.
 - The master's extension blocks `write`, `edit` and `ast_edit` calls targeting the memory dir, with a message pointing to `rexomp memory`. The guard reuses `writeTargets` from the ask guard.
 - **Serialization**:
-  - `put` appends an intent `MemoryPut{path, base, content}` (§5.1). Only the core writes the file.
+  - `put` appends an intent `MemoryPut{path, base, content}` (§5.1), where `base` is the content the write started from (absent for a new file), so the core can merge without the history. Only the core writes the file.
   - `get` and the rev check read the **overlay**: disk plus pending intents.
   - If `--base` is not the overlay's current rev, the client runs the 3-way merge against the overlay: base = history version `<rev>`, ours = current, theirs = new.
     - A clean merge is queued and printed as `merged with concurrent change`.
@@ -1120,6 +1120,7 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
 | `sync-main.json` | `{at,result,reason,old,new}` | sync-main | dashboard |
 | `memory/…` | §6 | §6 | §6 |
+| `memory.json` | `{schema,seq,done:{<week>:{<slug>:line}}}`: commit point of every memory op; the markdown under `memory/` is written just before it | core | core, overlay |
 | `core.lock` (leader election only), `layout-<session>.lock` (advisory, effects only), `core.spawn`, `core.sock`, `applied.idx`, `logs/` | — | — | — |
 
 **Migrations**: `store::migrate` upgrades each file N→N+1 in order at load, keeping a `.bak` of the previous version. A newer schema than the binary knows makes it read-only, with one warning; it never crashes.
