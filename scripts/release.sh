@@ -28,7 +28,10 @@ rm -rf target/distrib
 dist build --artifacts=all --tag="$tag" \
   --target aarch64-apple-darwin --target x86_64-apple-darwin \
   --target aarch64-unknown-linux-gnu --target x86_64-unknown-linux-gnu
-dist manifest --artifacts=all --output-format=json --no-local-paths --tag="$tag" > target/distrib/dist-manifest.json
+manifest=$(mktemp)
+dist manifest --artifacts=all --output-format=json --no-local-paths --tag="$tag" > "$manifest"
+mv "$manifest" target/distrib/dist-manifest.json
+chmod 644 target/distrib/dist-manifest.json
 
 assets="dist-manifest.json rexomp-installer.sh sha256.sum source.tar.gz source.tar.gz.sha256"
 for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
