@@ -205,7 +205,7 @@ impl Core {
     ) -> Result<rexomp_store::apply::Drained, StoreError> {
         let current = match applier {
             Some(current) => current,
-            None => applier.insert(Applier::open(dir, clock)?),
+            None => applier.insert(Applier::open(dir, clock, &rexomp_memory::Kit)?),
         };
         current.drain()
     }
