@@ -1,4 +1,5 @@
-use crate::{Result, git, notion};
+use crate::config::Notion;
+use crate::{Result, config, git, notion};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode};
 use ratatui::layout::{Constraint, Layout};
@@ -15,15 +16,23 @@ fn error(error: impl Display) -> Line<'static> {
     Line::from(error.to_string()).red()
 }
 
-fn notion_lines(notion: &Result<notion::Notion>) -> Vec<Line<'static>> {
-    notion.as_ref().map_or_else(
-        |failure| vec![error(failure)],
+fn notion_lines(notion: Option<&Notion>, titles: &[String]) -> Vec<Line<'static>> {
+    notion.map_or_else(
+        || {
+            vec![error(format!(
+                "No Notion settings: run `rexomp setup`, or add a [notion] section to {}.",
+                config::path().map_or_else(
+                    |_| "your config".to_owned(),
+                    |path| path.display().to_string()
+                )
+            ))]
+        },
         |notion| {
-            notion
-                .tickets()
-                .into_iter()
+            titles
+                .iter()
+                .zip(notion::tickets(notion))
                 .flat_map(|(title, tickets)| {
-                    iter::once(Line::from(title.to_owned()).bold().light_yellow()).chain(
+                    iter::once(Line::from(title.clone()).bold().light_yellow()).chain(
                         tickets.map_or_else(
                             |failure| vec![error(failure)],
                             |tickets| tickets.into_iter().map(Line::from).collect(),
@@ -74,11 +83,11 @@ fn draw(frame: &mut Frame, [notion, worktrees]: &[Vec<Line<'static>>; 2]) {
     frame.render_widget(section("Worktrees", worktrees), bottom);
 }
 
-pub fn run() -> Result<()> {
-    let notion = notion::load();
+pub fn run(notion: Option<Notion>) -> Result<()> {
+    let titles = notion.as_ref().map(notion::titles).unwrap_or_default();
     ratatui::run(|terminal| {
         loop {
-            let lines = [notion_lines(&notion), worktree_lines()];
+            let lines = [notion_lines(notion.as_ref(), &titles), worktree_lines()];
             let deadline = Instant::now() + REFRESH;
             while let Some(timeout) = deadline.checked_duration_since(Instant::now()) {
                 terminal.draw(|frame| draw(frame, &lines))?;

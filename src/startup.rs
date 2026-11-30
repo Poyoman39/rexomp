@@ -1,4 +1,4 @@
-use crate::{Result, config, git, rex};
+use crate::{Result, first_start, git, rex};
 use std::env;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -17,7 +17,7 @@ pub fn run(config_found: bool) -> Result<()> {
     }
     let root = git::root()?;
     let exe = env::current_exe()?.to_string_lossy().into_owned();
-    if !config_found && config::setup()? {
+    if !config_found && first_start::run()? {
         rex::new_window("Setup", &root.to_string_lossy(), &[&exe, "setup"])?;
     }
     rex::rename_session(&format!("{}{SUFFIX}", git::project_name(&root)))?;

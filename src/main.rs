@@ -1,4 +1,5 @@
 mod config;
+mod first_start;
 mod git;
 mod notion;
 mod preview;
@@ -62,10 +63,10 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 }
 
 fn execute(action: Option<Action>) -> Result<()> {
-    let found = config::load()?;
+    let config = config::load()?;
     match action {
-        None => startup::run(found),
-        Some(Action::Preview) => preview::run(),
+        None => startup::run(config.is_some()),
+        Some(Action::Preview) => preview::run(config.and_then(|config| config.notion)),
         Some(Action::Worktree {
             action: WorktreeAction::New { branch },
         }) => worktree::new(&branch),
