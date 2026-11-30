@@ -65,7 +65,10 @@ enum Action {
     Repair,
     #[command(about = "Remove the links to worktree tabs closed outside Rexomp")]
     Clean,
-    #[command(about = "Update rexomp to the latest release now", visible_alias = "upgrade")]
+    #[command(
+        about = "Update rexomp to the latest release now",
+        visible_alias = "upgrade"
+    )]
     Update,
     #[command(about = "Read and update the Notion ticket of this worktree")]
     Ticket {

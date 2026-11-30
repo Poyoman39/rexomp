@@ -25,9 +25,10 @@ fn receipt() -> Result<Receipt> {
     if updater.check_receipt_is_for_this_executable()? {
         Ok(Receipt::Ours(Box::new(updater)))
     } else {
-        let prefix = updater
-            .install_prefix_root()
-            .map_or_else(|_| "another install".to_owned(), |prefix| prefix.to_string());
+        let prefix = updater.install_prefix_root().map_or_else(
+            |_| "another install".to_owned(),
+            |prefix| prefix.to_string(),
+        );
         Ok(Receipt::Other(prefix))
     }
 }
