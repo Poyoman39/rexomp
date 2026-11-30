@@ -139,7 +139,37 @@ pub fn comment(token: &str, id: &str, text: &str) -> Result<()> {
     )
 }
 
+#[cfg(debug_assertions)]
+fn fake() -> Option<Vec<(String, Vec<Ticket>)>> {
+    let spec = std::env::var("REXOMP_NOTION_FAKE").ok()?;
+    Some(
+        spec.split(';')
+            .filter_map(|source| {
+                let (title, tickets) = source.split_once(':')?;
+                let tickets = tickets
+                    .split('|')
+                    .enumerate()
+                    .map(|(index, ticket)| Ticket {
+                        id: format!("{title}-{index}"),
+                        title: ticket.to_owned(),
+                        url: "https://example.com".to_owned(),
+                    })
+                    .collect();
+                Some((title.to_owned(), tickets))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(not(debug_assertions))]
+fn fake() -> Option<Vec<(String, Vec<Ticket>)>> {
+    None
+}
+
 pub fn titles(notion: &Notion) -> Vec<String> {
+    if let Some(sources) = fake() {
+        return sources.into_iter().map(|(title, _)| title).collect();
+    }
     notion
         .sources
         .iter()
@@ -154,6 +184,9 @@ pub fn titles(notion: &Notion) -> Vec<String> {
 }
 
 pub fn tickets(notion: &Notion) -> Vec<Result<Vec<Ticket>>> {
+    if let Some(sources) = fake() {
+        return sources.into_iter().map(|(_, tickets)| Ok(tickets)).collect();
+    }
     notion
         .sources
         .iter()
