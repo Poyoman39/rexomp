@@ -1,5 +1,6 @@
 use crate::config::{self, Config, Notion, Source};
 use crate::{Result, notion};
+use std::env;
 use std::io::{self, Write};
 use std::iter;
 
@@ -114,6 +115,15 @@ fn manual() -> Result<()> {
 }
 
 pub fn run() -> Result<bool> {
+    if [env::current_dir().ok(), env::home_dir()]
+        .into_iter()
+        .flatten()
+        .any(|dir| dir.join(".rexomp").is_file())
+    {
+        println!(
+            "Found an old .rexomp; settings now live in ~/.config/rexomp/config.toml. Run \"rexomp setup\" to migrate."
+        );
+    }
     match ask("No Rexomp config found. [A]gent setup (recommended), [m]anual, [s]kip? ")?
         .to_lowercase()
         .as_str()

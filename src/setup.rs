@@ -16,6 +16,8 @@ filter = { property = "Dev", people = { contains = "<user id>" } }
 ```
 `filter` is the `filter` of the public API's `POST https://api.notion.com/v1/databases/<id>/query` written in TOML, using property names.
 
+An old `~/.rexomp` (`.env` format, keys `REXOMP_NOTION_*`) may hold the user's token and user id. If it exists, offer to reuse them (never print the token), and ask before deleting it once the new file works.
+
 # Rules
 - Before starting, show the plan below as a numbered list. Announce each step before doing it, and say what you found after it.
 - Ask for one explicit confirmation before any action that writes in Notion (creating the integration, connecting it to a database).
