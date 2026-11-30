@@ -916,7 +916,7 @@ crates/
   rexomp-omp/             omp port: argv builder, model roles, usage, launch package (embedded TS + md)
   rexomp-plugin/          traits, registry, manifest, external host (stdio JSON-RPC), built-in scripts plugin
   rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier
-  rexomp-client/          core client (kick, subscribe, layout fast path) + effects-in-client when the core is down (the P1 facade)
+  rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
   rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, screensaver (feature)
   rexomp/                 bin: clap CLI, dispatch, self-update, what's new
 omp-extension/            rexomp.ts, commands/*.md, skills/rexomp/SKILL.md, prompts/*.md (embedded)
@@ -931,8 +931,8 @@ plugins/examples/         deploy-panel (python), hello (bash) — docs/tests onl
 - `store`, `memory` and `config` depend on `domain` and `proto`.
 - `plugin` depends on `domain`, `proto` and `exec`.
 - `core` depends on everything except `tui`.
-- `client` depends on `store`, `memory`, `proto`, `rex`, `domain` and `plugin` (it runs layout effects and hooks itself when the core is down), and **not** on `core`.
-- `tui` depends on `client`, `domain` and `proto`.
+- `client` depends on `store`, `memory`, `proto`, `rex`, `git`, `exec`, `config`, `domain` and `plugin`, and **not** on `core`. Writes are queue-only, so the client performs worktree and Rex effects and runs hooks itself, whether or not the core is up.
+- `tui` depends on `client`, `config`, `domain` and `proto`.
 - The `rexomp` bin depends on everything.
 - No tracker crate exists in the workspace (P6).
 
@@ -2143,7 +2143,7 @@ Principles only; the detailed UX is OQ-7.
    - Zed `.zed/tasks.json` and the worktree directory;
    - the default branch;
    - `gh auth status`;
-   - eclips or rexomp 0.9 state to import.
+   - eclips or rexomp 0.x state to import.
 3. **Optional, skippable, resumable**:
    - `rexomp setup` lists the steps with their `detect()` state and runs the needed ones.
    - The dashboard shows a dim one-line hint `setup: 2 optional steps` until they are done or dismissed.
@@ -2215,7 +2215,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 ### 21.1 Strategy
 
 - The new crates land in the same repo as a workspace beside the current `src/`.
-- The new CLI builds as `rexomp-next` (`publish = false`, excluded from dist) until cutover. Each phase is one or a few reviewable PRs to `Poyoman39/rexomp`, and 0.9.x keeps shipping from `src/` until then.
+- The new CLI builds as `rexomp-next` (`publish = false`, excluded from dist) until cutover. Each phase is one or a few reviewable PRs to `Poyoman39/rexomp`, and 0.x releases (0.10.0 already shipped) keep shipping from `src/` until then.
 - Memory decisions in `.agents/memory/` are updated in the PR that changes them (AGENTS.md):
   - `language` (workspace);
   - `director-reports` (inbox);
@@ -2231,7 +2231,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 
 | Phase | PRs | Content | Acceptance criteria | Parity rows |
 |---|---|---|---|---|
-| **0. Prerequisites** | 0a license, 0b skeleton | **The colleague's consent to relicense LGPL-3.0 → Apache-2.0** (a prerequisite, not done; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp-next` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.9 behavior unchanged | E-T1 |
+| **0. Prerequisites** | 0a license, 0b skeleton | **The colleague's consent to relicense LGPL-3.0 → Apache-2.0** (given by the repository owner; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp-next` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.x behavior unchanged | E-T1 |
 | **1. Memory + store + config + minimal core** | 1a domain + reducer (idempotent ops), 1b store: intents, overlay reads, apply loop, journal, applied index, leader lock, autostart, 1c memory, 1d config, 1e imports | §6, §12.3–§12.6, §5.1 | Overlay read-your-writes tests; fault injection at each apply step (crash → replay → identical state); dup and late intents; rejected-op path; `memory get/put` concurrent-merge tests; eclips import of a real state dir copy produces the tree; config layering tests | E-M1…E-M4, E-C1, R-C1, R-C2 |
 | **2. Spawn + wrap (+ init, sync-main, respawn, reinit, init-wait, rename, ls)** | 2a exec + git + gh + minimal rex (window, split, block close, inspect), 2b spawn + init, 2c wrap, 2d the rest | §7–§9, hooks surface (Rust only), ping written to `inbox/new/` | Every refusal of Spec §1.1 and §2.4 reproduced by tests; interrupted wrap resumable at each step (fault injection); wrap never hangs with gh blackholed; spawn returns ≤500 ms + git; **with the core killed**: spawn, `ls` and wrap still work through intents and the overlay, and apply in order on restart | E-W1…E-W10, R-W1, R-W2 |
 | **3. Layout, pty, panes** | 3a full rex port + events + fixtures, 3b layout planner, 3c pane host + runner + term + view | §13, §15; confirm the `program_status` event name | Property tests green; in a scratch session: open L/R/band, reuse within 12 s, close at 15 s, equalize; service Ctrl-C exits 130; resize propagates; `kill -9` of term → pane HUP 129 | E-L1…E-L5, E-S1…E-S3 |
@@ -2239,7 +2239,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | **5. omp integration: master, ask, subagents** | 5a launch package + `-e`, 5b extension hooks, 5c launch/focus/multi-master, 5d ask + guards | §14, §5.4 | `rexomp` focuses an existing session; two masters receive disjoint pings; subagent panes open and close; named bash → service pane; ask guard blocks repo and memory writes; transcript and status pushed | E-R1…E-R6, R-D1, R-D2 |
 | **6. TUI** | 6a shell + generic widgets, 6b definition engine + default definition (dashboard + Work pane), 6c tasks runner, 6d `/dashboard` agent role + `dashboard check/apply/undo/gap`, 6e screensaver + buttons | §17, §18 | Snapshot suite; key→frame ≤16 ms; no redraw while idle; offline header; the default definition reproduces eclips' dashboard exactly; the §18.7 request works end to end without rebuilding; an invalid edit never breaks a live dashboard | E-D1…E-D7, R-U1…R-U6 |
 | **7. Plugins** | 7a host + manifest + supervision, 7b scripts/zed/usage/personas built-ins as plugins, 7c CLI/omp command contribution, setup steps, assistant policy | §16, §19 | The deploy-panel example works end to end; crash/timeout tests; disabled plugin = no process; deploy JSON contract parity | E-P1, E-D4, R-X1…R-X4 |
-| **8. Cutover + release** | 8a remove `src/`, rename bin, 8b self-update policy + what's new, 8c docs | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 0.10.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
+| **8. Cutover + release** | 8a remove `src/`, rename bin, 8b self-update policy + what's new, 8c docs | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 1.0.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
 
 ### 21.3 Parity checklist
 
@@ -2340,7 +2340,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | # | Question | Evidence | Recommendation |
 |---|---|---|---|
 | OQ-1 | ~~`--plugin-dir` cannot load the extension~~ **closed** | Probe on omp 19.4.0 (§14.1) | Decided: `-e <embedded extension package dir>` |
-| OQ-2 | Relicensing LGPL-3.0 → Apache-2.0 | `COPYING.LESSER`, README "LGPL v3", `decisions/product/license.md` | Needs the colleague's (and any contributor's) consent before phase 0 merges; if refused, keep LGPL and drop the `cargo deny` change |
+| OQ-2 | ~~Relicensing LGPL-3.0 → Apache-2.0~~ **closed** | `COPYING.LESSER`, README "LGPL v3", `decisions/product/license.md` | Decided: Apache-2.0, with the repository owner's consent (PR 0a) |
 | OQ-3 | ~~Default worktree location~~ **closed** | — | Decided: Zed's location if `.zed/settings.json` defines one, else sibling `../<repo>-<slug>`; always overridable in rexomp config, globally or per project (§7.3) |
 | OQ-4 | ~~Single-writer core vs P1~~ **closed** | — | Decided: queue-only. Clients append intents; the core is the sole committer; reads overlay pending intents; effects run in the client (§5.1, §12.5) |
 | OQ-5 | ~~Memory location~~ **closed** | Jonas: rexomp is local and never writes repo files | Private state dir only (§6.2, P10) |
@@ -2367,6 +2367,6 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | omp extension API churn | pings, panes, status | One extension file, version-pinned launch packages, `bun build` in CI against the installed omp types; Rex `program_status` fallback |
 | pty edge cases (job control, full-screen apps, raw mode left on after a crash) | service UX | termios restore guards plus the `rexomp doctor --reset-tty` hint; real-pty tests |
 | Scope: 9 phases, rewrite of both tools | delay | Core loop first (phases 1–3 need only the minimal core, which clients never wait on); `rexomp-next` lets Jonas dog-food from phase 2 |
-| 0.9 users lose Notion features at cutover | regression for Notion users | Keep 0.9.x installable; ship the Notion plugin before or with the cutover if the colleague needs it (the colleague decides) |
+| 0.x users lose Notion features at cutover | regression for Notion users | Keep 0.x installable; ship the Notion plugin before or with the cutover if the colleague needs it (the colleague decides) |
 | Intent backlog grows while the core keeps crashing | state applies late | Overlay reads keep everything correct; `core offline · N pending` and `rexomp core status` make it visible; idempotent ops, applied index and journal; fault-injection tests in phases 1 and 4 |
 | Memory merge conflicts confusing agents | stale memory | Conflicts are rare (per-file, small files); exit 2 with markers and a prompt rule to resolve them |
