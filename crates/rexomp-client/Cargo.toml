@@ -1,6 +1,6 @@
 [package]
 name = "rexomp-client"
-description = "Client of the rexomp core: kick, subscribe, layout fast path, and effects run in the client when the core is down."
+description = "Client of the rexomp core: kick, subscribe, layout fast path, and the worktree and Rex effects it performs itself."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

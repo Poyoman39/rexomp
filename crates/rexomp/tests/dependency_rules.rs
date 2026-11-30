@@ -44,8 +44,11 @@ const RULES: &[(&str, &[&str])] = &[
             DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, PTY, REX, GIT, GH, OMP, PLUGIN, CLIENT,
         ],
     ),
-    (CLIENT, &[STORE, MEMORY, PROTO, REX, DOMAIN, PLUGIN]),
-    (TUI, &[CLIENT, DOMAIN, PROTO]),
+    (
+        CLIENT,
+        &[STORE, MEMORY, PROTO, REX, GIT, EXEC, CONFIG, DOMAIN, PLUGIN],
+    ),
+    (TUI, &[CLIENT, CONFIG, DOMAIN, PROTO]),
     (
         BIN,
         &[
