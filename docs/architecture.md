@@ -1,0 +1,2372 @@
+# Rexomp target architecture
+
+Status: **draft for validation**. Nothing here is implemented yet. Once validated, each decision below gets its own file under `.agents/memory/decisions/` (see `AGENTS.md`).
+
+Sources:
+
+- **Study**: the rexomp study (v0.9.2, HEAD `e586551`). Code references look like `src/…:line`.
+- **Spec**: the eclips porting spec. References look like `Spec §n`.
+- **Rex**: `rex __internal skill`, `rex api list`, `rex api describe <method> --json` and `rex events --help`, checked against the installed Rex on 2026-11-30.
+- **omp**: `omp://extensions.md`, `extension-loading.md`, `cli-reference.md`, `session.md` and `marketplace.md`, plus a probe run on omp 19.4.0 (§14.1).
+
+Tags: **[verified]** marks a claim checked against the real tool. **[INFERENCE]** marks one that still needs checking.
+
+---
+
+## Table of contents
+
+1. [Context, goals, non-goals](#1-context-goals-non-goals)
+2. [Principles](#2-principles)
+3. [What we keep, replace, drop](#3-what-we-keep-replace-drop)
+4. [System overview](#4-system-overview)
+5. [Fluidity and non-blocking](#5-fluidity-and-non-blocking)
+6. [Memory](#6-memory)
+7. [Spawn](#7-spawn)
+8. [Wrap](#8-wrap)
+9. [Other lifecycle commands](#9-other-lifecycle-commands)
+10. [Sequence diagrams](#10-sequence-diagrams)
+11. [Cargo workspace](#11-cargo-workspace)
+12. [Errors, timeouts, logging, config, state, IPC](#12-errors-timeouts-logging-config-state-ipc)
+13. [Layout engine](#13-layout-engine)
+14. [omp integration](#14-omp-integration)
+15. [Pane host and pty runner](#15-pane-host-and-pty-runner)
+16. [Extension API](#16-extension-api)
+17. [UI](#17-ui)
+18. [Customizable dashboard](#18-customizable-dashboard)
+19. [Onboarding (to be redesigned)](#19-onboarding-to-be-redesigned)
+20. [Testing, CI, release, platforms](#20-testing-ci-release-platforms)
+21. [Migration plan and parity checklist](#21-migration-plan-and-parity-checklist)
+22. [Risks and open questions](#22-risks-and-open-questions)
+
+---
+
+## 1. Context, goals, non-goals
+
+### Context
+
+There are two tools today:
+
+- **rexomp 0.9.2**: Rust, about 6.1 k lines, 0 tests. It has a director omp agent, a Notion and worktree preview TUI, one tab per worktree with a Work pane, Zed-compatible worktrees and tasks, cargo-dist releases with self-update, and a proactive assistant.
+  - Its control plane is weak. Reports are typed into the director pane with `rex send`, every view polls, and omp transcripts are scraped from a guessed path (Study §6, §8).
+  - Its stated modular architecture exists only as one trait (Study §3).
+- **eclips**: about 1,900 lines of bash plus a TS omp extension of about 400 lines.
+  - It has the robust control plane: file inbox with exactly-once pings, extension hooks, a layout engine with column and reuse rules, a pty runner for services, a wrap with a point of no return, and resume (Spec §2–§8).
+  - It is not maintainable as bash and not extensible.
+
+Rexomp is rewritten so it **works like eclips** while keeping rexomp's goal of **extensibility**. eclips is archived once rexomp reaches parity (§21.3).
+
+### Goals
+
+1. **Core loop as the backbone**: spawn a worker, it works, wrap writes a summary, a ping reaches the master, the master updates its memory (§6–§8). Each step must be at least as precise as eclips.
+2. **Never block the user** (§5).
+3. Reach eclips parity for roles, layout, services, inbox, wrap, respawn, reinit, dashboard and ask.
+4. Keep rexomp's good parts: install, self-update, Zed compatibility, Work pane, button UX, personas, screensaver.
+5. A real extension model: built-in Rust modules and external plugins in any language, behind the same traits (§16).
+6. Testable by construction: a pure domain crate, fake adapters, TUI snapshots, and opt-in integration tests against a scratch Rex session.
+7. macOS arm64 first; Linux supported (§20.4).
+
+### Non-goals
+
+- Notion, Slack or any tracker in the core. They become optional plugins later (§16.8).
+- Replacing the editor, or putting an IDE in the TUI.
+- Remote Rex hosts (`rex -S`). The design keeps everything behind the Rex port so they can be added later.
+- Syncing config or code: no autosync, no LaunchAgent. Config is plain files the user manages himself (§3.3).
+- Windows.
+- A sandbox for plugins. Plugins are trusted code (§16.6).
+
+---
+
+## 2. Principles
+
+Every section and sequence diagram is checked against these.
+
+| # | Principle | Consequence |
+|---|---|---|
+| P1 | **Never block the user. Ultra fluid.** | The core speeds things up but never gates them. Interactive paths never wait on the network, a subprocess without a timeout, the core starting, or a plugin. Contention is never visible as a lock or an error. Details in §5. |
+| P2 | **The core loop is the backbone.** | Spawn, wrap and memory get the most precise specs (§6–§8), are built first (§21), and keep their guarantees whatever plugins do (§16.4). |
+| P3 | **IDs, never labels.** | Rex block, window and session IDs plus the recorded pane kind (Spec §8 lesson 4). Labels are only for display. `REX_BLOCK` is the only identity, and the session is resolved from it on every use. |
+| P4 | **State lives on disk.** | State is schema-versioned with atomic writes, so a core crash or restart loses nothing. The core keeps no state that disk lacks. |
+| P5 | **Event-driven, with a sweep as backstop.** | Push from Rex events, omp extension events and filesystem notify. Polling is only a low-rate safety net (for example the 15 s inbox sweep, Spec §8 lesson 11). |
+| P6 | **The core knows no tracker.** | No Notion or Slack types, keys or flows in the core, CLI or TUI. Trackers come in through generic extension points (§16). |
+| P7 | **Disabled means free.** | A plugin that is not enabled is not loaded, starts no process, shows no UI and needs no config. |
+| P8 | **Zero-config first run.** | `rexomp` in any git repo inside Rex works on defaults. Setup is optional and never in the launch path (§19). |
+| P9 | **No silent half-states.** | Every multi-step operation reports its pre-PONR refusal cleanly, reports its post-PONR failures one by one, and can be resumed (Spec §8 lessons 1, 5). |
+| P10 | **Rexomp never writes repo files**, except through workers' normal coding work in their own worktrees. | Memory, dashboard definitions, scripts, prompts, caches and state live in rexomp's config and state dirs. Rexomp never writes the repo's `.agents/`, `.rexomp.toml`, `.zed/` or any other tracked or untracked repo file. The master and ask agents are guarded from writing the main checkout (§14.4). Repo files are only read. |
+| P11 | **No recompilation for user customization, ever.** | Everything a user customizes is data or a runtime-loaded process, hot-reloaded: dashboard definitions, sources, actions, CLI and omp commands, hooks, personas, project scripts, prompts. The widget set and extension points in the binary are generic enough that new panels or integrations never need a Rust change. A request that cannot be expressed is reported as a feature request; no agent ever edits rexomp's source. Only rexomp's own contributors recompile. |
+
+---
+
+## 3. What we keep, replace, drop
+
+### 3.1 From rexomp
+
+| Item | Fate | Evidence and reason |
+|---|---|---|
+| cargo-dist, shell installer, receipt-gated self-update | **Keep** | Study §7, §8 KEEP. The update check moves off the hot path (§20.3). |
+| What's-new notice after an update | **Keep** | Study §7 |
+| Thin `rex … --json` CLI adapter | **Keep**, extended with `rex events`, `api call` and `program_status` | Study §4; `knowledge/rex-omp.md` ("safer than the socket") |
+| `git.rs`: porcelain-v2 parsing, merge-base fallback, worktree list | **Keep** (port with tests) | Study §8 KEEP |
+| Zed compatibility: worktree location and `tasks.json` model with `create_worktree` hooks | **Keep**, as an option and an init source | Study §8 KEEP; §7.3, §16.3 |
+| Work pane: task, agent todo, commits, status, PR, tasks runner | **Keep**, rebuilt on the shared TUI shell with event-driven data | Study §5 |
+| Button UX: button replays its key, double-click, OSC 22 hover pointer, confirm modals, force escalation, spinner | **Keep** | Study §5, §8 |
+| Rule: background work plus a message channel, never block the draw loop | **Keep**, generalized as P1 | `decisions/tech/responsive-ui.md` |
+| `assistant::Source` trait, `Seen` dedupe, ignore items present on first enable, `max_prepared`, "prepared never commits" | **Keep** as generic core assistant policy over work sources (§16.3) | Study §3 |
+| Ticket workflow as data (`on_start`/`on_finish`/`require`/`guide`/`comment_unless`) | **Replaced** by lifecycle hooks plus item links; the Notion-specific data moves to the Notion plugin | P6; §16.3 |
+| Agent-consent protocol: `--yes` only after the user agreed; refuse when stdin is not a TTY | **Keep**, generic for plugin actions with `confirm = true` | Study §6 good #4 |
+| Embedded, versioned omp files (no pollution of the user's omp dirs) | **Keep**, but loaded with `-e` instead of `--plugin-dir` | §14.1 (OQ-1, decided) |
+| Personas | **Keep** as data files; plugins can add more | Study §3 |
+| Screensaver | **Keep** as an optional module (cargo feature plus config) | Study §5 |
+| Tab naming | **Replaced** by eclips `[Type] Title` for workers and `★ master` | Spec §4.1; one naming scheme |
+| `.agents/memory` practice | **Keep**; it becomes the format of the master's memory (§6) | Jonas's decision |
+| First-start wizard and `rexomp setup` | **Replaced** by optional, resumable onboarding with plugin-contributed steps (§19) | Too complex to use |
+| Notion everywhere (preview panel, `ticket` CLI, first start, config types) | **Moved** to the deferred Notion plugin | P6; §16.8 |
+| Slack assistant source | **Moved** to a deferred plugin | §16.8 |
+| Typing reports into the director pane (`rex send` + enter) | **Dropped** | Races with user typing; no ack, queue or persistence (Study §6.5); replaced by the inbox (§6.4) |
+| Assistant hosted in the preview TUI | **Dropped** | Its lifetime is tied to a pane (Study §6.5); it now lives in the core |
+| Polling every 2, 5 and 30 s | **Dropped** | P5 |
+| Scraping omp jsonl at a guessed path | **Dropped** | The extension pushes the transcript path, status and todos (§14) |
+| `update::run()` on every subcommand | **Dropped** | Latency and network on agent calls (Study §6.5) |
+| Per-branch metadata in `git config branch.<b>.*` | **Dropped**; imported once (§12.6) | One schema-versioned store, owned by the core |
+| "First file wins" config | **Replaced** by a layered merge (§12.3) | Study §4 |
+| Single binary crate | **Replaced** by a Cargo workspace (§11) | Updates `decisions/tech/language.md` |
+| macOS-only `open` | **Replaced** by `open` or `xdg-open` | Study §6.5 |
+
+### 3.2 From eclips
+
+| Item | Fate | Reference |
+|---|---|---|
+| Roles master, worker and ask, each an exec'd omp with its own prompt and config | **Keep** | Spec §2 |
+| Gate: the extension does nothing without its role env | **Keep**, with `REXOMP_*` variables | Spec §5.2 |
+| Ping delivery: claim by rename, watch plus 15 s sweep, first ping starts a turn and the rest are follow-ups | **Keep**, extended to several masters (§6.4) | Spec §5.2, lesson 11 |
+| Subagent view panes keyed by session id; `advisor` excluded | **Keep** | Spec §5.2, lesson 18 |
+| Named `bash` call rewritten into a service pane, with env injection and a double-wrap guard | **Keep** | Spec §5.2, lesson 17 |
+| Ask write guard and end-of-turn git snapshot diff | **Keep** | Spec §5.2 |
+| Layout: agent 60%, columns L and R, equalize, dashboard band 35%, reuse within 12 s, close at 15 s, reclaim by key | **Keep**, as pure functions (§13) | Spec §4 |
+| Spawn and wrap semantics, exit codes, PONR, cleanup order | **Keep**, with hooks added (§7, §8) | Spec §1.1, §2.4 |
+| Respawn, reinit, init-wait, rename, ls, sync-main, ask | **Keep** | Spec §1.1, §2.6 |
+| Model role resolution (only use `@role` if it exists) | **Keep** | Spec §2.1 |
+| Prompt rules (master never codes, /spawn is a handful of tool calls, silent start, …) | **Keep** | Spec §2.7, lesson 19 |
+| Dashboard panels, width rules, row columns, colors, usage and deploy jobs, the deploy JSON contract | **Keep**, as ratatui panels and the scripts plugin | Spec §7 |
+| Project scripts `init.sh`, `init-cleanup.sh`, `deploy.sh` with their JSON contracts | **Keep**, as the built-in `scripts` plugin | Spec §3.2, §7.3 |
+| `memory.md`, `sessions/<slug>.md`, briefs, ping → read summary → update memory | **Keep the flow; change the storage** to the structured tree (§6) | Jonas's decision |
+| `script -F`, perl shim, `stty` loop, `pgrep` | **Replaced** by the Rust pty runner (§15) | Lessons 2, 6, 7 |
+| mkdir lock with a 60 s stale timeout | **Replaced** by queue-only intents with the core as sole committer, so there is no state lock at all (§12.5) | Lesson 14 |
+| File signals between processes (`views/*.done`, `handoff/*`) | **Replaced** by core RPC, with a file fallback (§5) | Decision 2 |
+| Bash dashboard loop | **Replaced** by the ratatui shell (§17) | |
+| Install via `~/.local/share/eclips/<ver>` and a global `omp plugin link` | **Replaced** by cargo-dist and `-e <embedded package>` (§14.1) | Decision 4 |
+| `_ECLIPS_TEST_AGENT_CMD` | **Keep** as `REXOMP_TEST_AGENT_CMD` | Spec §0 |
+| `eclips-autosync` and its LaunchAgent | **Dropped** | Personal-project hack; config is files the user manages |
+
+### 3.3 Dropped, with reasons
+
+- **Autosync of config or code, LaunchAgent**: personal-project hack, per Jonas. It does not appear in the design, the phases or the parity checklist (except as a "dropped" row).
+- **Single-master lock and relaunch refusal**: replaced by "focus the existing one", with several masters allowed (§5.4).
+- **Notion and Slack in the core**: P6. They return later as plugins (§16.8).
+
+---
+
+## 4. System overview
+
+### 4.1 Processes
+
+| Process | Started by | Lifetime | Role |
+|---|---|---|---|
+| `rexomp core` (one per project) | Any client, lazily, detached; never waited on | Until 10 min with no live session and no client | Normal writer of state; event hub (Rex events, extension events, fs notify); layout executor; inbox notifier; scheduler for cached jobs (PR, usage, deploy, work sources); plugin host |
+| `omp` with the embedded extension | `rexomp` (master), `_run worker`, `_run ask` | The pane's lifetime | The agent. The extension is a client of the core (§14) |
+| `rexomp _pane <id>` (pane host) | Layout executor | The pane's lifetime | Runs the pane's child (view, pty runner, TUI), handles idle, handoff and close (§15) |
+| `rexomp dashboard`, `rexomp work` | Pane host | The pane's lifetime | TUI clients (§17) |
+| `rexomp <cmd>` CLI | User or agent bash | One shot | Client: runs effects, queues state as intents, reads the overlay (§5) |
+| External plugin | Core, only if enabled | Supervised by the core | JSON-RPC over stdio (§16) |
+
+### 4.2 Component diagram
+
+```mermaid
+flowchart LR
+  subgraph Rex["Rex server"]
+    RS[(sessions / windows / blocks)]
+    RE{{rex events stream}}
+  end
+  subgraph Proj["one project"]
+    CORE["rexomp core<br/>event loop · layout exec · inbox · scheduler · plugin host"]
+    STORE[("state dir<br/>schema-versioned files + journal")]
+    MEM[("memory tree<br/>markdown")]
+    SOCK(["core.sock<br/>JSON-RPC, 0600"])
+  end
+  subgraph Panes["Rex panes"]
+    M["omp master + ext"]
+    W["omp worker + ext"]
+    A["omp ask + ext"]
+    D["rexomp dashboard"]
+    WP["rexomp work"]
+    PH["rexomp _pane host<br/>view / pty runner"]
+  end
+  CLI["rexomp CLI<br/>(user / agent bash)"]
+  PL["external plugins<br/>stdio JSON-RPC"]
+  GIT[(git / gh)]
+
+  CORE <-- "rex … --json<br/>rex events -s S --json" --> Rex
+  CORE --- SOCK
+  M & W & A & D & WP & PH & CLI -. "RPC: kick, subscribe, layout (fast path)" .-> SOCK
+  M & W & A & D & WP & PH & CLI -. "append intents · read state + pending overlay" .-> STORE
+  CORE -- "sole committer: apply intents" --> STORE
+  CORE --> MEM
+  CORE <--> PL
+  CORE & CLI --> GIT
+```
+
+### 4.3 Roles and environment contract
+
+Rexomp exports these variables. The extension and commands read them; eclips equivalents are noted.
+
+| Var | Meaning | eclips |
+|---|---|---|
+| `REX_BLOCK` | Pane identity (set by Rex) | same |
+| `REXOMP_ROLE` | `master`, `worker`, `ask` or `dashboard` (§18.6) | `ECLIPS_ROLE` |
+| `REXOMP_PROJECT` | Project id (§12.4) | `ECLIPS_PROJECT` |
+| `REXOMP_STATE` | Project state dir | `ECLIPS_STATE` |
+| `REXOMP_SLUG` | Worker slug | `ECLIPS_SLUG` |
+| `REXOMP_MASTER_BLOCK` | Master anchor for ask panes | `ECLIPS_MASTER_BLOCK` |
+| `REXOMP_ANCHOR_BLOCK` | Layout anchor override | `ECLIPS_ANCHOR_BLOCK` |
+| `REXOMP_ROOT_PATH`, `REXOMP_WORKTREE_PATH` | Paths given to scripts and the ask guard | same |
+| `REXOMP_BIN` | Absolute path of the running binary | — (eclips used `import.meta.dir`) |
+| `REXOMP_SOCKET` | Core socket path | — |
+| `REXOMP_TEST_AGENT_CMD` | Test hook that replaces omp | `_ECLIPS_TEST_AGENT_CMD` |
+
+Rules (Spec lesson 3):
+
+- The pane env is the Rex login env plus `PATH` plus the `REXOMP_*` variables only.
+- Env is never written to disk.
+- The state dir is `0700`.
+
+---
+
+## 5. Fluidity and non-blocking
+
+This section is normative. Each other section names its degraded mode against it.
+
+### 5.1 Rules
+
+1. **The core speeds things up but is never a gate.** Every user-facing command and TUI starts at once and keeps working when the core is down, slow, restarting, or racing another core.
+   - **Writes are queue-only** (OQ-4, decided). Clients never commit state themselves, whether the core is up or down.
+     - A client appends each state change as an **intent**: an op file in `intents/`, written tmp + `fsync` + `link()`. Files are append-only and never overwritten.
+     - The command returns as soon as the intent is on disk.
+     - If the core is reachable, the client also sends `intents.kick` (50 ms connect timeout, no reply awaited), so the core applies the intent within milliseconds. Otherwise the core's watch on `intents/` picks it up when it is back.
+     - The core is the **only** committer (§12.5).
+   - **Reads use a read-your-writes overlay**: on-disk state plus every pending intent, folded through the same pure reducer (`domain::reduce`) the core uses.
+     - So `rexomp ls`, the dashboards and a `wrap` right after a `spawn` all see the pending change, with or without the core.
+     - A read lists `intents/` and parses only the pending ones, usually none.
+   - **External effects still run in the client**, immediately: `git worktree add/remove`, Rex tab and pane open and close, layout splits.
+     - The intent records the effect **already done** (`WorkerSpawned{…, worktree, block, window}`); it never asks for one.
+     - Only state commits are queued.
+   - **Core autostart**: when a client finds no core (socket connect fails), it spawns `rexomp core` detached (`setsid`, stdio to the log) and **never waits** for it.
+     - Spawns are rate-limited by a `core.spawn` stamp: at most one per 5 s.
+     - Repeated crashes back off up to 5 min (§12.1).
+2. **Single writer, invisible to the user.**
+   - Only the core commits. There is no state lock, so no client can ever find one frozen.
+   - Intent ordering, idempotency and dedup are defined in §12.5.
+   - **If the core keeps failing**: intents accumulate and nothing is lost.
+     - Reads stay correct through the overlay.
+     - Dashboards show `core offline · N pending` in dim in the header.
+     - `rexomp core status` prints the pending count, the age of the oldest intent, the last crash and its log tail.
+     - Pending intents never expire. The core applies them in order when it comes back.
+3. **Two cores converge silently.**
+   - Leader election is a non-blocking `flock` on `core.lock`, held for the core's lifetime and released by the kernel on death. This lock elects the leader; it never guards state.
+   - The winner removes any stale socket, binds `core.sock` and is the only one to apply intents. The loser exits 0 without output.
+   - Clients do not care which core wins: they only append intents.
+4. **No network or subprocess call on an interactive path without a timeout and a cached last value.**
+   - Every subprocess has a deadline (§12.1).
+   - Network-derived data (PR state, usage, deploy, work sources) is always served from cache and refreshed in the background.
+5. **Plugins never sit on launch, layout or input paths.**
+   - Plugin data is cached. A slow plugin delays only its own panel, which shows its last data with a `stale` mark.
+   - Blocking hooks are limited to spawn and wrap (§7, §8). Even there they have deadlines and their failure modes are fixed in advance.
+6. **TUIs render from memory.**
+   - Input, update and draw is a pure loop over the app state. Every IO goes through background tasks and messages.
+   - The first frame comes from the on-disk caches.
+7. **The extension never awaits the core in a handler.**
+   - Core-bound messages are fire-and-forget, with a bounded in-memory queue and a fallback to a detached `rexomp` CLI call.
+   - Everything that must happen in the handler is local: the `tool_call` rewrite, the ask guard, and ping claiming.
+
+### 5.2 Latency budgets (p95, macOS arm64; omp startup and git or network time excluded unless stated)
+
+Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5 ms **[verified]**.
+
+| Path | Budget | How it is met |
+|---|---|---|
+| `rexomp` when a session for the project exists → app shows it | 100 ms | Read `masters.json` from disk, `rex session inspect`, then `rex -C <app> do session.select`. No core. |
+| `rexomp` → `exec omp` in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written. Renames and the dashboard band are effects done by the core, or by a detached helper when the core is down. |
+| Dashboard band visible after master launch | 500 ms | Core layout step. Core down: a detached helper runs the split and queues the pane row. |
+| `rexomp spawn` returns | 500 ms + `git worktree add` + fetch (capped at 3 s) | Effects (worktree, tab) in the client, state as intents; init runs in its own pane |
+| Append an intent | 5 ms | tmp + `fsync` + `link()`; `intents.kick` is fire-and-forget |
+| Overlay read (`ls`, a TUI refresh, preconditions) | 10 ms with ≤100 pending intents | State files + parse pending intents + pure fold |
+| Intent applied by a live core | 50 ms | Watch on `intents/` plus `intents.kick` |
+| Worker tab visible | 300 ms after `worktree add` | One `rex window new` |
+| Subagent pane visible after `agent_start` | 500 ms | Extension fire-and-forget, core layout |
+| Key → frame in any TUI | 16 ms | No IO on the UI thread |
+| TUI first frame | 50 ms | Rendered from caches |
+| Ping delivered to an idle master | 1 s with the core; 15 s by sweep without it | Core push; watch plus sweep fallback |
+| Extension handler, synchronous part | 5 ms | Local only |
+| `rexomp wrap` total | bounded: 5 s gh deadline + git | Network failure warns and continues (§8) |
+
+### 5.3 Degradation by component
+
+| Component down or slow | Effect on the user | Mechanism |
+|---|---|---|
+| Core down or restarting | None visible for commands: they append intents, and reads overlay them (§5.1). Dashboard and Work pane show `core offline · N pending` in dim and keep rendering state, intents and caches. Subagent and other panes are opened by the client or a detached helper, and the pane rows are queued. | Queue-only writes, overlay reads, file watch, inbox sweep |
+| Core keeps crashing | Same as above, plus `rexomp core status` and `rexomp doctor` show the pending count and the last crash. Nothing is lost; everything applies in order when a core stays up. | Autostart backoff (§12.1) |
+| Two cores race | None | `flock` election (§5.1 rule 3) |
+| Rex slow | Layout steps are retried by the executor; commands that need a Rex answer (spawn's `window new`) wait up to 3 s, then print a hint and leave the worker `active` with no pane, which `respawn` repairs | Per-call `--timeout 3s` |
+| gh or network missing | PR columns show `-`; wrap warns and continues (§8) | Cache plus timeout (Spec lesson 9) |
+| Plugin slow or crashed | Its panel shows `stale` or `plugin crashed`; non-required hooks are skipped with a warning | Supervisor (§16.6) |
+| omp extension not connected to the core | Pings by sweep; status falls back to Rex `program_status` (§14.3) | |
+
+### 5.4 Several masters, focus instead of refusal
+
+- A project may have several live masters: tabs in one session, or masters in several sessions.
+  - Each master registers in `masters.json` as `{id, block, rex_session, window, pid, omp_session_file, started_at, last_active_at}`.
+  - There is no exclusive ownership of the master role and no "already running" refusal.
+- **`rexomp` with no arguments means "take me to my project".**
+  1. If a live master exists, select the most recently active one: `rex -C <app client> do session.select session_id=S window_id=W`. Exit 0.
+     - If no Rex app is connected, print one line saying where it runs. Exit 0.
+  2. Else, inside a Rex pane: turn this pane into a master.
+     - It resumes the most recent master omp session whose file exists and is not leased by a live process.
+     - omp's session lease moves a second writer to a sibling file anyway (`session.md`).
+  3. Else, outside Rex: run `rex new <project> -c <root> --json -- rexomp master`, then select it in the app.
+- **`rexomp master [--new] [--model m]`** always starts a master in the current pane. This is how to open a second master on purpose. `--new` starts a fresh omp session.
+- Each master tab gets its own dashboard band (§13.3).
+- Subagent, ask and service panes anchor at the master that opened them.
+- Pings go to exactly one master (§6.4).
+- Memory writes from several masters are serialized and merged (§6.5).
+
+---
+
+## 6. Memory
+
+Memory is the product's centerpiece: the master learns from every worker it spawns. The eclips flow stays as it is. Storage moves from one `memory.md` to rexomp's structured layout.
+
+### 6.1 Model
+
+| Kind | File(s) | Writer | Readers | Lifetime |
+|---|---|---|---|---|
+| Index | `README.md` | **core** (generated after every write) | everyone; injected into the master's prompt | always current |
+| Requirements | `requirements.md` | master | all agents | updated in place |
+| Open questions | `open-questions.md` | master | all agents | an item is removed when answered (the answer becomes a decision) |
+| Product decisions | `decisions/product/<kebab>.md` | master | all agents | one decision per file, rewritten when the decision changes |
+| Tech decisions | `decisions/tech/<kebab>.md` | master | all agents | same |
+| Knowledge | `knowledge/<kebab>.md` | master | all agents | facts about tools or the codebase ("Observed with …") |
+| In flight | `work/in-flight.md` | **core** (generated from the registry) | master, dashboard | one line per active worker |
+| Done log | `work/done/<YYYY>-W<ww>.md` | **core** (appends at wrap commit) | master | one line per wrap, one file per ISO week |
+| Wrap summaries | `summaries/<slug>.md` | worker (before `wrap`) | master (on ping), respawn | kept; moved to `summaries/archive/` after 90 days |
+| Briefs | `briefs/<slug>.md` | master (`/spawn`) | worker | moved to `summaries/archive/<slug>.brief.md` at wrap |
+| History | `.history/<path>/<UTC-ts>-<sha8>.md` | core (on every overwrite or delete) | humans, merge | last 50 versions per file |
+
+File formats follow rexomp's `.agents/memory` conventions (verified in the repo):
+
+- One idea per file, kebab-case file name, no front matter.
+- First line `# Title`. For decisions, a paragraph starting `Decided:`. For knowledge, `Observed with <tool> <version>:` or plain facts.
+- Facts only: no session narratives and no work logs outside `work/`.
+- The README lists every file in sections that mirror the tree, one line each: a link plus the first sentence, truncated to 100 characters.
+
+The summary format comes from eclips `/wrap` (Spec §1.2):
+
+- Line 1: `Result: success|cancelled|error`.
+- Then at most 5 paragraphs: goal, done, decisions, PR link and state, remains.
+- Last line: `omp session: <id>`.
+- `wrap` validates it before the PONR (§8.2).
+
+### 6.2 Location
+
+**Decided: memory lives only in rexomp's private per-project state dir, `$XDG_STATE_HOME/rexomp/<project-id>/memory/`.** It is never in the repository and never committed (invariant P10).
+
+- Rexomp is a local tool. It never writes the repo's own `.agents/` or any other repo file.
+- Agents may **read** the repo's `.agents/memory/` like any project file. It is the team's memory, maintained by workers in their PRs as AGENTS.md requires, and it stays separate from rexomp's memory.
+- Side benefits: the main checkout never becomes dirty (a dirty checkout would block `sync-main`, Spec §1.1), and the private memory may hold personal context that a public repo must not (AGENTS.md "no personal information").
+
+### 6.3 How agents consume memory
+
+- **Master**: the prompt rendered at launch appends the memory index and the in-flight list (both small). Files are read on demand with normal read tools.
+  - The master still starts silently, with no initial turn (Spec lesson 19).
+  - The index is re-injected after each memory write: the extension sends a `nextTurn` custom message with `excludeFromContext: false` and `display: false`, so the prompt is not stale **[INFERENCE: check the token cost; limit the index to ~2 KB]**.
+- **Worker**: gets its brief. `/spawn` copies the relevant memory lines into it, as in eclips, and the brief gives the memory path for on-demand reads. Workers never write memory; their summary is their contribution.
+- **Ask**: reads only. The ask guard (§14.4) blocks writes into the memory dir as it does for the repo.
+- **Plugins**: `memory/read` and `memory/propose` capabilities (§16.3). A proposal reaches the master as an inbox message. Plugins never write memory directly, so the master stays the only semantic writer.
+
+### 6.4 Flow and pings (exactly-once with several masters)
+
+The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "wrap"|"item"|"proposal"|"plugin", from, text, ref}`. A wrap ping is `kind: "wrap"` with `ref = summaries/<slug>.md`.
+
+**Delivery rule: claim by atomic rename, with staggered notification.**
+
+1. The writer (wrap, the assistant, a plugin) creates the message: tmp file, then rename into `new/`.
+2. The core notifies the **preferred master** first (the most recently active live one), then the other live masters 2 s later. The notification is `inbox.available`.
+3. Each master's extension that sees a message tries `rename(new/X, claimed/<master-id>/X)`. Exactly one rename succeeds. Losers do nothing.
+   - The same claim runs from `fs.watch(new/)` and from a 15 s `ctx.setInterval` sweep, so delivery works with the core down (Spec §5.2).
+4. The winner calls `pi.sendUserMessage("REXOMP-PING <id> <text>", …)`. Options follow eclips: if `ctx.isIdle()` the first message starts a turn with `attribution: "agent"`; the rest use `deliverAs: "followUp"`.
+   - On success: rename `claimed/<m>/X` → `done/X`.
+   - On a send error: rename back into `new/`.
+5. **Recovery**: if a claim sits in `claimed/<m>/` and master `m` is dead (pid gone or block closed), the core or any live master's sweep searches that master's transcript (`omp_session_file`) for `REXOMP-PING <id>`.
+   - Found → `done/`. Not found → back to `new/`.
+   - This closes eclips' gap, where a crash between claim and send lost the ping. The result is effectively exactly-once **[INFERENCE: the user message text is persisted verbatim in the jsonl; verify in phase 4]**.
+6. With no master alive, messages wait in `new/` and are delivered at the next master start (Spec §2.5).
+
+**What the master does on `REXOMP-PING <id> wrap …`** (prompt rule, kept from eclips Spec §2.5 and adapted to the tree):
+
+1. Read the summary.
+2. Fold durable knowledge into the tree: new or changed decisions, knowledge, requirements, and answered or new open questions. **Never append logs**: the done log is written by the core.
+3. Tell the user in one or two lines.
+
+### 6.5 Writes, concurrency, compaction
+
+- Agents write memory only through `rexomp memory`:
+  - `get <path>` prints the content with a `rev: <sha8>` header;
+  - `put <path> --base <rev>` takes content on stdin;
+  - `rm <path> --base <rev>`;
+  - `mv <a> <b>`.
+- The master's extension blocks `write`, `edit` and `ast_edit` calls targeting the memory dir, with a message pointing to `rexomp memory`. The guard reuses `writeTargets` from the ask guard.
+- **Serialization**:
+  - `put` appends an intent `MemoryPut{path, base, content}` (§5.1). Only the core writes the file.
+  - `get` and the rev check read the **overlay**: disk plus pending intents.
+  - If `--base` is not the overlay's current rev, the client runs the 3-way merge against the overlay: base = history version `<rev>`, ours = current, theirs = new.
+    - A clean merge is queued and printed as `merged with concurrent change`.
+    - A conflict exits 2 and prints conflict markers. The agent resolves them and retries with the new rev.
+  - The core re-checks the base at apply time. Two clients can queue against the same overlay in the same instant, for example two masters with the core down.
+    - If the base moved, the core merges again.
+    - If that merge conflicts, the core keeps the current file, saves the losing version as `memory/.conflicts/<path>.<op-id>.md`, and posts an inbox message (`kind: "proposal"`) asking the master to reconcile.
+    - Nothing is ever lost.
+  - So two masters never overwrite each other's edits. Every overwrite first snapshots into `.history/`.
+  - While the core is down, the markdown files on disk lag behind pending puts. `rexomp memory get` and the index the master gets read the overlay, so agents see the current content.
+- **Create-only files are written by their producer, not queued**: briefs, wrap summaries, asks, inbox messages, intents and logs.
+  - They are never read-modify-written, so they need no serialization.
+  - The memory guard allows a worker to write exactly `memory/summaries/<its slug>.md`, and nothing else in the memory dir.
+- **Size control**, enforced by `put` warnings and the prompt:
+  - a decision or knowledge file ≤ 1,500 characters;
+  - `open-questions.md` ≤ 30 items;
+  - `requirements.md` ≤ 60 lines;
+  - an index line ≤ 100 characters;
+  - done-log files are per week, and the index shows only the last 2 weeks.
+- Over budget, `put` still succeeds with exit 0 and a warning, and the next ping prompt adds "memory over budget: compact <file>". There are no ever-growing files.
+
+### 6.6 Migration from eclips
+
+`rexomp import eclips` runs automatically and non-destructively on a project's first launch when `~/.local/state/eclips/<p>/` exists. The eclips dir is never modified.
+
+- `sessions/<slug>.md` → `summaries/<slug>.md`, unchanged.
+- `briefs/*` → `briefs/*`.
+- `workers.json` wrapped entries → `work/done/<week>.md` lines, generated.
+- `memory.md` → `knowledge/eclips-memory.md`, kept verbatim, plus an inbox message `kind: "proposal"`: "split eclips-memory.md into decisions, knowledge, requirements and open questions, then remove it". The split needs judgment, so the master does it once.
+
+### 6.7 Extension points
+
+- `memory/read` and `memory/propose` (§16.3).
+- Notification `memory.changed {path, rev}` to subscribed plugins and the dashboard.
+
+---
+
+## 7. Spawn
+
+### 7.1 Command
+
+`rexomp spawn <slug> <brief-file> [branch] [--type T] [--title X] [--model M] [--prepared] [--link <source>:<id>]…`
+
+Role: master or ask (ask may suggest it but not run it; enforced by role check = master). Called by `/spawn`, whose rules are kept: a handful of tool calls, no code reading, no research, no subagents and no questions (Spec §1.2). `/spawn` no longer writes the in-flight line, because the core generates it.
+
+### 7.2 Preconditions and refusals (exit 1, nothing created)
+
+All of these are local and finish in under 50 ms.
+
+1. Inside a project (§12.4).
+2. Slug matches `^[a-z0-9][a-z0-9._-]*$`. The brief file exists and is non-empty.
+3. Branch:
+   - Default from `spawn.branch_template`, which defaults to `"{slug}"` as in eclips (rexomp used `<type>/<id>-<slug>`; set the template for that).
+   - Must pass `git check-ref-format --branch`.
+4. Type, case-insensitive and canonicalized, from `Feat Fix Chore Refactor Docs Test Perf`.
+   - Else the canonical type of a branch prefix `x/…`, else `Chore` (Spec §1.1).
+5. Title gets its first character upper-cased. Default: slug with `-_.` turned into spaces.
+6. A master block exists: the caller's `REX_BLOCK`, or the preferred master.
+7. Refuse if: slug already `active`, worktree path exists, or the local branch exists.
+8. `pre_spawn` hooks (§16.4):
+   - They may veto with a reason, or amend `title`, `type`, `links` or extra brief text.
+   - Deadline 2 s each. A non-required hook that times out is skipped with a warning. A required hook that times out or fails refuses with exit 1.
+
+### 7.3 Worktree location (OQ-3, decided)
+
+| Policy | Path | Origin |
+|---|---|---|
+| `sibling` | `<dirname root>/<project>-<slug>` | eclips |
+| `zed` | `<git.worktree_directory or ../worktrees>/<project>/<branch>/<project>`, from `.zed/settings.json` then `~/.config/zed/settings.json` | rexomp `decisions/product/worktree-location.md` |
+
+**Decided**:
+
+- Default `auto`: use Zed's location when the project's `.zed/settings.json` defines `git.worktree_directory`, else the eclips sibling `../<repo>-<slug>`.
+- `worktree.location = "auto"|"sibling"|"zed"` (plus an optional explicit `worktree.dir`) can **always** override this in rexomp's config, globally or per project (§12.3).
+- The wrap removal guard (§8.3) always compares against the path recorded at spawn, whatever the policy.
+
+### 7.4 Steps (effects in the client, state as intents)
+
+1. Copy the brief to `memory/briefs/<slug>.md` unless it is the same file.
+2. Fetch, if the base is remote: `git fetch origin <base>` with a **3 s deadline**. On failure or timeout, warn and branch from the cached ref.
+   - Base: `origin/HEAD`, then `origin/main`, then `origin/master`, else the local default branch (Spec §0).
+3. `git -C <root> worktree add --quiet --no-track -b <branch> <wt> <base>`. On failure, refuse with exit 1 and remove the brief copy.
+4. Queue `WorkerSpawned{slug, type, title, branch, base, worktree, links, prepared, model, created_at, status: active, tab: opening}`. It records the worktree effect of step 3.
+5. Open the tab, as an effect in the client:
+   - `rex window new -s S "[Type] Title" --focus=false --json -c <wt> -- <env…> rexomp _run worker <slug> [--model M]`.
+   - Read `.block_ids[0]` and `.window_id`, then queue `WorkerTab{block, window, rex_session}`.
+   - The block label `rexomp:<slug>` is cosmetic (P3).
+   - If the Rex call fails, keep the worker `active` with `tab: none`, print `rexomp respawn <slug>` as the fix, and exit 0, because the worktree exists.
+6. Print `spawned <slug>: [Type] Title, branch B from BASE, worktree WT` and **return**. Exit 0.
+7. Async, in the core or a detached helper:
+   - init (§7.5);
+   - the worker tab's info band (Work pane, §13.3);
+   - `post_spawn` hooks, best effort and logged.
+
+### 7.5 Init
+
+- Init sources run in order, each producing a command for the Init pane:
+  - the `scripts` plugin's `init.sh`;
+  - Zed `create_worktree` tasks, when enabled;
+  - plugin `init` hooks.
+- No source means no Init pane, and `init-wait` exits 0 with `rexomp: no init for P`.
+- The Init pane is kind `init`, column R, anchored at the worker block. It runs the pty runner (§15) with `REXOMP_ROOT_PATH` and `REXOMP_WORKTREE_PATH` (and the Zed variables for Zed tasks).
+- State lives in `inits/<slug>/`: `log`, `log.1`, `exit`, and `meta.json` holding `{retries, restarting, runner_pid, child_pgid}`.
+- The worker agent runs `rexomp init-wait` before running anything (prompt rule, Spec §2.7).
+  - It waits for `exit` while `restarting` is false, by core notification or file watch.
+  - It prints `init exited with N` and the last 30 log lines with `\r` stripped, and exits with the init's code.
+  - This is the agent waiting, not the user.
+
+### 7.6 Model role and prompts
+
+- Model: `--model` override, else `@rexomp-worker`, but only if that role exists in `omp config get modelRoles --json` (cached by the core, refreshed in the background).
+  - Config `models.worker` can map it to another name, for example `@eclips-worker`.
+- Worker first message: `Your brief is in <memory>/briefs/<slug>.md. Read it first, then start.` (Spec §2.2).
+- The prompt is the embedded `worker.md`, rendered with `{{user_name}}`, `{{language}}`, persona and paths into `$STATE/prompts/worker.md`, then passed to `--append-system-prompt`.
+- `--prepared` adds the rexomp rule: never commit, push, open a PR or write to external systems.
+
+---
+
+## 8. Wrap
+
+### 8.1 Command
+
+`rexomp wrap --result success|cancelled|error [--slug S]`
+
+- Run by the worker. `--slug` lets it run from the main checkout to finish an interrupted wrap.
+- Exit codes:
+  - 0: wrapped;
+  - 1: error before the PONR; nothing changed, no ping;
+  - 2: refusal the agent must resolve with the user;
+  - 3: wrapped, but some post-PONR steps failed (listed).
+- **No network call blocks**: every `gh` call has a 5 s deadline. On failure it warns and continues, or refuses with a clear "could not confirm" when a safety check depends on it.
+
+### 8.2 Before the point of no return (refusals change nothing)
+
+Each step reports `wrap refused at <step>: <reason>; no ping sent` (Spec lesson 1).
+
+1. Role is worker, or `--slug` is given. Resolve the project without the cwd: a deleted worktree falls back to `masters.json.root` (Spec lesson 5). The worker entry must be `active`.
+2. Result: the arg, else a stored pending `wrap.result`. Must be `success`, `cancelled` or `error`.
+3. Summary `summaries/<slug>.md` exists and parses:
+   - line 1 is `Result: <r>` and matches;
+   - non-empty body of at most 5 paragraphs;
+   - a last line `omp session: <id>` is recommended, and its absence only warns.
+4. PR check when the result is `success`: `gh pr list --head <branch> --state all --limit 1 --json number,state` in the root, 5 s deadline.
+   - `OPEN` → refuse, exit 2: `PR #N is still open: merge it, or wrap with --result cancelled`. Never close the PR.
+   - `CLOSED` → refuse, exit 2: `closed without merge: use --result cancelled`.
+   - gh failure or timeout → warn and continue (Spec §2.4).
+5. Worktree checks, when the worktree exists:
+   - `git status --porcelain` non-empty → print it and exit 2.
+   - Unpushed = `git log --oneline HEAD --not --remotes` (or `base..HEAD` with no remote).
+     - Skipped when `gh pr view <branch> --json state` says `MERGED` (by branch, never HEAD; Spec lesson 9).
+     - If gh fails and commits look unpushed: exit 2 with `could not confirm the PR is merged (gh: <err>); retry or push`.
+   - If the worktree is already gone: check the local branch for unpushed commits and print `already gone; finishing the interrupted wrap`.
+6. `pre_wrap` hooks (§16.4), with a 5 s deadline each:
+   - A veto `{reason, guide?}` gives exit 2, with the guide printed for the agent. This replaces rexomp's `on_finish.require/guide`.
+   - A required hook that fails or times out gives exit 2 with `hook <id> did not answer`.
+   - A non-required one is skipped with a warning.
+7. Queue `WrapStarted{slug, result}`, so the result is stored for a resumed run.
+8. Close every child pane anchored at the worker block: services, init, subagent views. Services get the runner's stop escalation (§15.3, at most 5 s), so their processes leave the worktree. Errors are ignored.
+9. `cd <root>`, then `git worktree remove <wt>`. **Never `--force`.**
+   - Failure → exit 1: `worktree remove failed: <stderr>; no ping sent, pane left open`.
+
+### 8.3 Point of no return
+
+It is reached when `worktree remove` succeeds, or when the worktree was already gone.
+
+- Queue `WrapCommitted{slug, result, at, steps: [...]}`.
+- From here every step is **best effort, idempotent, and recorded** in `wrap.steps_done`. A failed step prints `wrap step failed: X (continuing)`.
+- The core resumes pending steps after a crash, and so does any later `rexomp wrap --slug S` (P9).
+
+| # | Step | Detail |
+|---|---|---|
+| 1 | Leftovers | `rm -rf` only if the path equals exactly the recorded worktree path, is not the root by realpath, and is inside the location policy's parent dir. Then `git worktree prune`. (Spec lesson 16) |
+| 2 | Branch | `git branch -D <branch>` if it exists. The remote branch is kept. |
+| 3 | State cleanup | Remove `inits/<slug>`, terms owned by the slug, handoffs and pane rows anchored at the block. Move the brief to `summaries/archive/<slug>.brief.md`. |
+| 4 | Registry | `status=wrapped, wrapped_at, result` |
+| 5 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
+| 6 | Ping | Inbox message `kind: "wrap"` (§6.4) |
+| 7 | `post_wrap` hooks | 10 s deadline each, logged. This is where tracker transitions run, for example the Notion plugin setting a status. |
+| 8 | sync-main | Run by the core, or by a detached `rexomp sync-main` (Spec lesson 15) |
+| 9 | Close own pane | Last: `rex block close <worker block>`, which closes the tab with it. When run from the main checkout, close the worker block if it is still alive. |
+
+Only the summary, the registry entry, the done-log line and memory outlive a wrap.
+
+### 8.4 sync-main
+
+Kept as in Spec §1.1:
+
+- `fetch --quiet origin` with a 30 s background deadline.
+- Fast-forward only when HEAD is the default branch and the tree is clean, using `merge --ff-only`. Never stash, reset or create a merge commit.
+- Writes `sync-main.json {at, result: ok|skipped|failed, reason, old, new}`.
+- The dashboard header shows it.
+
+---
+
+## 9. Other lifecycle commands
+
+All of them keep eclips semantics (Spec §1.1). Changes are listed.
+
+| Command | Semantics | Changes |
+|---|---|---|
+| `rexomp respawn <slug>… [--model m]` | Per slug, refuse and continue when it is unknown, not active, its pane is alive, or its worktree is gone (with the `wrap --slug` hint). Otherwise open the tab in respawn mode: resume `workers.<slug>.omp_session_file` with the note `rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.`, or send brief + note. Queue the new block, window and session and the pruning of pane rows of the old block. Exit 1 if any slug failed. | Session file pushed by the extension (§14.3). Panes of the old tab died with it; services whose owner died got HUP (§15.3). |
+| `rexomp reinit [slug]` | Set `restarting` → signal the init runner (SIGUSR1 = graceful stop: INT 10 s, TERM 5 s, KILL 3 s on the child's process group) → after a KILL, run the `init-cleanup` hook → wait 3 s for the pane to go idle → `retries++`, rotate the log, relabel `Init (retry N)` → hand off to the idle pane, or open a new one | **No `pgrep`**: the runner knows its child's pgid (Spec lesson 2) |
+| `rexomp init-wait` | §7.5 | Event-driven |
+| `rexomp rename [--type] [--title]` | Worker only: `rex window rename` (effect), then queue the new type and title | — |
+| `rexomp ls` | `SLUG NAME BRANCH STATUS PANE PR WORKTREE` from the overlay registry (state + pending intents), Rex liveness from the core view (core down: one `block ls`) and cached PR | Never calls gh synchronously |
+| `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<ts>-<pid>.md`; open a pane of kind `ask` anchored at the calling master with label `Ask: <first 39 characters>…`; it runs `rexomp _run ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root | Anchored at the calling master, not "the" master |
+| `rexomp pane --kind … --label … [--key K] -- cmd…` | Public, as in eclips | layout by the core, or in the client when the core is down; the pane row is queued |
+| `rexomp view <transcript> [--done-key K]` | §15.4 | — |
+| `rexomp term --label L -- <cmd>` | §15.3 | — |
+| `rexomp memory get/put/rm/mv` | §6.5 | new |
+| `rexomp import eclips` and `rexomp import rexomp09` | §6.6, §12.6 | new |
+| `rexomp doctor` | Prints core status, versions, socket, last errors, plugin states | new |
+| `rexomp core status` | Pending intents (count, oldest age), rejected intents, core pid and version, last crash and log tail; works with the core down | new |
+
+---
+
+## 10. Sequence diagrams
+
+Each diagram is checked against P1: user-visible steps never wait on the core, a plugin or the network beyond a stated deadline.
+
+### 10.1 Launch master (with focus-existing and lazy core)
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant CLI as rexomp (pane)
+  participant FS as state dir
+  participant Rex
+  participant Core as core (maybe absent)
+  participant Omp as omp + ext
+  U->>CLI: rexomp
+  CLI->>CLI: resolve project (git rev-parse, 2 s deadline)
+  CLI->>FS: read masters.json (no lock)
+  alt live master exists elsewhere
+    CLI->>Rex: session inspect S --json (3 s)
+    CLI->>Rex: -C app do session.select S W
+    CLI-->>U: exit 0 (≤100 ms)
+  else no live master
+    CLI->>FS: read overlay (state + pending intents)
+    CLI->>FS: append intent MasterStarted (≤5 ms)
+    CLI->>Core: connect core.sock (50 ms)
+    alt core down
+      CLI--)Core: spawn detached `rexomp core` (never awaited)
+      CLI--)CLI: spawn detached helper `rexomp _layout ensure-band` (effect, then queues the pane row)
+    else core up
+      CLI--)Core: intents.kick + ensure_band (fire and forget)
+    end
+    CLI->>FS: ensure launch package (version-hashed dir exists?)
+    CLI->>Omp: exec omp -e <pkg> --append-system-prompt <master.md> [--resume f]
+    Note over Omp: silent start, ext session_start → master.attach, sweep inbox
+    Core->>Rex: rename session/window, split dashboard band (async)
+  end
+```
+
+### 10.2 /spawn worker with init
+
+```mermaid
+sequenceDiagram
+  participant M as master omp
+  participant CLI as rexomp spawn
+  participant Git
+  participant FS as intents/ + state
+  participant Core
+  participant Rex
+  participant Pl as pre/post_spawn hooks
+  participant W as worker omp
+  participant I as Init pane runner
+  M->>CLI: rexomp spawn slug brief branch --type --title
+  CLI->>FS: read overlay (state + pending intents)
+  CLI->>CLI: validate on the overlay (≤50 ms)
+  CLI->>Pl: pre_spawn (2 s deadline, non-required timeout = skip)
+  Note over CLI,Pl: hooks run via the core, or in-client when it is down (same host library, same deadlines)
+  CLI->>Git: fetch origin base (3 s, timeout = warn, cached ref)
+  CLI->>Git: worktree add --no-track -b
+  CLI->>FS: append intent WorkerSpawned (records the worktree)
+  CLI->>Rex: window new "[Type] Title" --focus=false -- rexomp _run worker
+  CLI->>FS: append intent WorkerTab{block,window}
+  CLI--)Core: intents.kick (if reachable, no reply awaited)
+  CLI-->>M: spawned … (exit 0)
+  par async (core, or a detached helper when the core is down)
+    Core->>Rex: open Init pane (kind init, col R) → pty runner, then queue its pane row
+    I->>I: run init.sh / zed tasks
+    Core->>Rex: open Work band
+    Core->>Pl: post_spawn (logged)
+  and
+    W->>CLI: rexomp init-wait (blocks the agent, not the user)
+    I-->>Core: exit N (file + notify)
+    CLI-->>W: init exited with N + tail
+  end
+```
+
+### 10.3 Subagent pane lifecycle
+
+```mermaid
+sequenceDiagram
+  participant Ext as omp ext (parent)
+  participant Core
+  participant L as layout engine
+  participant Rex
+  participant H as pane host
+  Ext->>Ext: agent_start, ctx.agent.kind=="sub", name≠advisor
+  Ext--)Core: pane.open{kind:agent,key:sessionId,label,argv:[rexomp view file --done-key sid]} (fire-and-forget, fallback detached CLI)
+  Core->>L: plan_open(view, panes, anchor, req, now)
+  alt same key alive & running
+    L-->>Core: noop
+  else reusable (same key or oldest agent pane done_at > now-12s)
+    L-->>Core: Handoff(pane, argv)
+    Core->>H: pane.handoff{argv}
+  else
+    L-->>Core: Split(...) + Equalize
+    Core->>Rex: split / session.new_split / resize_pane
+  end
+  Ext--)Core: agent_end or session_shutdown → pane.done{key}
+  Core->>H: done → view prints "── done ── closing in 15 s"
+  H->>Core: pane.idle (done_at=now)
+  alt handoff within 12 s
+    Core->>H: pane.handoff{argv} → exec next child
+  else 15 s elapse
+    H->>H: exit → Rex closes block
+    Core->>L: equalize(anchor)
+  end
+  Note over Core: parent block_closed or extension disconnect → mark its sub panes done (fixes Spec lesson 22)
+```
+
+### 10.4 Service pane, Ctrl-C and stop
+
+```mermaid
+sequenceDiagram
+  participant O as omp bash tool
+  participant Ext as ext tool_call
+  participant T as rexomp term (omp job)
+  participant Core
+  participant R as pty runner (pane)
+  participant C as service child
+  O->>Ext: bash{name:"dev", command}
+  Ext->>Ext: rewrite → env … REXOMP_BIN term --label dev -- 'cmd' (local, no core)
+  O->>T: run (job)
+  T->>Core: term.start{label,cmd,cwd,owner_pid} (core down: the client opens the pane and queues PaneOpened)
+  Core->>R: open service pane (col R) → `_pane` → runner
+  R->>C: openpty, setsid, TIOCSCTTY, SIG_DFL INT/QUIT, exec $SHELL -c cmd
+  R->>R: tee master→pane stdout + log, SIGWINCH → TIOCSWINSZ
+  T->>T: follow log → stdout (omp sees output / notify regex)
+  alt user presses Ctrl-C in the pane
+    R->>C: byte 0x03 through pty → SIGINT to fg pgrp
+    C-->>R: exit 130
+  else omp stops the job
+    O->>T: SIGTERM
+    T->>R: stop (via core, or SIGTERM to runner pid)
+    R->>C: INT, 3 s, TERM, 2 s, KILL
+  else omp SIGKILLs T
+    R->>R: owner exit seen (kqueue NOTE_EXIT / pidfd)
+    R->>C: SIGHUP pgrp
+  end
+  R->>R: write exit (code | 129 HUP | 143 stop)
+  T-->>O: exit with same code
+  R->>R: "── exited (N) ──", close after 15 s or any key
+```
+
+### 10.5 Inbox ping, exactly-once with two masters
+
+```mermaid
+sequenceDiagram
+  participant W as wrap (post-PONR)
+  participant FS as inbox/
+  participant Core
+  participant M1 as master 1 ext (preferred)
+  participant M2 as master 2 ext
+  W->>FS: write tmp → rename new/<ulid>.json
+  FS-->>Core: notify
+  Core--)M1: inbox.available
+  Core--)M2: inbox.available (after 2 s)
+  M1->>FS: rename new/X → claimed/m1/X ✓
+  M2->>FS: rename new/X → claimed/m2/X ✗ (ENOENT, ignore)
+  M1->>M1: sendUserMessage("REXOMP-PING id …")
+  alt ok
+    M1->>FS: rename claimed/m1/X → done/X
+  else error
+    M1->>FS: rename back to new/
+  end
+  Note over FS,M2: core down: fs.watch + 15 s sweep do the same claim
+  Note over Core: m1 dead with claimed/m1/X → grep its transcript for id → done/ or new/
+```
+
+### 10.6 /wrap with point of no return
+
+```mermaid
+sequenceDiagram
+  participant W as worker omp
+  participant CLI as rexomp wrap
+  participant GH as gh (5 s)
+  participant Git
+  participant Pl as hooks
+  participant FS as intents/ + state
+  participant Core
+  participant Rex
+  W->>CLI: rexomp wrap --result success
+  CLI->>FS: read overlay (entry active? pending WrapStarted/Committed?)
+  CLI->>CLI: role, entry, summary format
+  CLI->>GH: pr list --head branch
+  alt OPEN / CLOSED
+    CLI-->>W: exit 2 (no ping)
+  else timeout
+    CLI->>CLI: warn, continue
+  end
+  CLI->>Git: status --porcelain / unpushed
+  CLI->>Pl: pre_wrap (5 s each, veto → exit 2)
+  CLI->>FS: append intent WrapStarted
+  CLI->>Rex: close child panes (effect)
+  CLI->>Git: worktree remove (no --force)
+  alt fails
+    CLI-->>W: exit 1 "no ping sent, pane left open"
+  else PONR
+    CLI->>FS: append intent WrapCommitted (records the removal)
+    loop best-effort, each step = effect + intent StepDone
+      CLI->>Git: prune, branch -D
+      CLI->>FS: intents: cleanup, registry wrapped, done-log line
+      CLI->>FS: ping: inbox/new/<ulid>.json (create-only)
+      CLI--)Pl: post_wrap (10 s, logged, via core or in-client)
+      CLI--)Core: sync-main (core, or detached `rexomp sync-main`)
+    end
+    CLI--)Core: intents.kick (if reachable)
+    CLI->>Rex: block close own block (last)
+  end
+```
+
+### 10.7 Respawn
+
+```mermaid
+sequenceDiagram
+  participant M as master
+  participant CLI as rexomp respawn
+  participant Rex
+  participant Core
+  participant W as worker omp
+  M->>CLI: rexomp respawn slug
+  CLI->>Rex: session inspect <old block> (3 s)
+  alt pane alive / not active / worktree gone
+    CLI-->>M: refuse slug (continue others), exit 1 at end
+  else
+    CLI->>Rex: window new "[Type] Title" -- rexomp _run worker slug --respawn
+    CLI->>Core: queue WorkerTab{new block} + prune rows of old anchor (intents)
+    W->>W: omp --resume <session file> -- <respawn note>
+    W--)Core: ext: transcript path, master/worker status
+  end
+```
+
+### 10.8 Core crash and recovery (and two cores racing)
+
+```mermaid
+sequenceDiagram
+  participant C1 as core A
+  participant C2 as core B
+  participant FS as state dir + intents/
+  participant Cl as clients
+  participant Rex
+  C1->>C1: crash
+  Cl->>FS: keep appending intents, reads = state + pending overlay (users see nothing)
+  Note over Cl: dashboards: "core offline · N pending" (dim)
+  par two clients autostart (never awaited)
+    Cl--)C1: spawn core
+    Cl--)C2: spawn core
+  end
+  C1->>FS: flock core.lock ✓ → unlink stale sock, bind
+  C2->>FS: flock core.lock ✗ → exit 0 silently
+  C1->>FS: load state, migrate schema, replay journal past each file's rev
+  C1->>FS: apply pending intents in id order (idempotent, dedup by op id), delete each after commit
+  C1->>Rex: session.view snapshot → prune dead panes, adopt panes opened by clients, equalize
+  C1->>Rex: rex events -s S --json (resubscribe)
+  C1->>FS: inbox: requeue orphan claims, resume WrapCommitted steps, restart enabled plugins
+  Cl->>C1: reconnect (backoff 100 ms→2 s), hello{protocol}, subscribe
+```
+
+---
+
+## 11. Cargo workspace
+
+```
+Cargo.toml                (virtual workspace + `rexomp` bin package during transition, §21)
+crates/
+  rexomp-domain/          pure: types, Op reducer, layout planner, wrap/spawn state machines, naming rules, view-models
+  rexomp-proto/           serde types: client↔core JSON-RPC, plugin JSON-RPC, versions
+  rexomp-store/           state dir, intents (append, overlay read), core apply loop + journal + applied index, atomic writes, schema migrations, imports
+  rexomp-memory/          memory tree, index generation, rev/3-way merge, history, budgets
+  rexomp-config/          layered TOML, typed views per module
+  rexomp-exec/            subprocess with deadlines, process groups, kill-on-drop, detached spawn
+  rexomp-pty/             pty runner (§15)
+  rexomp-rex/             Rex port: CLI driver, `rex events` stream, View parser
+  rexomp-git/             git port: porcelain v2, worktree, merge-base, fetch, ff
+  rexomp-gh/              gh port: pr list/view (cached)
+  rexomp-omp/             omp port: argv builder, model roles, usage, launch package (embedded TS + md)
+  rexomp-plugin/          traits, registry, manifest, external host (stdio JSON-RPC), built-in scripts plugin
+  rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier
+  rexomp-client/          core client (kick, subscribe, layout fast path) + effects-in-client when the core is down (the P1 facade)
+  rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, screensaver (feature)
+  rexomp/                 bin: clap CLI, dispatch, self-update, what's new
+omp-extension/            rexomp.ts, commands/*.md, skills/rexomp/SKILL.md, prompts/*.md (embedded)
+plugins/examples/         deploy-panel (python), hello (bash) — docs/tests only
+```
+
+**Dependency rules**, enforced by a test that reads `cargo metadata`:
+
+- `domain` depends on no internal crate and does no IO: no `std::fs`, `std::process` or tokio. It takes a `Clock` parameter where time matters.
+- `proto` depends only on `domain`.
+- Ports (`rex`, `git`, `gh`, `omp`) depend on `domain` and `exec`. Each exposes a trait in `domain`, or a `ports` module there, implemented by a real adapter and by a fake in `#[cfg(test)]`/`testkit`.
+- `store`, `memory` and `config` depend on `domain` and `proto`.
+- `plugin` depends on `domain`, `proto` and `exec`.
+- `core` depends on everything except `tui`.
+- `client` depends on `store`, `memory`, `proto`, `rex`, `domain` and `plugin` (it runs layout effects and hooks itself when the core is down), and **not** on `core`.
+- `tui` depends on `client`, `domain` and `proto`.
+- The `rexomp` bin depends on everything.
+- No tracker crate exists in the workspace (P6).
+
+**Async**:
+
+- The core, client and plugin host use tokio (current-thread runtime in the CLI, multi-thread in the core).
+- Domain traits are synchronous. Port traits use `async fn` behind `#[async_trait]` so they stay object-safe.
+
+---
+
+## 12. Errors, timeouts, logging, config, state, IPC
+
+### 12.1 Errors and timeouts
+
+- **Error types**:
+  - Library crates use `thiserror` enums with context: `RexError::Timeout{cmd, after}`, `GitError::Refused{reason}`, …
+  - The bin maps them to `rexomp: <msg>` on stderr.
+  - Exit codes: 1 error, 2 refusal (wrap, memory conflict), 3 partial (wrap after the PONR), or the child's code (`term`, `init-wait`).
+- **No panics** in library code (`clippy::unwrap_used`, `expect_used` set to deny), keeping rexomp's practice (Study §6 good).
+- **Subprocess deadlines**, in `rexomp-exec`:
+  - `Cmd::new(..).deadline(d).run()` kills the whole process group on expiry.
+  - stdout and stderr are capped at 4 MB.
+  - Every Rex call also passes `--timeout`.
+
+| Call | Deadline | On expiry |
+|---|---|---|
+| `rex` (any) | 3 s | Retry once after 200 ms if stderr says `cannot execute` (Rex self-update, Spec lesson 20), then error |
+| `git` local (status, log, rev-parse, config) | 5 s | error |
+| `git worktree add/remove` | 60 s | error |
+| `git fetch` interactive / background | 3 s / 30 s | warn, cached ref |
+| `gh` | 5 s | warn or `-` |
+| `omp config get`, `omp usage` | 5 s / 20 s | cached |
+| `deploy.sh` | 60 s | stale |
+| Plugin `initialize` / call / render | 2 s / 2 s / 5 s (manifest may override up to 30 s) | §16.6 |
+
+- **Background loops** never print into panes and never die on one error: log, back off and continue (Spec lessons 1, 2).
+
+### 12.2 Logging and tracing
+
+- `tracing` with `tracing-subscriber`, written to `$STATE/logs/core.log`, rotated daily, 7 kept, plain text.
+- CLI and TUI log to `$STATE/logs/client.log` at `warn` by default. `REXOMP_LOG=debug` raises it.
+- stderr gets only user-facing messages.
+- Every RPC, Rex call and plugin call is a span with its duration. Budget overruns (§5.2) log at `warn` with the path name, so fluidity regressions are visible.
+- Secrets are never logged: plugin env values and tokens are redacted by key name (`*TOKEN*`, `*KEY*`, `*SECRET*`).
+- `rexomp doctor` prints the last 20 `warn`/`error` lines.
+
+### 12.3 Config (layered merge)
+
+**Layers, in order, later wins:**
+
+1. built-in defaults;
+2. global `$XDG_CONFIG_HOME/rexomp/config.toml`;
+3. the global per-project table `[projects."<root path>"]` in the same file;
+4. project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`;
+5. repo `<root>/.rexomp.toml` (committed, team);
+6. repo-local `<root>/.rexomp.local.toml` (git-ignored);
+7. env `REXOMP_<SECTION>__<KEY>`.
+
+**Merge rules:**
+
+- Tables deep-merge. Scalars and arrays replace.
+- `enabled = false` turns a module off.
+- Unknown keys warn once and are ignored.
+- This replaces "first file wins" and "table-level replace" (Study §4).
+
+**Security:**
+
+- The repo layers (5, 6) may not enable plugins or set `plugins.*.command`. Repo files cannot make rexomp run new code (§16.5).
+- Missing config is never an error (P8).
+
+```toml
+[user]
+name = "Jonas"                  # prompt {{user_name}}; default "the user"
+language = "English"
+
+[models]                        # used only if the omp role exists
+master = "@rexomp"
+worker = "@rexomp-worker"
+ask    = "@rexomp-ask"
+
+[spawn]
+branch_template = "{slug}"
+
+[worktree]
+location = "auto"               # auto | sibling | zed
+
+[ui]
+button_style = "two-tone"
+screensaver = { enabled = true, idle_minutes = 10 }
+work_band = true
+
+[editor]
+command = "zed"
+
+[plugins]
+enabled = ["scripts"]           # built-ins and external names
+[plugins.deploy-panel]
+env = ["DEPLOY_TOKEN"]          # env allowlist passed to the process
+```
+
+### 12.4 Project identity and paths
+
+- Root:
+  - `git rev-parse --git-common-dir`; if its basename is `.git`, the root is its parent, else the toplevel of that dir (Spec §0).
+  - With no git dir and `REXOMP_STATE` set, fall back to `masters.json.root` (Spec lesson 5).
+- Project id: `<basename>-<first 6 hex of sha256(realpath root)>`. Two clones with the same basename no longer collide; the display name stays `<basename>`.
+- Paths:
+  - state: `$XDG_STATE_HOME/rexomp/<id>/` (`0700`);
+  - config: `$XDG_CONFIG_HOME/rexomp/`;
+  - launch packages: `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`.
+- Socket: `$STATE/core.sock`. If the path exceeds 100 bytes (the macOS `sun_path` limit is 104), use `/tmp/rexomp-<uid>/<id>.sock` in a `0700` dir.
+
+### 12.5 State schema
+
+- Every JSON file has `{"schema": N, "seq": <n>, ...}`. `seq` is the core's commit counter at the file's last write.
+- The **core is the only committer** (OQ-4, decided). There is no state lock.
+
+**Intents**: the only write path for clients.
+
+- File: `intents/<op-id>.json` = `{id, at, client: {kind, pid, role?, block?}, op}`.
+- Written as tmp + `fsync`, then `link()` into place. `link` fails if the name exists, so an intent is never overwritten. Then the dir is fsynced.
+- **Op ids** are ULID-like, `<48-bit ms><80-bit random>`, with two ordering rules:
+  - **Monotonic per client**: an id is greater than the client's previous one.
+  - **Causal across clients**: a client that read pending intents makes its id greater than the largest id it saw. An op made after seeing another op always sorts after it.
+  - Independent ops from different clients sort deterministically by id.
+- **Effects first, intent second**: the intent describes an effect that already happened (`WorkerSpawned{worktree,…}`, `PaneOpened{block,…}`, `WrapCommitted{…}`). An intent never asks the core to perform an effect.
+- Not intents:
+  - create-only files (briefs, summaries, asks, inbox messages and claims, logs; §6.5);
+  - ephemeral status (`agent.report`), which lives in the core's memory and cache. Without a core it is dropped and the Rex `program_status` fallback applies (§14.3).
+
+**Apply**, in the core only, in id order. Triggered by the `intents/` watch, `intents.kick` and the startup drain:
+
+1. If `op.id` is in the **applied index** (`applied.idx`, the ids of the last 100 k applied ops, rebuilt from the journal), delete the intent: done.
+2. Append `{seq: n+1, op}` to `journal.jsonl` and `fsync` (rotated at 1 MB; the index keeps the ids).
+3. Apply `domain::reduce(state, op)`, a pure function, and write each touched file (tmp + `fsync` + `rename`) with `seq = n+1`.
+4. Unlink the intent.
+
+**Idempotency and dedup:**
+
+- **Every op is idempotent by construction.** Ops set keyed entity fields to absolute values: `WorkerTab{slug, block, window}`, `InitRetry{slug, retries: 3}`. There are no increments or appends without a key. Applying an op twice gives the same state.
+  - The overlay can therefore fold an intent the core has just applied, and nothing breaks.
+- Exact duplicates are dropped by op id (step 1).
+- On startup, journal entries with `seq` greater than a touched file's `seq` are replayed (a crash between steps 2 and 3). A crash between steps 3 and 4 leaves an intent whose id is in the index, so it is deleted.
+- Ids order the apply, but a late-linked intent with an older id is still applied, never skipped. Causality holds because a client only derives a larger id from intents it has seen linked (rule above).
+- The reducer also dedups by **semantic key**. For example, a second `MasterStarted{block}` for the same block, or `StepDone{slug, step}` already recorded, is a no-op.
+- An op that conflicts with the state at apply time is **rejected, never half-applied**. Example: `WorkerSpawned` for a slug that became active in between, which git's own refusals make unlikely.
+  - It moves to `intents/rejected/` with the reason and is logged.
+  - `rexomp core status` and `rexomp doctor` list it.
+  - Its effect is already done, so the rejection message says how to reconcile it (for example `rexomp wrap --slug S --result cancelled`).
+
+**Overlay reads** (read-your-writes, every client):
+
+1. Read the state files.
+2. List `intents/` and fold every pending intent, in id order, through the same reducer. Idempotency makes it harmless to fold an intent the core applied between steps 1 and 2.
+3. If a file's `seq` changed during the read, read again, at most 3 times. This gives a consistent snapshot without a lock.
+
+A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
+
+**Backlog**: pending intents never expire. `rexomp core status` shows `N pending, oldest <age>`, the last core crash and the log tail. Dashboards show `core offline · N pending` (§5.1 rule 2).
+
+| File | Shape (abridged) | Normal writer | Readers |
+|---|---|---|---|
+| `project.json` | `{schema,id,name,root,created_at,imported_from?}` | first launch | all |
+| `masters.json` | `{schema,rev,masters:[{id,block,rex_session,window,pid,omp_session_file,started_at,last_active_at,dashboard_block?}]}` | core (from intents by the launcher and the extension) | launcher, core, inbox |
+| `workers.json` | `{schema,rev,workers:[{slug,type,title,branch,base,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],omp_session_file,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]}}]}` | core (from intents) | everyone, via the overlay |
+| `panes.json` | `{schema,rev,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
+| `intents/<op-id>.json`, `intents/rejected/` | §12.5 | clients (append-only) | core (apply), every reader (overlay) |
+| `journal.jsonl` | applied ops | core | core (replay) |
+| `inbox/{new,claimed/<m>,done}/<ulid>.json` | message (§6.4) | writers / ext | ext, core |
+| `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
+| `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
+| `asks/<ts>-<pid>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
+| `cache/` | `pr.json`, `usage.json`, `rex-view.json`, `model-roles.json`, `panels/<plugin>/<panel>.json` | core | TUIs (first frame), CLI |
+| `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
+| `sync-main.json` | `{at,result,reason,old,new}` | sync-main | dashboard |
+| `memory/…` | §6 | §6 | §6 |
+| `core.lock` (leader election only), `layout-<session>.lock` (advisory, effects only), `core.spawn`, `core.sock`, `applied.idx`, `logs/` | — | — | — |
+
+**Migrations**: `store::migrate` upgrades each file N→N+1 in order at load, keeping a `.bak` of the previous version. A newer schema than the binary knows makes it read-only, with one warning; it never crashes.
+
+### 12.6 Imports
+
+- `rexomp import eclips [<project>]` (automatic on first launch, non-destructive):
+  - `workers.json` maps one-to-one, with `status`, `result` and `links: []`;
+  - `master.json` → `masters.json` (a dead master record keeps `omp_session_file` for resume);
+  - `panes.json` rows are dropped (they are ephemeral);
+  - `workers/<slug>.session` → `workers[].omp_session_file`;
+  - memory as in §6.6;
+  - `~/.config/eclips/config` `user_name` and `language` → printed as a TOML snippet to paste. Nothing is written into the user's config.
+  - `~/.config/eclips/projects/<p>/*.sh` → copied to `~/.config/rexomp/projects/<p>/scripts/`, with one line printed.
+- `rexomp import rexomp09`: for each worktree with `git config branch.<b>.rexomp-*`, create an `active` worker:
+  - the description becomes the brief;
+  - `rexomp-ticket` becomes a `links[]` entry with source `url`;
+  - `rexomp-tab` becomes the window;
+  - `rexomp-prepared` becomes `prepared`.
+
+### 12.7 IPC protocol (clients ↔ core)
+
+- Transport and auth:
+  - JSON-RPC 2.0, newline-delimited, over the Unix socket.
+  - The socket is `0600` inside the `0700` state dir.
+  - The core checks the peer uid with `getpeereid` (macOS) or `SO_PEERCRED` (Linux) and drops other uids.
+- Handshake: `hello {protocol: {major:1, minor}, client: {kind: cli|tui|ext|pane|plugin, version, pid, role?, block?}}` → `{protocol, core_version, project}`.
+  - With a different `major`, the client stops using RPC: it keeps appending intents and reading the overlay, which do not depend on the protocol. If the client is newer, it sends `core.restart {when: "idle"}`, and the core exits once no request is in flight (self-update skew, §20.3).
+  - `minor` versions are additive: unknown methods return `-32601` and the client falls back.
+
+| Method (client → core) | Params → result | When the core is unreachable |
+|---|---|---|
+| `state.get` | `{topic}` → snapshot (applied state; clients add their overlay) | overlay read (§12.5) |
+| `subscribe` | `{topics:[workers,panes,masters,inbox,memory,intents,source:<id>,dashboard,cache:<k>]}` | file watch on state and `intents/` |
+| `intents.kick` (notification, no reply) | `{id}`: apply now | the core's `intents/` watch on its next start |
+| `pane.open` | `{anchor,kind,label,key?,argv,cwd,env}` → `{pane_id,block}`: the core runs the layout effect and commits the row | the client runs the layout effect itself (§13.5) and queues `PaneOpened` |
+| `pane.done` / `pane.idle` | `{key\|pane_id}` → `{handoff?: argv}` | handoff file; `PaneDone` intent |
+| `term.start` / `term.stop` | `{label,cmd,cwd,owner_pid,slug?}` → `{term_id,log}` | the client opens the pane; stop by signal to `runner_pid` |
+| `init.restart` | `{slug}` | the client signals the runner; `InitRetry` intent |
+| `inbox.post` | `{message}` | create-only file in `inbox/new/` |
+| `agent.report` | `{block, role, state?, activity?, model?, todo?, transcript?}` | dropped (Rex `program_status` fallback); the transcript path goes as an intent |
+| `memory.get` | §6.5 | overlay read; `put`, `rm` and `mv` are always intents |
+| `source.data` / `action.invoke` / `dashboard.effective` | §16, §18 | cache and built-in sources computed in-process; plugin actions refused with `core offline` |
+| `jump` | `{worker}` | direct `session.select` |
+| `core.status` / `core.restart` | → `{version, pending, oldest_pending_age, rejected, last_crash}` | `rexomp core status` reads `intents/`, `core.log` and the crash stamp directly |
+
+| Notification (core → client) | Payload |
+|---|---|
+| `state.changed` | `{topic, rev}` |
+| `inbox.available` | `{count}` |
+| `pane.handoff` | `{pane_id, argv, label}` |
+| `pane.stop` | `{pane_id, reason}` |
+| `source.changed` / `dashboard.changed` | `{source}` / `{rev, error?}` |
+| `memory.changed` | `{path, rev}` |
+| `core.restarting` | `{reason}` |
+
+---
+
+## 13. Layout engine
+
+### 13.1 Model
+
+The model is built from `rex api call -s S session.view`, which returns windows → layers → layout tree, with each node either a leaf `{block_id, rect}` or a split `{split_id, direction, before, after}` **[verified schema]**. The core keeps it fresh by refetching on `session_view_changed` (the event carries a monotonically increasing `revision`) **[verified]**.
+
+```rust
+pub struct RexView { pub session_id: SessionId, pub revision: u64, pub windows: Vec<Window> }
+pub enum Node { Leaf { block: BlockId, rect: Rect }, Split { id: SplitId, dir: Dir, before: Box<Node>, after: Box<Node> } }
+pub struct PaneRow { pub pane: PaneId, pub block: BlockId, pub anchor: BlockId, pub col: Col, pub kind: PaneKind, pub key: Option<String>, pub state: PaneState, pub done_at: Option<Instant> }
+pub enum Col { L, R }                          // agent|ask → L ; service|init → R ; band → B (top of R area)
+pub struct OpenReq { pub anchor: BlockId, pub kind: PaneKind, pub label: String, pub key: Option<String>, pub argv: Vec<String>, pub cwd: PathBuf }
+pub enum LayoutOp {
+    Split { target: BlockId, side: Side, ratio: Option<u8>, label: String, argv: Vec<String> },
+    NewSplit { anchor: SplitId, direction: Dir, side: Before|After, ratio: Option<f32>, label: String, argv: Vec<String> },
+    Handoff { pane: PaneId, argv: Vec<String>, label: String },
+    Resize { before: BlockId, after: BlockId, direction: Dir, ratio: f32 },
+    Noop { pane: PaneId },
+}
+pub fn plan_open(v: &RexView, panes: &[PaneRow], req: &OpenReq, now: Instant) -> Vec<LayoutOp>;
+pub fn plan_equalize(v: &RexView, panes: &[PaneRow], anchor: BlockId) -> Vec<LayoutOp>;
+pub fn plan_band(v: &RexView, panes: &[PaneRow], anchor: BlockId, band_argv: &[String]) -> Vec<LayoutOp>;
+pub fn plan_prune(v: &RexView, panes: &[PaneRow]) -> Vec<PaneId>;   // rows whose block is gone
+pub fn reusable(panes: &[PaneRow], req: &OpenReq, now: Instant) -> Option<PaneId>;
+```
+
+### 13.2 Rules (Spec §4.2, kept exactly)
+
+1. **Agent reuse**, only for `kind=agent`:
+   - Same key, block alive and running → `Noop`.
+   - Same key, done within 12 s → `Handoff`.
+   - Else the oldest agent pane of this anchor with `done_at > now−12 s` → `Handoff`.
+   - Other kinds always get a new pane.
+2. **No children**:
+   - The anchor has a live band → `Split{target: band, side: below, ratio: 65}`.
+   - Else → `Split{target: anchor, side: right, ratio: 40}` (the agent keeps 60%).
+3. **Own column exists** → `Split{target: last block of the column by rect.y, side: below}`.
+4. **Only the other column exists**:
+   - Find the split whose leaves are exactly the other column's blocks → `NewSplit{anchor: split, direction: horizontal, side: Before for L, After for R}`.
+   - If no such split exists, `Split` the first other-column block `left` for L or `right` for R.
+5. **Equalize** after every open or close:
+   - For each column, every vertical split whose leaves all belong to it gets `Resize{ratio = |before leaves| / |all leaves|}`.
+   - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
+6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).
+7. **Reclaim on respawn**:
+   - Rows anchored at a dead block are pruned.
+   - A resumed subagent reclaims its view by key (rule 1).
+   - A worker whose tab died gets fresh panes in the new tab.
+
+### 13.3 Band (dashboard or Work pane)
+
+The band is a pane of kind `band`, at the top of the right area, taking 35%. It is placed by `plan_band`, following Spec §4.3:
+
+- No children: `Split{anchor, right, 40}`.
+- One child: `Split{child, above, 35}`.
+- Several children: `NewSplit{split holding exactly all children, vertical, Before, 0.35}`.
+
+Where bands go:
+
+- **Master tab**: the dashboard band, one per master, created at launch. Wrap never closes it.
+- **Worker tab**: the Work pane band (rexomp's Work pane), created after spawn. Configurable with `ui.work_band`.
+
+### 13.4 Executor
+
+- Runs ops one at a time per session.
+- Each `Split` returns `.block_ids[0]` (`rex split … --json`) **[verified]**. `NewSplit` returns the created block ids.
+- Waits for the next `session_view_changed` (or refetches after 300 ms) before planning the equalize. Plans are always made against a fresh view.
+- Panes start as `rexomp _pane <pane_id>`. The real argv lives in the pane row and is handed over through the host. This makes every pane reusable and handoff uniform.
+- Rex calls go through `rex split`, `rex api call -s S session.new_split|session.resize_pane` and `rex block close` (all used by eclips, Spec §4.1).
+
+### 13.5 Concurrency
+
+- Layout **effects** for one session are serialized. State is never locked; pane rows are committed by the core alone (§12.5).
+  - With the core up, its actor serializes them.
+  - With the core down, the client takes an advisory `flock(layout-<session>.lock)` around plan + execute.
+    - The lock covers Rex calls only, never state. The wait is bounded at 1 s, after which the step goes ahead anyway: equalize is idempotent, and the core's next view snapshot reconciles everything.
+    - The client plans against a fresh `session.view` plus the overlay `panes.json`, then queues `PaneOpened`.
+
+### 13.6 Tests
+
+- Table-driven fixtures of `session.view` JSON, plus a `FakeRex` that simulates splits in memory.
+- Property tests with `proptest` over random open and close sequences check these invariants:
+  - the agent leaf keeps ≥ 59% width;
+  - L is left of R;
+  - each column's heights are equal within ±1%;
+  - the band stays on top;
+  - reuse happens only within 12 s.
+
+---
+
+## 14. omp integration
+
+### 14.1 Loading the embedded extension
+
+The validated decision said to load the extension with `--plugin-dir`. A probe on **omp 19.4.0** shows that does not work for extensions **[verified]**:
+
+- `--plugin-dir <pkg>` with `package.json#omp.extensions` **did not load the TS extension**. The factory never ran.
+- It did load `commands/*.md`, but only when `.claude-plugin/plugin.json` was present, and then namespaced as `/probe:probemd`.
+- `-e <pkg dir>` (an explicit extension package) **loaded the extension and its sibling `commands/`**, un-namespaced (`/probemd`).
+- `extension-loading.md` confirms that explicit package dirs authorize sibling commands, skills, rules, prompts and hooks. `cli-reference.md` documents `--plugin-dir` only as "local plugin directory to discovery". `--no-extensions` still honors `-e`.
+
+**Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**.
+
+- The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `commands/{spawn,wrap,ask,respawn,reinit,dashboard}.md` and `skills/rexomp/SKILL.md`.
+- There is still no global plugin link and nothing in the user's omp dirs, so the intent of decision 4 is kept.
+- Decided (OQ-1 closed).
+
+The extension finds the binary through `REXOMP_BIN` and the socket through `REXOMP_SOCKET`. It uses Bun's `Bun.connect({unix})`.
+
+### 14.2 Gate and roles
+
+- The extension returns without doing anything unless `REXOMP_ROLE`, `REXOMP_STATE` and `REX_BLOCK` are set (Spec §5.2).
+- Prompts: embedded `prompts/{master,worker,ask,dashboard}.md` are rendered by the launcher and passed as `--append-system-prompt <file>`. The ask and dashboard roles also get `--config <pkg>/ask.yml` (`tools.approvalMode: yolo`).
+- Prompt overrides (P11): a file `$XDG_CONFIG_HOME/rexomp/prompts/<role>.md` replaces the embedded one, and `<role>.append.md` is appended to it. They are rendered with the same variables, need no rebuild, and are read at each launch.
+
+### 14.3 Hooks and what they send
+
+All core-bound messages are fire-and-forget (§5.1 rule 7).
+
+| Event | Condition | Action |
+|---|---|---|
+| `session_start` | main, master | `master.register{block,pid,omp_session_file: ctx.sessionManager.getSessionFile()}`; start the inbox watch and the 15 s sweep with `ctx.setInterval`; deliver pending messages |
+| `session_start` | main, worker | `agent.report{transcript}` → `workers[].omp_session_file` |
+| `agent_start` / `agent_end` | main | `agent.report{state: working\|idle}` |
+| `tool_execution_start` / `_end` | main | `agent.report{activity: input.i ?? intent ?? name}` (Spec §7.2 activity rules) |
+| `tool_approval_requested` / `_resolved` | main | `agent.report{state: waiting}` |
+| `tool_result`, `toolName == "todo"` | main | `agent.report{todo: phases}`, for the Work pane. This replaces jsonl scraping (Study §4) **[INFERENCE: check the `details` payload shape in phase 4; alternative `registerTodoBackend` needs a user setting]** |
+| `agent_start` | `ctx.agent.kind == "sub"`, name ≠ `advisor` | `pane.open{kind: agent, key: sessionId, label: sentenceCase(agent.id), argv: [bin, "view", file, "--done-key", sid]}`; fallback: detached `rexomp pane …` |
+| `agent_end`, `session_shutdown` | sub, viewed | `pane.done{key}` |
+| `tool_call` | `bash` with non-empty `input.name` and no existing `'<bin>' term ` | Rewrite to `env <FORWARD K='v'…> '<bin>' term --label '<name>' -- '<cmd>'`, escaping single quotes as `'\''` (Spec §5.2). FORWARD = `PATH` + the `REXOMP_*` variables + `REX_BLOCK`. |
+| `tool_call` | master or ask role (main checkout, P10), or the memory dir for any role | Write guard (§14.4) |
+| `session_start` / `agent_end` | ask | Git snapshot baseline and diff warning (Spec §5.2) |
+
+- **Fallback status**: omp already reports `idle`, `working`, `blocked` and so on with OSC 7501, and Rex exposes it through `com.superlogical.terminal.program_status` **[verified: an omp pane returns `{"state":"blocked","kind":"question","app":"omp",…}`]**.
+  - The core reads it for blocks with no connected extension.
+  - It is refreshed on block events from `rex events -s S` **[INFERENCE: the exact event name, `program_status_changed` per Rex's Lua `terminal.program_status_changed`, to confirm in phase 3]**.
+  - This retires the transcript-tail activity heuristics (Spec §7.2), which stay only as a last fallback in `domain`.
+- **Slash commands contributed by plugins**: at load time the factory reads `$REXOMP_STATE/omp/commands.json`, written by the launcher from enabled plugin manifests (static, so no plugin process is involved). It calls `pi.registerCommand(name, {description, handler})`.
+  - The handler either sends the rendered template with `pi.sendUserMessage`, or runs `rexomp <plugin> <cmd> <args>` through `pi.exec` and shows the result with `ctx.ui.notify`.
+
+### 14.4 Write guards
+
+- The ask guard is kept exactly (Spec §5.2): `writeTargets` per tool, `insideRoot` with realpath and scheme rules, block messages, and the git snapshot diff with a follow-up message.
+- **It now also applies to the master role** (P10). eclips relied on the master's prompt alone ("never edits code"); now a repo write by the master is blocked with `master: no changes in the main checkout; code changes go to a worker (/spawn)`.
+- A memory guard for all roles reuses `writeTargets`. Targets inside the memory dir are blocked with the message `memory is written with rexomp memory put (keeps concurrent masters consistent)`.
+- A dashboard guard works the same way: only the dashboard agent role may write `$XDG_CONFIG_HOME/rexomp/dashboard/` and `…/sources/`, and it may write nothing else (§18.6).
+
+---
+
+## 15. Pane host and pty runner
+
+### 15.1 Pane host (`rexomp _pane <pane_id>`)
+
+The host is the program of every child pane.
+
+1. Fetch the argv from the pane row (core, or the file).
+2. Run the child (view, runner, TUI) as a subprocess in the same pty.
+3. When the child exits, mark the pane `idle` with `done_at`, keep the screen and show the status line.
+4. Wait for a handoff: core `pane.handoff`, or a watch on `handoff/<pane_id>` written tmp + rename.
+   - Agent panes wait up to 15 s. A handoff arriving within 12 s clears the screen (`\e[2J\e[3J\e[H`) and runs the new argv.
+   - Init panes after a failure wait without limit (Spec §2.6 `init_idle`).
+5. On close: `pane.closed` (or a commit), then exit, and Rex closes the block.
+   - Equalize runs 1 s later in the core, or through a detached `rexomp _layout equalize <anchor>` (Spec lesson 15).
+
+The host never lists processes and never prints from background loops (Spec lesson 2).
+
+### 15.2 pty runner (`rexomp-pty`), replacing `script -F` + perl + `stty` loop
+
+- **Crates**: `rustix` (or `nix`) for `openpty`, `ioctl`, `setsid` and signals; `signal-hook` for SIGWINCH, TERM, INT, HUP and USR1; tokio for the IO loop.
+- **Outer side**: the pane's tty.
+  - Put it in raw mode, save its termios and restore them on every exit path (drop guard plus signal handler).
+  - stdin is forwarded byte for byte to the pty master. Ctrl-C reaches the child's line discipline as `0x03`, so the runner itself never gets SIGINT from the keyboard.
+- **Child spawn** (`Command` with `pre_exec`):
+  1. `setsid()`, then `ioctl(slave, TIOCSCTTY)`: the child leads a new session with the inner pty as its controlling tty.
+  2. Unblock all signals, and set `SIG_DFL` for INT, QUIT, TSTP, TTIN, TTOU, PIPE, HUP and CHLD. This fixes "Ctrl-C ignored in background jobs" (Spec lesson 6).
+  3. `dup2` the slave onto 0, 1 and 2; then `execvp($SHELL, ["-c", cmd])`.
+  - The env is the pane env (§4.3); omp's agent env is never inherited.
+- **Initial size**: copy the outer `TIOCGWINSZ` onto the master **before** spawning.
+- **SIGWINCH**: on each outer SIGWINCH, read the outer size and `TIOCSWINSZ` it onto the master; the kernel then signals the child's foreground group (Spec lesson 7, without a 0.5 s loop).
+- **Output tee**: master → outer stdout (raw) **and** → `log` (raw bytes, append). `rexomp term` and `init-wait` follow the log.
+  - Raw rather than ANSI-stripped, so omp's own output handling (including `notify` regexes on job output) sees what eclips gave it (Spec §6.1).
+  - There is no readiness parsing in rexomp; eclips has none either (Spec summary 27).
+- **Owner watch**, for service panes: `owner_pid` is the `rexomp term` process.
+  - macOS: `kqueue` `EVFILT_PROC NOTE_EXIT`. Linux: `pidfd_open` + poll. No polling, no `pgrep`.
+  - When the owner exits, send SIGHUP to the child's process group, wait 2 s, then KILL; exit code 129 (Spec lesson 13).
+- **Signals to the runner**:
+  - `SIGHUP`, `SIGTERM` (pane closed) → HUP the child group → exit code 129.
+  - `SIGUSR1` = graceful stop for reinit: INT 10 s → TERM 5 s → KILL 3 s on the child pgid; report `killed: bool`.
+  - `term.stop` from the core uses the same escalation with 3 s / 2 s and exit code 143.
+- **Exit codes** written to `exit`: the child's code; or 128+signal if a signal ended it; 129 if the pane was closed or the owner died; 143 if stopped. Written atomically.
+- **State-dir watch**: if the term dir disappears (wrap cleaned it), the runner and the `term` waiter exit with 129 (Spec lesson 10).
+
+### 15.3 `rexomp term` (the omp job side)
+
+1. Create `terms/<sanitized-label>-<ts>-<pid>/` with `meta.json`, owner = own pid, and an empty `log`.
+2. `term.start` (core), or the client's own layout when the core is down → service pane (column R) → host → runner.
+3. Follow `log` to stdout from offset 0 (tokio, notify plus 200 ms fallback) until `exit` exists or the dir is gone; flush the remaining output.
+4. On SIGTERM, INT or HUP: `term.stop` (or SIGTERM to `runner_pid`), wait at most 5 s for `exit`, exit 143.
+5. Exit with the child's code.
+
+After the child exits, the service pane shows `── exited (N) ──` and closes after 15 s or on any key, so a crash stays readable. This differs from eclips, whose pane closed at once (OQ-12, decided).
+
+### 15.4 `rexomp view`
+
+- A plain streaming renderer, not ratatui, so scrollback works.
+- Follows the transcript (waiting for it to exist) and prints:
+  - user messages: `▶ user` in blue plus the first 12 lines;
+  - assistant text;
+  - `⚙ tool  intent`, dimmed and truncated to 140 characters;
+  - `✗ error` in red, truncated to 200 characters.
+- Control characters are stripped (Spec §5.3, lesson 8).
+- On `pane.done` (or the done key's file), it waits 1 s, prints `── done ── closing in 15 s` and exits, and the host takes over.
+
+---
+
+## 16. Extension API
+
+### 16.1 Model
+
+```mermaid
+flowchart LR
+  REG["Registry<br/>(enabled only)"] --> B1["built-in Rust modules<br/>impl traits"]
+  REG --> EX["ExternalPlugin adapter<br/>impl the same traits"]
+  EX <-- "stdio NDJSON JSON-RPC" --> P["plugin process<br/>(any language)"]
+  CORE["core services:<br/>dashboard, spawn/wrap, assistant,<br/>CLI dispatch, omp commands"] --> REG
+```
+
+- Built-in modules and external plugins implement the **same traits**. `ExternalPlugin` is a generic adapter that maps each trait method to a JSON-RPC call.
+- Only `[plugins] enabled` entries are instantiated (P7). Discovery reads manifests only for `rexomp plugin list`.
+
+### 16.2 Manifest `plugin.toml`
+
+```toml
+name = "deploy-panel"            # [a-z0-9-], unique
+version = "0.1.0"
+api = 1                          # plugin API major; core refuses unknown majors
+description = "Next deploy panel"
+command = ["python3", "plugin.py"]   # cwd = plugin dir; omit for built-ins
+contributes = ["data", "action"]     # data work action command omp_command hook init persona setup memory layout
+hooks = []                       # e.g. ["pre_wrap", "post_wrap"]
+required_hooks = []              # subset of hooks whose failure refuses (spawn/wrap only)
+[timeouts]                       # ms; caps: 30000
+initialize = 2000
+call = 2000
+render = 5000
+[permissions]
+env = ["DEPLOY_TOKEN"]           # only these env vars are passed (plus PATH, HOME, LANG)
+memory = "none"                  # none | read | propose
+paths = ["root"]                 # paths passed in context: root, worktrees, state (plugin's own subdir)
+confirm_actions = true           # actions need user consent (non-TTY refusal / --yes, rexomp protocol)
+[[commands]]                     # CLI: `rexomp deploy-panel <name>`
+name = "refresh"
+description = "Refresh the deploy panel"
+[[omp_commands]]                 # omp slash command, registered by the extension
+name = "deploy-status"
+description = "Summarize the next deploy"
+template = "Run `rexomp deploy-panel status` and summarize it in 3 lines."
+```
+
+### 16.3 Extension points: Rust traits and the JSON-RPC methods they map to
+
+```rust
+pub struct PluginCtx { pub project: ProjectInfo, pub root: PathBuf, pub state_dir: PathBuf, pub clock: Arc<dyn Clock> }
+
+#[async_trait]
+pub trait Plugin: Send + Sync {
+    fn manifest(&self) -> &Manifest;
+    async fn initialize(&self, ctx: &PluginCtx) -> Result<Capabilities, PluginError>;
+    async fn shutdown(&self) -> Result<(), PluginError>;
+    fn as_work(&self) -> Option<&dyn WorkSource> { None }
+    fn as_data(&self) -> Option<&dyn DataSourceProvider> { None }
+    fn as_actions(&self) -> Option<&dyn ActionProvider> { None }
+    fn as_commands(&self) -> Option<&dyn CommandProvider> { None }
+    fn as_hooks(&self) -> Option<&dyn LifecycleHooks> { None }
+    fn as_init(&self) -> Option<&dyn InitSource> { None }
+    fn as_personas(&self) -> Option<&dyn PersonaProvider> { None }
+    fn as_setup(&self) -> Option<&dyn SetupStep> { None }
+    fn as_memory(&self) -> Option<&dyn MemoryParticipant> { None }
+    fn as_layout(&self) -> Option<&dyn LayoutPolicy> { None }
+}
+
+// Work sources: trackers, mentions, issues. The core owns caching, Seen dedupe, assistant policy.
+pub struct WorkItem { pub source: String, pub id: String, pub title: String, pub url: Option<String>,
+                      pub status: Option<String>, pub kind: Option<String>, pub fields: BTreeMap<String, String>,
+                      pub updated_at: Option<DateTime<Utc>> }
+#[async_trait]
+pub trait WorkSource {
+    fn id(&self) -> &str;
+    fn refresh_every(&self) -> Duration;                              // hint; core schedules + caches
+    async fn list(&self, q: &ListQuery) -> Result<Vec<WorkItem>, PluginError>;
+    async fn get(&self, id: &str) -> Result<WorkItem, PluginError>;
+    async fn link_for_spawn(&self, id: &str) -> Result<SpawnSuggestion, PluginError>; // slug, type, title, brief text
+}
+
+// Dashboard data sources (P11): plugins supply DATA, never pixels. Panels are entries of the
+// dashboard definition (§18) that bind a generic widget to a source; plugins may ship
+// suggested panel entries as TOML fragments, merged only when the user enables the plugin.
+pub struct SourceSpec { pub id: String, pub description: String, pub shape: SourceShape /* records|meters|text|lines */, pub fields: Vec<FieldSpec>, pub refresh_every: Option<Duration>, pub events: Vec<String> }
+pub struct SourceData { pub shape: SourceShape, pub items: Vec<serde_json::Map<String, serde_json::Value>>, pub meta: serde_json::Map<String, serde_json::Value>, pub fetched_at: DateTime<Utc> }
+#[async_trait]
+pub trait DataSourceProvider {
+    fn sources(&self) -> Vec<SourceSpec>;
+    fn default_panels(&self) -> Option<String> { None }                 // TOML fragment, §18.3 syntax
+    async fn fetch(&self, source: &str, params: &serde_json::Value) -> Result<SourceData, PluginError>;  // cached by core
+}
+
+// Actions / buttons (keys, mouse, CLI)
+pub struct ActionSpec { pub id: String, pub label: String, pub key: Option<KeyChord>, pub scope: ActionScope /* panel|worker|item|global */, pub confirm: bool, pub destructive: bool }
+#[async_trait]
+pub trait ActionProvider {
+    fn actions(&self) -> Vec<ActionSpec>;
+    async fn invoke(&self, id: &str, target: ActionTarget, consent: Consent) -> Result<ActionOutcome, PluginError>;
+}
+
+// CLI subcommands `rexomp <plugin> <cmd>`; omp slash commands are manifest data (§14.3)
+#[async_trait]
+pub trait CommandProvider {
+    fn commands(&self) -> Vec<CommandSpec>;
+    async fn run(&self, name: &str, args: Vec<String>, io: CommandIo) -> Result<i32, PluginError>;
+}
+
+// Lifecycle hooks. Pre-hooks may veto/amend; post-hooks are best-effort.
+pub enum HookVerdict { Continue { amend: Option<Amend>, notes: Vec<String> }, Veto { reason: String, guide: Option<String> } }
+#[async_trait]
+pub trait LifecycleHooks {
+    async fn pre_spawn(&self, req: &SpawnRequest) -> Result<HookVerdict, PluginError> { Ok(HookVerdict::cont()) }
+    async fn post_spawn(&self, w: &Worker) -> Result<(), PluginError> { Ok(()) }
+    async fn pre_wrap(&self, w: &Worker, result: WrapResult, summary: &str) -> Result<HookVerdict, PluginError> { Ok(HookVerdict::cont()) }
+    async fn post_wrap(&self, w: &Worker, result: WrapResult) -> Result<(), PluginError> { Ok(()) }
+    async fn on_master_start(&self, m: &Master) -> Result<(), PluginError> { Ok(()) }
+    async fn on_deploy(&self, info: &DeployInfo) -> Result<(), PluginError> { Ok(()) }
+}
+
+// Init sources for a fresh worktree (scripts plugin, Zed tasks)
+#[async_trait]
+pub trait InitSource {
+    async fn init_commands(&self, w: &Worker) -> Result<Vec<InitCommand>, PluginError>;     // argv, env, cwd, label
+    async fn cleanup_command(&self, w: &Worker) -> Result<Option<InitCommand>, PluginError>; // after KILL on reinit
+}
+
+pub trait PersonaProvider { fn personas(&self) -> Vec<Persona>; }                       // name, markdown text
+#[async_trait]
+pub trait SetupStep {                                                                   // §19
+    fn step(&self) -> SetupStepSpec;                                                     // id, title, needed_if
+    async fn detect(&self) -> Result<SetupState, PluginError>;                           // done | needed | optional
+    async fn run(&self, ui: SetupUi) -> Result<SetupOutcome, PluginError>;               // may return an omp prompt to run
+}
+#[async_trait]
+pub trait MemoryParticipant {
+    async fn on_memory_changed(&self, path: &str, rev: &str) -> Result<(), PluginError>;
+}   // reads via MemoryRead handle given at init when permission = read|propose; proposals via ctx.propose()
+pub trait LayoutPolicy { fn column_for(&self, kind: &PaneKind) -> Option<Col>; fn band_ratio(&self) -> Option<f32>; }
+```
+
+| Trait method | JSON-RPC (core → plugin) | Notes |
+|---|---|---|
+| `initialize` | `initialize {api, project, root, paths, config}` → `{capabilities}` | `config` = the plugin's `[plugins.<name>]` table |
+| `shutdown` | `shutdown` then `exit` notification | 2 s, then SIGTERM, then SIGKILL |
+| `WorkSource::list/get/link_for_spawn` | `work/list`, `work/get`, `work/spawnSuggestion` | |
+| `DataSourceProvider::sources/default_panels/fetch` | `data/list` → `{sources, default_panels?}`, `data/fetch {source, params}` → `SourceData` | the same JSON schema as command sources (§18.4) |
+| `ActionProvider::actions/invoke` | `action/list`, `action/invoke {id, target, consent}` | `consent` = `tty`, `yes` or `none`; `none` is refused when `confirm` |
+| `CommandProvider::run` | `command/run {name, args, tty}` → stream of `command/output` notifications, then `{code}` | |
+| `LifecycleHooks::*` | `hook/preSpawn`, `hook/postSpawn`, `hook/preWrap`, `hook/postWrap`, `hook/masterStart`, `hook/deploy` | |
+| `InitSource` | `init/commands`, `init/cleanup` | |
+| `PersonaProvider` | `persona/list` | also allowed as static `personas/*.md` next to the manifest, with no process |
+| `SetupStep` | `setup/detect`, `setup/run` | |
+| `MemoryParticipant` | `memory/changed` (notification to the plugin) | plugin → core: `memory/read {path}`, `memory/propose {text}` |
+
+| Notification (plugin → core) | Effect |
+|---|---|
+| `data/invalidate {source}` | the core refetches, rate-limited to 1/s, and the dashboards redraw |
+| `work/changed {source}` | the core refreshes the work list |
+| `inbox/post {text, ref?}` | message to the master (`kind: "plugin"`) |
+| `log {level, msg}` | goes to `core.log` with a plugin span |
+| `progress {id, msg, pct?}` | spinner or status in the TUI |
+
+**Framing**: newline-delimited JSON-RPC 2.0 on stdin and stdout, as MCP stdio does, so a bash plugin can use `jq`. stderr goes to `logs/plugins/<name>.log`.
+
+### 16.4 Guarantees plugins cannot break
+
+| Point | Deadline | Failure or timeout | Veto |
+|---|---|---|---|
+| `pre_spawn` | 2 s | non-required: skip with a warning; required: refuse (exit 1, nothing created) | refuse (exit 1) |
+| `post_spawn` | 10 s | logged | n/a |
+| `pre_wrap` | 5 s | non-required: skip with a warning; required: exit 2, before the PONR, nothing changed | exit 2 + guide |
+| `post_wrap` | 10 s | logged; that step counts as failed and wrap exits 3; every other step still runs | n/a |
+| Panels, sources | §12.1 | stale cache | n/a |
+| Actions | manifest | error toast | n/a |
+
+Hooks run in manifest-name order, sequentially, so their outcome is deterministic. No hook can skip the built-in checks of §8.2 or reorder §8.3.
+
+### 16.5 Discovery, enabling, versioning
+
+- Search paths:
+  - `$XDG_CONFIG_HOME/rexomp/plugins/<name>/plugin.toml` (user);
+  - `<root>/.rexomp/plugins/<name>/plugin.toml` (repo).
+- A **repo plugin runs only if the user's own config enables it**, globally or in the per-project table, never from repo config (§12.3). This prevents a cloned repo from executing code.
+- Built-ins:
+  - `scripts` (deploy, init, init-cleanup);
+  - `zed` (worktree location detection, `tasks.json` init source and task runner);
+  - `usage` (omp usage panel);
+  - `workers` (active and done panels, always on as core UI);
+  - `personas` (poirot, pistache, rules).
+- Versioning:
+  - The manifest's `api` major must equal the core's plugin API major, else the plugin is not loaded and `rexomp doctor` explains why.
+  - Within a major, the `initialize` capabilities negotiate optional methods.
+
+### 16.6 Supervision and isolation
+
+- One process per external plugin, started lazily: at the first use of a capability, or at core start if it contributes a hook or a source.
+- Calls are concurrent with `id` multiplexing, limited to 4 in flight per plugin.
+- Crash handling:
+  - restart with backoff of 1, 2, 4 … up to 60 s;
+  - **circuit breaker**: after 5 crashes in 10 min the plugin is disabled until the core restarts. Its panel shows `plugin crashed`, and `rexomp doctor` shows its last stderr lines.
+- Permissions:
+  - The plugin env is `PATH HOME LANG TERM` plus its `env` allowlist.
+  - cwd is the plugin dir. Its writable state dir is `$STATE/plugins/<name>/`.
+  - **This is not a sandbox** (non-goal): permissions limit what rexomp hands over, not what the OS allows (OQ-11).
+
+### 16.7 Worked example: an external deploy data source (Python)
+
+This reproduces eclips' "next deploy" panel (Spec §7.3) outside the core, to show the protocol end to end. In practice the built-in `scripts` plugin already runs `deploy.sh` with the same JSON contract. A user who only wants a panel would write a **command source** instead (§18.4), with no plugin at all. A plugin is worth it when it also contributes actions, hooks or CLI commands.
+
+`~/.config/rexomp/plugins/deploy-panel/plugin.toml`: as in §16.2, with `contributes = ["data", "action"]`.
+
+`~/.config/rexomp/config.toml`:
+
+```toml
+[plugins]
+enabled = ["scripts", "deploy-panel"]
+[plugins.deploy-panel]
+script = "~/bin/deploy-status"        # any command printing the eclips deploy JSON
+env = ["DEPLOY_TOKEN"]
+```
+
+`plugin.py`:
+
+```python
+#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+cfg, root, state = {}, None, None
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+def reply(i, result=None, error=None):
+    send({"jsonrpc": "2.0", "id": i, **({"error": error} if error else {"result": result})})
+def notify(method, params):
+    send({"jsonrpc": "2.0", "method": method, "params": params})
+
+def done_ids():
+    try: return set(json.load(open(state)))
+    except FileNotFoundError: return set()
+
+def fetch(source):
+    d = json.loads(subprocess.run([os.path.expanduser(cfg["script"])], cwd=root,
+                                  capture_output=True, text=True, timeout=55, check=True).stdout)
+    if source == "pending":                       # one record per PR that ships next deploy
+        items = [{"ci": p["ci"], "pr": p["pr"], "title": p["title"],
+                  "todos": "; ".join(t["text"] for t in p["todos"])} for p in d["pending"]]
+    else:                                         # "todos": undone post-deploy todos
+        done = done_ids()
+        items = [{"id": t["id"], "pr": p["pr"], "kind": t["kind"], "text": t["text"]}
+                 for p in d["deployed"] for t in p["todos"] if t["id"] not in done]
+    meta = {"prod_sha": d["prod"]["sha"][:7], "deployed_at": d["prod"]["deployedAt"], "ahead": d["ahead"]}
+    return {"shape": "records", "items": items, "meta": meta,
+            "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+DEFAULT_PANELS = '''
+[panels.deploy]
+title = "next deploy"
+widget = "table"
+source = "plugin:deploy-panel/pending"
+header = "prod {meta.prod_sha} · deployed {meta.deployed_at|age} ago · +{meta.ahead}"
+columns = [
+  { field = "ci", format = "icon", icons = { ok = "✓", running = "◐", failed = "✗", unknown = "–" } },
+  { field = "pr", format = "#{}", min = 4 },
+  { field = "title", flex = 1 },
+]
+keys = { p = { action = "refresh" } }
+empty = "nothing pending"
+'''
+
+for line in sys.stdin:
+    m = json.loads(line); i, meth, p = m.get("id"), m.get("method"), m.get("params", {})
+    try:
+        if meth == "initialize":
+            cfg, root = p["config"], p["root"]
+            state = os.path.join(p["paths"]["state"], "done.json")
+            reply(i, {"capabilities": {"data": True, "actions": True}})
+        elif meth == "data/list":
+            reply(i, {"sources": [{"id": "pending", "shape": "records", "refresh_every": "10m"},
+                                  {"id": "todos", "shape": "records", "refresh_every": "10m"}],
+                      "default_panels": DEFAULT_PANELS})
+        elif meth == "data/fetch":
+            reply(i, fetch(p["source"]))
+        elif meth == "action/list":
+            reply(i, [{"id": "done", "label": "Done", "scope": "item", "confirm": False}])
+        elif meth == "action/invoke":
+            ids = done_ids() | {p["target"]["item"]["id"]}
+            json.dump(sorted(ids), open(state, "w"))
+            reply(i, {"ok": True}); notify("data/invalidate", {"source": "todos"})
+        elif meth == "shutdown":
+            reply(i, None)
+        elif meth == "exit":
+            break
+        else:
+            reply(i, error={"code": -32601, "message": meth})
+    except Exception as e:  # never crash on one bad call
+        reply(i, error={"code": -32000, "message": str(e)})
+```
+
+End to end:
+
+1. At core start the plugin is enabled, so the core reads the manifest, which contributes data and actions.
+2. On first use, the core spawns `python3 plugin.py` with env `PATH HOME LANG TERM DEPLOY_TOKEN` and sends `initialize`, then `data/list`. Its `default_panels` fragment is merged into the effective dashboard definition **below** the user's files (§18.2), so the user can move, restyle or remove the panel like any other.
+3. The core calls `data/fetch` (timeout 5 s) when a dashboard shows a panel bound to the source, then every 10 min, and on `data/invalidate`. It caches the result in `cache/sources/plugin:deploy-panel/<source>.json`.
+4. The dashboard renders the panel with the generic `table` widget (§18.3). A user panel bound to `plugin:deploy-panel/todos` can bind `row_keys = "d"` to `{ action = "plugin:deploy-panel/done" }`, which recreates eclips' `d1`–`d9`.
+5. If the script hangs, the call times out after 5 s, the panel shows its last data with `stale`, and nothing else waits.
+6. If the plugin crashes, the backoff and circuit breaker of §16.6 apply. If the plugin is disabled, it costs nothing and its panels disappear from the effective definition.
+
+### 16.8 Notion and Slack plugins (deferred)
+
+These are out of scope for the migration phases. They do not block parity, and nothing in the core assumes them. They are opt-in; many users, Jonas included, will not enable them.
+
+**Notion** will use:
+
+- `WorkSource` (multi-database lists with filters, pagination and 429 backoff, fixing Study §4);
+- `DataSourceProvider` (ticket lists, plus a suggested tickets panel fragment) and `ActionProvider` (open, start with confirm, comment);
+- `LifecycleHooks` (`pre_spawn` to suggest the branch and link, `pre_wrap` for `require` and `guide`, `post_wrap` for `set`, `set_by` and `comment_unless`, replacing `on_start` and `on_finish`);
+- `CommandProvider` (`rexomp notion ticket show|set|comment` with the consent protocol);
+- `SetupStep` (agent-driven view-filter setup, today's `rexomp setup`);
+- `[[omp_commands]]` (`/notion-finish`).
+
+Item links live in `workers[].links`, which are generic.
+
+**Slack**: a `WorkSource` (`search.messages` for `<@USER>`, 60 s, about 120 lines today, Study §4) that feeds the core assistant. It is a trivial port and a good first external plugin after phase 7, but not part of parity.
+
+**Assistant policy** stays in the core and is source-agnostic:
+
+- new items from enabled sources pass the `Seen` dedupe and the "ignore items present on first enable" rule;
+- each becomes an inbox message `kind: "item"`;
+- the master decides, respecting `max_prepared` with `spawn --prepared` (Study §3).
+
+---
+
+## 17. UI
+
+### 17.1 Architecture
+
+There is one shared app shell in `rexomp-tui`, used by the dashboard and the Work pane. This replaces rexomp's two copy-pasted loops (Study §6.2).
+
+```rust
+pub trait Panel {
+    fn id(&self) -> &str;
+    fn title(&self) -> Line<'_>;
+    fn wants(&self, width: u16) -> HeightWant;                 // min, preferred, max rows given width
+    fn render(&self, area: Rect, buf: &mut Buffer, th: &Theme, focus: bool);
+    fn on_key(&mut self, key: KeyEvent) -> Option<Msg>;
+    fn on_mouse(&mut self, ev: MouseEvent, area: Rect) -> Option<Msg>;
+    fn on_data(&mut self, data: &PanelInput);                  // pushed by the shell from client notifications
+    fn buttons(&self) -> Vec<Button> { vec![] }                // button replays its key (rexomp trick)
+}
+pub trait Overlay { fn active(&self) -> bool; fn tick(&mut self, now: Instant) -> Option<Duration>; fn render(&self, frame: &Buffer, buf: &mut Buffer); fn on_input(&mut self) -> bool; }
+pub struct Shell { panels: Vec<Box<dyn Panel>>, overlays: Vec<Box<dyn Overlay>>, layout: PanelLayout, modal: Option<Modal>, status: StatusLine }
+```
+
+- **Loop**: a single task waits on its event sources:
+  - a crossterm input thread;
+  - client notifications;
+  - a timer that runs only when something animates (spinner, screensaver, the age column at 1 s).
+- **Draw only on change** (a dirty flag). rexomp redrew 4–10 times per second (Study §5); the shell does not.
+- All IO is in background tasks through `rexomp-client`, with results as `Msg`.
+- **Panels**: dashboard and Work pane panels are all instances of one generic `DefinitionPanel`, built from the dashboard definition (§18). Each renders a generic widget (table, list, kv, …) over source data. **The renderer has no built-in or plugin special case**: "active workers" is a default definition entry like any other. The `Panel` trait exists for the generic widgets and for modals and overlays only. Plugins never draw directly.
+
+### 17.2 Dashboard (master band)
+
+The **default definition** (§18.5) reproduces Spec §7.2 exactly. Everything below is data in that definition, not renderer code:
+
+- **Header**:
+  - left: ` rexomp · <project>`;
+  - right: `[main ↻ HH:MM ✓ old→new | result: reason]  HH:MM:SS  N active · N done · N PR open`;
+  - `core offline · N pending` in dim when the core is unreachable (N = pending intents).
+- **Panels** in the left column: ¹ active, ² `done · this week`, ⁴ next deploy (shown only when `deploy.sh` exists), ³ usage. Plugin panels go where the definition's layout puts them.
+  - **Wide** (≥130 columns): usage is the right column, width = 38% of the pane, capped at `width − need`, clamped to [46, 64].
+  - Narrow: stacked.
+- **Height budget**: as in Spec §7.2. Overflow shows `… N more`; empty shows `none`.
+- **Rows**:
+  - key 1–9, numbered across active then done;
+  - colored `●`;
+  - name bold;
+  - PR (OPEN green, MERGED magenta, CLOSED red, else `-` dim, shown lowercased);
+  - result (success green, cancelled yellow, error red);
+  - tab open/closed;
+  - age (`45s 12m 2h14 3d4h`);
+  - model (prefix and date suffix stripped);
+  - activity (dropped under 12 columns).
+  - Width rules: model is dropped first, then tab, when the name would fall under 16; the name is at least 6.
+- **Dot color** from status:
+  - wrapped dim;
+  - init running magenta, init failed red;
+  - waiting yellow (Rex `blocked`/`question`, or a pending approval);
+  - idle blue;
+  - working green.
+- **Keys**:
+  - `1`–`9` jump (`session.select` with the worker's window);
+  - `c` usage refresh, `p` deploy refresh, `d`+digit marks a todo done;
+  - `?` help; `e` opens the `/dashboard` editor (§18.6);
+  - **no quit key** (the band is permanent; closing it is a Rex action, matching eclips).
+  - Mouse: click a row to jump, buttons replay keys, wheel scrolls, hover sets the pointer with OSC 22 (rexomp).
+
+### 17.3 Work pane (worker band)
+
+Kept from rexomp (Study §5). It is the `views.worker` part of the same definition (§18), so it is customizable too, with event-driven data:
+
+- task (brief title), agent todo (§14.3), commits since fork, git status, PR badge, links (plugin items);
+- tasks runner (Zed format, pinned 1–9, `/` filter; tasks start as service panes through the layout engine);
+- buttons to open in the editor, a file, the PR or a link.
+- **Refresh**:
+  - fs notify on `.git/HEAD`, `.git/index` and refs under the worktree's gitdir, debounced 300 ms;
+  - PR from the core cache (≤60 s, plus on push detected by a ref change).
+
+### 17.4 Rendering rules
+
+These come from eclips (Spec §7.4, lesson 8) and are enforced in the shell's `Line` builder:
+
+- display width through `unicode-width`;
+- every line padded or cut to exactly the width, cut with `…`;
+- control and ESC characters stripped from all external text (PR titles, transcripts, plugin strings);
+- no emoji in data; Nerd Font icons only for chrome, with ASCII fallbacks when `ui.icons = false`;
+- ratatui's diff renderer replaces eclips' one-`printf`-per-frame rule.
+
+Theme: btop look, with rounded borders, dim chrome, two-tone or outline pill buttons with key caps (`[ui] button_style`), and a spinner.
+
+### 17.5 Screensaver
+
+- An optional `Overlay`, built only with the cargo feature `screensaver` (on in release builds) and enabled with `ui.screensaver.enabled` (default on, `idle_minutes = 10`).
+- Self-contained, seeded RNG, 12 fps only while active. Behavior is unchanged from rexomp: Pistache snapshots the buffer and eats letters; the first input is swallowed and restores the view.
+
+---
+
+## 18. Customizable dashboard
+
+The dashboard (master band) and the Work pane (worker band) are **user-editable and arbitrarily custom**. The user asks in natural language (`/dashboard add my open PRs`) and an agent edits a declarative definition, which the live panes reload.
+
+### 18.1 Invariants
+
+1. **No recompilation, ever** (P11).
+   - Everything `/dashboard` produces is data: the definition file, plus runtime sources (command scripts, plugin sources), hot-reloaded.
+   - The widget set in the binary is generic: tables, lists, meters, sparklines, text, logs, badges, with field formats, style rules and responsive layout.
+   - A request the schema cannot express makes the agent say so and record a gap (§18.6). The agent never edits rexomp source; its write guard does not even allow it.
+2. **No special cases in the renderer**. The eclips panels (active, done, claude, deploy) are default entries of the definition (§18.5). The renderer only knows widgets, sources, layout and actions.
+3. **An invalid definition never breaks a running dashboard.**
+   - The last valid effective definition stays in use.
+   - The error appears as a corner badge `⚠ dashboard.toml:12: unknown widget "tabel"`, with the details in `rexomp dashboard check`.
+4. **Sources never block the render loop.**
+   - Every source is fetched in the background with a timeout and cached (`$STATE/cache/sources/`).
+   - Panels render the cache, with a `stale` marker after a failure or after 2 × `every`.
+5. **Rendering rules from eclips stay** (§17.4): exact widths, no flicker (the diff renderer, drawing only on change), `unicode-width`, control characters stripped from all source data, btop look.
+6. **P10 holds.** Definitions and user scripts live in `$XDG_CONFIG_HOME/rexomp/`, never in the repo.
+
+### 18.2 Files and merge
+
+| Layer (later wins) | Path | Written by |
+|---|---|---|
+| Built-in default | embedded `default.toml` (§18.5) | rexomp release |
+| Plugin fragments | `default_panels` of each **enabled** plugin (§16.3) | plugin |
+| Global | `$XDG_CONFIG_HOME/rexomp/dashboard/dashboard.toml` | user or the dashboard agent |
+| Per project | `$XDG_CONFIG_HOME/rexomp/dashboard/projects/<project>.toml` | user or the dashboard agent |
+| User scripts | `$XDG_CONFIG_HOME/rexomp/sources/*` (any executable) | user or the dashboard agent |
+| History | `$XDG_CONFIG_HOME/rexomp/dashboard/.history/<UTC-ts>-<file>` (last 50) | `rexomp dashboard apply` |
+
+**Merge rules:**
+
+- Panels and sources merge by id. A table sets or overrides keys.
+- `remove = true` deletes an entry from lower layers.
+- `views.<v>.layouts` replaces as a whole when present (layouts are hard to merge meaningfully).
+
+**Hot reload:**
+
+- Dashboards watch these paths (fs notify) and receive `dashboard.changed` from the core.
+- They parse and validate in a background task, then swap the effective definition atomically on the UI thread.
+
+### 18.3 Definition schema (sketch)
+
+```toml
+version = 1                                   # schema major; unknown major → keep last good + badge
+
+[views.master]                                # also: [views.worker] (Work pane)
+header = { left = " rexomp · {project}", right = "{source:sync_main|sync}  {now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done" }
+
+# Responsive layouts: the first whose `when` holds is used. `when` is a tiny expression over width/height.
+[[views.master.layouts]]
+when = "width >= 130"
+root = { row = [ { col = ["active", "done", "deploy"], size = "fill" },
+                 { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
+[[views.master.layouts]]
+when = "true"
+root = { col = ["active", "done", "deploy", "usage"] }
+
+# A panel = widget type + source + presentation + actions.
+[panels.<id>]
+title = "…"                                   # supports {meta.x} and {source:… } templates
+widget = "table"                              # table | list | kv | meter | sparkline | text | log | badges
+source = "builtin:workers.active"             # builtin:<id> | plugin:<plugin>/<id> | command:<id>
+params = {}                                   # passed to the source
+filter = "status == 'active'"                 # optional row filter (same expression language)
+sort = [{ field = "created_at", order = "asc" }]
+height = { min = 2, max = "rows", priority = 1 }   # height budget: priority decides who shrinks first
+number_rows = true                            # global 1–9 numbering across panels, in layout order
+empty = "none"
+hide_when = "empty" | "source_missing" | "never"
+overflow = "… {hidden} more"
+header = "…"                                  # optional sub-header line (template)
+footer = "updated {fetched_at|ago} ago{stale| · stale}"
+columns = [                                   # table/list only
+  { field = "dot", format = "icon", style = { by = "status", map = { working = "green", idle = "blue", waiting = "yellow", wrapped = "dim" } } },
+  { field = "name", style = "bold", flex = 1, max = "content", protect = 16 },   # protect: drop others before name < 16
+  { field = "pr", format = "pr_state", min = 2, drop = 3 },
+  { field = "age", format = "age", align = "right", width = 5 },
+  { field = "model", format = "model", style = "dim", min = 5, drop = 1 },        # drop order: lower drops first
+  { field = "activity", flex = 1, max = 40, hide_below = 12 },
+]
+keys = { c = { action = "refresh" } }         # panel-local keys
+row_action = { action = "jump", target = "{row.worker}" }     # Enter / click on a row / its number key
+row_keys = "digits"                           # digits | "d" (d1–d9) | none
+
+# Command source: any executable printing JSON (§18.4).
+[sources.<id>]
+command = ["~/.config/rexomp/sources/my-prs.sh"]   # argv; no shell unless you write `sh -c`
+cwd = "root"                                  # root | worktree | config
+every = "2m"                                  # refresh period; also refreshed on `on` events
+on = ["wrap", "spawn", "push"]                # core events that trigger a refresh
+timeout = "10s"                               # hard cap 60 s
+env = ["GITHUB_TOKEN"]                        # allowlist; plus PATH HOME LANG
+shape = "records"                             # records | meters | text | lines (log tail)
+```
+
+**Widget catalog** (fixed and generic; each takes its options from the panel):
+
+| Widget | Data shape | Options |
+|---|---|---|
+| `table` | records | `columns`, `sort`, `filter`, numbering, row actions |
+| `list` | records | one `line` template per item, `style` rules |
+| `kv` | records (`key`, `value`) or `meta` | alignment, value formats |
+| `meter` | meters (`label`, `pct`, `text?`, `resets_at?`) | thresholds (`<50 green, <80 yellow, else red`), bar glyph, width rule `W−35`, eclips reset format |
+| `sparkline` | records with a numeric field | `field`, `window`, min/max |
+| `text` | text (markdown subset: headings, bold, lists, code spans) | wrap or clip |
+| `log` | lines (streaming tail of a command or file) | `lines`, `follow`, regex `highlight` |
+| `badges` | records (`label`, `state`) | style map |
+
+- **Formats**: `age`, `ago`, `time`, `date`, `pct`, `bytes`, `trunc:N`, `upper`, `lower`, `icon`, `pr_state`, `model` (strips the provider, `claude-` and the date), `#{}` patterns.
+- **Styles**: theme tokens only (`green`, `dim`, `bold`, `warn`, …), never raw ANSI.
+- **Expressions** (`when`, `filter`, `style.by`): a small sandboxed language with comparisons, `&&`, `||`, `in`, and field paths. Implemented with a tiny parser in `domain`; no scripting runtime in the renderer.
+
+**Actions** (key, click or row; `confirm = true` asks in a modal):
+
+| Action | Effect |
+|---|---|
+| `refresh` | refetch the panel's source |
+| `jump` | select a worker or master tab (`session.select`) |
+| `open_url` | `open` / `xdg-open` a templated URL |
+| `run` | run a command; output as a toast, or in a service pane with `pane = true` |
+| `send_to_master` | inbox message `kind: "plugin"` with templated text |
+| `copy` | OSC 52 clipboard |
+| `plugin:<name>/<action>` | invoke a plugin action (§16.3) |
+| `edit_dashboard` | open the `/dashboard` agent pane (§18.6) |
+
+### 18.4 Sources
+
+**Built-in sources** (computed in-process from state, cached by the core):
+
+- `workers.active`, `workers.done_week` (fields: `slug name type title branch status dot pr pr_state result tab age model activity worker created_at wrapped_at`);
+- `masters`, `inbox.pending`, `sync_main`;
+- `usage.claude` (meters, from `omp usage --json -p anthropic` every 10 min, Spec §7.3);
+- `prs` (cached gh by branch);
+- `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
+- `rex.panes`;
+- worker view: `worker.task`, `agent.todo`, `git.status`, `git.commits`, `worker.links`, `tasks.zed`;
+- `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin).
+
+**Command source protocol**: the executable prints one JSON document on stdout. stderr is logged. Exit ≠ 0 or invalid JSON → `stale`.
+
+```json
+{ "items": [ { "any": "field", "url": "https://…" } ],
+  "meta":  { "free": "values for templates" },
+  "shape": "records" }
+```
+
+- Shortcuts: a bare JSON array means `records`. `{"text": "…"}` means `text`. For `shape = "lines"`, the command streams lines and the core keeps the last N.
+- Sources receive `REXOMP_PROJECT`, `REXOMP_ROOT_PATH` and `REXOMP_SOURCE_PARAMS` (JSON).
+- **Execution**: in the core scheduler, at most 4 concurrent, with `timeout` and `every`. Without the core, each dashboard runs its visible sources itself in background tasks with the same limits (P1).
+
+### 18.5 Default definition (embedded, eclips parity)
+
+```toml
+version = 1
+
+[views.master]
+header = { left = " rexomp · {project}", right = "{source:sync_main|sync}  {now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done · {source:prs|count_open} PR open " }
+[[views.master.layouts]]
+when = "width >= 130"
+root = { row = [ { col = ["active", "done", "deploy"], size = "fill" },
+                 { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
+[[views.master.layouts]]
+when = "true"
+root = { col = ["active", "done", "deploy", "usage"] }
+
+[panels.active]
+title = "¹ active"
+widget = "table"
+source = "builtin:workers.active"
+sort = [{ field = "created_at", order = "asc" }]
+number_rows = true
+row_keys = "digits"
+row_action = { action = "jump", target = "{row.worker}" }
+height = { min = 1, max = "rows", priority = 3 }
+columns = [
+  { field = "dot", format = "icon", style = { by = "dot" } },
+  { field = "name", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
+  { field = "pr", format = "pr_state", min = 2 },
+  { field = "tab", width = 6, style = { by = "tab", map = { closed = "dim" } }, drop = 2 },
+  { field = "age", format = "age", width = 5, align = "right" },
+  { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
+  { field = "activity", flex = 1, max = 40, hide_below = 12 },
+]
+
+[panels.done]
+title = "² done · this week"
+widget = "table"
+source = "builtin:workers.done_week"
+sort = [{ field = "wrapped_at", order = "desc" }]
+number_rows = true
+row_keys = "digits"
+row_action = { action = "jump", target = "{row.worker}" }
+height = { min = 1, max = "rows", priority = 2 }
+columns = [
+  { field = "dot", format = "icon", style = "dim" },
+  { field = "name", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
+  { field = "pr", format = "pr_state", min = 2 },
+  { field = "result", min = 6, style = { by = "result", map = { success = "green", cancelled = "yellow", error = "red" } } },
+  { field = "age", format = "age", width = 5, align = "right" },
+  { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
+]
+
+[panels.deploy]
+title = "⁴ next deploy"
+widget = "table"
+source = "builtin:scripts.deploy"
+hide_when = "source_missing"                  # no deploy.sh → no panel
+header = "prod {meta.prod_sha} · deployed {meta.deployed_at|age} ago · {meta.base} +{meta.ahead}"
+height = { min = 4, max = "rows+2", priority = 1 }
+columns = [ { field = "ci", format = "icon" }, { field = "pr", format = "#{}" }, { field = "title", flex = 1 } ]
+row_keys = "d"
+row_action = { action = "plugin:scripts/deploy_done", target = "{row.todo_id}" }
+keys = { p = { action = "refresh" } }
+footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 done"
+
+[panels.usage]
+title = "³ claude"
+widget = "meter"
+source = "builtin:usage.claude"
+hide_when = "source_missing"
+keys = { c = { action = "refresh" } }
+footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"
+
+[views.worker]                                # Work pane: same mechanism, rexomp's content
+[[views.worker.layouts]]
+when = "true"
+root = { col = ["task", "todo", "commits", "status", "tasks"] }
+# panels.task / todo / commits / status / tasks: builtin:worker.task, agent.todo, git.commits, git.status, tasks.zed
+```
+
+### 18.6 `/dashboard` flow
+
+**Entry points:**
+
+- `/dashboard <request>` in a master. It is an md command in the launch package that runs one bash call, `rexomp dashboard edit -- '<request>'`.
+- `rexomp dashboard edit [request]` from any shell.
+- The dashboard's `edit_dashboard` action (key `e`).
+
+**Steps:**
+
+1. `dashboard edit` opens, **asynchronously**, a pane of kind `ask` anchored at the master, labelled `Dashboard: <request…>`. It runs `rexomp _run dashboard <request-file>` and returns at once, so the master keeps working (P1).
+2. The pane runs omp with role `dashboard`:
+   - model `@rexomp-dashboard`, else the ask model;
+   - ask-like config (yolo approvals);
+   - prompt `dashboard.md`.
+   The prompt contains:
+   - the effective definition (with each panel's layer of origin);
+   - `rexomp dashboard schema` (JSON Schema plus the widget, format and action catalogs);
+   - `rexomp dashboard sources --sample` (every source with one cached sample row);
+   - three worked examples.
+3. **Write scope** (extension guard, §14.4): only `$XDG_CONFIG_HOME/rexomp/dashboard/.staging/**` and `$XDG_CONFIG_HOME/rexomp/sources/**`. The repo, rexomp's source, memory and other config are blocked.
+   - Limitation: like eclips' ask guard, it covers file tools, not arbitrary bash; see OQ-18.
+4. The agent edits a staging copy (`dashboard edit` seeds it from the current files) and runs **`rexomp dashboard check`**:
+   - schema validation with line-precise errors;
+   - **dry run of every new or changed command source** (timeout, JSON shape against each bound widget);
+   - a render of the result at 80, 130 and 200 columns to text, which the agent can read to check its work.
+5. `rexomp dashboard apply`:
+   - refuses unless `check` passes;
+   - snapshots the live files into `.history/`;
+   - moves staging into place atomically;
+   - live dashboards hot-reload (§18.2).
+6. The agent reports the diff in one or two lines. The pane stays open for follow-ups ("smaller", "move it left") and closes like any ask pane.
+7. `rexomp dashboard undo [N]` restores the Nth previous version (applied the same way). `rexomp dashboard diff [N]` shows changes.
+8. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
+
+Manual editing is first-class too: users may edit `dashboard.toml` directly. The same validation guards the live view (§18.1 invariant 3).
+
+### 18.7 Example: request → diff
+
+Request: `/dashboard add my open PRs across all repos, and move claude to the left under done`
+
+The agent writes `~/.config/rexomp/sources/my-prs.sh`:
+
+```sh
+#!/bin/sh
+exec gh search prs --author @me --state open --limit 20 \
+  --json number,title,repository,url,updatedAt,isDraft \
+  | jq '[.[] | {pr: .number, repo: .repository.nameWithOwner, title, url, draft: .isDraft, updated: .updatedAt}]'
+```
+
+and the diff applied to `dashboard.toml`:
+
+```diff
+@@ global dashboard.toml @@
++[sources.my_prs]
++command = ["~/.config/rexomp/sources/my-prs.sh"]
++every = "5m"
++timeout = "15s"
++on = ["wrap"]
++
++[panels.my_prs]
++title = "⁵ my open PRs"
++widget = "table"
++source = "command:my_prs"
++sort = [{ field = "updated", order = "desc" }]
++height = { min = 2, max = 8, priority = 1 }
++row_action = { action = "open_url", target = "{row.url}" }
++columns = [
++  { field = "repo", style = "dim", max = 24, drop = 1 },
++  { field = "pr", format = "#{}", min = 4 },
++  { field = "title", flex = 1 },
++  { field = "draft", format = "icon", icons = { true = "◌", false = "" } },
++  { field = "updated", format = "ago", width = 4, align = "right" },
++]
++
+ [[views.master.layouts]]
+ when = "width >= 130"
+-root = { row = [ { col = ["active", "done", "deploy"], size = "fill" },
+-                 { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
++root = { row = [ { col = ["active", "done", "usage", "deploy"], size = "fill" },
++                 { col = ["my_prs"], size = { pct = 38, min = 46, max = 64 } } ] }
+ [[views.master.layouts]]
+ when = "true"
+-root = { col = ["active", "done", "deploy", "usage"] }
++root = { col = ["active", "done", "usage", "my_prs", "deploy"] }
+```
+
+`check` dry-runs `my-prs.sh`, validates its rows against the `table` columns and renders the result at three widths. `apply` swaps the file, and the dashboard reloads. The first fetch completes in the background while the panel shows `…`.
+
+This diff assumes the global file already overrides the layouts. If it does not, the agent first copies the default layouts into it, because layouts replace as a whole (§18.2). `check` prints that as a note.
+
+---
+
+## 19. Onboarding (to be redesigned)
+
+Principles only; the detailed UX is OQ-7.
+
+1. **Zero-config first run**: `rexomp` in any git repo inside Rex works with defaults. Missing optional settings never block launch, and there is no prompt in the launch path (P1, P8).
+2. **Detect before asking**:
+   - omp model roles (`omp config get modelRoles`);
+   - the editor (`$VISUAL`/`$EDITOR`, `zed` on PATH);
+   - Zed `.zed/tasks.json` and the worktree directory;
+   - the default branch;
+   - `gh auth status`;
+   - eclips or rexomp 0.9 state to import.
+3. **Optional, skippable, resumable**:
+   - `rexomp setup` lists the steps with their `detect()` state and runs the needed ones.
+   - The dashboard shows a dim one-line hint `setup: 2 optional steps` until they are done or dismissed.
+   - Progress is stored in `$XDG_CONFIG_HOME/rexomp/setup.toml`.
+4. **The core asks only what it needs**: user name and language (defaults "the user" and "English").
+5. **Plugins contribute their own steps** through `SetupStep` (§16.3). Notion's agent-driven setup lives in the Notion plugin.
+6. Setup never writes secrets into repo files. Tokens go into env-referenced config or the OS keychain **[INFERENCE: keychain support to be decided with the Notion plugin]**.
+
+---
+
+## 20. Testing, CI, release, platforms
+
+### 20.1 Testing
+
+All unit tests are fast: no sleeps, a `Clock` trait or `tokio::time::pause`, no real subprocesses.
+
+| Layer | What | How |
+|---|---|---|
+| `domain` | reducer, layout planner, spawn and wrap state machines (including resume after each step), naming (slug, type, title, sentenceCase), activity fallback, width helpers, deploy JSON → records, dashboard expression language | plain unit tests; `proptest` for layout invariants (§13.6) |
+| `store` / `memory` | atomic writes, journal replay, intents drain, migrations N→N+1 with fixtures, 3-way merge and conflicts, eclips and rexomp09 imports | tempdir fixtures |
+| ports | porcelain-v2 parsing, `rex` JSON fixtures (captured from the real Rex), gh JSON | fixture files; `FakeRex`, `FakeGit`, `FakeGh` |
+| `core` | inbox exactly-once (two fake masters, crash between claim and send), two cores racing on the lock, plugin timeout, crash and circuit breaker, hook guarantees (§16.4) | in-process with fakes and a scripted fake plugin |
+| `pty` | signal defaults (child sees SIGINT), SIGWINCH propagation, exit codes 129 and 143, owner death → HUP | real pty, with `sh -c` children; runs in about 1 s |
+| `tui` | the default definition at 80, 129, 130 and 200 columns (eclips parity); narrow and wide; overflow; stale and offline headers; every widget type; definition merge and `remove`; an invalid definition keeps the last good one and shows the badge; the §18.7 example | ratatui `TestBackend` + `insta` snapshots |
+| extension | type check, plus unit tests of `writeTargets`, `insideRoot`, the rewrite and `sentenceCase` | `bun build --target=bun`, `bun test` |
+| integration (opt-in, `REXOMP_IT=1`) | launch master, spawn with init, subagent pane reuse and close, service Ctrl-C, ping, wrap, respawn, core kill -9 and recovery | a scratch Rex session (`rex new rexomp-it-<rand>`), `REXOMP_TEST_AGENT_CMD` scripts instead of omp, assertions on `session.view`; cleanup with `rex kill` |
+
+### 20.2 CI
+
+GitHub Actions on `macos-14` (arm64) and `ubuntu-latest`:
+
+- `cargo fmt --check`;
+- `cargo clippy --workspace --all-targets -- -D warnings`;
+- `cargo test --workspace`;
+- the dependency-rule test;
+- `bun build` and `bun test` for `omp-extension/`;
+- `cargo deny` (licenses: Apache-2.0-compatible).
+
+Integration tests are local only until a headless Rex server runs on CI (OQ-10).
+
+### 20.3 Release and self-update
+
+- Keep cargo-dist and the shell installer: same targets, `install-path = CARGO_HOME`.
+- **Self-update policy**:
+  - The check runs only from an interactive `rexomp`/`rexomp master` launch (TTY, no `REXOMP_ROLE` set), at most once per 24 h.
+  - It runs in a detached background child (`rexomp _self-update`), so the launch never waits.
+  - It never runs on agent-invoked commands (`spawn`, `wrap`, `memory`, `term`, …), detected by `REXOMP_ROLE` or a non-TTY stdin.
+  - The new version runs from the next launch.
+  - Running cores of older versions restart when idle at the next handshake (§12.7).
+  - Launch packages are version-hashed dirs, so a live omp keeps its own copy.
+- What's new: kept. Shown once in the dashboard status line, with the details in `rexomp whats-new`.
+- axoupdater's weight (tokio, hyper, image; Study §7) is tracked as OQ-8.
+
+### 20.4 Platforms
+
+- **macOS arm64 first**; x86_64 builds still ship.
+- **Linux**:
+  - `pidfd` instead of kqueue for the owner watch;
+  - `xdg-open` instead of `open`;
+  - `inotify` through `notify`;
+  - `SO_PEERCRED`;
+  - socket paths have no 104-byte limit (Linux allows 108).
+- Rex on Linux: same CLI **[INFERENCE: not tested by the authors]**.
+
+---
+
+## 21. Migration plan and parity checklist
+
+### 21.1 Strategy
+
+- The new crates land in the same repo as a workspace beside the current `src/`.
+- The new CLI builds as `rexomp-next` (`publish = false`, excluded from dist) until cutover. Each phase is one or a few reviewable PRs to `Poyoman39/rexomp`, and 0.9.x keeps shipping from `src/` until then.
+- Memory decisions in `.agents/memory/` are updated in the PR that changes them (AGENTS.md):
+  - `language` (workspace);
+  - `director-reports` (inbox);
+  - `relaunch-guard` and `one-session-per-project` (focus, several masters);
+  - `omp-plugin` (`-e`);
+  - `config-file` and `per-project-settings` (layering);
+  - `auto-update` (policy);
+  - `modular-architecture` (traits).
+
+### 21.2 Phases
+
+The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes are queue-only, **phase 1 ships a minimal core**: leader lock, intent apply loop, journal, autostart. Clients still never wait on it. The full core (Rex events, IPC fast path, inbox notifications, layout executor, plugins) arrives in phase 4, and speeds up a loop that already works. Until phase 3, the init pane is a plain `rex split right` beside the worker, and the layout engine takes it over in phase 3.
+
+| Phase | PRs | Content | Acceptance criteria | Parity rows |
+|---|---|---|---|---|
+| **0. Prerequisites** | 0a license, 0b skeleton | **The colleague's consent to relicense LGPL-3.0 → Apache-2.0** (a prerequisite, not done; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp-next` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.9 behavior unchanged | E-T1 |
+| **1. Memory + store + config + minimal core** | 1a domain + reducer (idempotent ops), 1b store: intents, overlay reads, apply loop, journal, applied index, leader lock, autostart, 1c memory, 1d config, 1e imports | §6, §12.3–§12.6, §5.1 | Overlay read-your-writes tests; fault injection at each apply step (crash → replay → identical state); dup and late intents; rejected-op path; `memory get/put` concurrent-merge tests; eclips import of a real state dir copy produces the tree; config layering tests | E-M1…E-M4, E-C1, R-C1, R-C2 |
+| **2. Spawn + wrap (+ init, sync-main, respawn, reinit, init-wait, rename, ls)** | 2a exec + git + gh + minimal rex (window, split, block close, inspect), 2b spawn + init, 2c wrap, 2d the rest | §7–§9, hooks surface (Rust only), ping written to `inbox/new/` | Every refusal of Spec §1.1 and §2.4 reproduced by tests; interrupted wrap resumable at each step (fault injection); wrap never hangs with gh blackholed; spawn returns ≤500 ms + git; **with the core killed**: spawn, `ls` and wrap still work through intents and the overlay, and apply in order on restart | E-W1…E-W10, R-W1, R-W2 |
+| **3. Layout, pty, panes** | 3a full rex port + events + fixtures, 3b layout planner, 3c pane host + runner + term + view | §13, §15; confirm the `program_status` event name | Property tests green; in a scratch session: open L/R/band, reuse within 12 s, close at 15 s, equalize; service Ctrl-C exits 130; resize propagates; `kill -9` of term → pane HUP 129 | E-L1…E-L5, E-S1…E-S3 |
+| **4. Full core + IPC + inbox** | 4a core actor + socket + `intents.kick`, 4b subscriptions + `core status`, 4c inbox exactly-once + recovery, 4d `rex events` | §5, §6.4, §12.7, §10.8 | Kill -9 the core at random under a scripted spawn/wrap load: zero lost pings, zero duplicates, zero lost intents, zero user-visible errors; `core offline · N pending` shown; two cores racing converge; budgets of §5.2 hold in a benchmark run | E-I1…E-I3 |
+| **5. omp integration: master, ask, subagents** | 5a launch package + `-e`, 5b extension hooks, 5c launch/focus/multi-master, 5d ask + guards | §14, §5.4 | `rexomp` focuses an existing session; two masters receive disjoint pings; subagent panes open and close; named bash → service pane; ask guard blocks repo and memory writes; transcript and status pushed | E-R1…E-R6, R-D1, R-D2 |
+| **6. TUI** | 6a shell + generic widgets, 6b definition engine + default definition (dashboard + Work pane), 6c tasks runner, 6d `/dashboard` agent role + `dashboard check/apply/undo/gap`, 6e screensaver + buttons | §17, §18 | Snapshot suite; key→frame ≤16 ms; no redraw while idle; offline header; the default definition reproduces eclips' dashboard exactly; the §18.7 request works end to end without rebuilding; an invalid edit never breaks a live dashboard | E-D1…E-D7, R-U1…R-U6 |
+| **7. Plugins** | 7a host + manifest + supervision, 7b scripts/zed/usage/personas built-ins as plugins, 7c CLI/omp command contribution, setup steps, assistant policy | §16, §19 | The deploy-panel example works end to end; crash/timeout tests; disabled plugin = no process; deploy JSON contract parity | E-P1, E-D4, R-X1…R-X4 |
+| **8. Cutover + release** | 8a remove `src/`, rename bin, 8b self-update policy + what's new, 8c docs | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 0.10.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
+
+### 21.3 Parity checklist
+
+**eclips** (E). These merge the eclips feature list (Spec) with the rexomp matrix (Study §8).
+
+| ID | Feature | Phase | Target |
+|---|---|---|---|
+| E-M1 | Project memory, updated by the master after a ping | 1, 5 | ✅ structured tree (§6) |
+| E-M2 | Wrap summaries `Result:`, ≤5 paragraphs, omp session id | 1, 2 | ✅ validated by wrap |
+| E-M3 | Briefs written by /spawn, read by the worker | 1, 2 | ✅ |
+| E-M4 | Memory safe with several masters | 1, 4 | ✅ rev + merge |
+| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ |
+| E-L2 | Equalize per column | 3 | ✅ |
+| E-L3 | Dashboard band 35% | 3, 6 | ✅ |
+| E-L4 | Reuse ≤12 s, close 15 s, reclaim by key | 3 | ✅ |
+| E-L5 | IDs not labels, session from `REX_BLOCK` | 3 | ✅ |
+| E-S1 | Named bash → service pane, env injection, no double wrap | 3, 5 | ✅ |
+| E-S2 | Ctrl-C reaches the service, resize works | 3 | ✅ pty runner |
+| E-S3 | Service closes when omp kills the job | 3 | ✅ owner watch |
+| E-W1 | spawn validation and refusals | 2 | ✅ |
+| E-W2 | `[Type] Title` tabs, rename | 2 | ✅ |
+| E-W3 | Init pane, init-wait, reinit (INT/TERM/KILL, cleanup) | 2 | ✅ no pgrep |
+| E-W4 | wrap refusals (summary, PR open/closed, dirty, unpushed) | 2 | ✅ |
+| E-W5 | wrap PONR + best-effort steps + self-close | 2 | ✅ + resumable |
+| E-W6 | Wrap from a deleted cwd / main checkout | 2 | ✅ `--slug` |
+| E-W7 | respawn with omp resume | 2, 5 | ✅ |
+| E-W8 | sync-main ff only | 2 | ✅ |
+| E-W9 | `ls` | 2 | ✅ |
+| E-W10 | Model roles only if they exist | 2 | ✅ cached |
+| E-I1 | Ping exactly-once, claim by rename, sweep | 4, 5 | ✅ + crash recovery |
+| E-I2 | Pings while the master is closed delivered on start | 4 | ✅ |
+| E-I3 | Several masters | 4, 5 | ✅ new |
+| E-C1 | Serialized read-modify-write of all shared JSON | 1 | ✅ queue-only intents, the core is the sole committer; fixes lesson 14 exceptions |
+| E-R1 | Master: silent start, resume, never codes | 5 | ✅ |
+| E-R2 | Worker transcript path record | 5 | ✅ |
+| E-R3 | Subagent view panes (not advisor) | 5 | ✅ |
+| E-R4 | Ask pane: yolo config, write guard, git diff warning | 5 | ✅ |
+| E-R5 | Prompts rendered with user name and language | 5 | ✅ |
+| E-R6 | Slash commands /spawn /wrap /ask /respawn /reinit | 5 | ✅ |
+| E-D1 | Dashboard active and done panels, row columns, colors, ages | 6 | ✅ |
+| E-D2 | Claude usage panel | 6, 7 | ✅ `usage` built-in |
+| E-D3 | PR states (cached, by branch) | 6 | ✅ |
+| E-D4 | Deploy panel via `deploy.sh` JSON, d1–d9 done | 7 | ✅ `scripts` plugin |
+| E-D5 | Jump keys 1–9 | 6 | ✅ |
+| E-D6 | Width and Unicode rules | 6 | ✅ |
+| E-D7 | **Editable dashboard** (`/dashboard`, definition file, command sources, hot reload, undo) | 6 | ✅ new (§18) |
+| E-P1 | Project scripts `init.sh`, `init-cleanup.sh`, `deploy.sh` | 2, 7 | ✅ |
+| E-T1 | Test hook replacing omp | 0 | ✅ |
+| E-X1 | Install via tarball + `omp plugin link` | — | **replaced** by cargo-dist + `-e` |
+| E-X2 | `eclips update` | — | **replaced** by self-update |
+| E-X3 | **Autosync of config, LaunchAgent** | — | **dropped**: personal-project hack; config is files the user manages himself |
+
+**rexomp** (R). These are the study's matrix rows (Study §8) not already covered above.
+
+| ID | Feature (study row) | Phase | Target |
+|---|---|---|---|
+| R-I1 | One-command install | 8 | ✅ |
+| R-I2 | Self-update | 8 | ✅ off the hot path |
+| R-I3 | What's new | 8 | ✅ |
+| R-D1 | Session takeover + rename | 5 | ✅ cosmetic label |
+| R-D2 | Relaunch guard | 5 | **replaced** by focus-existing plus several masters |
+| R-D3 | Director agent | 5 | ✅ = master |
+| R-U1 | Preview pane (Notion + worktrees) | 6 | **replaced** by the dashboard; the Notion part is deferred |
+| R-W1 | Create worktree (Zed location) | 2 | ✅ location policy |
+| R-W2 | Remove worktree with safety check | 2, 6 | ✅ = wrap `cancelled` (dashboard action with confirm) |
+| R-U2 | One tab per worktree, reopen/focus tab | 2, 6 | ✅ respawn / jump |
+| R-U3 | Worktree init (Zed `create_worktree`) | 7 | ✅ `zed` init source |
+| R-U4 | Tasks runner (Zed, pinned 1–9, filter) | 6 | ✅ Work pane |
+| R-U5 | Work summary pane | 6 | ✅ event-driven |
+| R-U6 | Agent todo progress | 5, 6 | ✅ extension push |
+| R-A1 | Worker → director reports | 4 | ✅ inbox (replaces `rex send`) |
+| R-A2 | Agent working/idle display | 5 | ✅ Rex `program_status` + extension |
+| R-A3 | Subagent panes (requirement) | 5 | ✅ |
+| R-A4 | Inbox / queued messages | 4 | ✅ |
+| R-N1 | Notion tickets list, start/finish workflow, `ticket` CLI | — | **deferred** to the Notion plugin (§16.8) |
+| R-N2 | Notion setup by agent, manual wizard, first start | — | **replaced** by onboarding (§19); the Notion step is deferred |
+| R-N3 | Slack mentions watcher | — | **deferred** to the Slack plugin |
+| R-N4 | Proactive assistant (prepared, cap) | 7 | ✅ core policy; inert without sources |
+| R-G1 | GitHub PR badge | 6 | ✅ |
+| R-G2 | Open in editor, file, ticket, PR | 6 | ✅ `open`/`xdg-open` |
+| R-X1 | omp commands and skill, embedded | 5 | ✅ `-e` package |
+| R-X2 | Personas | 7 | ✅ data plus plugins |
+| R-C1 | Per-project config | 1 | ✅ layered |
+| R-C2 | Config layering | 1 | ✅ new |
+| R-X3 | Button themes, icons, hover pointer | 6 | ✅ |
+| R-X4 | Screensaver | 6 | ✅ optional |
+| R-Q1 | Dev-server port allocation | — | open (OQ-13) |
+| R-Q2 | Pluggable sources and trackers | 7 | ✅ §16 |
+| R-Q3 | Tests | all | ✅ |
+| R-Q4 | Logging and diagnostics | 4 | ✅ tracing + `doctor` |
+
+---
+
+## 22. Risks and open questions
+
+### Open questions
+
+| # | Question | Evidence | Recommendation |
+|---|---|---|---|
+| OQ-1 | ~~`--plugin-dir` cannot load the extension~~ **closed** | Probe on omp 19.4.0 (§14.1) | Decided: `-e <embedded extension package dir>` |
+| OQ-2 | Relicensing LGPL-3.0 → Apache-2.0 | `COPYING.LESSER`, README "LGPL v3", `decisions/product/license.md` | Needs the colleague's (and any contributor's) consent before phase 0 merges; if refused, keep LGPL and drop the `cargo deny` change |
+| OQ-3 | ~~Default worktree location~~ **closed** | — | Decided: Zed's location if `.zed/settings.json` defines one, else sibling `../<repo>-<slug>`; always overridable in rexomp config, globally or per project (§7.3) |
+| OQ-4 | ~~Single-writer core vs P1~~ **closed** | — | Decided: queue-only. Clients append intents; the core is the sole committer; reads overlay pending intents; effects run in the client (§5.1, §12.5) |
+| OQ-5 | ~~Memory location~~ **closed** | Jonas: rexomp is local and never writes repo files | Private state dir only (§6.2, P10) |
+| OQ-6 | Injecting the memory index into the master's context on change | Token cost unknown | Cap the index at 2 KB; measure in phase 5 |
+| OQ-7 | Detailed onboarding UX | Jonas: "to be redesigned" | Principles in §19; design later |
+| OQ-8 | axoupdater weight (about 9 MB release, tokio/hyper/image) | Study §7 | Measure a minimal updater (download + checksum + atomic replace via the dist manifest) in phase 8 |
+| OQ-9 | Shape of the `todo` `tool_result` details | Not documented in `extensions.md` | Check in phase 5; fallback `registerTodoBackend` (needs `todo.backend` set) or transcript read through the pushed path |
+| OQ-10 | Rex integration tests in CI | GitHub runners have no Rex **[INFERENCE]** | Local opt-in for now; ask the Rex authors about a headless server |
+| OQ-11 | Plugin permissions are not a sandbox | No OS sandbox planned | Document plugins as trusted code; repo plugins need user-config enablement |
+| OQ-12 | ~~Service pane after exit~~ **closed** | — | Decided: stays 15 s, any key closes it |
+| OQ-13 | Dev-server port allocation for parallel worktrees | Open in rexomp `open-questions.md` | Later: a `pre_spawn` hook plus an env var `PORT` from a per-project pool |
+| OQ-14 | ~~Model role names~~ **closed** | — | Decided: `@rexomp`, `@rexomp-worker`, `@rexomp-ask`; the eclips import prints the mapping |
+| OQ-15 | Rex `program_status` change event name and payload | Only the method is verified | Confirm in phase 3 with `rex events -s S --json` |
+| OQ-16 | omp transcript contains the ping text verbatim (needed for claim recovery) | `session.md` describes message entries; not checked for `sendUserMessage` | Verify in phase 4; fall back to at-most-once as in eclips |
+| OQ-17 | ~~Session label~~ **closed** | — | Decided: `<project>` |
+| OQ-18 | Write guards cover file tools, not arbitrary bash, for the ask and dashboard roles | Same limitation as eclips' ask guard | Accept: the prompts forbid it, the end-of-turn git snapshot detects repo changes, and `dashboard apply` only accepts staged, validated files |
+| OQ-19 | Expression language for `when`, `filter` and `style.by` | Must stay tiny and sandboxed (P11 without a scripting runtime) | Hand-written parser in `domain`: comparisons, `&&`, `||`, `in`, field paths, `width`/`height`; extend only via gaps |
+
+### Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Rex preview API churn (`REX_SESSION` removal precedent) | layout, events | All Rex access in `rexomp-rex` with JSON fixtures; schema-tolerant parsing (`#[serde(default)]`); integration suite run on each Rex update |
+| omp extension API churn | pings, panes, status | One extension file, version-pinned launch packages, `bun build` in CI against the installed omp types; Rex `program_status` fallback |
+| pty edge cases (job control, full-screen apps, raw mode left on after a crash) | service UX | termios restore guards plus the `rexomp doctor --reset-tty` hint; real-pty tests |
+| Scope: 9 phases, rewrite of both tools | delay | Core loop first (phases 1–3 need only the minimal core, which clients never wait on); `rexomp-next` lets Jonas dog-food from phase 2 |
+| 0.9 users lose Notion features at cutover | regression for Notion users | Keep 0.9.x installable; ship the Notion plugin before or with the cutover if the colleague needs it (the colleague decides) |
+| Intent backlog grows while the core keeps crashing | state applies late | Overlay reads keep everything correct; `core offline · N pending` and `rexomp core status` make it visible; idempotent ops, applied index and journal; fault-injection tests in phases 1 and 4 |
+| Memory merge conflicts confusing agents | stale memory | Conflicts are rare (per-file, small files); exit 2 with markers and a prompt rule to resolve them |
