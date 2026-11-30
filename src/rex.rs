@@ -8,7 +8,7 @@ struct Session {
     windows: Vec<Window>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Window {
     pub window_id: String,
     pub label: String,
@@ -19,12 +19,14 @@ struct Blocks {
     blocks: Vec<Block>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Block {
     pub block_id: String,
     pub window_id: String,
     pub label: String,
 }
+
+pub const NO_DIRECTOR: &str = "The director pane of this session is closed: run \"rexomp repair\" in a pane of this session to set it up again.";
 
 pub fn blocks() -> Result<Vec<Block>> {
     Ok(

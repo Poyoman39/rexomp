@@ -59,6 +59,12 @@ enum Action {
     },
     #[command(about = "Show a live summary of the work in this worktree")]
     Status,
+    #[command(about = "Print what is wrong with this Rexomp session, if anything")]
+    Doctor,
+    #[command(about = "Set the director up again in this pane, when it was closed")]
+    Repair,
+    #[command(about = "Remove the links to worktree tabs closed outside Rexomp")]
+    Clean,
     #[command(about = "Read and update the Notion ticket of this worktree")]
     Ticket {
         #[command(subcommand)]
@@ -211,12 +217,13 @@ fn execute(action: Option<Action>) -> Result<()> {
             }
         },
         Some(Action::Report { message }) => rex::send(
-            &rex::director()?
-                .ok_or("no Director pane in this Rex session")?
-                .block_id,
+            &rex::director()?.ok_or(rex::NO_DIRECTOR)?.block_id,
             &message.join(" "),
         ),
         Some(Action::Setup { target }) => setup::run(target.is_some()),
+        Some(Action::Doctor) => startup::doctor(),
+        Some(Action::Repair) => startup::run(config_found),
+        Some(Action::Clean) => startup::clean(),
     }
 }
 

@@ -77,12 +77,7 @@ pub fn new(config: &config::Assistant, notion: Option<&Notion>) -> Result<Option
 }
 
 fn deliver(line: &str) -> Result<()> {
-    rex::send(
-        &rex::director()?
-            .ok_or("no Director pane in this Rex session")?
-            .block_id,
-        line,
-    )
+    rex::send(&rex::director()?.ok_or(rex::NO_DIRECTOR)?.block_id, line)
 }
 
 impl Assistant {

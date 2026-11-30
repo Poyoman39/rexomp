@@ -81,6 +81,33 @@ pub fn tab(branch: &str) -> Result<Option<String>> {
         .map(|window| window.window_id.clone()))
 }
 
+pub fn stale_tabs() -> Result<Vec<String>> {
+    let windows: Vec<String> = rex::windows()?
+        .into_iter()
+        .map(|window| window.window_id)
+        .collect();
+    let pattern = format!("^branch\\..*\\.{TAB}$");
+    Ok(crate::run("git", &["config", "--get-regexp", &pattern])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (key, window) = line.split_once(' ')?;
+            let branch = key
+                .strip_prefix("branch.")?
+                .strip_suffix(&format!(".{TAB}"))?;
+            (!windows.iter().any(|found| found == window)).then(|| branch.to_owned())
+        })
+        .collect())
+}
+
+pub fn forget_tab(branch: &str) -> Result<()> {
+    crate::run(
+        "git",
+        &["config", "--unset", &format!("branch.{branch}.{TAB}")],
+    )
+    .map(drop)
+}
+
 pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
     let exe = env::current_exe()?.to_string_lossy().into_owned();
     let report = format!(
