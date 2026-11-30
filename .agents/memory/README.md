@@ -31,6 +31,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`director-prompt.md`](decisions/tech/director-prompt.md)
   - [`config-file.md`](decisions/tech/config-file.md)
   - [`modular-architecture.md`](decisions/tech/modular-architecture.md)
+  - [`per-project-settings.md`](decisions/tech/per-project-settings.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)
   - [`notion-tickets.md`](knowledge/notion-tickets.md)
