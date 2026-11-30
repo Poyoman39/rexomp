@@ -10,3 +10,8 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+diffy.workspace = true
+rexomp-domain = { path = "../rexomp-domain" }
+sha2.workspace = true
