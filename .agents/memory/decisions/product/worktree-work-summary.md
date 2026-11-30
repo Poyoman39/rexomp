@@ -1,3 +1,6 @@
-# Git status in worktree tabs
+# Work summary in worktree tabs
 
-Decided: every worktree tab shows a live, read-only `git status`-style view of its worktree in a `Git` pane on the right of the tab's agent: the branch with its upstream and ahead/behind counts, staged, unstaged and untracked files, and the last commits. It refreshes every 2 seconds. The main tab does not get one.
+Decided: every worktree tab shows a live, read-only summary of the work in a `Work` pane on the right of the tab's agent: the task given when the worktree was created (kept in `git config branch.<branch>.description`), the latest todo list of the tab's agent (read from its omp session file), the commits made since the branch forked with their diff totals, and the uncommitted changes grouped as in `git status`, under a branch line with the upstream ahead/behind counts. It refreshes every 2 seconds. The main tab does not get one.
+
+The summary is interactive: a button and the `e` key open the editor on the worktree, and selecting an uncommitted file opens it. The editor is `[editor] command` in the config, `zed` by default. This is how a task is handed over to the editor when it grows.
+When the worktree was started from a ticket, its URL is kept in `git config branch.<branch>.rexomp-ticket`, and a button and the `t` key open it.
