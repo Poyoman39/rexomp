@@ -77,6 +77,12 @@ fn notes(old: (u64, u64, u64), new: (u64, u64, u64)) -> Result<String> {
         .join("\n\n"))
 }
 
+pub fn between(old: &str, new: &str) -> Option<String> {
+    notes(version(old)?, version(new)?)
+        .ok()
+        .filter(|notes| !notes.is_empty())
+}
+
 pub fn check() -> Option<String> {
     let stored = fs::read_to_string(state()?).ok();
     let Some(stored) = stored else {

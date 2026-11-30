@@ -65,6 +65,8 @@ enum Action {
     Repair,
     #[command(about = "Remove the links to worktree tabs closed outside Rexomp")]
     Clean,
+    #[command(about = "Update rexomp to the latest release now", visible_alias = "upgrade")]
+    Update,
     #[command(about = "Read and update the Notion ticket of this worktree")]
     Ticket {
         #[command(subcommand)]
@@ -224,12 +226,16 @@ fn execute(action: Option<Action>) -> Result<()> {
         Some(Action::Doctor) => startup::doctor(),
         Some(Action::Repair) => startup::run(config_found),
         Some(Action::Clean) => startup::clean(),
+        Some(Action::Update) => update::now(),
     }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if !matches!(cli.action, Some(Action::Preview | Action::Status)) {
+    if !matches!(
+        cli.action,
+        Some(Action::Preview | Action::Status | Action::Update)
+    ) {
         update::run();
     }
     execute(cli.action).map_or_else(
