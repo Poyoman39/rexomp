@@ -20,9 +20,11 @@ Run these inside a Rex terminal, from a git repository:
 
 - `rexomp`: sets up the session, with the director (omp) on the left and the preview on the right.
 - `rexomp preview`: your Notion tickets and the active worktrees, with the keyboard or the mouse. On a worktree: `Enter` opens its tab, `n` creates one, `d` removes it after a confirmation. On a ticket: `Enter` opens it in the browser, `w` starts a worktree for it. `q` quits.
-- `rexomp worktree new <branch>`: creates `../<project>-<branch>` on a new branch and opens it in a new tab running omp.
+- `rexomp worktree new <branch> [--task "<text>"]`: creates `../<project>-<branch>` on a new branch and opens it in a new tab running omp; `--task` becomes that omp's first message.
 - `rexomp report <message>`: types a message into the director pane.
 - `rexomp setup`: an agent sets up Notion and writes the config file (see [Notion setup](#notion-setup)).
+
+Inside Rexomp's omp sessions (director, work tabs, setup), `/rexomp:new-worktree <task>` proposes a branch name, asks you to confirm it and starts the work in a new tab, and the `rexomp` skill lists these commands. They come from a plugin directory Rexomp writes to `~/.local/share/rexomp/omp-plugin` and passes with `--plugin-dir`; a plain `omp` does not see them.
 
 Settings live in a TOML file. The first one found wins: `./.rexomp.toml`, then `.rexomp.toml` at the git root, then `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME/rexomp/config.toml` if set). `REXOMP_NOTION_TOKEN` in the environment overrides `notion.token`. When none exists, `rexomp` offers to create one.
 
