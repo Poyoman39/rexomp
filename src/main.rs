@@ -62,13 +62,23 @@ enum TicketAction {
     #[command(about = "Print the ticket's properties and its finish workflow as JSON")]
     Show,
     #[command(about = "Set one property to a Notion API value, after a confirmation")]
-    Set { property: String, value: String },
+    Set {
+        property: String,
+        value: String,
+        #[arg(long, help = "Write without asking: the user already confirmed")]
+        yes: bool,
+    },
     #[command(about = "Check the required properties, then apply the finish workflow")]
-    Finish,
+    Finish {
+        #[arg(long, help = "Write without asking: the user already confirmed")]
+        yes: bool,
+    },
     #[command(about = "Post a comment on the ticket, after a confirmation")]
     Comment {
         #[arg(required = true)]
         text: Vec<String>,
+        #[arg(long, help = "Post without asking: the user already confirmed")]
+        yes: bool,
     },
 }
 
@@ -81,6 +91,8 @@ enum WorktreeAction {
         task: Option<String>,
         #[arg(long, help = "Notion ticket URL of this work")]
         ticket: Option<String>,
+        #[arg(long, help = "Apply the ticket's start workflow without asking")]
+        yes: bool,
     },
 }
 
@@ -124,26 +136,46 @@ fn execute(action: Option<Action>) -> Result<()> {
                     branch,
                     task,
                     ticket,
+                    yes,
                 },
         }) => {
+            let plan = ticket
+                .as_deref()
+                .zip(active)
+                .map(|(url, notion)| ticket::start_plan(notion, url))
+                .transpose()?
+                .flatten();
+            let approved = plan
+                .as_ref()
+                .map(|plan| prompt::approve(&plan.question(), yes))
+                .transpose()?
+                .unwrap_or(false);
             worktree::new(
                 &branch,
                 zed_tasks.as_deref(),
                 task.as_deref(),
                 ticket.as_deref(),
             )?;
-            match (ticket, active) {
-                (Some(ticket), Some(notion)) => ticket::start(notion, &ticket),
-                _ => Ok(()),
+            match (plan, active) {
+                (Some(plan), Some(notion)) if approved => {
+                    println!("{}", ticket::apply(notion, &plan)?)
+                }
+                (Some(_), _) => println!("Nothing written."),
+                _ => {}
             }
+            Ok(())
         }
         Some(Action::Ticket { action }) => match action {
             TicketAction::Show => ticket::show(notion_required()?),
-            TicketAction::Set { property, value } => {
-                ticket::set(notion_required()?, &property, &value)
+            TicketAction::Set {
+                property,
+                value,
+                yes,
+            } => ticket::set(notion_required()?, &property, &value, yes),
+            TicketAction::Finish { yes } => ticket::finish(notion_required()?, yes),
+            TicketAction::Comment { text, yes } => {
+                ticket::comment(notion_required()?, &text.join(" "), yes)
             }
-            TicketAction::Finish => ticket::finish(notion_required()?),
-            TicketAction::Comment { text } => ticket::comment(notion_required()?, &text.join(" ")),
         },
         Some(Action::Report { message }) => rex::send(
             &rex::director()?

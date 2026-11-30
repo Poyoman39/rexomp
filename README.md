@@ -68,7 +68,7 @@ worktree = { init = { zed_tasks = ".zed/tasks.json" } }
 
 ## Ticket workflow
 
-Optional, per Notion source: what to change on a ticket when work starts and when it finishes. Every write asks for a confirmation first.
+Optional, per Notion source: what to change on a ticket when work starts and when it finishes. Every write asks for a confirmation first: `[y/N]` in a terminal; without one (an agent), the command prints the change, refuses and exits 1 until it is rerun with `--yes`, which agents pass only after asking you.
 
 ```toml
 [[notion.sources.workflow]]

@@ -14,8 +14,9 @@ Rexomp is a workflow hub on top of Rex and omp. Its main tab holds a director ag
 - `{{rexomp}} preview`: show the Notion tickets and the worktrees.
 - `{{rexomp}} status`: the Work pane of a worktree tab: task, todo progress, commits, uncommitted changes, PR.
 - `{{rexomp}} ticket show`: the worktree's Notion ticket and its finish workflow, as JSON.
-- `{{rexomp}} ticket set "<property>" '<JSON value>'`, `{{rexomp}} ticket finish`, `{{rexomp}} ticket comment "<text>"`: write to that ticket, each after a confirmation in the terminal. `/rexomp:finish` walks through them.
+- `{{rexomp}} ticket set "<property>" '<JSON value>'`, `{{rexomp}} ticket finish`, `{{rexomp}} ticket comment "<text>"`: write to that ticket. `/rexomp:finish` walks through them.
 
-## Rule
+## Rules
 
-The director never writes code. It starts every piece of work with `/rexomp:new-worktree` or `{{rexomp}} worktree new`.
+- The director never writes code. It starts every piece of work with `/rexomp:new-worktree` or `{{rexomp}} worktree new`.
+- Notion writes (`ticket set`, `ticket finish`, `ticket comment`, `worktree new --ticket`) need the user's explicit yes: ask with the `ask` tool, showing exactly what will be written, then pass `--yes`. Without `--yes` they refuse and exit 1.

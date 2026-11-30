@@ -109,12 +109,21 @@ fn load(notion: &Notion, url: &str) -> Result<Ticket> {
     })
 }
 
-fn current(notion: &Notion) -> Result<Ticket> {
+fn current_url() -> Result<String> {
     let branch = git::status()?.branch;
-    let url = git::branch_config(&branch, "rexomp-ticket").ok_or_else(|| {
-        format!("Branch {branch} has no ticket (git config branch.{branch}.rexomp-ticket)")
-    })?;
-    load(notion, &url)
+    git::branch_config(&branch, "rexomp-ticket").ok_or_else(|| {
+        format!("Branch {branch} has no ticket (git config branch.{branch}.rexomp-ticket)").into()
+    })
+}
+
+fn current_id() -> Result<(String, String)> {
+    let url = current_url()?;
+    let id = page_id(&url).ok_or_else(|| format!("No Notion page id in {url}"))?;
+    Ok((id, url))
+}
+
+fn current(notion: &Notion) -> Result<Ticket> {
+    load(notion, &current_url()?)
 }
 
 fn workflow<'a>(notion: &'a Notion, ticket: &Ticket) -> Option<&'a Workflow> {
@@ -174,17 +183,13 @@ pub fn apply(notion: &Notion, plan: &Plan) -> Result<String> {
     ))
 }
 
-fn confirm_and_apply(notion: &Notion, plan: &Plan) -> Result<()> {
-    if prompt::confirm(&plan.question()) {
+fn confirm_and_apply(notion: &Notion, plan: &Plan, yes: bool) -> Result<()> {
+    if prompt::approve(&plan.question(), yes)? {
         println!("{}", apply(notion, plan)?);
     } else {
         println!("Nothing written.");
     }
     Ok(())
-}
-
-pub fn start(notion: &Notion, url: &str) -> Result<()> {
-    start_plan(notion, url)?.map_or(Ok(()), |plan| confirm_and_apply(notion, &plan))
 }
 
 pub fn show(notion: &Notion) -> Result<()> {
@@ -238,21 +243,22 @@ pub fn show(notion: &Notion) -> Result<()> {
     Ok(())
 }
 
-pub fn set(notion: &Notion, property: &str, value: &str) -> Result<()> {
-    let ticket = current(notion)?;
+pub fn set(notion: &Notion, property: &str, value: &str, yes: bool) -> Result<()> {
+    let (id, url) = current_id()?;
     let value: Value =
         serde_json::from_str(value).map_err(|error| format!("Invalid JSON value: {error}"))?;
     confirm_and_apply(
         notion,
         &Plan {
-            id: ticket.id,
-            title: ticket.title,
+            id,
+            title: url,
             properties: Map::from_iter([(property.to_owned(), value)]),
         },
+        yes,
     )
 }
 
-pub fn finish(notion: &Notion) -> Result<()> {
+pub fn finish(notion: &Notion, yes: bool) -> Result<()> {
     let ticket = current(notion)?;
     let finish = finish_rule(notion, &ticket)?;
     let empty: Vec<&String> = finish
@@ -289,6 +295,7 @@ pub fn finish(notion: &Notion) -> Result<()> {
                 title: ticket.title.clone(),
                 properties: properties.clone(),
             },
+            yes,
         )?;
     }
     let names: Vec<&str> = properties
@@ -311,14 +318,11 @@ pub fn finish(notion: &Notion) -> Result<()> {
     Ok(())
 }
 
-pub fn comment(notion: &Notion, text: &str) -> Result<()> {
-    let ticket = current(notion)?;
-    if prompt::confirm(&format!(
-        "Post this comment on \"{}\"?\n{text}\n",
-        ticket.title
-    )) {
-        notion::comment(token(notion)?, &ticket.id, text)?;
-        println!("Comment posted on \"{}\"", ticket.title);
+pub fn comment(notion: &Notion, text: &str, yes: bool) -> Result<()> {
+    let (id, url) = current_id()?;
+    if prompt::approve(&format!("Post this comment on {url}?\n{text}"), yes)? {
+        notion::comment(token(notion)?, &id, text)?;
+        println!("Comment posted on {url}");
     } else {
         println!("Nothing written.");
     }
