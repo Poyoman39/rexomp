@@ -1,7 +1,8 @@
 use super::summary::Summary;
 use super::{App, Row};
+use crate::button::{self, Button, Kind};
 use crate::git::Change;
-use crate::ui::{self, Button};
+use crate::ui;
 use crate::zed::Task;
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
@@ -177,7 +178,7 @@ fn branch_line(app: &App) -> Line<'static> {
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let [branch, buttons, list, status, footer] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(button::HEIGHT),
         Constraint::Fill(1),
         Constraint::Length(2),
         Constraint::Length(1),
@@ -192,11 +193,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Some(Button::new(
             KeyCode::Char('e'),
             ui::editor_label(&app.editor),
+            Kind::Editor,
         )),
-        ticket.then(|| Button::new(KeyCode::Char('t'), "Open ticket")),
+        ticket.then(|| Button::new(KeyCode::Char('t'), "Open ticket", Kind::Ticket)),
         app.pr
             .as_ref()
-            .map(|_| Button::new(KeyCode::Char('p'), "Open PR")),
+            .map(|_| Button::new(KeyCode::Char('p'), "Open PR", Kind::Pr)),
     ]
     .into_iter()
     .flatten()
@@ -206,10 +208,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             .take(9)
             .zip('1'..='9')
             .filter(|(name, _)| app.tasks.iter().any(|task| task.name() == name.as_str()))
-            .map(|(name, digit)| Button::new(KeyCode::Char(digit), name)),
+            .map(|(name, digit)| Button::new(KeyCode::Char(digit), name, Kind::Task)),
     )
     .collect();
-    app.buttons = ui::buttons(frame, buttons, &row);
+    app.buttons = button::row(frame, buttons, &row, app.theme, app.hover);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Color::Cyan)

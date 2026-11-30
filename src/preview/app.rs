@@ -1,10 +1,11 @@
 use super::actions;
 use crate::Result;
+use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Notion};
 use crate::git::{self, Worktree};
 use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
-use crate::ui::{self, Button};
+use crate::ui;
 use crate::{ticket, whats_new};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -80,6 +81,9 @@ pub struct App {
     titles: Vec<String>,
     zed_tasks: Option<PathBuf>,
     editor: String,
+    pub theme: Theme,
+    pub hover: Option<Position>,
+    pointer: bool,
     extras: Option<Extras>,
     pub panel: Panel,
     pub rows: Vec<Row>,
@@ -128,12 +132,20 @@ fn rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
 }
 
 impl App {
-    pub fn new(notion: Option<Notion>, zed_tasks: Option<PathBuf>, editor: String) -> App {
+    pub fn new(
+        notion: Option<Notion>,
+        zed_tasks: Option<PathBuf>,
+        editor: String,
+        theme: Theme,
+    ) -> App {
         App {
             titles: notion.as_ref().map(notion::titles).unwrap_or_default(),
             notion,
             zed_tasks,
             editor,
+            theme,
+            hover: None,
+            pointer: false,
             extras: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
@@ -178,8 +190,8 @@ impl App {
                 .ticket()
                 .map(|_| {
                     vec![
-                        Button::new(KeyCode::Enter, "Open in browser"),
-                        Button::new(KeyCode::Char('w'), "Start work"),
+                        Button::new(KeyCode::Enter, "Open in browser", Kind::Browser),
+                        Button::new(KeyCode::Char('w'), "Start work", Kind::Start),
                     ]
                 })
                 .unwrap_or_default(),
@@ -187,20 +199,21 @@ impl App {
                 .worktree()
                 .map(|_| {
                     [
-                        Some(Button::new(KeyCode::Enter, "Open tab")),
+                        Some(Button::new(KeyCode::Enter, "Open tab", Kind::Tab)),
                         Some(Button::new(
                             KeyCode::Char('e'),
                             ui::editor_label(&self.editor),
+                            Kind::Editor,
                         )),
                         self.extras()
                             .and_then(|extras| extras.ticket.as_ref())
-                            .map(|_| Button::new(KeyCode::Char('t'), "Open ticket")),
+                            .map(|_| Button::new(KeyCode::Char('t'), "Open ticket", Kind::Ticket)),
                         self.extras()
                             .and_then(|extras| extras.pr.as_ref())
-                            .map(|_| Button::new(KeyCode::Char('p'), "Open PR")),
-                        Some(Button::new(KeyCode::Char('n'), "New worktree")),
+                            .map(|_| Button::new(KeyCode::Char('p'), "Open PR", Kind::Pr)),
+                        Some(Button::new(KeyCode::Char('n'), "New worktree", Kind::New)),
                         (!self.main_selected())
-                            .then(|| Button::new(KeyCode::Char('d'), "Remove").danger()),
+                            .then(|| Button::new(KeyCode::Char('d'), "Remove", Kind::Remove)),
                     ]
                     .into_iter()
                     .flatten()
@@ -481,7 +494,21 @@ impl App {
         }
     }
 
+    pub fn pointer(&mut self) {
+        let over = self.hover.is_some_and(|at| {
+            self.modal.is_none() && self.areas.buttons.iter().any(|(area, _)| area.contains(at))
+        });
+        if over != self.pointer {
+            self.pointer = over;
+            crate::button::pointer(over);
+        }
+    }
+
     pub fn mouse(&mut self, mouse: MouseEvent) {
+        if mouse.kind == MouseEventKind::Moved {
+            self.hover = Some(Position::new(mouse.column, mouse.row));
+            return;
+        }
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.click(Position::new(mouse.column, mouse.row))

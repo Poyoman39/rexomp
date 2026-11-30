@@ -27,6 +27,14 @@ Run these inside a Rex terminal, from a git repository:
 
 The editor is `zed` unless the config says otherwise: `[editor] command = "code"`.
 
+Buttons come in two styles, with Nerd Font icons unless `icons = false` (then the key letter replaces the icon):
+
+```toml
+[ui]
+button_style = "two-tone"   # or "outline"
+icons = true
+```
+
 Inside Rexomp's omp sessions (director, work tabs, setup), `/rexomp:new-worktree <task>` proposes a branch name, asks you to confirm it and starts the work in a new tab, and the `rexomp` skill lists these commands. They come from a plugin directory Rexomp writes to `~/.local/share/rexomp/omp-plugin` and passes with `--plugin-dir`; a plain `omp` does not see them.
 
 Settings live in a TOML file. The first one found wins: `./.rexomp.toml`, then `.rexomp.toml` at the git root, then `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME/rexomp/config.toml` if set). `REXOMP_NOTION_TOKEN` in the environment overrides `notion.token`. When none exists, `rexomp` offers to create one.

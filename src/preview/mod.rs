@@ -2,6 +2,7 @@ mod actions;
 mod app;
 mod view;
 
+use crate::button::Theme;
 use crate::config::Notion;
 use crate::{Result, whats_new};
 use app::App;
@@ -23,6 +24,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
         {
             app.update_extras();
             terminal.draw(|frame| view::draw(frame, app))?;
+            app.pointer();
             if event::poll(timeout)? {
                 match event::read()? {
                     Event::Key(key) => app.key(key),
@@ -35,8 +37,14 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     Ok(())
 }
 
-pub fn run(notion: Option<Notion>, zed_tasks: Option<PathBuf>, editor: String) -> Result<()> {
-    let mut app = App::new(notion, zed_tasks, editor);
+pub fn run(
+    notion: Option<Notion>,
+    zed_tasks: Option<PathBuf>,
+    editor: String,
+    (theme, warning): (Theme, Option<String>),
+) -> Result<()> {
+    let mut app = App::new(notion, zed_tasks, editor, theme);
+    app.status = warning.map(|warning| (warning, true));
     if let Some(text) = whats_new::check() {
         app.notice(text);
     }

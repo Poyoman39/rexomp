@@ -1,6 +1,7 @@
 mod summary;
 mod view;
 
+use crate::button::{self, Theme};
 use crate::config::Tasks;
 use crate::github::{self, Pr};
 use crate::zed::Task;
@@ -39,6 +40,9 @@ impl Row {
 
 pub struct App {
     editor: String,
+    theme: Theme,
+    hover: Option<Position>,
+    pointer: bool,
     main: PathBuf,
     tasks: Vec<Task>,
     pinned: Vec<String>,
@@ -216,6 +220,16 @@ impl App {
             self.action(KeyCode::Enter);
         }
     }
+
+    fn pointer(&mut self) {
+        let over = self
+            .hover
+            .is_some_and(|at| self.buttons.iter().any(|(area, _)| area.contains(at)));
+        if over != self.pointer {
+            self.pointer = over;
+            button::pointer(over);
+        }
+    }
 }
 
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
@@ -226,10 +240,14 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
             && let Some(timeout) = deadline.checked_duration_since(Instant::now())
         {
             terminal.draw(|frame| view::draw(frame, app))?;
+            app.pointer();
             if event::poll(timeout)? {
                 match event::read()? {
                     Event::Key(key) if key.is_press() => app.key(key.code),
                     Event::Mouse(mouse) => match mouse.kind {
+                        MouseEventKind::Moved => {
+                            app.hover = Some(Position::new(mouse.column, mouse.row))
+                        }
                         MouseEventKind::Down(MouseButton::Left) => {
                             app.click(Position::new(mouse.column, mouse.row))
                         }
@@ -245,12 +263,19 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     Ok(())
 }
 
-pub fn run(editor: String, config: Option<Tasks>) -> Result<()> {
+pub fn run(
+    editor: String,
+    config: Option<Tasks>,
+    (theme, theme_warning): (Theme, Option<String>),
+) -> Result<()> {
     let config = config.unwrap_or_default();
     let main = git::root()?;
     let (tasks, warning) = tasks::list(&config, &main);
     let mut app = App {
         editor,
+        theme,
+        hover: None,
+        pointer: false,
         main,
         tasks,
         pinned: config.pinned,
@@ -261,7 +286,7 @@ pub fn run(editor: String, config: Option<Tasks>) -> Result<()> {
         state: ListState::default(),
         pr: None,
         pr_checked: None,
-        status: warning.map(|warning| (warning, true)),
+        status: warning.or(theme_warning).map(|warning| (warning, true)),
         buttons: Vec::new(),
         list: Rect::default(),
         quit: false,

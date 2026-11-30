@@ -1,3 +1,4 @@
+mod button;
 mod config;
 mod first_start;
 mod git;
@@ -135,14 +136,15 @@ fn execute(action: Option<Action>) -> Result<()> {
         .as_ref()
         .map_or(2, config::Assistant::max_prepared);
     let config_found = config.is_some();
+    let theme = button::Theme::from_config(config.as_ref().and_then(|config| config.ui.as_ref()));
     let notion = config.and_then(|config| config.notion);
     let active = notion.as_ref().filter(|notion| !notion.is_off());
     let notion_required =
         || active.ok_or("No Notion settings for this project in the Rexomp config");
     match action {
         None => startup::run(config_found),
-        Some(Action::Preview) => preview::run(notion, zed_tasks, editor),
-        Some(Action::Status) => work::run(editor, tasks),
+        Some(Action::Preview) => preview::run(notion, zed_tasks, editor, theme),
+        Some(Action::Status) => work::run(editor, tasks, theme),
         Some(Action::Worktree {
             action:
                 WorktreeAction::New {

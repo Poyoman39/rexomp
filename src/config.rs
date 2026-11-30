@@ -15,6 +15,7 @@ pub struct Config {
     pub editor: Option<Editor>,
     pub persona: Option<Persona>,
     pub assistant: Option<Assistant>,
+    pub ui: Option<Ui>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, Project>,
 }
@@ -26,6 +27,7 @@ pub struct Project {
     pub editor: Option<Editor>,
     pub persona: Option<Persona>,
     pub assistant: Option<Assistant>,
+    pub ui: Option<Ui>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -36,6 +38,12 @@ pub struct Editor {
 #[derive(Deserialize, Serialize)]
 pub struct Persona {
     pub name: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Ui {
+    pub button_style: Option<String>,
+    pub icons: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -154,6 +162,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         editor,
         persona,
         assistant,
+        ui,
         projects,
     } = config;
     let entry = project
@@ -179,6 +188,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         editor: entry.editor.or(editor),
         persona: entry.persona.or(persona),
         assistant: entry.assistant.or(assistant),
+        ui: entry.ui.or(ui),
         projects: BTreeMap::new(),
     }
 }

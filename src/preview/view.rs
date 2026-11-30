@@ -1,5 +1,5 @@
 use super::app::{App, Modal, Panel, Row};
-use crate::ui;
+use crate::{button, ui};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -25,7 +25,11 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
     let buttons = if active { app.buttons() } else { Vec::new() };
     let [list, bar] = Layout::vertical([
         Constraint::Fill(1),
-        Constraint::Length(u16::from(!buttons.is_empty())),
+        Constraint::Length(if buttons.is_empty() {
+            0
+        } else {
+            button::HEIGHT
+        }),
     ])
     .areas(inner);
     app.areas.lists[panel.index()] = list;
@@ -39,7 +43,7 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
         &mut app.states[panel.index()],
     );
     if active {
-        app.areas.buttons = ui::buttons(frame, bar, &buttons);
+        app.areas.buttons = button::row(frame, bar, &buttons, app.theme, app.hover);
     }
 }
 

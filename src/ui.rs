@@ -1,70 +1,10 @@
 use crate::Result;
 use ratatui::Frame;
-use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Stylize};
-use ratatui::text::Span;
+use ratatui::style::Color;
 use ratatui::widgets::{ListState, Paragraph, Wrap};
 use std::process::{Command, Stdio};
 use std::thread;
-
-pub struct Button {
-    pub key: KeyCode,
-    pub label: String,
-    pub danger: bool,
-}
-
-impl Button {
-    pub fn new(key: KeyCode, label: &str) -> Button {
-        Button {
-            key,
-            label: label.to_owned(),
-            danger: false,
-        }
-    }
-
-    pub fn danger(self) -> Button {
-        Button {
-            danger: true,
-            ..self
-        }
-    }
-
-    fn text(&self) -> String {
-        let key = match self.key {
-            KeyCode::Enter => "⏎".to_owned(),
-            KeyCode::Char(character) => character.to_string(),
-            _ => String::new(),
-        };
-        format!("[{key} {}]", self.label)
-    }
-}
-
-pub fn buttons(frame: &mut Frame, area: Rect, buttons: &[Button]) -> Vec<(Rect, KeyCode)> {
-    buttons
-        .iter()
-        .scan(area.x, |x, button| {
-            let text = button.text();
-            let width = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
-            let rect = Rect::new(*x, area.y, width, 1).intersection(area);
-            *x = x.saturating_add(width + 1);
-            Some((rect, text, button))
-        })
-        .filter(|(rect, _, _)| !rect.is_empty())
-        .map(|(rect, text, button)| {
-            let span = Span::from(text).bold();
-            frame.render_widget(
-                if button.danger {
-                    span.red()
-                } else {
-                    span.cyan()
-                },
-                rect,
-            );
-            (rect, button.key)
-        })
-        .collect()
-}
 
 pub fn status(frame: &mut Frame, area: Rect, status: Option<&(String, bool)>) {
     if let Some((message, error)) = status {
