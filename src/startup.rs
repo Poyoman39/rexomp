@@ -5,23 +5,41 @@ use std::process::Command;
 
 const SUFFIX: &str = " - rexomp";
 
+fn name_main_tab(window: &str, project: &str) -> Result<()> {
+    let label = format!("★ {project}");
+    if rex::windows()?
+        .iter()
+        .any(|found| found.window_id == window && found.label == label)
+    {
+        return Ok(());
+    }
+    rex::rename_window(window, &label)
+}
+
 pub fn run(config_found: bool) -> Result<()> {
     let block =
         env::var("REX_BLOCK").map_err(|_| "rexomp must run inside Rex (REX_BLOCK is not set)")?;
-    if rex::session_label()?.ends_with(SUFFIX) {
-        return rex::focus(
-            &rex::director()?
-                .ok_or("no Director pane in this Rex session")?
-                .window_id,
-        );
+    if let Some(project) = rex::session_label()?.strip_suffix(SUFFIX) {
+        let window = rex::director()?
+            .ok_or("no Director pane in this Rex session")?
+            .window_id;
+        name_main_tab(&window, project)?;
+        return rex::focus(&window);
     }
     let root = git::root()?;
+    let project = git::project_name(&root);
     let exe = env::current_exe()?.to_string_lossy().into_owned();
     if !config_found && first_start::run()? {
         rex::new_window("Setup", &root.to_string_lossy(), &[&exe, "setup"])?;
     }
-    rex::rename_session(&format!("{}{SUFFIX}", git::project_name(&root)))?;
+    rex::rename_session(&format!("{project}{SUFFIX}"))?;
     rex::rename_block(&block, "Director")?;
+    if let Some(window) = rex::blocks()?
+        .into_iter()
+        .find(|found| found.block_id == block)
+    {
+        name_main_tab(&window.window_id, &project)?;
+    }
     rex::split(
         &block,
         "right",

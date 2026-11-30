@@ -13,17 +13,12 @@ fn name(worktree: &Worktree) -> String {
     })
 }
 
-pub fn label(worktree: &Worktree) -> String {
-    worktree::tab_label(&name(worktree))
-}
-
 pub fn open_worktree(worktree: &Worktree) -> Result<String> {
-    let label = label(worktree);
-    match rex::window(&label)? {
+    let branch = name(worktree);
+    let label = worktree::tab_label(&branch);
+    match worktree::tab(&branch)? {
         Some(window) => rex::focus(&window).map(|()| format!("Focused {label}")),
-        None => {
-            worktree::open(&name(worktree), &worktree.path, None).map(|_| format!("Opened {label}"))
-        }
+        None => worktree::open(&branch, &worktree.path, None).map(|_| format!("Opened {label}")),
     }
 }
 
@@ -57,12 +52,12 @@ pub fn remove_question(worktree: &Worktree) -> String {
     );
     format!(
         "Remove worktree {}? {uncommitted}, {unpushed}.",
-        label(worktree)
+        name(worktree)
     )
 }
 
 pub fn remove(worktree: &Worktree, force: bool) -> Result<String> {
-    if let Some(window) = rex::window(&label(worktree))? {
+    if let Some(window) = worktree::tab(&name(worktree))? {
         rex::close_window(&window)?;
     }
     git::remove_worktree(&worktree.path, force)?;

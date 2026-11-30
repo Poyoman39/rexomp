@@ -9,9 +9,9 @@ struct Session {
 }
 
 #[derive(Deserialize)]
-struct Window {
-    window_id: String,
-    label: String,
+pub struct Window {
+    pub window_id: String,
+    pub label: String,
 }
 
 #[derive(Deserialize)]
@@ -37,14 +37,12 @@ pub fn session_label() -> Result<String> {
     Ok(serde_json::from_str::<Session>(&run("rex", &["session", "inspect", "--json"])?)?.label)
 }
 
-pub fn window(label: &str) -> Result<Option<String>> {
-    Ok(
-        serde_json::from_str::<Session>(&run("rex", &["session", "inspect", "--json"])?)?
-            .windows
-            .into_iter()
-            .find(|window| window.label == label)
-            .map(|window| window.window_id),
-    )
+pub fn windows() -> Result<Vec<Window>> {
+    Ok(serde_json::from_str::<Session>(&run("rex", &["session", "inspect", "--json"])?)?.windows)
+}
+
+pub fn rename_window(window: &str, label: &str) -> Result<()> {
+    run("rex", &["window", "rename", window, label]).map(drop)
 }
 
 pub fn close_window(window: &str) -> Result<()> {

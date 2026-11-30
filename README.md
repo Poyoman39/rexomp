@@ -20,7 +20,7 @@ Run these inside a Rex terminal, from a git repository:
 
 - `rexomp`: sets up the session, with the director (omp) on the left and the preview on the right.
 - `rexomp preview`: your Notion tickets and the active worktrees, with the keyboard or the mouse. The selected row shows its actions as buttons: on a worktree, open its tab, open it in the editor, open its ticket or pull request, create a worktree, remove it (after a confirmation); on a ticket, open it in the browser or start a worktree for it. `q` quits.
-- `rexomp worktree new <branch> [--task "<text>"] [--ticket <url>] [--prepare]`: creates the worktree where Zed would (`../worktrees/<project>/<branch>/<project>`, or Zed's `git.worktree_directory` setting) on a new branch and opens it in a new tab running omp; `--task` becomes that omp's first message, and both are stored on the branch.
+- `rexomp worktree new <branch> [--task "<text>"] [--ticket <url>] [--prepare]`: creates the worktree where Zed would (`../worktrees/<project>/<branch>/<project>`, or Zed's `git.worktree_directory` setting) on a new branch and opens it in a new tab running omp; `--task` becomes that omp's first message, and both are stored on the branch. The main tab is named `★ <project>`; a worktree tab shows the branch type as a tag (`feat/login` → `[feat] login`, for `feat`, `fix`, `perf`, `refactor` and `chore`) and any other branch as `· <branch>`.
 - `rexomp report <message>`: types a message into the director pane.
 - `rexomp setup`: an agent sets up Notion and writes the config file (see [Notion setup](#notion-setup)).
 - `rexomp status`: the `Work` pane on the right of each worktree tab: the task, the agent's todo list, the commits since the base branch, the uncommitted changes and the pull request, with buttons to open the editor, a file, the ticket or the PR.
@@ -125,7 +125,7 @@ slack = { token = "xoxp-…", user = "U…" }         # messages that mention yo
 ```
 
 - **Watches:** new Notion tickets (every 5 s) and Slack mentions (every 60 s, user token with the `search:read` scope; `rexomp setup slack` lets an agent create it). Items already there when a source is enabled are not reported.
-- **Does by itself:** types each new item into the director pane, which starts a prepared worktree (tab `⚗ <branch>`) for a ticket or a bug report, or summarizes other Slack messages. The prepared tab's agent investigates, writes the fix and runs the checks, then reports "fix ready for review".
+- **Does by itself:** types each new item into the director pane, which starts a prepared worktree (tab `⚗ [fix] <name>`) for a ticket or a bug report, or summarizes other Slack messages. The prepared tab's agent investigates, writes the fix and runs the checks, then reports "fix ready for review".
 - **Never does:** commit, push, open a pull request, write to Notion or reply on Slack. A prepared worktree applies no ticket workflow; you review and take it from there.
 
 ## Screensaver

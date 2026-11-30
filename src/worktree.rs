@@ -3,6 +3,8 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
+const TAB: &str = "rexomp-tab";
+
 fn script(main: &Path, worktree: &str, tasks: &[zed::Task]) -> String {
     let steps = tasks
         .iter()
@@ -55,11 +57,28 @@ pub fn prepared_count() -> Result<usize> {
 }
 
 pub fn tab_label(branch: &str) -> String {
+    let short = match branch.split_once('/') {
+        Some((kind @ ("feat" | "fix" | "perf" | "refactor" | "chore"), name)) => {
+            format!("[{kind}] {name}")
+        }
+        _ => format!("· {branch}"),
+    };
     if is_prepared(branch) {
-        format!("⚗ {branch}")
+        format!("⚗ {short}")
     } else {
-        branch.to_owned()
+        short
     }
+}
+
+pub fn tab(branch: &str) -> Result<Option<String>> {
+    let stored = git::branch_config(branch, TAB);
+    let label = tab_label(branch);
+    let windows = rex::windows()?;
+    Ok(windows
+        .iter()
+        .find(|window| Some(&window.window_id) == stored.as_ref())
+        .or_else(|| windows.iter().find(|window| window.label == label))
+        .map(|window| window.window_id.clone()))
 }
 
 pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
@@ -82,6 +101,12 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )?;
+    if let Some(block) = rex::blocks()?
+        .into_iter()
+        .find(|block| block.block_id == omp)
+    {
+        git::set_branch_config(branch, TAB, &block.window_id)?;
+    }
     rex::split(&omp, "right", 40, "Work", path, false, &[&exe, "status"])
 }
 
