@@ -1,6 +1,6 @@
 use super::sprite::{CHOMP, Pose, SLEEP, WALK, WIDTH};
 use ratatui::buffer::Buffer;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 
 const TEXT: (u8, u8, u8) = (216, 216, 216);
 const NIGHT: f32 = 0.3;
@@ -69,6 +69,7 @@ pub struct Saver {
     phase: Phase,
     dim: f32,
     snores: u32,
+    speech: Option<(&'static str, u16)>,
 }
 
 fn rgb(color: Color) -> (u8, u8, u8) {
@@ -113,6 +114,7 @@ impl Saver {
             phase: Phase::Dusk(40),
             dim: 1.0,
             snores: 0,
+            speech: None,
         }
     }
 
@@ -234,6 +236,9 @@ impl Saver {
 
     pub fn step(&mut self, screen: &Buffer) {
         self.tick += 1;
+        self.speech = self
+            .speech
+            .and_then(|(text, left)| left.checked_sub(1).map(|left| (text, left)));
         self.settle_particles();
         self.phase = match self.phase {
             Phase::Dusk(left) => self.dusk(left),
@@ -248,6 +253,7 @@ impl Saver {
         self.dim = (self.dim - (1.0 - NIGHT) / 40.0).max(NIGHT);
         if left == 0 {
             self.x = -WIDTH;
+            self.speech = Some(("Pistaaache!", 40));
             Phase::Feast(360)
         } else {
             Phase::Dusk(left - 1)
@@ -288,6 +294,9 @@ impl Saver {
             .into_iter()
             .filter(|&(x, y)| self.solid(screen, x, y))
             .collect();
+        if !loose.is_empty() && self.speech.is_none() && self.random(30) == 0 {
+            self.speech = Some(("Croc-croc!", 20));
+        }
         loose.into_iter().for_each(|(x, y)| {
             if let Some(index) = self.index(x, y) {
                 self.eaten[index] = true;
@@ -432,6 +441,19 @@ impl Saver {
         });
         if !matches!(self.phase, Phase::Dusk(_)) {
             self.pose().draw(buffer);
+        }
+        if let Some((text, _)) = self.speech {
+            let x = u16::try_from((self.x + WIDTH / 2).max(0)).unwrap_or(0);
+            let y = u16::try_from((self.y / 2 - 1).max(0)).unwrap_or(0);
+            if x < width && y < height {
+                buffer.set_stringn(
+                    x,
+                    y,
+                    text,
+                    usize::from(width - x),
+                    Style::new().fg(Color::Rgb(181, 189, 104)).bold(),
+                );
+            }
         }
     }
 }
