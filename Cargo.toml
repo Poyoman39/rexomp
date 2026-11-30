@@ -13,6 +13,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+diffy = "0.5.2"
 fastrand = "2.5.0"
 json5 = "1.3.8"
 libc = "0.2.191"
