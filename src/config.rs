@@ -72,6 +72,37 @@ impl Notion {
 pub struct Source {
     pub database: String,
     pub filter: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflow: Vec<Workflow>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Workflow {
+    pub title_contains: Option<String>,
+    pub on_start: Option<Start>,
+    pub on_finish: Option<Finish>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Start {
+    pub set: Option<Value>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Finish {
+    #[serde(default)]
+    pub require: Vec<String>,
+    pub set: Option<Value>,
+    pub set_by: Option<SetBy>,
+    pub guide: Option<String>,
+    #[serde(default)]
+    pub comment_unless: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct SetBy {
+    pub property: String,
+    pub values: BTreeMap<String, Value>,
 }
 
 fn canonical(path: &str) -> PathBuf {

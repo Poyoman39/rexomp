@@ -1,5 +1,6 @@
 use crate::Result;
 use crate::config::{Notion, Source};
+use reqwest::StatusCode;
 use reqwest::blocking::{Client, RequestBuilder};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -86,6 +87,56 @@ fn call<T: DeserializeOwned>(request: RequestBuilder, token: &str) -> Result<T> 
         return Err(response.json::<Failure>()?.message.into());
     }
     Ok(response.json()?)
+}
+
+fn write(request: RequestBuilder, token: &str, capability: &str) -> Result<()> {
+    let response = request
+        .bearer_auth(token)
+        .header("Notion-Version", "2022-06-28")
+        .send()?;
+    if response.status() == StatusCode::FORBIDDEN {
+        return Err(format!(
+            "Notion refused the write: give the integration the \"{capability}\" capability at https://www.notion.so/profile/integrations ({})",
+            response.json::<Failure>()?.message
+        )
+        .into());
+    }
+    if !response.status().is_success() {
+        return Err(response.json::<Failure>()?.message.into());
+    }
+    Ok(())
+}
+
+pub fn page(token: &str, id: &str) -> Result<Value> {
+    call(Client::new().get(format!("{API}/pages/{id}")), token)
+}
+
+pub fn schema(token: &str, database: &str) -> Result<Value> {
+    call(
+        Client::new().get(format!("{API}/databases/{database}")),
+        token,
+    )
+}
+
+pub fn update(token: &str, id: &str, properties: &Value) -> Result<()> {
+    write(
+        Client::new()
+            .patch(format!("{API}/pages/{id}"))
+            .json(&json!({ "properties": properties })),
+        token,
+        "Update content",
+    )
+}
+
+pub fn comment(token: &str, id: &str, text: &str) -> Result<()> {
+    write(
+        Client::new().post(format!("{API}/comments")).json(&json!({
+            "parent": { "page_id": id },
+            "rich_text": [{ "text": { "content": text } }],
+        })),
+        token,
+        "Insert comments",
+    )
 }
 
 pub fn titles(notion: &Notion) -> Vec<String> {

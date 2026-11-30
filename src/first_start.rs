@@ -1,7 +1,7 @@
 use crate::config::{self, Config, Notion, Source};
+use crate::prompt::ask;
 use crate::{Result, notion};
 use std::env;
-use std::io::{self, Write};
 use std::iter;
 
 const TOKEN_HINT: &str = "secret of an internal integration created at https://www.notion.so/profile/integrations (https://developers.notion.com/docs/create-a-notion-integration)";
@@ -11,16 +11,6 @@ const DATABASE_HINT: &str = "Yours is missing? Connect the integration to the so
 const USER_HINT: &str = "On an error, enable \"Read user information\" in the integration's Capabilities, or paste your user id (https://developers.notion.com/reference/get-users).";
 
 const PROPERTY_HINT: &str = "The people column that holds you on your tickets.";
-
-fn ask(question: &str) -> Result<String> {
-    print!("{question}");
-    io::stdout().flush()?;
-    let mut answer = String::new();
-    if io::stdin().read_line(&mut answer)? == 0 {
-        return Err("no input".into());
-    }
-    Ok(answer.trim().to_owned())
-}
 
 fn pick(
     name: &str,
@@ -80,6 +70,7 @@ fn source(token: &str, user: &str, number: usize) -> Result<Source> {
     Ok(Source {
         database,
         filter: notion::people_filter(&property, user),
+        workflow: Vec::new(),
     })
 }
 

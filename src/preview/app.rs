@@ -5,7 +5,7 @@ use crate::git::{self, Worktree};
 use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
 use crate::ui::{self, Button};
-use crate::whats_new;
+use crate::{ticket, whats_new};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
@@ -38,11 +38,15 @@ pub enum Row {
     Ticket(Ticket),
 }
 
+pub enum Confirmed {
+    Remove { worktree: Worktree, force: bool },
+    Write(ticket::Plan),
+}
+
 pub enum Modal {
     Confirm {
         question: String,
-        worktree: Worktree,
-        force: bool,
+        action: Confirmed,
     },
     Input {
         title: String,
@@ -329,9 +333,25 @@ impl App {
         }
         self.modal = self.worktree().cloned().map(|worktree| Modal::Confirm {
             question: actions::remove_question(&worktree),
-            worktree,
-            force: false,
+            action: Confirmed::Remove {
+                worktree,
+                force: false,
+            },
         });
+    }
+
+    fn confirmed(&mut self, action: Confirmed) {
+        match action {
+            Confirmed::Remove { worktree, force } => self.remove(worktree, force),
+            Confirmed::Write(plan) => {
+                let result = self
+                    .notion
+                    .as_ref()
+                    .ok_or_else(|| "No Notion settings".into())
+                    .and_then(|notion| ticket::apply(notion, &plan));
+                self.report(result);
+            }
+        }
     }
 
     fn remove(&mut self, worktree: Worktree, force: bool) {
@@ -340,8 +360,10 @@ impl App {
                 self.status = Some((error.to_string(), true));
                 self.modal = Some(Modal::Confirm {
                     question: "Force remove? Uncommitted changes will be lost".to_owned(),
-                    worktree,
-                    force: true,
+                    action: Confirmed::Remove {
+                        worktree,
+                        force: true,
+                    },
                 });
             }
             result => self.report(result),
@@ -354,8 +376,23 @@ impl App {
             return;
         }
         let result = actions::new_worktree(branch.trim(), self.zed_tasks.as_deref(), ticket);
+        let created = result.is_ok();
         self.report(result);
         self.refresh();
+        let plan = ticket.filter(|_| created).and_then(|ticket| {
+            let notion = self.notion.as_ref().filter(|notion| !notion.is_off())?;
+            Some(ticket::start_plan(notion, &ticket.url))
+        });
+        match plan {
+            Some(Ok(Some(plan))) => {
+                self.modal = Some(Modal::Confirm {
+                    question: plan.question(),
+                    action: Confirmed::Write(plan),
+                })
+            }
+            Some(Err(error)) => self.status = Some((error.to_string(), true)),
+            _ => {}
+        }
     }
 
     pub fn key(&mut self, key: KeyEvent) {
@@ -386,20 +423,10 @@ impl App {
                 }
                 _ => self.modal = Some(Modal::Notice { text, scroll }),
             },
-            Modal::Confirm {
-                question,
-                worktree,
-                force,
-            } => match code {
-                KeyCode::Char('y' | 'Y') => self.remove(worktree, force),
+            Modal::Confirm { question, action } => match code {
+                KeyCode::Char('y' | 'Y') => self.confirmed(action),
                 KeyCode::Char('n' | 'N') | KeyCode::Esc | KeyCode::Enter => {}
-                _ => {
-                    self.modal = Some(Modal::Confirm {
-                        question,
-                        worktree,
-                        force,
-                    })
-                }
+                _ => self.modal = Some(Modal::Confirm { question, action }),
             },
             Modal::Input {
                 title,
@@ -468,9 +495,9 @@ impl App {
     fn click(&mut self, at: Position) {
         if let Some(modal) = self.modal.take() {
             match modal {
-                Modal::Confirm {
-                    worktree, force, ..
-                } if self.areas.yes.contains(at) => self.remove(worktree, force),
+                Modal::Confirm { action, .. } if self.areas.yes.contains(at) => {
+                    self.confirmed(action)
+                }
                 Modal::Confirm { .. } if self.areas.no.contains(at) => {}
                 Modal::Notice { .. } => self.dismiss_notice(),
                 modal => self.modal = Some(modal),

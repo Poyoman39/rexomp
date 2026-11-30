@@ -6,9 +6,11 @@ mod notion;
 mod persona;
 mod plugin;
 mod preview;
+mod prompt;
 mod rex;
 mod setup;
 mod startup;
+mod ticket;
 mod todo;
 mod ui;
 mod update;
@@ -48,6 +50,26 @@ enum Action {
     Setup,
     #[command(about = "Show a live summary of the work in this worktree")]
     Status,
+    #[command(about = "Read and update the Notion ticket of this worktree")]
+    Ticket {
+        #[command(subcommand)]
+        action: TicketAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum TicketAction {
+    #[command(about = "Print the ticket's properties and its finish workflow as JSON")]
+    Show,
+    #[command(about = "Set one property to a Notion API value, after a confirmation")]
+    Set { property: String, value: String },
+    #[command(about = "Check the required properties, then apply the finish workflow")]
+    Finish,
+    #[command(about = "Post a comment on the ticket, after a confirmation")]
+    Comment {
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -87,11 +109,14 @@ fn execute(action: Option<Action>) -> Result<()> {
     let zed_tasks = config
         .as_ref()
         .and_then(|config| config.worktree.as_ref()?.init.as_ref()?.zed_tasks.clone());
+    let config_found = config.is_some();
+    let notion = config.and_then(|config| config.notion);
+    let active = notion.as_ref().filter(|notion| !notion.is_off());
+    let notion_required =
+        || active.ok_or("No Notion settings for this project in the Rexomp config");
     match action {
-        None => startup::run(config.is_some()),
-        Some(Action::Preview) => {
-            preview::run(config.and_then(|config| config.notion), zed_tasks, editor)
-        }
+        None => startup::run(config_found),
+        Some(Action::Preview) => preview::run(notion, zed_tasks, editor),
         Some(Action::Status) => work::run(editor),
         Some(Action::Worktree {
             action:
@@ -100,12 +125,26 @@ fn execute(action: Option<Action>) -> Result<()> {
                     task,
                     ticket,
                 },
-        }) => worktree::new(
-            &branch,
-            zed_tasks.as_deref(),
-            task.as_deref(),
-            ticket.as_deref(),
-        ),
+        }) => {
+            worktree::new(
+                &branch,
+                zed_tasks.as_deref(),
+                task.as_deref(),
+                ticket.as_deref(),
+            )?;
+            match (ticket, active) {
+                (Some(ticket), Some(notion)) => ticket::start(notion, &ticket),
+                _ => Ok(()),
+            }
+        }
+        Some(Action::Ticket { action }) => match action {
+            TicketAction::Show => ticket::show(notion_required()?),
+            TicketAction::Set { property, value } => {
+                ticket::set(notion_required()?, &property, &value)
+            }
+            TicketAction::Finish => ticket::finish(notion_required()?),
+            TicketAction::Comment { text } => ticket::comment(notion_required()?, &text.join(" ")),
+        },
         Some(Action::Report { message }) => rex::send(
             &rex::director()?
                 .ok_or("no Director pane in this Rex session")?
