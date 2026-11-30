@@ -56,7 +56,7 @@ Worktree init (opt-in): Rexomp runs the tasks of a Zed `tasks.json` that have th
 zed_tasks = ".zed/tasks.json"
 ```
 
-Per-project settings: a `[projects."<folder>"]` entry applies to the repository whose main worktree is that folder, and to all its worktrees. Its `notion` or `worktree` table replaces the top-level one of the same name, and an empty table turns it off:
+Per-project settings: a `[projects."<folder>"]` entry applies to the repository whose main worktree is that folder, and to all its worktrees. Its `notion`, `worktree`, `editor` or `persona` table replaces the top-level one of the same name, and an empty table turns it off:
 
 ```toml
 [projects."~/code/rexomp"]
@@ -64,6 +64,18 @@ notion = {}
 
 [projects."~/code/other"]
 worktree = { init = { zed_tasks = ".zed/tasks.json" } }
+```
+
+## Personas
+
+Optional: the omp agents Rexomp starts can talk in character. Only the tone of their chat replies changes; code, commits and files stay neutral.
+
+- `poirot`: Hercode Poirot, a pun detective with an exaggerated Belgian accent.
+- `pistache`: Pistache, Rexomp's Branchiosaurus Rex mascot, an enthusiastic baby dinosaur.
+
+```toml
+[persona]
+name = "pistache"
 ```
 
 ## Notion setup
