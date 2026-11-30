@@ -1,8 +1,9 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Task {
@@ -89,4 +90,53 @@ pub fn tasks(path: &Path) -> Result<Vec<Task>> {
         .into_iter()
         .filter(|task| !task.is_init())
         .collect())
+}
+
+#[derive(Deserialize)]
+struct Settings {
+    git: Option<GitSettings>,
+}
+
+#[derive(Deserialize)]
+struct GitSettings {
+    worktree_directory: Option<String>,
+}
+
+fn setting(path: &Path) -> Option<String> {
+    json5::from_str::<Settings>(&fs::read_to_string(path).ok()?)
+        .ok()?
+        .git?
+        .worktree_directory
+}
+
+fn normalized(path: &Path) -> PathBuf {
+    path.components()
+        .fold(PathBuf::new(), |normalized, component| match component {
+            Component::ParentDir => normalized
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or(normalized),
+            Component::CurDir => normalized,
+            other => normalized.join(other),
+        })
+}
+
+pub fn worktree_path(main: &Path, project: &str, branch: &str) -> PathBuf {
+    let directory = setting(&main.join(".zed").join("settings.json"))
+        .or_else(|| {
+            setting(
+                &env::home_dir()?
+                    .join(".config")
+                    .join("zed")
+                    .join("settings.json"),
+            )
+        })
+        .unwrap_or_else(|| "../worktrees".to_owned());
+    let base = normalized(&main.join(directory.trim_end_matches('/')));
+    let base = if base.starts_with(main) {
+        base
+    } else {
+        base.join(project)
+    };
+    base.join(branch).join(project)
 }

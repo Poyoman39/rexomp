@@ -1,5 +1,6 @@
 use crate::{Result, git, plugin, rex, zed};
 use std::env;
+use std::fs;
 use std::path::Path;
 
 fn script(main: &Path, worktree: &str, tasks: &[zed::Task]) -> String {
@@ -87,14 +88,11 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
 pub fn create(request: &Request) -> Result<Created> {
     let branch = request.branch;
     let root = git::root()?;
-    let path = root
-        .with_file_name(format!(
-            "{}-{}",
-            git::project_name(&root),
-            branch.replace('/', "-")
-        ))
-        .to_string_lossy()
-        .into_owned();
+    let path = zed::worktree_path(&root, &git::project_name(&root), branch);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let path = path.to_string_lossy().into_owned();
     let (tasks, warning) = request
         .zed_tasks
         .map(|file| zed::init_tasks(&root.join(file)))
