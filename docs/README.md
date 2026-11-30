@@ -6,5 +6,6 @@
 - [Assistant](assistant.md): watching Notion and Slack, prepared worktrees, Slack setup.
 - [omp integration](omp.md): the director and work-tab agents, the plugin command and skill, personas.
 - [Releasing](releasing.md): for maintainers.
+- [Architecture](architecture.md): for contributors, the target architecture, built in `crates/` as a separate `rexomp-next` binary, not released, until it replaces `rexomp`.
 
 Back to the [README](../README.md).
