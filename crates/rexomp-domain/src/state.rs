@@ -1,0 +1,180 @@
+//! Project state as committed by the core and folded by every reader (§12.5). Times are Unix ms.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::OpId;
+
+/// Everything the reducer may change. Each field is one state file ([`Doc`]).
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct State {
+    pub project: Option<Project>,
+    pub masters: Vec<Master>,
+    pub workers: Vec<Worker>,
+    pub panes: Vec<Pane>,
+    pub debug_notes: BTreeMap<String, String>,
+}
+
+/// One state file. Every op touches exactly one.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Doc {
+    Project,
+    Masters,
+    Workers,
+    Panes,
+    DebugNotes,
+}
+
+impl Doc {
+    pub const ALL: [Doc; 5] = [
+        Doc::Project,
+        Doc::Masters,
+        Doc::Workers,
+        Doc::Panes,
+        Doc::DebugNotes,
+    ];
+
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Doc::Project => "project.json",
+            Doc::Masters => "masters.json",
+            Doc::Workers => "workers.json",
+            Doc::Panes => "panes.json",
+            Doc::DebugNotes => "debug-notes.json",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub root: String,
+    pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_from: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Master {
+    pub id: String,
+    pub block: String,
+    pub rex_session: String,
+    pub window: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omp_session_file: Option<String>,
+    pub started_at: u64,
+    pub last_active_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dashboard_block: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerStatus {
+    Active,
+    Wrapping,
+    Wrapped,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Link {
+    pub source: String,
+    pub id: String,
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Worker {
+    pub slug: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub title: String,
+    pub branch: String,
+    pub base: String,
+    pub worktree: String,
+    pub location_policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rex_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    pub status: WorkerStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub prepared: bool,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omp_session_file: Option<String>,
+    pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// The `WorkerSpawned` op that created this entry, so folding that op again is a no-op.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawned_by: Option<OpId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Column {
+    L,
+    R,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneKind {
+    Agent,
+    Service,
+    Ask,
+    Init,
+    Band,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneState {
+    Running,
+    Idle,
+    Closing,
+}
+
+/// A pane row, data only in this phase; the layout engine owns its meaning (§13).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Pane {
+    pub pane_id: String,
+    pub block: String,
+    pub anchor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col: Option<Column>,
+    pub kind: PaneKind,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub state: PaneState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_pgid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_pid: Option<u32>,
+    pub created_at: u64,
+}
