@@ -17,7 +17,6 @@ mod setup;
 mod startup;
 mod tasks;
 mod ticket;
-mod todo;
 mod ui;
 mod update;
 mod whats_new;

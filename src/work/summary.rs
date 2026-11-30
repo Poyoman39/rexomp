@@ -1,4 +1,4 @@
-use crate::{Result, git, todo, worktree};
+use crate::{Result, git, session, worktree};
 use std::path::PathBuf;
 
 pub struct Summary {
@@ -6,7 +6,7 @@ pub struct Summary {
     pub status: git::Status,
     pub task: Option<String>,
     pub ticket: Option<String>,
-    pub todo: Option<Vec<todo::Item>>,
+    pub todo: Option<Vec<session::Item>>,
     pub commits: Result<Vec<String>, String>,
     pub stat: String,
     pub prepared: bool,
@@ -28,7 +28,7 @@ pub fn load() -> Result<Summary> {
         prepared: worktree::is_prepared(&status.branch),
         task: git::branch_config(&status.branch, "description"),
         ticket: git::branch_config(&status.branch, "rexomp-ticket"),
-        todo: todo::latest(&root.canonicalize().unwrap_or_else(|_| root.clone())),
+        todo: session::read_todo(&root.canonicalize().unwrap_or_else(|_| root.clone())),
         root,
         status,
         commits,

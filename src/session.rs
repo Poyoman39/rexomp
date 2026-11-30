@@ -21,20 +21,42 @@ struct Line {
 struct Message {
     role: Option<String>,
     stop_reason: Option<String>,
+    tool_name: Option<String>,
+    details: Option<Details>,
     #[serde(default)]
     content: Vec<Content>,
+}
+
+#[derive(Deserialize)]
+struct Details {
+    #[serde(default)]
+    phases: Vec<Phase>,
+}
+
+#[derive(Deserialize)]
+struct Phase {
+    #[serde(default)]
+    tasks: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+pub struct Item {
+    pub content: String,
+    pub status: String,
 }
 
 #[derive(Deserialize)]
 struct Content {
     #[serde(rename = "type")]
     kind: Option<String>,
+    name: Option<String>,
     arguments: Option<Arguments>,
 }
 
 #[derive(Deserialize)]
 struct Arguments {
     command: Option<String>,
+    path: Option<String>,
 }
 
 fn get_dir(worktree: &Path) -> Option<PathBuf> {
@@ -65,23 +87,36 @@ pub fn get_newest(worktree: &Path) -> Option<PathBuf> {
         .max()
 }
 
+fn read_text(worktree: &Path) -> Option<String> {
+    fs::read_to_string(get_newest(worktree)?).ok()
+}
+
+fn parse_messages(text: &str) -> impl Iterator<Item = Message> + '_ {
+    text.lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Line>(line).ok()?.message)
+}
+
 fn has_report(message: &Message, report: &str) -> bool {
     message.content.iter().any(|content| {
         content.kind.as_deref() == Some("toolCall")
-            && content
-                .arguments
-                .as_ref()
-                .and_then(|arguments| arguments.command.as_deref())
-                .is_some_and(|command| command.contains(report))
+            && content.arguments.as_ref().is_some_and(|arguments| {
+                arguments
+                    .command
+                    .as_deref()
+                    .is_some_and(|command| command.contains(report))
+                    || (content.name.as_deref() == Some("write")
+                        && arguments
+                            .path
+                            .as_deref()
+                            .is_some_and(|path| path.starts_with("agent://")))
+            })
     })
 }
 
 pub fn read_state(worktree: &Path) -> Option<State> {
-    let text = fs::read_to_string(get_newest(worktree)?).ok()?;
-    let mut messages = text
-        .lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<Line>(line).ok()?.message);
+    let text = read_text(worktree)?;
+    let mut messages = parse_messages(&text);
     let last = messages.next()?;
     let idle =
         last.role.as_deref() == Some("assistant") && last.stop_reason.as_deref() != Some("toolUse");
@@ -101,4 +136,22 @@ pub fn read_state(worktree: &Path) -> Option<State> {
     } else {
         State::Waiting
     })
+}
+
+pub fn read_todo(worktree: &Path) -> Option<Vec<Item>> {
+    let text = read_text(worktree)?;
+    parse_messages(&text)
+        .find(|message| {
+            message.role.as_deref() == Some("toolResult")
+                && message.tool_name.as_deref() == Some("todo")
+                && message.details.is_some()
+        })?
+        .details
+        .map(|details| {
+            details
+                .phases
+                .into_iter()
+                .flat_map(|phase| phase.tasks)
+                .collect()
+        })
 }
