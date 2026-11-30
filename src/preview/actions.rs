@@ -1,4 +1,5 @@
 use crate::git::{self, Worktree};
+use crate::github::ReviewRequest;
 use crate::notion::Ticket;
 use crate::{Result, config, rex, run, worktree};
 use std::path::Path;
@@ -22,23 +23,44 @@ pub fn open_worktree(worktree: &Worktree) -> Result<String> {
     }
 }
 
+fn to_report(created: worktree::Created) -> String {
+    created.warning.map_or_else(
+        || format!("Created {}", created.path),
+        |warning| format!("Created {} ({warning})", created.path),
+    )
+}
+
 pub fn new_worktree(
     branch: &str,
     zed_tasks: Option<&Path>,
     ticket: Option<&Ticket>,
 ) -> Result<String> {
     let task = ticket.map(|ticket| format!("Work on this issue: {}", ticket.title));
-    let created = worktree::create(&worktree::Request {
+    worktree::create(&worktree::Request {
         branch,
         zed_tasks,
         task: task.as_deref(),
         ticket: ticket.map(|ticket| ticket.url.as_str()),
         prepare: false,
-    })?;
-    Ok(created.warning.map_or_else(
-        || format!("Created {}", created.path),
-        |warning| format!("Created {} ({warning})", created.path),
-    ))
+        existing: false,
+    })
+    .map(to_report)
+}
+
+pub fn start_review(request: &ReviewRequest, zed_tasks: Option<&Path>) -> Result<String> {
+    let task = format!(
+        "Review pull request #{} {}: {}",
+        request.number, request.title, request.url
+    );
+    worktree::create(&worktree::Request {
+        branch: &request.head_ref_name,
+        zed_tasks,
+        task: Some(task.as_str()),
+        ticket: None,
+        prepare: false,
+        existing: true,
+    })
+    .map(to_report)
 }
 
 pub fn remove_question(worktree: &Worktree) -> String {
@@ -72,6 +94,11 @@ pub fn close_tab(window: &str, branch: &str) -> Result<String> {
 pub fn open_ticket(ticket: &Ticket) -> Result<String> {
     run("open", &[&ticket.url])?;
     Ok(format!("Opened {}", ticket.title))
+}
+
+pub fn open_review_request(request: &ReviewRequest) -> Result<String> {
+    run("open", &[&request.url])?;
+    Ok(format!("Opened PR #{}", request.number))
 }
 
 pub fn slug(title: &str) -> String {

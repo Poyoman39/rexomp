@@ -42,6 +42,7 @@ pub struct Request<'a> {
     pub task: Option<&'a str>,
     pub ticket: Option<&'a str>,
     pub prepare: bool,
+    pub existing: bool,
 }
 
 pub fn is_prepared(branch: &str) -> bool {
@@ -185,7 +186,11 @@ pub fn create(request: &Request) -> Result<Created> {
             |error| (Vec::new(), Some(format!("worktree init skipped: {error}"))),
             |tasks| (tasks.unwrap_or_default(), None),
         );
-    git::add_worktree(&path, branch)?;
+    if request.existing {
+        git::add_existing_worktree(&path, branch)?;
+    } else {
+        git::add_worktree(&path, branch)?;
+    }
     [
         ("description", request.task),
         ("rexomp-ticket", request.ticket),

@@ -46,6 +46,11 @@ pub fn add_worktree(path: &str, branch: &str) -> Result<()> {
     run("git", &["worktree", "add", "-b", branch, path]).map(drop)
 }
 
+pub fn add_existing_worktree(path: &str, branch: &str) -> Result<()> {
+    run("git", &["fetch", "origin", branch])?;
+    run("git", &["worktree", "add", path, branch]).map(drop)
+}
+
 pub fn uncommitted(path: &str) -> Result<usize> {
     Ok(run("git", &["-C", path, "status", "--porcelain"])?
         .lines()
@@ -98,6 +103,31 @@ pub fn branch_config(branch: &str, key: &str) -> Option<String> {
 
 pub fn set_branch_config(branch: &str, key: &str, value: &str) -> Result<()> {
     run("git", &["config", &format!("branch.{branch}.{key}"), value]).map(drop)
+}
+
+pub fn get_ticket_branches() -> Vec<(String, String)> {
+    run(
+        "git",
+        &["config", "--get-regexp", r"^branch\..*\.rexomp-ticket$"],
+    )
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|line| {
+        let (key, url) = line.split_once(' ')?;
+        let branch = key
+            .strip_prefix("branch.")?
+            .strip_suffix(".rexomp-ticket")?;
+        Some((url.to_owned(), branch.to_owned()))
+    })
+    .collect()
+}
+
+pub fn get_github_repo() -> Option<String> {
+    let url = run("git", &["remote", "get-url", "origin"]).ok()?;
+    let (_, path) = url.trim().split_once("github.com")?;
+    let path = path.trim_start_matches([':', '/']);
+    let repo = path.strip_suffix(".git").unwrap_or(path);
+    (repo.split('/').count() == 2).then(|| repo.to_owned())
 }
 
 pub struct Change {

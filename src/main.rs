@@ -218,6 +218,7 @@ fn execute(action: Option<Action>) -> Result<()> {
                 task: task.as_deref(),
                 ticket: ticket.as_deref(),
                 prepare,
+                existing: false,
             })?;
             match (plan, active) {
                 (Some(plan), Some(notion)) if approved => {

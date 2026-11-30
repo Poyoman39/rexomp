@@ -1,0 +1,8 @@
+# Linked pull request on tickets
+
+Decided: a ticket row in the Issues panel ends with a compact summary of its linked pull request, for example `#471 open · review ✓` (`✓` approved, `✗` changes requested, nothing otherwise). No linked pull request shows nothing.
+
+- GitHub issue: the first pull request GitHub links as closing the issue (`closedByPullRequestsReferences`).
+- Notion ticket: the pull request of the branch whose `git config branch.<branch>.rexomp-ticket` is the ticket URL.
+
+Both are read by the background refresh, like the rest of the panel (see [`../tech/responsive-ui.md`](../tech/responsive-ui.md)).

@@ -30,14 +30,14 @@ impl Check {
     }
 }
 
-pub fn pr(branch: &str) -> Option<Pr> {
+pub fn pr(selector: &str) -> Option<Pr> {
     serde_json::from_str(
         &run(
             "gh",
             &[
                 "pr",
                 "view",
-                branch,
+                selector,
                 "--json",
                 "number,url,state,isDraft,reviewDecision,statusCheckRollup",
             ],
@@ -48,13 +48,21 @@ pub fn pr(branch: &str) -> Option<Pr> {
 }
 
 #[derive(Deserialize)]
+struct Linked {
+    url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Issue {
     number: u64,
     title: String,
     url: String,
+    #[serde(default)]
+    closed_by_pull_requests_references: Vec<Linked>,
 }
 
-pub fn issues(repo: &str) -> Result<Vec<Ticket>> {
+pub fn issues(repo: &str) -> Result<Vec<(Ticket, Option<Pr>)>> {
     let issues: Vec<Issue> = serde_json::from_str(&run(
         "gh",
         &[
@@ -67,20 +75,71 @@ pub fn issues(repo: &str) -> Result<Vec<Ticket>> {
             "--state",
             "open",
             "--json",
-            "number,title,url",
+            "number,title,url,closedByPullRequestsReferences",
         ],
     )?)?;
     Ok(issues
         .into_iter()
-        .map(|issue| Ticket {
-            id: issue.url.clone(),
-            title: format!("#{} {}", issue.number, issue.title),
-            url: issue.url,
+        .map(|issue| {
+            let linked = issue
+                .closed_by_pull_requests_references
+                .first()
+                .and_then(|linked| pr(&linked.url));
+            (
+                Ticket {
+                    id: issue.url.clone(),
+                    title: format!("#{} {}", issue.number, issue.title),
+                    url: issue.url,
+                },
+                linked,
+            )
         })
         .collect())
 }
 
+#[derive(Deserialize, Clone)]
+pub struct Author {
+    pub login: String,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewRequest {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub head_ref_name: String,
+    pub author: Author,
+}
+
+pub fn get_review_requests(repo: &str) -> Result<Vec<ReviewRequest>> {
+    Ok(serde_json::from_str(&run(
+        "gh",
+        &[
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--search",
+            "review-requested:@me",
+            "--state",
+            "open",
+            "--json",
+            "number,title,url,headRefName,author",
+        ],
+    )?)?)
+}
+
 impl Pr {
+    pub fn to_compact(&self) -> String {
+        let review = match self.review_decision.as_deref() {
+            Some("APPROVED") => " · review ✓",
+            Some("CHANGES_REQUESTED") => " · review ✗",
+            _ => "",
+        };
+        format!("#{} {}{review}", self.number, self.state.to_lowercase())
+    }
+
     pub fn summary(&self) -> String {
         let review = self
             .review_decision

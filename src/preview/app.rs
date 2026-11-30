@@ -3,7 +3,7 @@ use super::worker::{self, Message};
 use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Github, Notion};
 use crate::git::{self, Worktree};
-use crate::github::{self, Pr};
+use crate::github::{self, Pr, ReviewRequest};
 use crate::notion::{self, Ticket};
 use crate::rex::{self, Window};
 use crate::session::{self, State};
@@ -18,6 +18,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const NO_TICKETS: &str = "No open tickets";
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Panel {
@@ -37,8 +38,19 @@ impl Panel {
 pub enum Row {
     Heading(String),
     Error(String),
-    Empty,
-    Ticket(Ticket),
+    Empty(&'static str),
+    Ticket(Ticket, Option<Pr>),
+    Review(ReviewRequest),
+}
+
+impl Row {
+    fn get_id(&self) -> Option<&str> {
+        match self {
+            Row::Ticket(ticket, _) => Some(&ticket.id),
+            Row::Review(request) => Some(&request.url),
+            Row::Heading(_) | Row::Error(_) | Row::Empty(_) => None,
+        }
+    }
 }
 
 pub struct Entry {
@@ -115,19 +127,26 @@ pub struct App {
     pub quit: bool,
 }
 
-fn section(heading: String, tickets: crate::Result<Vec<Ticket>>) -> Vec<Row> {
+fn section(heading: String, items: crate::Result<Vec<Row>>, empty: &'static str) -> Vec<Row> {
     iter::once(Row::Heading(heading))
-        .chain(tickets.map_or_else(
+        .chain(items.map_or_else(
             |error| vec![Row::Error(error.to_string())],
-            |tickets| {
-                if tickets.is_empty() {
-                    vec![Row::Empty]
+            |items| {
+                if items.is_empty() {
+                    vec![Row::Empty(empty)]
                 } else {
-                    tickets.into_iter().map(Row::Ticket).collect()
+                    items
                 }
             },
         ))
         .collect()
+}
+
+fn find_linked_pr(ticket: &Ticket, branches: &[(String, String)]) -> Option<Pr> {
+    branches
+        .iter()
+        .find(|(url, _)| *url == ticket.url)
+        .and_then(|(_, branch)| github::pr(branch))
 }
 
 fn notion_rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
@@ -145,10 +164,25 @@ fn notion_rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
             ))]
         },
         |notion| {
+            let branches = git::get_ticket_branches();
             titles
                 .iter()
                 .zip(notion::tickets(notion))
-                .flat_map(|(title, tickets)| section(title.clone(), tickets))
+                .flat_map(|(title, tickets)| {
+                    section(
+                        title.clone(),
+                        tickets.map(|tickets| {
+                            tickets
+                                .into_iter()
+                                .map(|ticket| {
+                                    let linked = find_linked_pr(&ticket, &branches);
+                                    Row::Ticket(ticket, linked)
+                                })
+                                .collect()
+                        }),
+                        NO_TICKETS,
+                    )
+                })
                 .collect()
         },
     )
@@ -161,14 +195,34 @@ fn rows(notion: Option<&Notion>, github: Option<&Github>, titles: &[String]) -> 
     } else {
         notion_rows(notion, titles)
     };
+    let repo = github
+        .map(|github| github.repo.clone())
+        .or_else(git::get_github_repo);
     notion_section
         .into_iter()
         .chain(github.into_iter().flat_map(|github| {
             section(
                 format!("GitHub · {}", github.repo),
-                github::issues(&github.repo),
+                github::issues(&github.repo).map(|issues| {
+                    issues
+                        .into_iter()
+                        .map(|(ticket, linked)| Row::Ticket(ticket, linked))
+                        .collect()
+                }),
+                NO_TICKETS,
             )
         }))
+        .chain(
+            repo.and_then(|repo| github::get_review_requests(&repo).ok())
+                .into_iter()
+                .flat_map(|requests| {
+                    section(
+                        "Review requests".to_owned(),
+                        Ok(requests.into_iter().map(Row::Review).collect()),
+                        "No review requests",
+                    )
+                }),
+        )
         .collect()
 }
 
@@ -409,16 +463,19 @@ impl App {
     }
 
     fn refreshed(&mut self, rows: Vec<Row>, entries: Result<Vec<Entry>, String>) {
-        let ticket = self.ticket().map(|ticket| ticket.id.clone());
+        let selected = self
+            .get_selected_row()
+            .and_then(Row::get_id)
+            .map(str::to_owned);
         let branch = self.entry().map(|entry| entry.branch.clone());
         let previous = self.states.each_ref().map(ListState::selected);
         self.rows = rows;
         self.entries = entries;
-        let ticket_index = ticket
+        let ticket_index = selected
             .and_then(|id| {
                 self.rows
                     .iter()
-                    .position(|row| matches!(row, Row::Ticket(found) if found.id == id))
+                    .position(|row| row.get_id() == Some(id.as_str()))
             })
             .or_else(|| self.nearest(Panel::Issues, previous[0]));
         let worktree_index = branch
@@ -515,7 +572,8 @@ impl App {
     fn buttons_for(&self, panel: Panel) -> Vec<Button> {
         match panel {
             Panel::Issues => self
-                .ticket()
+                .get_selected_row()
+                .and_then(Row::get_id)
                 .map(|_| {
                     vec![
                         Button::new(KeyCode::Enter, "Open in browser", Kind::Browser),
@@ -577,9 +635,20 @@ impl App {
         }
     }
 
+    fn get_selected_row(&self) -> Option<&Row> {
+        self.rows.get(self.states[0].selected()?)
+    }
+
     pub fn ticket(&self) -> Option<&Ticket> {
-        match self.rows.get(self.states[0].selected()?)? {
-            Row::Ticket(ticket) => Some(ticket),
+        match self.get_selected_row()? {
+            Row::Ticket(ticket, _) => Some(ticket),
+            _ => None,
+        }
+    }
+
+    fn get_review_request(&self) -> Option<&ReviewRequest> {
+        match self.get_selected_row()? {
+            Row::Review(request) => Some(request),
             _ => None,
         }
     }
@@ -598,7 +667,7 @@ impl App {
                 .rows
                 .iter()
                 .enumerate()
-                .filter(|(_, row)| matches!(row, Row::Ticket(_)))
+                .filter(|(_, row)| row.get_id().is_some())
                 .map(|(index, _)| index)
                 .collect(),
             Panel::Worktrees => (0..self.entries.as_ref().map_or(0, Vec::len)).collect(),
@@ -635,6 +704,10 @@ impl App {
                 if let Some(ticket) = self.ticket().cloned() {
                     self.start("Opening the ticket", move || {
                         Message::Done(text(actions::open_ticket(&ticket)))
+                    });
+                } else if let Some(request) = self.get_review_request().cloned() {
+                    self.start("Opening the pull request", move || {
+                        Message::Done(text(actions::open_review_request(&request)))
                     });
                 }
             }
@@ -705,6 +778,14 @@ impl App {
                 ticket.as_ref(),
             )),
             ticket,
+        });
+    }
+
+    fn start_review(&mut self, request: ReviewRequest) {
+        let zed_tasks = self.zed_tasks.clone();
+        self.start("Creating the worktree", move || Message::Created {
+            result: text(actions::start_review(&request, zed_tasks.as_deref())),
+            ticket: None,
         });
     }
 
@@ -783,11 +864,15 @@ impl App {
             (KeyCode::Char('c'), Panel::Worktrees) => self.close_tab(),
             (KeyCode::Char('e' | 't' | 'p'), Panel::Worktrees) => self.open_extra(code),
             (KeyCode::Char('w'), Panel::Issues) => {
-                self.modal = self.ticket().cloned().map(|ticket| Modal::Input {
-                    title: "Branch for this ticket".to_owned(),
-                    text: actions::slug(&ticket.title),
-                    ticket: Some(ticket),
-                })
+                if let Some(request) = self.get_review_request().cloned() {
+                    self.start_review(request);
+                } else {
+                    self.modal = self.ticket().cloned().map(|ticket| Modal::Input {
+                        title: "Branch for this ticket".to_owned(),
+                        text: actions::slug(&ticket.title),
+                        ticket: Some(ticket),
+                    });
+                }
             }
             _ => {}
         }

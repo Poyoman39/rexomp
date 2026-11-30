@@ -43,6 +43,35 @@ fn build_entry_item(entry: &Entry) -> ListItem<'static> {
     ))
 }
 
+fn get_char_width(character: char) -> usize {
+    Span::raw(&*character.encode_utf8(&mut [0; 4])).width()
+}
+
+fn to_fitted(text: &str, room: usize) -> String {
+    if Span::raw(text).width() <= room {
+        return text.to_owned();
+    }
+    text.chars()
+        .scan(0, |used, character| {
+            *used += get_char_width(character);
+            Some((*used, character))
+        })
+        .take_while(|(used, _)| *used < room)
+        .map(|(_, character)| character)
+        .chain(iter::once('…'))
+        .collect()
+}
+
+fn build_row_item(title: &str, suffix: Option<Span<'static>>, width: usize) -> ListItem<'static> {
+    let room = width.saturating_sub(2 + suffix.as_ref().map_or(0, Span::width));
+    ListItem::new(Line::from(
+        [Span::raw("  "), Span::raw(to_fitted(title, room))]
+            .into_iter()
+            .chain(suffix)
+            .collect::<Vec<_>>(),
+    ))
+}
+
 fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<ListItem>) {
     let active = app.panel == panel;
     let title = match panel {
@@ -197,14 +226,28 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         );
     }
     app.areas.panels = [issues, worktrees];
+    let width = usize::from(issues.width.saturating_sub(2));
     let issue_items = app
         .rows
         .iter()
         .map(|row| match row {
-            Row::Heading(title) => ListItem::new(Line::from(title.clone()).bold().light_yellow()),
-            Row::Error(error) => ListItem::new(Line::from(error.clone()).red()),
-            Row::Empty => ListItem::new(Line::from("  No open tickets").dark_gray()),
-            Row::Ticket(ticket) => ListItem::new(format!("  {}", ticket.title)),
+            Row::Heading(title) => {
+                ListItem::new(Line::from(to_fitted(title, width)).bold().light_yellow())
+            }
+            Row::Error(error) => ListItem::new(Line::from(to_fitted(error, width)).red()),
+            Row::Empty(text) => ListItem::new(Line::from(format!("  {text}")).dark_gray()),
+            Row::Ticket(ticket, linked) => build_row_item(
+                &ticket.title,
+                linked
+                    .as_ref()
+                    .map(|pr| format!("  {}", pr.to_compact()).dark_gray()),
+                width,
+            ),
+            Row::Review(request) => build_row_item(
+                &format!("#{} {}", request.number, request.title),
+                Some(format!(" · @{}", request.author.login).dark_gray()),
+                width,
+            ),
         })
         .collect();
     let worktree_items = app.entries.as_ref().map_or_else(
