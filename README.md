@@ -19,7 +19,7 @@ Rexomp updates itself each time it starts.
 Run these inside a Rex terminal, from a git repository:
 
 - `rexomp`: sets up the session, with the director (omp) on the left and the preview on the right.
-- `rexomp preview`: shows your Notion tickets and the active worktrees (`q` quits).
+- `rexomp preview`: your Notion tickets and the active worktrees, with the keyboard or the mouse. On a worktree: `Enter` opens its tab, `n` creates one, `d` removes it after a confirmation. On a ticket: `Enter` opens it in the browser, `w` starts a worktree for it. `q` quits.
 - `rexomp worktree new <branch>`: creates `../<project>-<branch>` on a new branch and opens it in a new tab running omp.
 - `rexomp report <message>`: types a message into the director pane.
 - `rexomp setup`: an agent sets up Notion and writes the config file (see [Notion setup](#notion-setup)).
