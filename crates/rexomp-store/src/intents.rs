@@ -106,6 +106,18 @@ impl Intents {
         }
     }
 
+    /// Links an intent whose id the caller derived from its source, so queueing it twice is a
+    /// no-op: `false` when that id is already pending.
+    pub fn link(dir: &StateDir, intent: &Intent) -> Result<bool> {
+        dir.create()?;
+        let path = dir.intents().join(format!("{}.json", intent.id));
+        let bytes = serde_json::to_vec(intent).at(&path)?;
+        match Atomic::create_new(&dir.tmp(), &path, &bytes) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            other => other.at(&path).map(|()| true),
+        }
+    }
+
     /// `None` when the file is gone: the core applied it meanwhile.
     pub fn read(file: &PendingFile) -> Result<Option<IntentFile>> {
         let bytes = match fs::read(&file.path) {
