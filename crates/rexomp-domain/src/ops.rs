@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::OpId;
+use crate::memory::{MemoryConflict, MemoryKit};
 use crate::state::{Doc, Master, Pane, PaneState, Project, State, Worker, WorkerStatus};
 
 /// One intent file: `intents/<id>.json`.
@@ -84,6 +85,28 @@ pub enum Op {
     DebugNoteRemoved {
         key: String,
     },
+    /// Writes a memory file. `base` is the content the writer started from (`None`: the file did
+    /// not exist); when the file moved on since, the core merges again (§6.5).
+    MemoryPut {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        content: String,
+    },
+    MemoryRemoved {
+        path: String,
+        base: String,
+    },
+    MemoryMoved {
+        from: String,
+        to: String,
+    },
+    /// One line of the weekly done log, written at wrap commit.
+    DoneLogged {
+        week: String,
+        slug: String,
+        line: String,
+    },
 }
 
 impl Op {
@@ -97,6 +120,10 @@ impl Op {
             Op::WorkerSpawned { .. } | Op::WorkerTab { .. } => Doc::Workers,
             Op::PaneOpened { .. } | Op::PaneStateSet { .. } | Op::PaneClosed { .. } => Doc::Panes,
             Op::DebugNoteSet { .. } | Op::DebugNoteRemoved { .. } => Doc::DebugNotes,
+            Op::MemoryPut { .. }
+            | Op::MemoryRemoved { .. }
+            | Op::MemoryMoved { .. }
+            | Op::DoneLogged { .. } => Doc::Memory,
         }
     }
 
@@ -113,6 +140,10 @@ impl Op {
             Op::PaneClosed { .. } => "PaneClosed",
             Op::DebugNoteSet { .. } => "DebugNoteSet",
             Op::DebugNoteRemoved { .. } => "DebugNoteRemoved",
+            Op::MemoryPut { .. } => "MemoryPut",
+            Op::MemoryRemoved { .. } => "MemoryRemoved",
+            Op::MemoryMoved { .. } => "MemoryMoved",
+            Op::DoneLogged { .. } => "DoneLogged",
         }
     }
 }
@@ -128,11 +159,16 @@ pub enum Effect {
 #[error("{reason}")]
 pub struct Rejection {
     pub reason: String,
+    /// Set when a memory write lost a merge: its content must be kept aside, never dropped.
+    pub conflict: Option<MemoryConflict>,
 }
 
 impl Rejection {
     fn new(reason: String) -> Rejection {
-        Rejection { reason }
+        Rejection {
+            reason,
+            conflict: None,
+        }
     }
 }
 
@@ -140,7 +176,11 @@ pub struct Reducer;
 
 impl Reducer {
     /// Applies one intent. A rejection leaves `state` untouched; an op only reads and writes [`Op::doc`].
-    pub fn reduce(state: &mut State, intent: &Intent) -> Result<Effect, Rejection> {
+    pub fn reduce(
+        state: &mut State,
+        intent: &Intent,
+        kit: &dyn MemoryKit,
+    ) -> Result<Effect, Rejection> {
         match &intent.op {
             Op::ProjectCreated { project } => match &state.project {
                 None => {
@@ -258,16 +298,91 @@ impl Reducer {
                 Some(_) => Ok(Effect::Changed),
                 None => Err(Rejection::new(format!("no debug note {key}"))),
             },
+            Op::MemoryPut {
+                path,
+                base,
+                content,
+            } => Self::memory_put(state, path, base.as_deref(), content, kit),
+            Op::MemoryRemoved { path, base } => match state.memory.get(path) {
+                None => Ok(Effect::Unchanged),
+                Some(current) if current == base => {
+                    state.memory.remove(path);
+                    Ok(Effect::Changed)
+                }
+                Some(_) => Err(Rejection::new(format!(
+                    "{path} changed since this removal's base; it is kept"
+                ))),
+            },
+            Op::MemoryMoved { from, to } => {
+                match (state.memory.get(from).cloned(), state.memory.get(to)) {
+                    (None, Some(_)) => Ok(Effect::Unchanged),
+                    (Some(_), Some(_)) if from == to => Ok(Effect::Unchanged),
+                    (None, None) => Err(Rejection::new(format!("no memory file {from}"))),
+                    (Some(moved), Some(target)) if *target != moved => Err(Rejection::new(
+                        format!("cannot move {from}: {to} exists with other content"),
+                    )),
+                    (Some(moved), _) => {
+                        state.memory.remove(from);
+                        state.memory.insert(to.clone(), moved);
+                        Ok(Effect::Changed)
+                    }
+                }
+            }
+            Op::DoneLogged { week, slug, line } => {
+                let lines = state.done.entry(week.clone()).or_default();
+                if lines.get(slug) == Some(line) {
+                    return Ok(Effect::Unchanged);
+                }
+                lines.insert(slug.clone(), line.clone());
+                Ok(Effect::Changed)
+            }
         }
     }
 
     /// Folds intents in id order, skipping rejected ones, as the core would apply them.
-    pub fn fold<'a>(state: &mut State, intents: impl IntoIterator<Item = &'a Intent>) {
+    pub fn fold<'a>(
+        state: &mut State,
+        intents: impl IntoIterator<Item = &'a Intent>,
+        kit: &dyn MemoryKit,
+    ) {
         let mut sorted: Vec<&Intent> = intents.into_iter().collect();
         sorted.sort_by_key(|intent| intent.id);
         for intent in sorted {
-            let _ = Self::reduce(state, intent);
+            let _ = Self::reduce(state, intent, kit);
         }
+    }
+
+    fn memory_put(
+        state: &mut State,
+        path: &str,
+        base: Option<&str>,
+        content: &str,
+        kit: &dyn MemoryKit,
+    ) -> Result<Effect, Rejection> {
+        let current = state.memory.get(path).map(String::as_str);
+        if current == Some(content) {
+            return Ok(Effect::Unchanged);
+        }
+        let next = if current == base {
+            content.to_owned()
+        } else {
+            kit.merge(base.unwrap_or(""), current.unwrap_or(""), content)
+                .map_err(|_| Rejection {
+                    reason: format!(
+                        "{path} changed since this write's base and the merge conflicts; \
+                         the current version is kept"
+                    ),
+                    conflict: Some(MemoryConflict {
+                        path: path.to_owned(),
+                        content: content.to_owned(),
+                    }),
+                })?
+        };
+        if current == Some(next.as_str()) {
+            return Ok(Effect::Unchanged);
+        }
+        state.memory.insert(path.to_owned(), next);
+        Ok(Effect::Changed)
     }
 
     fn set<T: PartialEq>(slot: &mut T, value: T) -> Effect {

@@ -3,9 +3,11 @@
 //! No IO: no `std::fs`, `std::process`, networking or tokio, and time only through [`clock::Clock`].
 //! The dependency-rule test and this crate's `clippy.toml` enforce it.
 
+pub mod calendar;
 pub mod clock;
 pub mod ids;
 pub mod inbox;
+pub mod memory;
 /// Ops and the idempotent reducer that applies them to the state (§12.5).
 pub mod ops;
 pub mod state;

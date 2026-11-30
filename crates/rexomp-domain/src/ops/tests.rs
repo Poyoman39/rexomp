@@ -1,8 +1,42 @@
 use proptest::prelude::*;
 
+use std::collections::BTreeMap;
+
 use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
+use crate::memory::MemoryKit;
 use crate::state::{Doc, Master, Pane, PaneKind, PaneState, Project, State, Worker, WorkerStatus};
+
+/// Whole-text merge: clean only when one side kept the base, like a merge with one hunk.
+struct FakeKit;
+
+impl MemoryKit for FakeKit {
+    fn merge(&self, base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+        match () {
+            _ if ours == theirs || theirs == base => Ok(ours.to_owned()),
+            _ if ours == base => Ok(theirs.to_owned()),
+            _ => Err(format!("<<<<<<<\n{ours}=======\n{theirs}>>>>>>>\n")),
+        }
+    }
+
+    fn rev(&self, content: &str) -> String {
+        content.len().to_string()
+    }
+
+    fn index(&self, _: &State) -> String {
+        String::new()
+    }
+
+    fn in_flight(&self, _: &[Worker]) -> String {
+        String::new()
+    }
+
+    fn done_week(&self, _: &str, _: &BTreeMap<String, String>) -> String {
+        String::new()
+    }
+}
+
+const KIT: FakeKit = FakeKit;
 
 fn intent(n: u64, op: Op) -> Intent {
     Intent {
@@ -102,13 +136,19 @@ fn a_spawn_folded_again_is_a_no_op_but_another_spawn_of_an_active_slug_is_reject
             worker: worker("a", WorkerStatus::Active),
         },
     );
-    assert_eq!(Reducer::reduce(&mut state, &first), Ok(Effect::Changed));
+    assert_eq!(
+        Reducer::reduce(&mut state, &first, &KIT),
+        Ok(Effect::Changed)
+    );
     assert_eq!(state.workers[0].spawned_by, Some(first.id));
-    assert_eq!(Reducer::reduce(&mut state, &first), Ok(Effect::Unchanged));
+    assert_eq!(
+        Reducer::reduce(&mut state, &first, &KIT),
+        Ok(Effect::Unchanged)
+    );
 
     let before = state.clone();
     let second = intent(2, first.op.clone());
-    let rejection = Reducer::reduce(&mut state, &second).unwrap_err();
+    let rejection = Reducer::reduce(&mut state, &second, &KIT).unwrap_err();
     assert!(rejection.reason.contains("already active"), "{rejection}");
     assert_eq!(state, before);
 }
@@ -122,7 +162,7 @@ fn a_wrapped_slug_can_be_spawned_again() {
     let again = Op::WorkerSpawned {
         worker: worker("a", WorkerStatus::Active),
     };
-    Reducer::fold(&mut state, &[intent(1, wrapped), intent(2, again)]);
+    Reducer::fold(&mut state, &[intent(1, wrapped), intent(2, again)], &KIT);
     assert_eq!(state.workers.len(), 1);
     assert_eq!(state.workers[0].status, WorkerStatus::Active);
 }
@@ -144,7 +184,7 @@ fn a_second_master_start_in_the_same_block_is_a_no_op() {
             },
         ),
     ];
-    Reducer::fold(&mut state, &ops);
+    Reducer::fold(&mut state, &ops, &KIT);
     assert_eq!(state.masters, vec![master("m1", "b", 0)]);
 }
 
@@ -173,7 +213,7 @@ fn master_activity_never_goes_back_in_time() {
             },
         ),
     ];
-    Reducer::fold(&mut state, &ops);
+    Reducer::fold(&mut state, &ops, &KIT);
     assert_eq!(state.masters[0].last_active_at, 9);
 }
 
@@ -189,7 +229,7 @@ fn removing_a_missing_note_is_rejected_and_fold_skips_it() {
         ),
         intent(2, note("k", "v")),
     ];
-    Reducer::fold(&mut state, &ops);
+    Reducer::fold(&mut state, &ops, &KIT);
     assert_eq!(state.debug_notes.get("k").map(String::as_str), Some("v"));
 }
 
@@ -199,6 +239,7 @@ fn fold_applies_in_id_order_whatever_the_listing_order() {
     Reducer::fold(
         &mut state,
         &[intent(2, note("k", "late")), intent(1, note("k", "early"))],
+        &KIT,
     );
     assert_eq!(state.debug_notes.get("k").map(String::as_str), Some("late"));
 }
@@ -212,11 +253,89 @@ fn ops_serialize_with_a_type_tag() {
     );
 }
 
+fn put(path: &str, base: Option<&str>, content: &str) -> Op {
+    Op::MemoryPut {
+        path: path.to_owned(),
+        base: base.map(str::to_owned),
+        content: content.to_owned(),
+    }
+}
+
+#[test]
+fn a_put_on_a_moved_base_merges_or_is_kept_aside_as_a_conflict() {
+    let mut state = State::default();
+    Reducer::fold(&mut state, &[intent(1, put("k.md", None, "v1"))], &KIT);
+    // Another writer changed the file since our base; one side kept the base: clean merge.
+    let ours = intent(2, put("k.md", Some("v1"), "v2"));
+    let same_base = intent(3, put("k.md", Some("v1"), "v1"));
+    Reducer::fold(&mut state, &[ours, same_base], &KIT);
+    assert_eq!(state.memory["k.md"], "v2");
+
+    let before = state.clone();
+    let losing = intent(4, put("k.md", Some("v1"), "v3"));
+    let rejection = Reducer::reduce(&mut state, &losing, &KIT).unwrap_err();
+    let conflict = rejection.conflict.unwrap();
+    assert_eq!(
+        (conflict.path.as_str(), conflict.content.as_str()),
+        ("k.md", "v3")
+    );
+    assert_eq!(state, before);
+}
+
+#[test]
+fn a_removal_on_a_stale_base_is_rejected_and_a_move_folds_once() {
+    let mut state = State::default();
+    Reducer::fold(&mut state, &[intent(1, put("a.md", None, "v1"))], &KIT);
+    let stale = Op::MemoryRemoved {
+        path: "a.md".to_owned(),
+        base: "v0".to_owned(),
+    };
+    assert!(Reducer::reduce(&mut state, &intent(2, stale), &KIT).is_err());
+
+    let moved = intent(
+        3,
+        Op::MemoryMoved {
+            from: "a.md".to_owned(),
+            to: "b.md".to_owned(),
+        },
+    );
+    assert_eq!(
+        Reducer::reduce(&mut state, &moved, &KIT),
+        Ok(Effect::Changed)
+    );
+    assert_eq!(
+        Reducer::reduce(&mut state, &moved, &KIT),
+        Ok(Effect::Unchanged)
+    );
+    assert_eq!(state.memory.keys().collect::<Vec<_>>(), ["b.md"]);
+}
+
 fn key() -> impl Strategy<Value = String> {
     prop_oneof![Just("a"), Just("b"), Just("c")].prop_map(str::to_owned)
 }
 
-fn op() -> impl Strategy<Value = Op> {
+fn op() -> BoxedStrategy<Op> {
+    prop_oneof![state_op(), memory_op()].boxed()
+}
+
+fn text() -> impl Strategy<Value = String> {
+    prop_oneof![Just("x"), Just("y"), Just("x\ny")].prop_map(str::to_owned)
+}
+
+fn memory_op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        (key(), proptest::option::of(text()), text()).prop_map(|(path, base, content)| put(
+            &path,
+            base.as_deref(),
+            &content
+        )),
+        (key(), text()).prop_map(|(path, base)| Op::MemoryRemoved { path, base }),
+        (key(), key()).prop_map(|(from, to)| Op::MemoryMoved { from, to }),
+        (key(), key(), text()).prop_map(|(week, slug, line)| Op::DoneLogged { week, slug, line }),
+    ]
+}
+
+fn state_op() -> impl Strategy<Value = Op> {
     let status = prop_oneof![
         Just(WorkerStatus::Active),
         Just(WorkerStatus::Wrapping),
@@ -278,6 +397,7 @@ fn doc_of(state: &State, doc: Doc) -> String {
         Doc::Workers => format!("{:?}", state.workers),
         Doc::Panes => format!("{:?}", state.panes),
         Doc::DebugNotes => format!("{:?}", state.debug_notes),
+        Doc::Memory => format!("{:?} {:?}", state.memory, state.done),
     }
 }
 
@@ -286,11 +406,11 @@ proptest! {
     #[test]
     fn every_op_is_idempotent(history in intents(), last in op()) {
         let mut state = State::default();
-        Reducer::fold(&mut state, &history);
+        Reducer::fold(&mut state, &history, &KIT);
         let last = intent(1_000, last);
-        let _ = Reducer::reduce(&mut state, &last);
+        let _ = Reducer::reduce(&mut state, &last, &KIT);
         let once = state.clone();
-        prop_assert_ne!(Reducer::reduce(&mut state, &last), Ok(Effect::Changed));
+        prop_assert_ne!(Reducer::reduce(&mut state, &last, &KIT), Ok(Effect::Changed));
         prop_assert_eq!(state, once);
     }
 
@@ -298,10 +418,10 @@ proptest! {
     #[test]
     fn effects_match_the_change_and_stay_in_the_ops_doc(history in intents(), last in op()) {
         let mut state = State::default();
-        Reducer::fold(&mut state, &history);
+        Reducer::fold(&mut state, &history, &KIT);
         let before = state.clone();
         let last = intent(1_000, last);
-        let result = Reducer::reduce(&mut state, &last);
+        let result = Reducer::reduce(&mut state, &last, &KIT);
         match result {
             Ok(Effect::Changed) => prop_assert_ne!(&state, &before),
             Ok(Effect::Unchanged) | Err(_) => prop_assert_eq!(&state, &before),
