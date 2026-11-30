@@ -185,7 +185,10 @@ pub fn titles(notion: &Notion) -> Vec<String> {
 
 pub fn tickets(notion: &Notion) -> Vec<Result<Vec<Ticket>>> {
     if let Some(sources) = fake() {
-        return sources.into_iter().map(|(_, tickets)| Ok(tickets)).collect();
+        return sources
+            .into_iter()
+            .map(|(_, tickets)| Ok(tickets))
+            .collect();
     }
     notion
         .sources

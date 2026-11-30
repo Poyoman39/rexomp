@@ -1,7 +1,28 @@
+# Workspace of rexomp-next (docs/architecture.md §11); the root package is the shipping 0.x rexomp.
+[workspace]
+members = [".", "crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+repository = "https://github.com/Poyoman39/rexomp"
+
+[workspace.dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+serde_json = "1.0.154"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
 [package]
 name = "rexomp"
 version = "0.10.3"
 edition = "2024"
+rust-version.workspace = true
 description = "Lightweight Rust workflow hub on top of Rex and omp: worktrees, quick tasks and Notion tickets."
 repository = "https://github.com/Poyoman39/rexomp"
 license = "Apache-2.0"

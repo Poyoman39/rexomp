@@ -1,0 +1,11 @@
+[package]
+name = "rexomp-pty"
+description = "pty runner of rexomp's pane host: raw outer tty, signal defaults, resize, output tee and owner watch."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

@@ -73,12 +73,14 @@ fn watch(assistant: Assistant, sender: Sender<Message>) {
         let mut assistant = assistant;
         iter::repeat_with(|| {
             let errors = assistant.tick();
-            sender.send(Message::Assistant {
-                events: assistant.events.clone(),
-                errors,
-            })
+            sender
+                .send(Message::Assistant {
+                    events: assistant.events.clone(),
+                    errors,
+                })
+                .is_ok()
         })
-        .take_while(Result::is_ok)
+        .take_while(|sent| *sent)
         .for_each(|_| thread::sleep(refresh()));
     });
 }
