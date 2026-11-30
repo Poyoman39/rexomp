@@ -794,8 +794,12 @@ impl App {
     }
 
     pub fn pointer(&mut self) {
-        let over = self.hover.is_some_and(|at| {
-            self.modal.is_none() && self.areas.buttons.iter().any(|(area, _)| area.contains(at))
+        let over = self.hover.is_some_and(|at| match self.modal {
+            None => self.areas.buttons.iter().any(|(area, _)| area.contains(at)),
+            Some(Modal::Confirm { .. }) => {
+                self.areas.yes.contains(at) || self.areas.no.contains(at)
+            }
+            Some(_) => false,
         });
         if over != self.pointer {
             self.pointer = over;

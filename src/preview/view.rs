@@ -127,8 +127,21 @@ fn modal(frame: &mut Frame, app: &mut App) {
             let y = inner.bottom().saturating_sub(1);
             app.areas.yes = Rect::new(inner.x, y, 7, 1);
             app.areas.no = Rect::new(inner.x + 10, y, 6, 1);
-            frame.render_widget(Line::from("[ Yes ]").green(), app.areas.yes);
-            frame.render_widget(Line::from("[ No ]").red().bold(), app.areas.no);
+            let hovered = |area: Rect| app.hover.is_some_and(|at| area.contains(at));
+            let yes = Line::from("[ Yes ]").green();
+            let no = Line::from("[ No ]").red().bold();
+            let yes = if hovered(app.areas.yes) {
+                yes.reversed().bold()
+            } else {
+                yes
+            };
+            let no = if hovered(app.areas.no) {
+                no.reversed()
+            } else {
+                no
+            };
+            frame.render_widget(yes, app.areas.yes);
+            frame.render_widget(no, app.areas.no);
         }
         Modal::Input { title, text, .. } => frame.render_widget(
             Paragraph::new(vec![
