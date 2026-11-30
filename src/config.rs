@@ -97,7 +97,7 @@ pub struct Tasks {
     pub list: Vec<zed::Task>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Notion {
     pub token: Option<String>,
     #[serde(default)]
@@ -110,7 +110,7 @@ impl Notion {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Source {
     pub database: String,
     pub filter: Value,
@@ -118,19 +118,19 @@ pub struct Source {
     pub workflow: Vec<Workflow>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Workflow {
     pub title_contains: Option<String>,
     pub on_start: Option<Start>,
     pub on_finish: Option<Finish>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Start {
     pub set: Option<Value>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Finish {
     #[serde(default)]
     pub require: Vec<String>,
@@ -141,7 +141,7 @@ pub struct Finish {
     pub comment_unless: Vec<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct SetBy {
     pub property: String,
     pub values: BTreeMap<String, Value>,

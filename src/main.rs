@@ -1,3 +1,4 @@
+mod assistant;
 mod button;
 mod config;
 mod first_start;
@@ -143,7 +144,7 @@ fn execute(action: Option<Action>) -> Result<()> {
         || active.ok_or("No Notion settings for this project in the Rexomp config");
     match action {
         None => startup::run(config_found),
-        Some(Action::Preview) => preview::run(notion, zed_tasks, editor, theme),
+        Some(Action::Preview) => preview::run(notion, zed_tasks, editor, theme, assistant),
         Some(Action::Status) => work::run(editor, tasks, theme),
         Some(Action::Worktree {
             action:

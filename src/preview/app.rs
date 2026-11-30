@@ -1,5 +1,6 @@
 use super::actions;
 use crate::Result;
+use crate::assistant::Assistant;
 use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Notion};
 use crate::git::{self, Worktree};
@@ -85,6 +86,7 @@ pub struct App {
     pub hover: Option<Position>,
     pointer: bool,
     extras: Option<Extras>,
+    pub assistant: Option<Assistant>,
     pub panel: Panel,
     pub rows: Vec<Row>,
     pub worktrees: Result<Vec<Worktree>, String>,
@@ -147,6 +149,7 @@ impl App {
             hover: None,
             pointer: false,
             extras: None,
+            assistant: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
             worktrees: Ok(Vec::new()),
@@ -156,6 +159,17 @@ impl App {
             areas: Areas::default(),
             last_click: None,
             quit: false,
+        }
+    }
+
+    pub fn assist(&mut self) {
+        let errors = self
+            .assistant
+            .as_mut()
+            .map(Assistant::tick)
+            .unwrap_or_default();
+        if let Some(error) = errors.into_iter().last() {
+            self.status = Some((error, true));
         }
     }
 

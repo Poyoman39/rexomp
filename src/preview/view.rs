@@ -110,13 +110,37 @@ fn modal(frame: &mut Frame, app: &mut App) {
 const FOOTER: &str = "Tab panel · ↑↓ move · q quit";
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let [notion, worktrees, status, keys] = Layout::vertical([
+    let assistant_height = app.assistant.as_ref().map_or(0, |assistant| {
+        u16::try_from(assistant.events.len().max(1)).unwrap_or(5) + 2
+    });
+    let [notion, assistant, worktrees, status, keys] = Layout::vertical([
         Constraint::Fill(1),
+        Constraint::Length(assistant_height),
         Constraint::Fill(1),
         Constraint::Length(2),
         Constraint::Length(1),
     ])
     .areas(frame.area());
+    if let Some(watching) = &app.assistant {
+        let lines: Vec<Line> = if watching.events.is_empty() {
+            vec![Line::from("Watching for new work…").dark_gray()]
+        } else {
+            watching
+                .events
+                .iter()
+                .map(|event| Line::from(event.trim_start_matches("[assistant] ").to_owned()))
+                .collect()
+        };
+        frame.render_widget(
+            Paragraph::new(lines).block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(Color::Cyan)
+                    .title(Line::from(" Assistant ").bold().light_magenta()),
+            ),
+            assistant,
+        );
+    }
     app.areas.panels = [notion, worktrees];
     let notion_items = app
         .rows

@@ -3,8 +3,8 @@ mod app;
 mod view;
 
 use crate::button::Theme;
-use crate::config::Notion;
-use crate::{Result, whats_new};
+use crate::config::{self, Notion};
+use crate::{Result, assistant, whats_new};
 use app::App;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
@@ -18,6 +18,7 @@ const REFRESH: Duration = Duration::from_secs(5);
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     while !app.quit {
         app.refresh();
+        app.assist();
         let deadline = Instant::now() + REFRESH;
         while !app.quit
             && let Some(timeout) = deadline.checked_duration_since(Instant::now())
@@ -42,9 +43,18 @@ pub fn run(
     zed_tasks: Option<PathBuf>,
     editor: String,
     (theme, warning): (Theme, Option<String>),
+    assistant: Option<config::Assistant>,
 ) -> Result<()> {
+    let watching = assistant
+        .as_ref()
+        .map(|assistant| assistant::new(assistant, notion.as_ref()))
+        .transpose();
     let mut app = App::new(notion, zed_tasks, editor, theme);
     app.status = warning.map(|warning| (warning, true));
+    match watching {
+        Ok(watching) => app.assistant = watching.flatten(),
+        Err(error) => app.status = Some((format!("Assistant off: {error}"), true)),
+    }
     if let Some(text) = whats_new::check() {
         app.notice(text);
     }
