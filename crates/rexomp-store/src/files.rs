@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::atomic::Atomic;
 use crate::error::{At, Result, StoreError};
+use crate::memory::MemoryFiles;
 use crate::migrate::{Migrate, Step};
 use crate::paths::StateDir;
 
@@ -90,6 +91,7 @@ impl StateFiles {
             loaded.stamps[doc.index()] = Some(stamp);
             Self::decode(doc, value, &mut loaded.state).at(&path)?;
         }
+        loaded.state.memory = MemoryFiles::load(dir)?;
         Ok(loaded)
     }
 
@@ -131,6 +133,9 @@ impl StateFiles {
                     serde_json::to_value(&state.debug_notes)?,
                 );
             }
+            Doc::Memory => {
+                fields.insert("done".to_owned(), serde_json::to_value(&state.done)?);
+            }
         }
         let mut bytes = serde_json::to_vec_pretty(&Value::Object(fields))?;
         bytes.push(b'\n');
@@ -163,6 +168,12 @@ impl StateFiles {
                 let notes = take("notes");
                 if !notes.is_null() {
                     state.debug_notes = serde_json::from_value(notes)?;
+                }
+            }
+            Doc::Memory => {
+                let done = take("done");
+                if !done.is_null() {
+                    state.done = serde_json::from_value(done)?;
                 }
             }
         }
@@ -207,7 +218,7 @@ mod tests {
         }
         let loaded = StateFiles::load(&dir, false).unwrap();
         assert_eq!(loaded.state, state);
-        assert_eq!(loaded.seqs, [7; 5]);
+        assert_eq!(loaded.seqs, [7; 6]);
         assert!(loaded.newer.is_empty());
     }
 

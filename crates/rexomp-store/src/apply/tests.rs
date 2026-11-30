@@ -1,5 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::path::Path;
 
 use rexomp_domain::ids::OpId;
 use rexomp_domain::ops::{ClientInfo, ClientKind, Intent, Op};
@@ -7,6 +8,8 @@ use rexomp_domain::state::{Doc, Master, Worker, WorkerStatus};
 use tempfile::TempDir;
 
 use super::{Applier, Drained};
+use rexomp_memory::Kit;
+
 use crate::atomic::Atomic;
 use crate::clock::FixedClock;
 use crate::files::StateFiles;
@@ -116,13 +119,30 @@ fn script() -> Vec<Intent> {
         .collect()
 }
 
-/// Everything durable a run leaves: file bytes, rejections, pending intents, journal ids.
+/// Everything durable a run leaves: file bytes, rejections, pending intents, journal ids, and
+/// every file of the memory tree and the inbox.
 #[derive(PartialEq, Eq, Debug)]
 struct Disk {
     files: Vec<Option<String>>,
     rejected: Vec<(OpId, String)>,
     pending: usize,
     journal: Vec<(u64, OpId)>,
+    tree: Vec<(String, String)>,
+}
+
+fn tree(root: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries {
+        let entry = entry.unwrap();
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if entry.file_type().unwrap().is_dir() {
+            tree(&entry.path(), &format!("{name}/"), out);
+        } else {
+            out.push((name, fs::read_to_string(entry.path()).unwrap()));
+        }
+    }
 }
 
 fn disk(dir: &StateDir) -> Disk {
@@ -131,6 +151,10 @@ fn disk(dir: &StateDir) -> Disk {
         let read = Journal::read(&path).unwrap();
         journal.extend(read.entries.iter().map(|e| (e.seq, e.intent.id)));
     }
+    let mut files = Vec::new();
+    tree(&dir.memory(), "memory/", &mut files);
+    tree(&dir.inbox_new(), "inbox/", &mut files);
+    files.sort();
     Disk {
         files: Doc::ALL
             .iter()
@@ -143,40 +167,51 @@ fn disk(dir: &StateDir) -> Disk {
             .collect(),
         pending: Intents::list(dir).unwrap().len(),
         journal,
+        tree: files,
     }
 }
 
-fn reference() -> Disk {
+fn run(script: &[Intent]) -> (Drained, Disk) {
     let (_tmp, dir) = state_dir();
-    script().iter().for_each(|intent| link(&dir, intent));
-    let drained = Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+    script.iter().for_each(|intent| link(&dir, intent));
+    let drained = Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
+    (drained, disk(&dir))
+}
+
+fn reference() -> Disk {
+    let (drained, disk) = run(&script());
     assert_eq!(
         (drained.changed, drained.unchanged, drained.rejected),
         (6, 1, 1)
     );
-    disk(&dir)
+    disk
 }
 
-#[test]
-fn a_crash_at_any_step_then_replay_gives_the_same_state() {
-    let expected = reference();
-    assert_eq!(expected.journal.len(), 7);
+/// Crashes at every checkpoint in turn, recovers, and compares with an uninterrupted run.
+fn crash_everywhere(script: &[Intent], expected: &Disk) -> usize {
     let mut crashes = 0;
     for crash_at in 0.. {
         let (_tmp, dir) = state_dir();
-        script().iter().for_each(|intent| link(&dir, intent));
-        let mut applier = Applier::open(&dir, &CLOCK).unwrap();
+        script.iter().for_each(|intent| link(&dir, intent));
+        let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
         applier.crash_at = Some(crash_at);
         if applier.drain().is_ok() {
             break;
         }
         drop(applier);
         crashes += 1;
-        Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
-        assert_eq!(disk(&dir), expected, "crash at checkpoint {crash_at}");
+        Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
+        assert_eq!(&disk(&dir), expected, "crash at checkpoint {crash_at}");
     }
+    crashes
+}
+
+#[test]
+fn a_crash_at_any_step_then_replay_gives_the_same_state() {
+    let expected = reference();
+    assert_eq!(expected.journal.len(), 7);
     // Every intent passes at least two checkpoints.
-    assert!(crashes >= 16, "{crashes}");
+    assert!(crash_everywhere(&script(), &expected) >= 16);
 }
 
 #[test]
@@ -186,11 +221,11 @@ fn two_crashes_in_a_row_still_converge() {
         let (_tmp, dir) = state_dir();
         script().iter().for_each(|intent| link(&dir, intent));
         for crash_at in [first, first / 2] {
-            let mut applier = Applier::open(&dir, &CLOCK).unwrap();
+            let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
             applier.crash_at = Some(crash_at);
             let _ = applier.drain();
         }
-        Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+        Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
         assert_eq!(
             disk(&dir),
             expected,
@@ -206,12 +241,12 @@ fn a_torn_journal_line_is_dropped_and_its_intent_applied() {
     let (_tmp, dir) = state_dir();
     let script = script();
     script[..3].iter().for_each(|intent| link(&dir, intent));
-    Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+    Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
     let mut journal = OpenOptions::new().append(true).open(dir.journal()).unwrap();
     journal.write_all(br#"{"seq":3,"id":"#).unwrap();
     script[3..].iter().for_each(|intent| link(&dir, intent));
 
-    Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+    Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
     assert_eq!(disk(&dir), expected);
 }
 
@@ -222,7 +257,7 @@ fn a_duplicate_intent_is_deleted_without_applying_it_again() {
     let second = intent(2, note("a", "2"));
     link(&dir, &first);
     link(&dir, &second);
-    let mut applier = Applier::open(&dir, &CLOCK).unwrap();
+    let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
     applier.drain().unwrap();
 
     link(&dir, &first);
@@ -239,13 +274,13 @@ fn duplicates_are_still_caught_after_the_journal_rotates() {
         .map(|n| intent(n, note("a", &n.to_string())))
         .collect();
     intents.iter().for_each(|intent| link(&dir, intent));
-    let mut applier = Applier::open(&dir, &CLOCK).unwrap();
+    let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
     applier.set_rotate_at(1);
     applier.drain().unwrap();
     drop(applier);
 
     link(&dir, &intents[0]);
-    let mut applier = Applier::open(&dir, &CLOCK).unwrap();
+    let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
     assert_eq!(applier.drain().unwrap().duplicates, 1);
     assert_eq!(applier.state().debug_notes["a"], "3");
     link(&dir, &intent(4, note("a", "4")));
@@ -258,7 +293,7 @@ fn duplicates_are_still_caught_after_the_journal_rotates() {
 fn a_late_intent_with_an_older_id_is_still_applied() {
     let (_tmp, dir) = state_dir();
     link(&dir, &intent(5, note("late", "no")));
-    let mut applier = Applier::open(&dir, &CLOCK).unwrap();
+    let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
     applier.drain().unwrap();
 
     let late = intent(2, note("early", "yes"));
@@ -277,7 +312,7 @@ fn a_rejected_intent_moves_to_rejected_with_its_reason() {
         },
     );
     link(&dir, &bad);
-    let drained = Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+    let drained = Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
     assert_eq!(drained.rejected, 1);
 
     let rejected = Intents::rejected(&dir).unwrap();
@@ -299,10 +334,10 @@ fn an_intent_from_a_newer_rexomp_blocks_the_ones_after_it() {
     fs::write(&path, value.to_string()).unwrap();
     link(&dir, &intent(2, note("b", "2")));
 
-    let drained = Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+    let drained = Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
     assert!(drained.blocked.unwrap().contains("newer rexomp"));
     assert_eq!(disk(&dir).pending, 2);
-    assert_eq!(Overlay::read(&dir).unwrap().unknown, 1);
+    assert_eq!(Overlay::read(&dir, &Kit).unwrap().unknown, 1);
 }
 
 #[test]
@@ -310,7 +345,7 @@ fn a_corrupt_intent_is_rejected() {
     let (_tmp, dir) = state_dir();
     let id = OpId::next(1, 0, None);
     fs::write(dir.intents().join(format!("{id}.json")), "{not json").unwrap();
-    let drained = Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+    let drained = Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
     assert_eq!(drained.rejected, 1);
     assert!(
         Intents::rejected(&dir).unwrap()[0]
@@ -329,7 +364,7 @@ fn a_newer_state_file_makes_the_core_read_only() {
     )
     .unwrap();
     link(&dir, &intent(1, note("a", "1")));
-    let mut applier = Applier::open(&dir, &CLOCK).unwrap();
+    let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
     assert_eq!(applier.newer(), [Doc::Panes]);
     let drained = applier.drain().unwrap();
     assert_eq!(drained.changed, 0);
@@ -344,13 +379,13 @@ fn the_overlay_reads_its_own_writes_with_the_core_down() {
     Intents::append(&dir, &CLOCK, client.clone(), note("a", "1")).unwrap();
     Intents::append(&dir, &CLOCK, client, note("a", "2")).unwrap();
 
-    let snapshot = Overlay::read(&dir).unwrap();
+    let snapshot = Overlay::read(&dir, &Kit).unwrap();
     assert_eq!(snapshot.pending.len(), 2);
     assert_eq!(snapshot.state.debug_notes["a"], "2");
     assert!(snapshot.committed.debug_notes.is_empty());
 
-    Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
-    let applied = Overlay::read(&dir).unwrap();
+    Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
+    let applied = Overlay::read(&dir, &Kit).unwrap();
     assert!(applied.pending.is_empty());
     assert_eq!(applied.state, snapshot.state);
     assert_eq!(applied.committed, snapshot.state);
@@ -361,10 +396,10 @@ fn the_overlay_retries_when_the_core_commits_during_the_read() {
     let (_tmp, dir) = state_dir();
     link(&dir, &intent(1, note("a", "1")));
     let mut commits = 0;
-    let snapshot = Overlay::read_with(&dir, || {
+    let snapshot = Overlay::read_with(&dir, &Kit, || {
         if commits == 0 {
             commits += 1;
-            let drained: Drained = Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+            let drained: Drained = Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
             assert_eq!(drained.changed, 1);
         }
     })
@@ -380,7 +415,10 @@ fn appended_ids_sort_after_every_pending_intent_even_with_a_clock_behind() {
     link(&dir, &ahead);
     let appended = Intents::append(&dir, &CLOCK, ahead.client.clone(), note("a", "mine")).unwrap();
     assert!(appended.id > ahead.id);
-    assert_eq!(Overlay::read(&dir).unwrap().state.debug_notes["a"], "mine");
+    assert_eq!(
+        Overlay::read(&dir, &Kit).unwrap().state.debug_notes["a"],
+        "mine"
+    );
 }
 
 const CLOCK_MS: u64 = 1_000_000;
@@ -398,7 +436,7 @@ fn status_counts_pending_rejected_and_the_last_error() {
             },
         ),
     );
-    Applier::open(&dir, &CLOCK).unwrap().drain().unwrap();
+    Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
     link(&dir, &intent(3, note("b", "1")));
     fs::write(
         dir.core_log(),
@@ -419,4 +457,138 @@ fn status_counts_pending_rejected_and_the_last_error() {
         StateFiles::load(&dir, false).unwrap().seqs[Doc::DebugNotes.index()],
         1
     );
+}
+
+fn put(path: &str, base: Option<&str>, content: &str) -> Op {
+    Op::MemoryPut {
+        path: path.to_owned(),
+        base: base.map(str::to_owned),
+        content: content.to_owned(),
+    }
+}
+
+const A1: &str = "# A\n\nDecided: one.\n\nline2\n\nline3\n";
+const A2: &str = "# A\n\nDecided: one.\n\nline2 by m1\n\nline3\n";
+const A3: &str = "# A\n\nDecided: one.\n\nline2\n\nline3 by m2\n";
+const A4: &str = "# A\n\nDecided: one.\n\nline2 by m3\n\nline3\n";
+const MERGED: &str = "# A\n\nDecided: one.\n\nline2 by m1\n\nline3 by m2\n";
+
+/// Three masters write the same decision from the same base with the core down, then it moves.
+fn memory_script() -> Vec<Intent> {
+    let a = "decisions/tech/a.md";
+    let ops = vec![
+        put(a, None, A1),
+        put(a, Some(A1), A2),
+        put(a, Some(A1), A3),
+        put(a, Some(A1), A4),
+        Op::MemoryMoved {
+            from: a.to_owned(),
+            to: "decisions/tech/b.md".to_owned(),
+        },
+        put("knowledge/k.md", None, "# K\n\nObserved with rex 1: k.\n"),
+        Op::MemoryRemoved {
+            path: "knowledge/k.md".to_owned(),
+            base: "# K\n\nObserved with rex 1: k.\n".to_owned(),
+        },
+        Op::DoneLogged {
+            week: "2026-W49".to_owned(),
+            slug: "s".to_owned(),
+            line: "s: shipped the store".to_owned(),
+        },
+    ];
+    ops.into_iter()
+        .enumerate()
+        .map(|(n, op)| intent(n as u64 + 1, op))
+        .collect()
+}
+
+fn file<'a>(disk: &'a Disk, name: &str) -> Option<&'a str> {
+    disk.tree
+        .iter()
+        .find(|(path, _)| path == name)
+        .map(|(_, content)| content.as_str())
+}
+
+#[test]
+fn concurrent_memory_writes_merge_and_a_losing_one_is_kept_aside() {
+    let (drained, disk) = run(&memory_script());
+    assert_eq!((drained.changed, drained.rejected), (7, 1));
+    assert_eq!(file(&disk, "memory/decisions/tech/b.md"), Some(MERGED));
+    assert_eq!(file(&disk, "memory/decisions/tech/a.md"), None);
+    assert_eq!(file(&disk, "memory/knowledge/k.md"), None);
+
+    let losing = intent(4, Op::DebugNoteRemoved { key: String::new() }).id;
+    let kept = format!("memory/.conflicts/decisions/tech/a.md.{losing}.md");
+    assert_eq!(file(&disk, &kept), Some(A4));
+    let message: serde_json::Value =
+        serde_json::from_str(file(&disk, &format!("inbox/{losing}.json")).unwrap()).unwrap();
+    assert_eq!(message["kind"], "proposal");
+    assert_eq!(message["ref"], kept.trim_start_matches("memory/"));
+    assert!(disk.rejected[0].1.contains("merge conflicts"));
+
+    let history: Vec<&str> = disk
+        .tree
+        .iter()
+        .filter(|(path, _)| path.starts_with("memory/.history/decisions/tech/a.md/"))
+        .map(|(_, content)| content.as_str())
+        .collect();
+    assert_eq!(history, [A1, A2, MERGED]);
+
+    let index = file(&disk, "memory/README.md").unwrap();
+    assert!(index.contains("[decisions/tech/b.md](decisions/tech/b.md): Decided: one."));
+    assert!(index.contains("work/done/2026-W49.md"));
+    assert!(!index.contains("knowledge/k.md"));
+    assert_eq!(
+        file(&disk, "memory/work/done/2026-W49.md"),
+        Some("# Done 2026-W49\n\n- s: shipped the store\n")
+    );
+}
+
+#[test]
+fn a_crash_at_any_memory_step_then_replay_gives_the_same_tree() {
+    // Create, merge, conflict and move: every memory step, in few intents to stay fast.
+    let all = memory_script();
+    let script = &all[..5];
+    let (_, expected) = run(script);
+    assert!(crash_everywhere(script, &expected) >= 10);
+}
+
+#[test]
+fn the_overlay_merges_pending_writes_like_the_core() {
+    let (_tmp, dir) = state_dir();
+    let script = memory_script();
+    script[..4].iter().for_each(|intent| link(&dir, intent));
+    let pending = Overlay::read(&dir, &Kit).unwrap();
+    assert_eq!(pending.state.memory["decisions/tech/a.md"], MERGED);
+    assert!(pending.committed.memory.is_empty());
+
+    Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
+    assert_eq!(Overlay::read(&dir, &Kit).unwrap().state, pending.state);
+}
+
+#[test]
+fn history_keeps_the_last_fifty_versions() {
+    let (_tmp, dir) = state_dir();
+    let path = "knowledge/k.md";
+    let mut base: Option<String> = None;
+    for n in 0..=crate::memory::HISTORY_KEPT + 5 {
+        let content = format!("# K\n\nversion {n}\n");
+        let clock = FixedClock(1_000 + n as u64);
+        let mut next = Applier::open(&dir, &clock, &Kit).unwrap();
+        link(
+            &dir,
+            &intent(n as u64 + 1, put(path, base.as_deref(), &content)),
+        );
+        next.drain().unwrap();
+        base = Some(content);
+    }
+    let versions = crate::memory::MemoryFiles::history(&dir, path).unwrap();
+    assert_eq!(versions.len(), crate::memory::HISTORY_KEPT);
+    let newest = fs::read_to_string(&versions.last().unwrap().file).unwrap();
+    assert_eq!(
+        newest,
+        format!("# K\n\nversion {}\n", crate::memory::HISTORY_KEPT + 4)
+    );
+    let oldest = fs::read_to_string(&versions[0].file).unwrap();
+    assert_eq!(oldest, "# K\n\nversion 5\n");
 }

@@ -77,9 +77,14 @@ impl Atomic {
     }
 
     /// Durability barrier. Unit tests simulate crashes at the steps between barriers, never a
-    /// power loss, so they skip the (slow on macOS) flush itself.
+    /// power loss, so they skip the (slow on macOS) flush itself; dependent crates' tests enable
+    /// the `test-no-fsync` feature as a dev-dependency.
     pub fn fsync(file: &File) -> io::Result<()> {
-        if cfg!(test) { Ok(()) } else { file.sync_all() }
+        if cfg!(any(test, feature = "test-no-fsync")) {
+            Ok(())
+        } else {
+            file.sync_all()
+        }
     }
 }
 

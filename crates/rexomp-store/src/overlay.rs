@@ -1,6 +1,7 @@
 //! Read-your-writes reads: the state files plus every pending intent, folded through the same
 //! reducer as the core (§5.1, §12.5). No lock: a read that raced a commit is simply read again.
 
+use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{Intent, Reducer};
 use rexomp_domain::state::State;
 
@@ -25,13 +26,17 @@ pub struct Snapshot {
 pub struct Overlay;
 
 impl Overlay {
-    pub fn read(dir: &StateDir) -> Result<Snapshot> {
-        Self::read_with(dir, || {})
+    pub fn read(dir: &StateDir, kit: &dyn MemoryKit) -> Result<Snapshot> {
+        Self::read_with(dir, kit, || {})
     }
 
     /// `between` runs after the files are read and before the intents are listed, where a commit
     /// by the core would otherwise make the read miss an op.
-    pub(crate) fn read_with(dir: &StateDir, mut between: impl FnMut()) -> Result<Snapshot> {
+    pub(crate) fn read_with(
+        dir: &StateDir,
+        kit: &dyn MemoryKit,
+        mut between: impl FnMut(),
+    ) -> Result<Snapshot> {
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -53,7 +58,7 @@ impl Overlay {
             // Folding an intent the core applied meanwhile is harmless (idempotent ops); only a
             // file that changed between the read and the listing can hide an op.
             if loaded.stamps == StateFiles::stamps(dir) || attempt == ATTEMPTS {
-                Reducer::fold(&mut snapshot.state, &snapshot.pending);
+                Reducer::fold(&mut snapshot.state, &snapshot.pending, kit);
                 return Ok(snapshot);
             }
         }

@@ -174,6 +174,15 @@ impl StateDir {
     pub fn core_log(&self) -> PathBuf {
         self.logs().join("core.log")
     }
+
+    /// The memory tree (§6.2): in the state dir, never in the repository (P10).
+    pub fn memory(&self) -> PathBuf {
+        self.path.join("memory")
+    }
+
+    pub fn inbox_new(&self) -> PathBuf {
+        self.path.join("inbox").join("new")
+    }
 }
 
 #[cfg(test)]

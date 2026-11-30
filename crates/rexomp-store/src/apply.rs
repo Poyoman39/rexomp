@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use rexomp_domain::clock::Clock;
+use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{Effect, Reducer};
 use rexomp_domain::state::{Doc, State};
 
@@ -21,6 +22,7 @@ use crate::error::{At, Result};
 use crate::files::{DOCS, StateFiles};
 use crate::intents::{IntentFile, Intents, PendingFile, RejectedIntent};
 use crate::journal::{AppliedIndex, Entry, Journal};
+use crate::memory::MemoryFiles;
 use crate::paths::StateDir;
 
 const ROTATE_AT: u64 = 1024 * 1024;
@@ -35,6 +37,7 @@ pub(crate) enum Step {
     BeforeUnlink,
     BeforeRejectUnlink,
     BeforeDuplicateUnlink,
+    AfterMemoryFile,
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
@@ -50,6 +53,7 @@ pub struct Drained {
 pub struct Applier<'c> {
     dir: StateDir,
     clock: &'c dyn Clock,
+    kit: &'c dyn MemoryKit,
     state: State,
     seqs: [u64; DOCS],
     seq: u64,
@@ -58,14 +62,18 @@ pub struct Applier<'c> {
     journal_len: u64,
     rotate_at: u64,
     newer: Vec<Doc>,
-    #[cfg(test)]
+    /// Tests only: fail at the n-th checkpoint, simulating a crash there.
     pub(crate) crash_at: Option<usize>,
 }
 
 impl<'c> Applier<'c> {
     /// Loads and migrates the state, repairs a torn journal and replays what a crash left out.
     /// On any error from [`Self::drain`], drop the applier and open a new one.
-    pub fn open(dir: &StateDir, clock: &'c dyn Clock) -> Result<Applier<'c>> {
+    pub fn open(
+        dir: &StateDir,
+        clock: &'c dyn Clock,
+        kit: &'c dyn MemoryKit,
+    ) -> Result<Applier<'c>> {
         dir.create()?;
         let _ = Atomic::sweep(&dir.tmp(), STALE_TMP);
         let loaded = StateFiles::load(dir, true)?;
@@ -91,6 +99,7 @@ impl<'c> Applier<'c> {
         let mut applier = Applier {
             dir: dir.clone(),
             clock,
+            kit,
             seq,
             state: loaded.state,
             seqs: loaded.seqs,
@@ -99,13 +108,14 @@ impl<'c> Applier<'c> {
             journal_len: read.valid_len,
             rotate_at: ROTATE_AT,
             newer: loaded.newer,
-            #[cfg(test)]
             crash_at: None,
         };
         if applier.newer.is_empty() {
             for entry in read.entries {
                 applier.replay(entry)?;
             }
+            // Generated files are derived: a crash after a commit leaves them for here.
+            MemoryFiles::derive(&applier.dir, &applier.state, kit)?;
         }
         Ok(applier)
     }
@@ -177,10 +187,13 @@ impl<'c> Applier<'c> {
             return Ok(None);
         }
         let mut next = self.state.clone();
-        let effect = match Reducer::reduce(&mut next, &intent) {
+        let effect = match Reducer::reduce(&mut next, &intent, self.kit) {
             Ok(effect) => effect,
             Err(rejection) => {
                 tracing::warn!(id = %intent.id, op = intent.op.name(), "rejected: {rejection}");
+                if let Some(conflict) = &rejection.conflict {
+                    MemoryFiles::keep_conflict(&self.dir, intent.id, conflict)?;
+                }
                 let value = serde_json::to_value(&intent).at(&file.path)?;
                 self.reject(file, value, rejection.reason)?;
                 drained.rejected += 1;
@@ -191,6 +204,7 @@ impl<'c> Applier<'c> {
         let seq = self.seq + 1;
         self.append(&Entry {
             seq,
+            changed: effect == Effect::Changed,
             intent: intent.clone(),
         })?;
         self.seq = seq;
@@ -212,18 +226,18 @@ impl<'c> Applier<'c> {
         Ok(None)
     }
 
-    /// Re-applies a journal entry newer than the file it touches (a crash between journal and file).
+    /// Re-applies a changing journal entry newer than its file (a crash between journal and file).
     fn replay(&mut self, entry: Entry) -> Result<()> {
         let doc = entry.intent.op.doc();
-        if self.seqs[doc.index()] >= entry.seq {
+        if !entry.changed || self.seqs[doc.index()] >= entry.seq {
             return Ok(());
         }
+        tracing::info!(id = %entry.intent.id, seq = entry.seq, "replaying from the journal");
         let mut next = self.state.clone();
-        if let Ok(Effect::Changed) = Reducer::reduce(&mut next, &entry.intent) {
-            tracing::info!(id = %entry.intent.id, seq = entry.seq, "replaying from the journal");
-            self.write(doc, &next, entry.seq)?;
-            self.state = next;
-        }
+        // Unchanged here means its markdown was already written before the crash.
+        let _ = Reducer::reduce(&mut next, &entry.intent, self.kit);
+        self.write(doc, &next, entry.seq)?;
+        self.state = next;
         Ok(())
     }
 
@@ -237,12 +251,27 @@ impl<'c> Applier<'c> {
     }
 
     fn write(&mut self, doc: Doc, state: &State, seq: u64) -> Result<()> {
+        if doc == Doc::Memory {
+            let crash_at = &mut self.crash_at;
+            let mut checkpoint = || Self::tick(crash_at, Step::AfterMemoryFile);
+            MemoryFiles::project(
+                &self.dir,
+                &self.state,
+                state,
+                self.kit,
+                self.clock,
+                &mut checkpoint,
+            )?;
+        }
         let path = self.dir.doc(doc);
         let bytes = StateFiles::encode(doc, state, seq).at(&path)?;
         let tmp = Atomic::stage(&self.dir.tmp(), &bytes).at(&path)?;
         self.checkpoint(Step::BeforeFileRename)?;
         Atomic::commit(&tmp, &path).at(&path)?;
         self.seqs[doc.index()] = seq;
+        if matches!(doc, Doc::Memory | Doc::Workers) {
+            MemoryFiles::derive(&self.dir, state, self.kit)?;
+        }
         Ok(())
     }
 
@@ -295,14 +324,17 @@ impl<'c> Applier<'c> {
         }
     }
 
-    fn checkpoint(&mut self, _step: Step) -> Result<()> {
-        #[cfg(test)]
-        if let Some(countdown) = self.crash_at.as_mut() {
+    fn checkpoint(&mut self, step: Step) -> Result<()> {
+        Self::tick(&mut self.crash_at, step)
+    }
+
+    fn tick(crash_at: &mut Option<usize>, step: Step) -> Result<()> {
+        if let Some(countdown) = crash_at.as_mut() {
             if *countdown == 0 {
-                self.crash_at = None;
+                *crash_at = None;
                 return Err(crate::error::StoreError::Io {
-                    path: self.dir.path().to_owned(),
-                    source: io::Error::other(format!("simulated crash at {_step:?}")),
+                    path: std::path::PathBuf::new(),
+                    source: io::Error::other(format!("simulated crash at {step:?}")),
                 });
             }
             *countdown -= 1;

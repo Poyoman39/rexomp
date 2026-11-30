@@ -20,4 +20,9 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rexomp-memory = { path = "../rexomp-memory" }
 tempfile.workspace = true
+
+[features]
+# Tests of dependent crates only: never in a shipped build.
+test-no-fsync = []
