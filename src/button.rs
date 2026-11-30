@@ -186,10 +186,8 @@ fn two_tone(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, stat
     };
     buffer.set_string(start, y, &button.label, label);
     if theme.icons {
-        let cap = if state.selected {
-            Style::new().fg(WHITE).bg(segment)
-        } else if state.hover {
-            Style::new().fg(Color::Rgb(10, 20, 24)).bg(CYAN)
+        let cap = if state.hover || state.selected {
+            Style::new().fg(WHITE).bg(body)
         } else {
             Style::new().fg(shade(button.kind.color(), 1.6)).bg(body)
         };
@@ -208,17 +206,10 @@ fn outline(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, state
         buffer.set_style(block.inner(area), Style::new().bg(color));
     }
     let block = if theme.icons {
-        let cap = if hover {
-            Span::styled(
-                format!(" {} ", button.key()),
-                Style::new().fg(color).bg(WHITE).bold(),
-            )
-        } else {
-            Span::styled(
-                format!(" {} ", button.key()),
-                Style::new().fg(WHITE).bg(Color::Rgb(66, 70, 82)).bold(),
-            )
-        };
+        let cap = Span::styled(
+            format!(" {} ", button.key()),
+            Style::new().fg(if hover { WHITE } else { color }).bold(),
+        );
         block.title_top(Line::from(vec![cap, Span::styled("─", border)]).right_aligned())
     } else {
         block
