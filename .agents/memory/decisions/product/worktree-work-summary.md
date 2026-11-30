@@ -4,3 +4,4 @@ Decided: every worktree tab shows a live, read-only summary of the work in a `Wo
 
 The summary is interactive: a button and the `e` key open the editor on the worktree, and selecting an uncommitted file opens it. The editor is `[editor] command` in the config, `zed` by default. This is how a task is handed over to the editor when it grows.
 When the worktree was started from a ticket, its URL is kept in `git config branch.<branch>.rexomp-ticket`, and a button and the `t` key open it.
+When the branch has a GitHub pull request, the branch line shows its number, state, review and checks (from `gh`, every 30 seconds), and a button and the `p` key open it.
