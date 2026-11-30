@@ -3,8 +3,8 @@ use crate::git::Worktree;
 use crate::github::Pr;
 use crate::notion::Ticket;
 use crate::ticket::Plan;
-use std::sync::mpsc::Sender;
-use std::thread;
+
+pub use crate::ui::spawn;
 
 pub enum Message {
     Refreshed {
@@ -38,11 +38,4 @@ pub enum Message {
     },
     Notice(String),
     Closed(Result<String, String>),
-}
-
-pub fn spawn(sender: &Sender<Message>, job: impl FnOnce() -> Message + Send + 'static) {
-    let sender = sender.clone();
-    thread::spawn(move || {
-        let _ = sender.send(job());
-    });
 }

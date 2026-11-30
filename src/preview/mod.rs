@@ -6,66 +6,65 @@ mod worker;
 use crate::assistant::Assistant;
 use crate::button::Theme;
 use crate::config::{self, Github, Notion};
-use crate::screensaver::Idle;
+use crate::ui::{self, Screen};
 use crate::{Result, assistant, whats_new};
 use app::App;
-use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{
-    self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
-};
-use ratatui::crossterm::execute;
-use std::io;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use std::iter;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use worker::Message;
 
-const SPINNER: Duration = Duration::from_millis(100);
-const MESSAGES: Duration = Duration::from_millis(250);
+impl Screen for App {
+    fn is_quit(&self) -> bool {
+        self.quit
+    }
 
-fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) -> Result<()> {
-    while !app.quit {
-        app.refresh();
-        let deadline = Instant::now() + refresh();
-        while !app.quit && Instant::now() < deadline {
-            app.receive();
-            if idle.running() {
-                if idle.frame_due() {
-                    terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
-                }
-            } else if idle.due() {
-                let screen = terminal
-                    .draw(|frame| view::draw(frame, app))?
-                    .buffer
-                    .clone();
-                idle.start(screen);
-            } else {
-                app.update_extras();
-                terminal.draw(|frame| view::draw(frame, app))?;
-                app.pointer();
-            }
-            let wait = idle
-                .wait(deadline)
-                .min(if app.pending() { SPINNER } else { MESSAGES });
-            if event::poll(wait)? {
-                match event::read()? {
-                    Event::Key(_) | Event::Mouse(_) if idle.input() => {}
-                    Event::Key(key) => app.key(key),
-                    Event::Mouse(mouse) => app.mouse(mouse),
-                    Event::Resize(..) => idle.stop(),
-                    Event::FocusGained => app.focused = true,
-                    Event::FocusLost => {
-                        app.focused = false;
-                        app.hover = None;
-                    }
-                    _ => {}
-                }
-            }
+    fn start_refresh(&mut self) {
+        self.refresh();
+    }
+
+    fn get_refresh_interval(&self) -> Duration {
+        refresh()
+    }
+
+    fn receive_messages(&mut self) {
+        self.receive();
+    }
+
+    fn prepare_frame(&mut self) {
+        self.update_extras();
+    }
+
+    fn draw_frame(&mut self, frame: &mut Frame) {
+        view::draw(frame, self);
+    }
+
+    fn update_pointer(&mut self) {
+        self.pointer();
+    }
+
+    fn is_pending(&self) -> bool {
+        self.pending()
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) {
+        self.key(key);
+    }
+
+    fn handle_mouse(&mut self, mouse: MouseEvent) {
+        self.mouse(mouse);
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused {
+            self.hover = None;
         }
     }
-    Ok(())
 }
 
 fn watch(assistant: Assistant, sender: Sender<Message>) {
@@ -118,11 +117,5 @@ pub fn run(
             let _ = sender.send(Message::Notice(text));
         }
     });
-    let mut idle = Idle::new(idle_minutes);
-    ratatui::run(|terminal| {
-        execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
-        let result = event_loop(terminal, &mut app, &mut idle);
-        execute!(io::stdout(), DisableMouseCapture, DisableFocusChange)?;
-        result
-    })
+    ui::run_screen(&mut app, idle_minutes)
 }

@@ -1,15 +1,100 @@
 use crate::Result;
 use crate::button::{Button, Kind};
-use ratatui::Frame;
-use ratatui::crossterm::event::KeyCode;
+use crate::screensaver::Idle;
+use ratatui::crossterm::event::{
+    self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
+    KeyCode, KeyEvent, MouseEvent,
+};
+use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListState, Paragraph, Wrap};
+use ratatui::{DefaultTerminal, Frame};
+use std::io;
 use std::iter;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const SPINNER: Duration = Duration::from_millis(100);
+pub const MESSAGES: Duration = Duration::from_millis(250);
+
+pub fn spawn<M: Send + 'static>(sender: &Sender<M>, job: impl FnOnce() -> M + Send + 'static) {
+    let sender = sender.clone();
+    thread::spawn(move || {
+        let _ = sender.send(job());
+    });
+}
+
+pub trait Screen {
+    fn is_quit(&self) -> bool;
+    fn start_refresh(&mut self);
+    fn get_refresh_interval(&self) -> Duration;
+    fn receive_messages(&mut self);
+    fn prepare_frame(&mut self) {}
+    fn draw_frame(&mut self, frame: &mut Frame);
+    fn update_pointer(&mut self);
+    fn is_pending(&self) -> bool;
+    fn handle_key(&mut self, key: KeyEvent);
+    fn handle_mouse(&mut self, mouse: MouseEvent);
+    fn set_focused(&mut self, focused: bool);
+}
+
+fn run_event_loop(
+    terminal: &mut DefaultTerminal,
+    screen: &mut impl Screen,
+    idle: &mut Idle,
+) -> Result<()> {
+    while !screen.is_quit() {
+        screen.start_refresh();
+        let deadline = Instant::now() + screen.get_refresh_interval();
+        while !screen.is_quit() && Instant::now() < deadline {
+            screen.receive_messages();
+            if idle.running() {
+                if idle.frame_due() {
+                    terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
+                }
+            } else if idle.due() {
+                let buffer = terminal
+                    .draw(|frame| screen.draw_frame(frame))?
+                    .buffer
+                    .clone();
+                idle.start(buffer);
+            } else {
+                screen.prepare_frame();
+                terminal.draw(|frame| screen.draw_frame(frame))?;
+                screen.update_pointer();
+            }
+            let wait = idle
+                .wait(deadline)
+                .min(if screen.is_pending() { SPINNER } else { MESSAGES });
+            if event::poll(wait)? {
+                match event::read()? {
+                    Event::Key(_) | Event::Mouse(_) if idle.input() => {}
+                    Event::Key(key) => screen.handle_key(key),
+                    Event::Mouse(mouse) => screen.handle_mouse(mouse),
+                    Event::Resize(..) => idle.stop(),
+                    Event::FocusGained => screen.set_focused(true),
+                    Event::FocusLost => screen.set_focused(false),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn run_screen(screen: &mut impl Screen, idle_minutes: u64) -> Result<()> {
+    let mut idle = Idle::new(idle_minutes);
+    ratatui::run(|terminal| {
+        execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
+        let result = run_event_loop(terminal, screen, &mut idle);
+        execute!(io::stdout(), DisableMouseCapture, DisableFocusChange)?;
+        result
+    })
+}
 
 pub fn clip_end(line: &Line<'static>, width: usize) -> Line<'static> {
     if line.width() <= width {

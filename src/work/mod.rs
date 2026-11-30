@@ -4,23 +4,16 @@ mod view;
 use crate::button::{self, Theme};
 use crate::config::Tasks;
 use crate::github::{self, Pr};
-use crate::screensaver::Idle;
-use crate::ui::{Focus, Nav, Zone};
+use crate::ui::{Focus, Nav, Screen, Zone};
 use crate::zed::Task;
 use crate::{Result, config, git, tasks, ui};
-use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{
-    self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
-    KeyCode, MouseButton, MouseEvent, MouseEventKind,
-};
-use ratatui::crossterm::execute;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::ListState;
-use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
 use std::time::{Duration, Instant};
 use summary::Summary;
 
@@ -101,17 +94,12 @@ impl App {
         self.state.select(index);
     }
 
-    fn spawn(&self, job: impl FnOnce() -> Message + Send + 'static) {
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            let _ = sender.send(job());
-        });
-    }
-
     fn refresh(&mut self) {
         if !self.loading {
             self.loading = true;
-            self.spawn(|| Message::Summary(summary::load().map_err(|error| error.to_string())));
+            ui::spawn(&self.sender, || {
+                Message::Summary(summary::load().map_err(|error| error.to_string()))
+            });
         }
         let branch = self
             .summary
@@ -124,7 +112,7 @@ impl App {
             })
         {
             self.pr_checked = Some(Instant::now());
-            self.spawn(move || Message::Pr(github::pr(&branch)));
+            ui::spawn(&self.sender, move || Message::Pr(github::pr(&branch)));
         }
     }
 
@@ -158,7 +146,7 @@ impl App {
         };
         let (main, root) = (self.main.clone(), root.to_owned());
         self.busy = Some(format!("Starting {}", task.name()));
-        self.spawn(move || {
+        ui::spawn(&self.sender, move || {
             Message::Done(tasks::run(&task, &main, &root).map_err(|error| error.to_string()))
         });
     }
@@ -345,61 +333,58 @@ impl App {
     }
 }
 
-fn mouse(app: &mut App, mouse: MouseEvent) {
-    let at = Position::new(mouse.column, mouse.row);
-    match mouse.kind {
-        MouseEventKind::Moved => app.hover = app.focused.then_some(at),
-        MouseEventKind::Down(MouseButton::Left) => app.click(at),
-        MouseEventKind::ScrollUp => app.step(-1),
-        MouseEventKind::ScrollDown => app.step(1),
-        _ => {}
+impl Screen for App {
+    fn is_quit(&self) -> bool {
+        self.quit
     }
-}
 
-fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) -> Result<()> {
-    while !app.quit {
-        app.refresh();
-        let deadline = Instant::now() + Duration::from_secs(config::tuning().work.refresh_seconds);
-        while !app.quit && Instant::now() < deadline {
-            app.receive();
-            if idle.running() {
-                if idle.frame_due() {
-                    terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
-                }
-            } else if idle.due() {
-                let screen = terminal
-                    .draw(|frame| view::draw(frame, app))?
-                    .buffer
-                    .clone();
-                idle.start(screen);
-            } else {
-                terminal.draw(|frame| view::draw(frame, app))?;
-                app.pointer();
-            }
-            let wait = idle
-                .wait(deadline)
-                .min(Duration::from_millis(if app.busy.is_some() {
-                    100
-                } else {
-                    250
-                }));
-            if event::poll(wait)? {
-                match event::read()? {
-                    Event::Key(_) | Event::Mouse(_) if idle.input() => {}
-                    Event::Key(key) if key.is_press() => app.key(key.code),
-                    Event::Mouse(event) => mouse(app, event),
-                    Event::Resize(..) => idle.stop(),
-                    Event::FocusGained => app.focused = true,
-                    Event::FocusLost => {
-                        app.focused = false;
-                        app.hover = None;
-                    }
-                    _ => {}
-                }
-            }
+    fn start_refresh(&mut self) {
+        self.refresh();
+    }
+
+    fn get_refresh_interval(&self) -> Duration {
+        Duration::from_secs(config::tuning().work.refresh_seconds)
+    }
+
+    fn receive_messages(&mut self) {
+        self.receive();
+    }
+
+    fn draw_frame(&mut self, frame: &mut Frame) {
+        view::draw(frame, self);
+    }
+
+    fn update_pointer(&mut self) {
+        self.pointer();
+    }
+
+    fn is_pending(&self) -> bool {
+        self.busy.is_some()
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) {
+        if key.is_press() {
+            self.key(key.code);
         }
     }
-    Ok(())
+
+    fn handle_mouse(&mut self, mouse: MouseEvent) {
+        let at = Position::new(mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::Moved => self.hover = self.focused.then_some(at),
+            MouseEventKind::Down(MouseButton::Left) => self.click(at),
+            MouseEventKind::ScrollUp => self.step(-1),
+            MouseEventKind::ScrollDown => self.step(1),
+            _ => {}
+        }
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused {
+            self.hover = None;
+        }
+    }
 }
 
 pub fn run(
@@ -438,11 +423,5 @@ pub fn run(
         focused: true,
         quit: false,
     };
-    let mut idle = Idle::new(idle_minutes);
-    ratatui::run(|terminal| {
-        execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
-        let result = event_loop(terminal, &mut app, &mut idle);
-        execute!(io::stdout(), DisableMouseCapture, DisableFocusChange)?;
-        result
-    })
+    ui::run_screen(&mut app, idle_minutes)
 }
