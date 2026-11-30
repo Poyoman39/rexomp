@@ -131,11 +131,11 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
         )
     });
     let report = format!(
-        "You work in the git worktree of branch `{branch}`. When your task is finished, run `{exe} report \"{branch}: <one-line summary>\"` so the Rexomp director is told.{check}"
+        "You work in the git worktree of branch `{branch}`. When your task is finished, run `{exe} report`, then send `\"{branch}: <one-line summary>\"` to the `agent://<pid>` address it prints, with `write agent://<pid>`, so the Rexomp director is told.{check}"
     );
     let system = if is_prepared(branch) {
         format!(
-            "{report}\n\nThis is a prepared worktree, started by the Rexomp assistant before the user looked at the task. Investigate, write the fix and run the project's checks. Never commit, push, open a pull request, write to Notion or reply on Slack: the user reviews first. When the fix is ready, run `{exe} report \"{branch}: fix ready for review — <summary>\"`."
+            "{report}\n\nThis is a prepared worktree, started by the Rexomp assistant before the user looked at the task. Investigate, write the fix and run the project's checks. Never commit, push, open a pull request, write to Notion or reply on Slack: the user reviews first. When the fix is ready, run `{exe} report`, then send `\"{branch}: fix ready for review — <summary>\"` to the `agent://<pid>` address it prints, with `write agent://<pid>`."
         )
     } else {
         report

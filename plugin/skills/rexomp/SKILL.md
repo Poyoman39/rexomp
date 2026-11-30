@@ -9,7 +9,7 @@ Rexomp is a workflow hub on top of Rex and omp. Its main tab holds a director ag
 ## Commands
 
 - `{{rexomp}} worktree new <branch> [--task "<text>"] [--ticket <url>] [--prepare]`: create a git worktree on a new branch and open it in a new tab running omp; `--task` becomes that omp's first message and both are stored on the branch. `--prepare` marks it as prepared by the assistant (tab `⚗ [fix] <name>`): no Notion write, and its agent never commits, pushes or replies.
-- `{{rexomp}} report "<branch>: <summary>"`: type a report into the director pane, when a work tab finishes its task.
+- `{{rexomp}} report`: print the director's `agent://<pid>` address; when a work tab finishes its task, send the final report `<branch>: <summary>` to it with `write agent://<pid>`.
 - `{{rexomp}} setup` / `{{rexomp}} setup slack`: let an agent set up Notion or Slack and write the Rexomp config.
 - `{{rexomp}} preview`: show the issues and the worktrees.
 - `{{rexomp}} status`: the Work pane of a worktree tab: task, todo progress, commits, uncommitted changes, PR.

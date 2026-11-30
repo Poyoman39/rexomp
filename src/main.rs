@@ -47,11 +47,8 @@ enum Action {
         #[command(subcommand)]
         action: WorktreeAction,
     },
-    #[command(about = "Type a message into the director pane")]
-    Report {
-        #[arg(required = true)]
-        message: Vec<String>,
-    },
+    #[command(about = "Print the director's omp agent address")]
+    Report,
     #[command(
         about = "Let an agent set up Notion (or Slack with `setup slack`) and write the config"
     )]
@@ -243,10 +240,13 @@ fn execute(action: Option<Action>) -> Result<()> {
                 ticket::comment(notion_required()?, &text.join(" "), yes)
             }
         },
-        Some(Action::Report { message }) => rex::send(
-            &rex::director()?.ok_or(rex::NO_DIRECTOR)?.block_id,
-            &message.join(" "),
-        ),
+        Some(Action::Report) => {
+            println!(
+                "agent://{}",
+                rex::foreground_pid(&rex::director()?.ok_or(rex::NO_DIRECTOR)?.block_id)?
+            );
+            Ok(())
+        }
         Some(Action::Setup { target }) => setup::run(target.is_some()),
         Some(Action::Doctor) => startup::doctor(),
         Some(Action::Repair) => startup::run(config_found),

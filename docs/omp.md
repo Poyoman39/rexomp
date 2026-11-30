@@ -2,8 +2,8 @@
 
 Rexomp starts [omp](https://github.com/can1357/oh-my-pi) agents: the **director** in the main tab, and one agent per worktree tab.
 
-- **Director:** manages worktrees and tasks, never writes code itself. It starts work with `/rexomp:new-worktree <task>` or `rexomp worktree new`, reads the reports work tabs type into its pane, and handles the [assistant](assistant.md)'s `[assistant]` lines.
-- **Work tabs:** each agent works in its worktree and, when done, runs `rexomp report "<branch>: <summary>"` so the director is told. A prepared worktree's agent never commits, pushes or replies; it reports "fix ready for review".
+- **Director:** manages worktrees and tasks, never writes code itself. It starts work with `/rexomp:new-worktree <task>` or `rexomp worktree new`, reads the reports work tabs send it as omp agent messages, and handles the [assistant](assistant.md)'s `[assistant]` lines, which are still typed into its pane.
+- **Work tabs:** each agent works in its worktree and, when done, runs `rexomp report` and sends `<branch>: <summary>` to the address it prints with `write agent://<pid>`. A prepared worktree's agent never commits, pushes or replies; it reports "fix ready for review".
 
 ## Plugin command and skill
 

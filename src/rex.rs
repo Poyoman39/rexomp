@@ -126,6 +126,24 @@ pub fn new_window(label: &str, cwd: &str, command: &[&str]) -> Result<String> {
     )?)
 }
 
+#[derive(Deserialize)]
+struct Process {
+    foreground: Foreground,
+}
+
+#[derive(Deserialize)]
+struct Foreground {
+    pid: u32,
+}
+
+pub fn foreground_pid(block: &str) -> Result<u32> {
+    Ok(
+        serde_json::from_str::<Process>(&run("rex", &["block", "call", "-b", block, "process"])?)?
+            .foreground
+            .pid,
+    )
+}
+
 pub fn send(block: &str, text: &str) -> Result<()> {
     run("rex", &["send", "-b", block, "--", text])?;
     run("rex", &["send-key", "-b", block, "enter"]).map(drop)

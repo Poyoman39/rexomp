@@ -8,7 +8,7 @@ Run these inside a Rex terminal, from a git repository:
 - `rexomp preview`: your Notion tickets and the active worktrees, with the keyboard or the mouse. The selected row shows its actions as buttons: on a worktree, open its tab, open it in the editor, open its ticket or pull request, create a worktree, remove it (after a confirmation); on a ticket, open it in the browser or start a worktree for it. `q` quits.
 - `rexomp worktree new <branch> [--task "<text>"] [--ticket <url>] [--prepare]`: creates a worktree and opens it in a new tab running omp (see [Worktrees](worktrees.md)).
 - `rexomp status`: the `Work` pane of a worktree tab (see [Worktrees](worktrees.md#the-work-pane)).
-- `rexomp report <message>`: types a message into the director pane.
+- `rexomp report`: prints the director's omp agent address (`agent://<pid>`), where work tabs send their reports.
 - `rexomp setup` / `rexomp setup slack`: an agent sets up Notion or Slack and writes the config (see [Notion](notion.md) and [Assistant](assistant.md)).
 - `rexomp ticket show|set|comment|finish`: read and update the worktree's ticket (see [Notion](notion.md#ticket-workflow)).
 - `rexomp doctor`, `rexomp repair`, `rexomp clean`: check a session, set the director up again in this pane, and remove links to worktree tabs closed outside Rexomp. `rexomp` itself repairs what it safely can when it starts, and says what happened and why.
