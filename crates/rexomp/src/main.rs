@@ -15,10 +15,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Config(cli::config::Args),
+    Core(cli::core::Args),
+    Debug(cli::debug::Args),
 }
 
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Config(args) => cli::config::run(args),
+        Command::Core(args) => cli::core::run(args),
+        Command::Debug(args) => cli::debug::run(args),
     }
 }
