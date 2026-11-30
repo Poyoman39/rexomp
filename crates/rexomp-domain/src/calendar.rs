@@ -35,6 +35,13 @@ impl Utc {
         )
     }
 
+    /// `2026-11-27T11:50:06Z` (UTC, whole seconds) to Unix ms.
+    pub fn parse_iso(text: &str) -> Option<u64> {
+        let compact: String = text.chars().filter(|c| *c != '-' && *c != ':').collect();
+        let seconds = compact.strip_suffix('Z')?;
+        Self::parse_stamp(&format!("{seconds}000Z"))
+    }
+
     /// Inverse of [`Self::stamp`].
     pub fn parse_stamp(stamp: &str) -> Option<u64> {
         let digits = stamp.strip_suffix('Z').filter(|digits| digits.is_ascii())?;
@@ -108,6 +115,8 @@ mod tests {
         let ms = at(2026, 11, 30) + 81_051_123;
         assert_eq!(Utc::parse_stamp(&Utc::from_millis(ms).stamp()), Some(ms));
         assert_eq!(Utc::parse_stamp("2026113OT000000000Z"), None);
+        assert_eq!(Utc::parse_iso("2026-11-30T22:30:51Z"), Some(ms - 123));
+        assert_eq!(Utc::parse_iso("2026-11-30 22:30"), None);
         assert_eq!(Utc::from_millis(at(2024, 2, 29)).day, 29);
     }
 
