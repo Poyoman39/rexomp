@@ -13,20 +13,27 @@ pub struct Config {
     pub notion: Option<Notion>,
     pub worktree: Option<Worktree>,
     pub editor: Option<Editor>,
+    pub persona: Option<Persona>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, Project>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Default)]
 pub struct Project {
     pub notion: Option<Notion>,
     pub worktree: Option<Worktree>,
     pub editor: Option<Editor>,
+    pub persona: Option<Persona>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct Editor {
     pub command: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Persona {
+    pub name: Option<String>,
 }
 
 impl Config {
@@ -76,27 +83,23 @@ fn canonical(path: &str) -> PathBuf {
 }
 
 fn resolve(config: Config, project: Option<&Path>) -> Config {
-    let entry = project.and_then(|project| {
-        config
-            .projects
-            .into_iter()
-            .find(|(key, _)| canonical(key) == project)
-            .map(|(_, entry)| entry)
-    });
-    let (notion, worktree, editor) = match entry {
-        Some(Project {
-            notion,
-            worktree,
-            editor,
-        }) => (
-            notion.or(config.notion),
-            worktree.or(config.worktree),
-            editor.or(config.editor),
-        ),
-        None => (config.notion, config.worktree, config.editor),
-    };
+    let Config {
+        notion,
+        worktree,
+        editor,
+        persona,
+        projects,
+    } = config;
+    let entry = project
+        .and_then(|project| {
+            projects
+                .into_iter()
+                .find(|(key, _)| canonical(key) == project)
+                .map(|(_, entry)| entry)
+        })
+        .unwrap_or_default();
     Config {
-        notion: notion.map(|notion| {
+        notion: entry.notion.or(notion).map(|notion| {
             if notion.is_off() {
                 notion
             } else {
@@ -106,8 +109,9 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
                 }
             }
         }),
-        worktree,
-        editor,
+        worktree: entry.worktree.or(worktree),
+        editor: entry.editor.or(editor),
+        persona: entry.persona.or(persona),
         projects: BTreeMap::new(),
     }
 }

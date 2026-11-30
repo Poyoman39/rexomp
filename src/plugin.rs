@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Result, persona};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -39,7 +39,10 @@ pub fn omp(system: &str, prompt: Option<&str>) -> Result<Vec<String>> {
         "--plugin-dir".to_owned(),
         install(&exe)?.to_string_lossy().into_owned(),
         "--append-system-prompt".to_owned(),
-        system.to_owned(),
+        persona::text().map_or_else(
+            || system.to_owned(),
+            |persona| format!("{system}\n\n{persona}"),
+        ),
     ]
     .into_iter()
     .chain(prompt.map(str::to_owned))

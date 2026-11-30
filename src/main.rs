@@ -3,6 +3,7 @@ mod first_start;
 mod git;
 mod github;
 mod notion;
+mod persona;
 mod plugin;
 mod preview;
 mod rex;
@@ -78,6 +79,7 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 
 fn execute(action: Option<Action>) -> Result<()> {
     let config = config::load()?;
+    persona::select(config.as_ref().and_then(|config| config.persona.as_ref()));
     let editor = config
         .as_ref()
         .map_or_else(|| "zed".to_owned(), config::Config::editor);
