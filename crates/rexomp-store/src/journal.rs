@@ -12,12 +12,22 @@ use serde::{Deserialize, Serialize};
 use crate::atomic::Atomic;
 use crate::error::{At, Result};
 
-/// One line of the journal: `{seq, id, at, client, op}`.
+/// One line of the journal: `{seq, changed, id, at, client, op}`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub seq: u64,
+    /// Whether the op changed its file. Only those are replayed, and a replay always rewrites the
+    /// file: its markdown may already be on disk when the crash came before `memory.json`.
+    #[serde(default = "Entry::changed_by_default")]
+    pub changed: bool,
     #[serde(flatten)]
     pub intent: Intent,
+}
+
+impl Entry {
+    fn changed_by_default() -> bool {
+        true
+    }
 }
 
 pub struct JournalRead {

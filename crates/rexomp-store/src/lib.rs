@@ -9,6 +9,7 @@ pub mod error;
 pub mod files;
 pub mod intents;
 pub mod journal;
+pub mod memory;
 pub mod migrate;
 pub mod overlay;
 pub mod paths;
