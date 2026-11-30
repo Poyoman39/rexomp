@@ -17,6 +17,7 @@ clap.workspace = true
 rexomp-client = { path = "../rexomp-client" }
 rexomp-core = { path = "../rexomp-core" }
 rexomp-domain = { path = "../rexomp-domain" }
+rexomp-memory = { path = "../rexomp-memory" }
 rexomp-store = { path = "../rexomp-store" }
 tracing.workspace = true
 tracing-subscriber.workspace = true

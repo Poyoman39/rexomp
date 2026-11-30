@@ -16,11 +16,13 @@ struct Cli {
 enum Command {
     Core(cli::core::Args),
     Debug(cli::debug::Args),
+    Memory(cli::memory::Args),
 }
 
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Core(args) => cli::core::run(args),
         Command::Debug(args) => cli::debug::run(args),
+        Command::Memory(args) => cli::memory::run(args),
     }
 }

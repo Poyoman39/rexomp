@@ -3,8 +3,8 @@
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use rexomp_client::core::{CoreProcess, Started};
 use rexomp_domain::ops::Op;
+use rexomp_memory::Kit;
 use rexomp_store::clock::SystemClock;
 use rexomp_store::intents::Intents;
 use rexomp_store::overlay::Overlay;
@@ -81,31 +81,13 @@ fn queue(dir: &StateDir, op: Op, autostart: bool) -> ExitCode {
         Ok(intent) => intent,
         Err(error) => return Shared::fail(error),
     };
-    let core = if !autostart {
-        match CoreProcess::running(dir) {
-            Some(pid) => format!("core running, pid {pid}"),
-            None => "core not running, not started".to_owned(),
-        }
-    } else {
-        // The intent is already durable: a failed start is only a warning.
-        let started = CoreProcess::binary()
-            .map_err(|error| error.to_string())
-            .and_then(|exe| {
-                CoreProcess::autostart(dir, &exe, &SystemClock).map_err(|error| error.to_string())
-            });
-        match started {
-            Ok(Started::AlreadyRunning(pid)) => format!("core running, pid {pid}"),
-            Ok(Started::Spawned(pid)) => format!("core starting, pid {pid}"),
-            Ok(Started::Throttled) => "core not running, start throttled".to_owned(),
-            Err(error) => format!("core not started: {error}"),
-        }
-    };
+    let core = Shared::nudge_core(dir, autostart);
     println!("queued {} {} ({core})", intent.id, intent.op.name());
     ExitCode::SUCCESS
 }
 
 fn list(dir: &StateDir) -> ExitCode {
-    let snapshot = match Overlay::read(dir) {
+    let snapshot = match Overlay::read(dir, &Kit) {
         Ok(snapshot) => snapshot,
         Err(error) => return Shared::fail(error),
     };
