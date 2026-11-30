@@ -2,17 +2,24 @@ use crate::Result;
 use reqwest::blocking::{Client, RequestBuilder};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 
 const API: &str = "https://api.notion.com/v1";
 
-const VARIABLES: [&str; 3] = [
-    "REXOMP_NOTION_TOKEN",
-    "REXOMP_NOTION_DATABASE",
-    "REXOMP_NOTION_USER",
-];
+const HINT: &str = "Set REXOMP_NOTION_TOKEN, REXOMP_NOTION_1_DATABASE and REXOMP_NOTION_1_FILTER to see your tickets.";
+
+pub struct Notion {
+    token: String,
+    sources: Vec<Source>,
+}
+
+struct Source {
+    title: String,
+    database: String,
+    filter: Value,
+}
 
 #[derive(Deserialize)]
 struct List<T> {
@@ -85,21 +92,51 @@ fn call<T: DeserializeOwned>(request: RequestBuilder, token: &str) -> Result<T> 
     Ok(response.json()?)
 }
 
-pub fn tickets() -> Result<Vec<String>> {
-    let missing: Vec<&str> = VARIABLES
-        .into_iter()
-        .filter(|name| env::var(name).is_err())
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!("Set {} to see your tickets.", missing.join(", ")).into());
+pub fn load() -> Result<Notion> {
+    let token = env::var("REXOMP_NOTION_TOKEN").map_err(|_| HINT)?;
+    let sources = (1..)
+        .map_while(|number| {
+            env::var(format!("REXOMP_NOTION_{number}_DATABASE"))
+                .ok()
+                .map(|database| (number, database))
+        })
+        .map(|(number, database)| {
+            let name = format!("REXOMP_NOTION_{number}_FILTER");
+            let filter =
+                serde_json::from_str(&env::var(&name).map_err(|_| format!("{name} is not set"))?)
+                    .map_err(|error| format!("{name}: {error}"))?;
+            Ok(Source {
+                title: call::<Database>(
+                    Client::new().get(format!("{API}/databases/{database}")),
+                    &token,
+                )
+                .map_or_else(|_| database.clone(), |found| plain(found.title)),
+                database,
+                filter,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if sources.is_empty() {
+        return Err(HINT.into());
     }
-    let [token, database, user] = VARIABLES.map(|name| env::var(name).unwrap_or_default());
-    let assignee = env::var("REXOMP_NOTION_ASSIGNEE").unwrap_or_else(|_| "Assignee".to_owned());
+    Ok(Notion { token, sources })
+}
+
+impl Notion {
+    pub fn tickets(&self) -> Vec<(&str, Result<Vec<String>>)> {
+        self.sources
+            .iter()
+            .map(|source| (source.title.as_str(), query(&self.token, source)))
+            .collect()
+    }
+}
+
+fn query(token: &str, source: &Source) -> Result<Vec<String>> {
     Ok(call::<List<Page>>(
         Client::new()
-            .post(format!("{API}/databases/{database}/query"))
-            .json(&json!({ "filter": { "property": assignee, "people": { "contains": user } } })),
-        &token,
+            .post(format!("{API}/databases/{}/query", source.database))
+            .json(&json!({ "filter": source.filter })),
+        token,
     )?
     .results
     .into_iter()
@@ -110,6 +147,10 @@ pub fn tickets() -> Result<Vec<String>> {
             .map_or_else(|| "Untitled".to_owned(), |property| plain(property.title))
     })
     .collect())
+}
+
+pub fn people_filter(property: &str, user: &str) -> String {
+    json!({ "property": property, "people": { "contains": user } }).to_string()
 }
 
 pub fn databases(token: &str) -> Result<Vec<(String, String)>> {

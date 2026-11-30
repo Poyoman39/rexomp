@@ -12,7 +12,7 @@ const DATABASE_HINT: &str = "Yours is missing? Connect the integration to the so
 
 const USER_HINT: &str = "On an error, enable \"Read user information\" in the integration's Capabilities, or paste your user id (https://developers.notion.com/reference/get-users).";
 
-const ASSIGNEE_HINT: &str = "The people column holding the assignee.";
+const PROPERTY_HINT: &str = "The people column that holds you on your tickets.";
 
 fn ask(question: &str) -> Result<String> {
     print!("{question}");
@@ -73,40 +73,50 @@ pub fn setup() -> Result<bool> {
     }
 }
 
-fn manual() -> Result<()> {
-    let token = ask(&format!("REXOMP_NOTION_TOKEN\n  {TOKEN_HINT}\n> "))?;
+fn sources(token: &str, user: &str, number: usize) -> Result<String> {
     let database = answered(|| {
         pick(
-            "REXOMP_NOTION_DATABASE",
-            notion::databases(&token),
+            &format!("Database {number}"),
+            notion::databases(token),
             DATABASE_HINT,
             "empty to list again",
         )
     })?;
+    let property = answered(|| {
+        pick(
+            &format!("People column of database {number}"),
+            notion::people_properties(token, &database),
+            PROPERTY_HINT,
+            "empty to list again",
+        )
+    })?;
+    let lines = format!(
+        "REXOMP_NOTION_{number}_DATABASE={database}\nREXOMP_NOTION_{number}_FILTER='{}'\n",
+        notion::people_filter(&property, user)
+    );
+    if ask("Add another database? [y/N] ")?
+        .to_lowercase()
+        .starts_with('y')
+    {
+        return Ok(lines + &sources(token, user, number + 1)?);
+    }
+    Ok(lines)
+}
+
+fn manual() -> Result<()> {
+    let token = ask(&format!("REXOMP_NOTION_TOKEN\n  {TOKEN_HINT}\n> "))?;
     let user = answered(|| {
         pick(
-            "REXOMP_NOTION_USER",
+            "Your Notion user",
             notion::people(&token),
             USER_HINT,
             "empty to list again",
         )
     })?;
-    let assignee = pick(
-        "REXOMP_NOTION_ASSIGNEE",
-        notion::people_properties(&token, &database),
-        ASSIGNEE_HINT,
-        "empty for Assignee",
-    )?;
-    let lines = [
-        ("REXOMP_NOTION_TOKEN", token),
-        ("REXOMP_NOTION_DATABASE", database),
-        ("REXOMP_NOTION_USER", user),
-        ("REXOMP_NOTION_ASSIGNEE", assignee),
-    ]
-    .into_iter()
-    .filter(|(_, value)| !value.is_empty())
-    .map(|(name, value)| format!("{name}={value}\n"))
-    .collect::<String>();
+    let lines = format!(
+        "REXOMP_NOTION_TOKEN={token}\n{}",
+        sources(&token, &user, 1)?
+    );
     let path = env::home_dir().ok_or("no home directory")?.join(".rexomp");
     OpenOptions::new()
         .write(true)
