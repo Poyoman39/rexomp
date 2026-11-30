@@ -2173,7 +2173,7 @@ All unit tests are fast: no sleeps, a `Clock` trait or `tokio::time::pause`, no 
 
 ### 20.2 CI
 
-GitHub Actions on `macos-14` (arm64) and `ubuntu-latest`:
+GitHub Actions on `macos-latest` (arm64) and `ubuntu-latest`:
 
 - `cargo fmt --check`;
 - `cargo clippy --workspace --all-targets -- -D warnings`;
