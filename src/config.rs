@@ -16,6 +16,7 @@ pub struct Config {
     pub persona: Option<Persona>,
     pub assistant: Option<Assistant>,
     pub ui: Option<Ui>,
+    pub screensaver: Option<Screensaver>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, Project>,
 }
@@ -28,6 +29,7 @@ pub struct Project {
     pub persona: Option<Persona>,
     pub assistant: Option<Assistant>,
     pub ui: Option<Ui>,
+    pub screensaver: Option<Screensaver>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -44,6 +46,11 @@ pub struct Persona {
 pub struct Ui {
     pub button_style: Option<String>,
     pub icons: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Screensaver {
+    pub idle_minutes: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -163,6 +170,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         persona,
         assistant,
         ui,
+        screensaver,
         projects,
     } = config;
     let entry = project
@@ -189,6 +197,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         persona: entry.persona.or(persona),
         assistant: entry.assistant.or(assistant),
         ui: entry.ui.or(ui),
+        screensaver: entry.screensaver.or(screensaver),
         projects: BTreeMap::new(),
     }
 }

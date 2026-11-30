@@ -10,6 +10,7 @@ mod plugin;
 mod preview;
 mod prompt;
 mod rex;
+mod screensaver;
 mod setup;
 mod startup;
 mod tasks;
@@ -143,14 +144,20 @@ fn execute(action: Option<Action>) -> Result<()> {
         .map_or(2, config::Assistant::max_prepared);
     let config_found = config.is_some();
     let theme = button::Theme::from_config(config.as_ref().and_then(|config| config.ui.as_ref()));
+    let idle_minutes = config
+        .as_ref()
+        .and_then(|config| config.screensaver.as_ref()?.idle_minutes)
+        .unwrap_or(10);
     let notion = config.and_then(|config| config.notion);
     let active = notion.as_ref().filter(|notion| !notion.is_off());
     let notion_required =
         || active.ok_or("No Notion settings for this project in the Rexomp config");
     match action {
         None => startup::run(config_found),
-        Some(Action::Preview) => preview::run(notion, zed_tasks, editor, theme, assistant),
-        Some(Action::Status) => work::run(editor, tasks, theme),
+        Some(Action::Preview) => {
+            preview::run(notion, zed_tasks, editor, theme, assistant, idle_minutes)
+        }
+        Some(Action::Status) => work::run(editor, tasks, theme, idle_minutes),
         Some(Action::Worktree {
             action:
                 WorktreeAction::New {

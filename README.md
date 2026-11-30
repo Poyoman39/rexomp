@@ -128,6 +128,15 @@ slack = { token = "xoxp-…", user = "U…" }         # messages that mention yo
 - **Does by itself:** types each new item into the director pane, which starts a prepared worktree (tab `⚗ <branch>`) for a ticket or a bug report, or summarizes other Slack messages. The prepared tab's agent investigates, writes the fix and runs the checks, then reports "fix ready for review".
 - **Never does:** commit, push, open a pull request, write to Notion or reply on Slack. A prepared worktree applies no ticket workflow; you review and take it from there.
 
+## Screensaver
+
+After a while without a key or a mouse move, the preview and the `Work` pane dim, and Pistache walks in: every letter it touches falls and piles up at the bottom, then it curls up on the pile and sleeps, waking now and then to nibble a letter. It is only visual: any key or mouse move brings the screen back untouched (that input does nothing else), and the data keeps refreshing underneath.
+
+```toml
+[screensaver]
+idle_minutes = 10   # 0 = off
+```
+
 ## Personas
 
 Optional: the omp agents Rexomp starts can talk in character. Only the tone of their chat replies changes; code, commits and files stay neutral.

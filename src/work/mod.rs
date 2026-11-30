@@ -4,11 +4,13 @@ mod view;
 use crate::button::{self, Theme};
 use crate::config::Tasks;
 use crate::github::{self, Pr};
+use crate::screensaver::Idle;
 use crate::zed::Task;
 use crate::{Result, git, tasks, ui};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, MouseButton, MouseEventKind,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
@@ -232,29 +234,42 @@ impl App {
     }
 }
 
-fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+fn mouse(app: &mut App, mouse: MouseEvent) {
+    let at = Position::new(mouse.column, mouse.row);
+    match mouse.kind {
+        MouseEventKind::Moved => app.hover = Some(at),
+        MouseEventKind::Down(MouseButton::Left) => app.click(at),
+        MouseEventKind::ScrollUp => app.step(-1),
+        MouseEventKind::ScrollDown => app.step(1),
+        _ => {}
+    }
+}
+
+fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) -> Result<()> {
     while !app.quit {
         app.refresh();
         let deadline = Instant::now() + REFRESH;
-        while !app.quit
-            && let Some(timeout) = deadline.checked_duration_since(Instant::now())
-        {
-            terminal.draw(|frame| view::draw(frame, app))?;
-            app.pointer();
-            if event::poll(timeout)? {
+        while !app.quit && Instant::now() < deadline {
+            if idle.running() {
+                if idle.frame_due() {
+                    terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
+                }
+            } else if idle.due() {
+                let screen = terminal
+                    .draw(|frame| view::draw(frame, app))?
+                    .buffer
+                    .clone();
+                idle.start(screen);
+            } else {
+                terminal.draw(|frame| view::draw(frame, app))?;
+                app.pointer();
+            }
+            if event::poll(idle.wait(deadline))? {
                 match event::read()? {
+                    Event::Key(_) | Event::Mouse(_) if idle.input() => {}
                     Event::Key(key) if key.is_press() => app.key(key.code),
-                    Event::Mouse(mouse) => match mouse.kind {
-                        MouseEventKind::Moved => {
-                            app.hover = Some(Position::new(mouse.column, mouse.row))
-                        }
-                        MouseEventKind::Down(MouseButton::Left) => {
-                            app.click(Position::new(mouse.column, mouse.row))
-                        }
-                        MouseEventKind::ScrollUp => app.step(-1),
-                        MouseEventKind::ScrollDown => app.step(1),
-                        _ => {}
-                    },
+                    Event::Mouse(event) => mouse(app, event),
+                    Event::Resize(..) => idle.stop(),
                     _ => {}
                 }
             }
@@ -267,6 +282,7 @@ pub fn run(
     editor: String,
     config: Option<Tasks>,
     (theme, theme_warning): (Theme, Option<String>),
+    idle_minutes: u64,
 ) -> Result<()> {
     let config = config.unwrap_or_default();
     let main = git::root()?;
@@ -291,9 +307,10 @@ pub fn run(
         list: Rect::default(),
         quit: false,
     };
+    let mut idle = Idle::new(idle_minutes);
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
-        let result = event_loop(terminal, &mut app);
+        let result = event_loop(terminal, &mut app, &mut idle);
         execute!(io::stdout(), DisableMouseCapture)?;
         result
     })
