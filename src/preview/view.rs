@@ -1,10 +1,40 @@
-use super::app::{App, Modal, Panel, Row};
+use super::app::{App, Entry, Modal, Panel, Row};
+use crate::session::State;
 use crate::{button, ui};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, Paragraph, Wrap};
+use std::iter;
+
+fn to_state_span(entry: &Entry) -> Option<Span<'static>> {
+    match (&entry.worktree, &entry.tab, entry.state) {
+        (None, _, _) => Some("worktree removed".dark_gray()),
+        (Some(_), None, _) => Some("no tab".dark_gray()),
+        (Some(_), Some(_), Some(State::Working)) => Some("working".light_yellow()),
+        (Some(_), Some(_), Some(State::Waiting)) => Some("waiting".light_cyan()),
+        (Some(_), Some(_), Some(State::Finished)) => Some("finished".light_green()),
+        (Some(_), Some(_), None) => None,
+    }
+}
+
+fn build_entry_item(entry: &Entry) -> ListItem<'static> {
+    let branch = if entry.worktree.is_some() {
+        entry.branch.clone().light_green().bold()
+    } else {
+        entry.branch.clone().dark_gray()
+    };
+    ListItem::new(Line::from(
+        iter::once(branch)
+            .chain(
+                to_state_span(entry)
+                    .into_iter()
+                    .flat_map(|state| [Span::from("  "), state]),
+            )
+            .collect::<Vec<_>>(),
+    ))
+}
 
 fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<ListItem>) {
     let active = app.panel == panel;
@@ -46,7 +76,9 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
                 .areas
                 .buttons
                 .last()
-                .map_or((bar.x, bar.y + 1), |(area, _)| (area.right() + 1, area.y + 1));
+                .map_or((bar.x, bar.y + 1), |(area, _)| {
+                    (area.right() + 1, area.y + 1)
+                });
             let spot = Rect::new(x, y, 1, 1).intersection(bar);
             frame.render_widget(Line::from(ui::spinner().to_string()).cyan(), spot);
         }
@@ -155,25 +187,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             Row::Ticket(ticket) => ListItem::new(format!("  {}", ticket.title)),
         })
         .collect();
-    let worktree_items = app.worktrees.as_ref().map_or_else(
+    let worktree_items = app.entries.as_ref().map_or_else(
         |error| vec![ListItem::new(Line::from(error.clone()).red())],
-        |worktrees| {
-            worktrees
-                .iter()
-                .map(|worktree| {
-                    ListItem::new(Line::from(vec![
-                        worktree
-                            .branch
-                            .clone()
-                            .unwrap_or_else(|| "(detached)".to_owned())
-                            .light_green()
-                            .bold(),
-                        "  ".into(),
-                        worktree.path.clone().dark_gray(),
-                    ]))
-                })
-                .collect()
-        },
+        |entries| entries.iter().map(build_entry_item).collect(),
     );
     panel(frame, app, Panel::Issues, issues, issue_items);
     panel(frame, app, Panel::Worktrees, worktrees, worktree_items);

@@ -3,7 +3,7 @@ use crate::notion::Ticket;
 use crate::{Result, config, rex, run, worktree};
 use std::path::Path;
 
-fn name(worktree: &Worktree) -> String {
+pub fn name(worktree: &Worktree) -> String {
     worktree.branch.clone().unwrap_or_else(|| {
         Path::new(&worktree.path)
             .file_name()
@@ -62,6 +62,11 @@ pub fn remove(worktree: &Worktree, force: bool) -> Result<String> {
     }
     git::remove_worktree(&worktree.path, force)?;
     Ok(format!("Removed {}", worktree.path))
+}
+
+pub fn close_tab(window: &str, branch: &str) -> Result<String> {
+    rex::close_window(window)?;
+    Ok(format!("Closed the tab of {branch}"))
 }
 
 pub fn open_ticket(ticket: &Ticket) -> Result<String> {

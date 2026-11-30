@@ -1,4 +1,4 @@
-use super::app::Row;
+use super::app::{Entry, Row};
 use crate::git::Worktree;
 use crate::github::Pr;
 use crate::notion::Ticket;
@@ -10,7 +10,7 @@ pub enum Message {
     Refreshed {
         titles: Vec<String>,
         rows: Vec<Row>,
-        worktrees: Result<Vec<Worktree>, String>,
+        entries: Result<Vec<Entry>, String>,
     },
     Extras {
         path: String,
@@ -37,6 +37,7 @@ pub enum Message {
         errors: Vec<String>,
     },
     Notice(String),
+    Closed(Result<String, String>),
 }
 
 pub fn spawn(sender: &Sender<Message>, job: impl FnOnce() -> Message + Send + 'static) {

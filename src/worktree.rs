@@ -70,15 +70,30 @@ pub fn tab_label(branch: &str) -> String {
     }
 }
 
-pub fn tab(branch: &str) -> Result<Option<String>> {
+pub fn to_branch(label: &str) -> String {
+    let short = label.strip_prefix("⚗ ").unwrap_or(label);
+    short.strip_prefix("· ").map_or_else(
+        || {
+            short
+                .strip_prefix('[')
+                .and_then(|rest| rest.split_once("] "))
+                .map_or_else(|| short.to_owned(), |(kind, name)| format!("{kind}/{name}"))
+        },
+        str::to_owned,
+    )
+}
+
+pub fn find_tab<'a>(branch: &str, windows: &'a [rex::Window]) -> Option<&'a rex::Window> {
     let stored = git::branch_config(branch, TAB);
     let label = tab_label(branch);
-    let windows = rex::windows()?;
-    Ok(windows
+    windows
         .iter()
         .find(|window| Some(&window.window_id) == stored.as_ref())
         .or_else(|| windows.iter().find(|window| window.label == label))
-        .map(|window| window.window_id.clone()))
+}
+
+pub fn tab(branch: &str) -> Result<Option<String>> {
+    Ok(find_tab(branch, &rex::windows()?).map(|window| window.window_id.clone()))
 }
 
 pub fn stale_tabs() -> Result<Vec<String>> {

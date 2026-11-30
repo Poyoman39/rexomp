@@ -12,6 +12,7 @@ mod project;
 mod prompt;
 mod rex;
 mod screensaver;
+mod session;
 mod setup;
 mod startup;
 mod tasks;

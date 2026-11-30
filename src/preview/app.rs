@@ -5,13 +5,15 @@ use crate::config::{self, Github, Notion};
 use crate::git::{self, Worktree};
 use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
+use crate::rex::{self, Window};
+use crate::session::{self, State};
 use crate::ui::{Focus, Nav, Zone};
-use crate::{ticket, ui, whats_new};
+use crate::{ticket, ui, whats_new, worktree};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
 use std::iter;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -37,6 +39,13 @@ pub enum Row {
     Error(String),
     Empty,
     Ticket(Ticket),
+}
+
+pub struct Entry {
+    pub branch: String,
+    pub worktree: Option<Worktree>,
+    pub tab: Option<String>,
+    pub state: Option<State>,
 }
 
 pub enum Confirmed {
@@ -92,7 +101,7 @@ pub struct App {
     pub assistant: Option<Vec<String>>,
     pub panel: Panel,
     pub rows: Vec<Row>,
-    pub worktrees: Result<Vec<Worktree>, String>,
+    pub entries: Result<Vec<Entry>, String>,
     pub states: [ListState; 2],
     pub modal: Option<Modal>,
     pub status: Option<(String, bool)>,
@@ -162,6 +171,51 @@ fn rows(notion: Option<&Notion>, github: Option<&Github>, titles: &[String]) -> 
         .collect()
 }
 
+fn has_work_block(window: &Window, blocks: &[rex::Block]) -> bool {
+    blocks
+        .iter()
+        .any(|block| block.label == "Work" && block.window_id == window.window_id)
+}
+
+fn read_entries() -> Result<Vec<Entry>, String> {
+    let worktrees = git::worktrees().map_err(|error| error.to_string())?;
+    let windows = rex::windows().unwrap_or_default();
+    let blocks = rex::blocks().unwrap_or_default();
+    let opened: Vec<Entry> = worktrees
+        .into_iter()
+        .skip(1)
+        .map(|worktree| {
+            let branch = actions::name(&worktree);
+            let tab = worktree::find_tab(&branch, &windows).map(|window| window.window_id.clone());
+            let state = tab
+                .as_ref()
+                .and_then(|_| session::read_state(Path::new(&worktree.path)));
+            Entry {
+                branch,
+                worktree: Some(worktree),
+                tab,
+                state,
+            }
+        })
+        .collect();
+    let removed: Vec<Entry> = windows
+        .iter()
+        .filter(|window| has_work_block(window, &blocks))
+        .filter(|window| {
+            !opened
+                .iter()
+                .any(|entry| entry.tab.as_ref() == Some(&window.window_id))
+        })
+        .map(|window| Entry {
+            branch: worktree::to_branch(&window.label),
+            worktree: None,
+            tab: Some(window.window_id.clone()),
+            state: None,
+        })
+        .collect();
+    Ok(opened.into_iter().chain(removed).collect())
+}
+
 fn text(result: crate::Result<String>) -> Result<String, String> {
     result.map_err(|error| error.to_string())
 }
@@ -191,7 +245,7 @@ impl App {
             assistant: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
-            worktrees: Ok(Vec::new()),
+            entries: Ok(Vec::new()),
             states: Default::default(),
             modal: None,
             status: None,
@@ -234,7 +288,7 @@ impl App {
             };
             Message::Refreshed {
                 rows: rows(notion.as_ref(), github.as_ref(), &titles),
-                worktrees: git::worktrees().map_err(|error| error.to_string()),
+                entries: read_entries(),
                 titles,
             }
         });
@@ -255,11 +309,11 @@ impl App {
             Message::Refreshed {
                 titles,
                 rows,
-                worktrees,
+                entries,
             } => {
                 self.refreshing = false;
                 self.titles = titles;
-                self.refreshed(rows, worktrees);
+                self.refreshed(rows, entries);
             }
             Message::Extras { path, ticket, pr } => {
                 if self.loading_extras.as_ref() == Some(&path) {
@@ -340,15 +394,19 @@ impl App {
                 }
             }
             Message::Notice(text) => self.notice(text),
+            Message::Closed(result) => {
+                self.report(result);
+                self.refresh();
+            }
         }
     }
 
-    fn refreshed(&mut self, rows: Vec<Row>, worktrees: Result<Vec<Worktree>, String>) {
+    fn refreshed(&mut self, rows: Vec<Row>, entries: Result<Vec<Entry>, String>) {
         let ticket = self.ticket().map(|ticket| ticket.id.clone());
-        let worktree = self.worktree().map(|worktree| worktree.path.clone());
+        let branch = self.entry().map(|entry| entry.branch.clone());
         let previous = self.states.each_ref().map(ListState::selected);
         self.rows = rows;
-        self.worktrees = worktrees;
+        self.entries = entries;
         let ticket_index = ticket
             .and_then(|id| {
                 self.rows
@@ -356,13 +414,13 @@ impl App {
                     .position(|row| matches!(row, Row::Ticket(found) if found.id == id))
             })
             .or_else(|| self.nearest(Panel::Issues, previous[0]));
-        let worktree_index = worktree
-            .and_then(|path| {
-                self.worktrees
+        let worktree_index = branch
+            .and_then(|branch| {
+                self.entries
                     .as_ref()
                     .ok()?
                     .iter()
-                    .position(|found| found.path == path)
+                    .position(|found| found.branch == branch)
             })
             .or_else(|| self.nearest(Panel::Worktrees, previous[1]));
         self.states[0].select(ticket_index);
@@ -458,10 +516,12 @@ impl App {
                     ]
                 })
                 .unwrap_or_default(),
-            Panel::Worktrees => self
-                .worktree()
-                .map(|_| {
-                    [
+            Panel::Worktrees => {
+                let new = Button::new(KeyCode::Char('n'), "New worktree", Kind::New);
+                match self.entry() {
+                    Some(Entry {
+                        worktree: Some(_), ..
+                    }) => [
                         Some(Button::new(KeyCode::Enter, "Open tab", Kind::Tab)),
                         Some(ui::editor_button(&self.editor)),
                         self.extras()
@@ -470,15 +530,19 @@ impl App {
                         self.extras()
                             .and_then(|extras| extras.pr.as_ref())
                             .map(|_| Button::new(KeyCode::Char('p'), "Open PR", Kind::Pr)),
-                        Some(Button::new(KeyCode::Char('n'), "New worktree", Kind::New)),
-                        (!self.main_selected())
-                            .then(|| Button::new(KeyCode::Char('d'), "Remove", Kind::Remove)),
+                        Some(new),
+                        Some(Button::new(KeyCode::Char('d'), "Remove", Kind::Remove)),
                     ]
                     .into_iter()
                     .flatten()
-                    .collect()
-                })
-                .unwrap_or_default(),
+                    .collect(),
+                    Some(_) => vec![
+                        Button::new(KeyCode::Char('c'), "Close tab", Kind::Remove),
+                        new,
+                    ],
+                    None => vec![new],
+                }
+            }
         }
     }
 
@@ -513,15 +577,12 @@ impl App {
         }
     }
 
-    pub fn worktree(&self) -> Option<&Worktree> {
-        self.worktrees
-            .as_ref()
-            .ok()?
-            .get(self.states[1].selected()?)
+    pub fn entry(&self) -> Option<&Entry> {
+        self.entries.as_ref().ok()?.get(self.states[1].selected()?)
     }
 
-    pub fn main_selected(&self) -> bool {
-        self.states[1].selected() == Some(0)
+    pub fn worktree(&self) -> Option<&Worktree> {
+        self.entry()?.worktree.as_ref()
     }
 
     fn selectable(&self, panel: Panel) -> Vec<usize> {
@@ -533,7 +594,7 @@ impl App {
                 .filter(|(_, row)| matches!(row, Row::Ticket(_)))
                 .map(|(index, _)| index)
                 .collect(),
-            Panel::Worktrees => (0..self.worktrees.as_ref().map_or(0, Vec::len)).collect(),
+            Panel::Worktrees => (0..self.entries.as_ref().map_or(0, Vec::len)).collect(),
         }
     }
 
@@ -580,10 +641,20 @@ impl App {
         }
     }
 
-    fn ask_remove(&mut self) {
-        if self.main_selected() {
+    fn close_tab(&mut self) {
+        let Some(entry) = self.entry().filter(|entry| entry.worktree.is_none()) else {
             return;
-        }
+        };
+        let branch = entry.branch.clone();
+        let Some(window) = entry.tab.clone() else {
+            return;
+        };
+        self.start("Closing the tab", move || {
+            Message::Closed(text(actions::close_tab(&window, &branch)))
+        });
+    }
+
+    fn ask_remove(&mut self) {
         if let Some(worktree) = self.worktree().cloned() {
             self.start("Checking the worktree", move || Message::RemoveQuestion {
                 question: actions::remove_question(&worktree),
@@ -702,6 +773,7 @@ impl App {
                 })
             }
             (KeyCode::Char('d'), Panel::Worktrees) => self.ask_remove(),
+            (KeyCode::Char('c'), Panel::Worktrees) => self.close_tab(),
             (KeyCode::Char('e' | 't' | 'p'), Panel::Worktrees) => self.open_extra(code),
             (KeyCode::Char('w'), Panel::Issues) => {
                 self.modal = self.ticket().cloned().map(|ticket| Modal::Input {

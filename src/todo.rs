@@ -1,7 +1,7 @@
+use crate::session;
 use serde::Deserialize;
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Deserialize)]
 struct Line {
@@ -34,33 +34,8 @@ pub struct Item {
     pub status: String,
 }
 
-fn sessions(worktree: &Path) -> Option<PathBuf> {
-    let home = env::home_dir()?;
-    let name = worktree.strip_prefix(&home).map_or_else(
-        |_| {
-            format!(
-                "--{}--",
-                worktree
-                    .to_string_lossy()
-                    .trim_start_matches('/')
-                    .replace('/', "-")
-            )
-        },
-        |relative| format!("-{}", relative.to_string_lossy().replace('/', "-")),
-    );
-    Some(home.join(".omp").join("agent").join("sessions").join(name))
-}
-
 pub fn latest(worktree: &Path) -> Option<Vec<Item>> {
-    let newest = fs::read_dir(sessions(worktree)?)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "jsonl")
-        })
-        .max()?;
-    fs::read_to_string(newest)
+    fs::read_to_string(session::get_newest(worktree)?)
         .ok()?
         .lines()
         .rev()
