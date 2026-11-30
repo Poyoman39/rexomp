@@ -2,6 +2,7 @@ mod config;
 mod first_start;
 mod git;
 mod notion;
+mod plugin;
 mod preview;
 mod rex;
 mod setup;
@@ -44,7 +45,11 @@ enum Action {
 #[derive(Subcommand)]
 enum WorktreeAction {
     #[command(about = "Create a worktree on a new branch and open it in a new tab")]
-    New { branch: String },
+    New {
+        branch: String,
+        #[arg(long, help = "First message for the new tab's omp")]
+        task: Option<String>,
+    },
 }
 
 fn run(program: &str, args: &[&str]) -> Result<String> {
@@ -72,8 +77,8 @@ fn execute(action: Option<Action>) -> Result<()> {
         None => startup::run(config.is_some()),
         Some(Action::Preview) => preview::run(config.and_then(|config| config.notion), zed_tasks),
         Some(Action::Worktree {
-            action: WorktreeAction::New { branch },
-        }) => worktree::new(&branch, zed_tasks.as_deref()),
+            action: WorktreeAction::New { branch, task },
+        }) => worktree::new(&branch, zed_tasks.as_deref(), task.as_deref()),
         Some(Action::Report { message }) => rex::send(
             &rex::director()?
                 .ok_or("no Director pane in this Rex session")?

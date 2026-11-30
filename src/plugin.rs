@@ -1,0 +1,47 @@
+use crate::Result;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+const FILES: [(&str, &str); 2] = [
+    (
+        "commands/new-worktree.md",
+        include_str!("../plugin/commands/new-worktree.md"),
+    ),
+    (
+        "skills/rexomp/SKILL.md",
+        include_str!("../plugin/skills/rexomp/SKILL.md"),
+    ),
+];
+
+fn install(exe: &str) -> Result<PathBuf> {
+    let root = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(".local").join("share")))
+        .ok_or("no home directory")?
+        .join("rexomp")
+        .join("omp-plugin")
+        .join("rexomp");
+    FILES.iter().try_for_each(|(name, text)| -> Result<()> {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().ok_or("no plugin directory")?)?;
+        fs::write(&path, text.replace("{{rexomp}}", exe))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(())
+    })?;
+    Ok(root)
+}
+
+pub fn omp(system: &str, prompt: Option<&str>) -> Result<Vec<String>> {
+    let exe = env::current_exe()?.to_string_lossy().into_owned();
+    Ok([
+        "omp".to_owned(),
+        "--plugin-dir".to_owned(),
+        install(&exe)?.to_string_lossy().into_owned(),
+        "--append-system-prompt".to_owned(),
+        system.to_owned(),
+    ]
+    .into_iter()
+    .chain(prompt.map(str::to_owned))
+    .collect())
+}

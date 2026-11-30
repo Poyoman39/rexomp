@@ -1,4 +1,4 @@
-use crate::{Result, git, rex, zed};
+use crate::{Result, git, plugin, rex, zed};
 use std::env;
 use std::path::Path;
 
@@ -69,11 +69,10 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
     rex::new_window(
         branch,
         path,
-        &[
-            &["omp", "--append-system-prompt", &system][..],
-            &prompt.into_iter().collect::<Vec<_>>(),
-        ]
-        .concat(),
+        &plugin::omp(&system, prompt)?
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
     )
 }
 
@@ -107,8 +106,8 @@ pub fn create(branch: &str, zed_tasks: Option<&Path>, prompt: Option<&str>) -> R
     Ok(Created { path, warning })
 }
 
-pub fn new(branch: &str, zed_tasks: Option<&Path>) -> Result<()> {
-    let created = create(branch, zed_tasks, None)?;
+pub fn new(branch: &str, zed_tasks: Option<&Path>, task: Option<&str>) -> Result<()> {
+    let created = create(branch, zed_tasks, task)?;
     if let Some(warning) = created.warning {
         eprintln!("rexomp: {warning}");
     }

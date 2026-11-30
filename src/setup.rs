@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Result, plugin};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -44,12 +44,9 @@ An old `~/.rexomp` (`.env` format, keys `REXOMP_NOTION_*`) may hold the user's t
 Send `Authorization: Bearer <token>` and `Notion-Version: 2022-06-28` with every public API call."#;
 
 pub fn run() -> Result<()> {
-    Err(Command::new("omp")
-        .args([
-            "--append-system-prompt",
-            INSTRUCTION,
-            "Set up Rexomp's Notion access for me. Show the plan, then ask your first question.",
-        ])
-        .exec()
-        .into())
+    let omp = plugin::omp(
+        INSTRUCTION,
+        Some("Set up Rexomp's Notion access for me. Show the plan, then ask your first question."),
+    )?;
+    Err(Command::new(&omp[0]).args(&omp[1..]).exec().into())
 }

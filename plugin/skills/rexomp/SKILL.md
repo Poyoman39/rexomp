@@ -1,0 +1,18 @@
+---
+name: rexomp
+description: Rexomp commands for this Rex session - start work in a worktree tab, report to the director, set up Notion, show the preview.
+---
+# Rexomp
+
+Rexomp is a workflow hub on top of Rex and omp. Its main tab holds a director agent and a preview of Notion tickets and git worktrees; each piece of work runs in its own worktree tab.
+
+## Commands
+
+- `{{rexomp}} worktree new <branch> [--task "<text>"]`: create a git worktree on a new branch and open it in a new tab running omp; `--task` becomes that omp's first message.
+- `{{rexomp}} report "<branch>: <summary>"`: type a report into the director pane, when a work tab finishes its task.
+- `{{rexomp}} setup`: let an agent set up Notion and write the Rexomp config.
+- `{{rexomp}} preview`: show the Notion tickets and the worktrees.
+
+## Rule
+
+The director never writes code. It starts every piece of work with `/rexomp:new-worktree` or `{{rexomp}} worktree new`.
