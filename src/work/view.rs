@@ -2,8 +2,8 @@ use super::summary::Summary;
 use super::{App, Row};
 use crate::button::{self, Button, Kind};
 use crate::git::Change;
-use crate::ui;
 use crate::zed::Task;
+use crate::{config, ui};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout};
@@ -17,7 +17,6 @@ const PROGRESS: char = '\u{f0756}';
 const DONE: char = '\u{f0718}';
 const CHANGES: char = '\u{f0cb6}';
 const TASKS: char = '\u{f040d}';
-const RECENT: usize = 3;
 
 fn heading(title: String, icon: char, icons: bool) -> Row {
     let title = if icons {
@@ -91,15 +90,19 @@ fn summary_sections(summary: &Summary, icons: bool) -> Vec<Vec<Row>> {
             } else {
                 format!("Done · {} commits · {}", commits.len(), summary.stat)
             };
+            let shown = match config::tuning().work.max_commits {
+                0 => commits.len(),
+                max => max,
+            };
             iter::once(heading(title, DONE, icons))
                 .chain(
                     commits
                         .iter()
-                        .take(RECENT)
+                        .take(shown)
                         .map(|commit| text(Line::from(format!(" {commit}")).dark_gray())),
                 )
-                .chain((commits.len() > RECENT).then(|| {
-                    text(Line::from(format!(" … {} more", commits.len() - RECENT)).dark_gray())
+                .chain((commits.len() > shown).then(|| {
+                    text(Line::from(format!(" … {} more", commits.len() - shown)).dark_gray())
                 }))
                 .collect()
         },

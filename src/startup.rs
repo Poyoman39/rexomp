@@ -43,7 +43,7 @@ pub fn run(config_found: bool) -> Result<()> {
     rex::split(
         &block,
         "right",
-        40,
+        crate::config::tuning().preview.width_percent,
         "Preview",
         &root.to_string_lossy(),
         false,

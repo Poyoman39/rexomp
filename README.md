@@ -27,13 +27,7 @@ Run these inside a Rex terminal, from a git repository:
 
 The editor is `zed` unless the config says otherwise: `[editor] command = "code"`.
 
-Buttons come in two styles, with Nerd Font icons unless `icons = false` (then the key letter replaces the icon):
-
-```toml
-[ui]
-button_style = "two-tone"   # or "outline"
-icons = true
-```
+Buttons come in two styles, with Nerd Font icons unless `icons = false` (then the key letter replaces the icon): see `[ui]` in the [settings reference](#settings-reference).
 
 Inside Rexomp's omp sessions (director, work tabs, setup), `/rexomp:new-worktree <task>` proposes a branch name, asks you to confirm it and starts the work in a new tab, and the `rexomp` skill lists these commands. They come from a plugin directory Rexomp writes to `~/.local/share/rexomp/omp-plugin` and passes with `--plugin-dir`; a plain `omp` does not see them.
 
@@ -119,23 +113,17 @@ Optional: the preview watches for new work and hands it to the director.
 
 ```toml
 [assistant]
-max_prepared = 2                                  # prepared worktrees alive at once
 notion = {}                                       # new tickets of the [notion] sources
 slack = { token = "xoxp-…", user = "U…" }         # messages that mention you
 ```
 
-- **Watches:** new Notion tickets (every 5 s) and Slack mentions (every 60 s, user token with the `search:read` scope; `rexomp setup slack` lets an agent create it). Items already there when a source is enabled are not reported.
+- **Watches:** new Notion tickets and Slack mentions (user token with the `search:read` scope; `rexomp setup slack` lets an agent create it), at the intervals of the [settings reference](#settings-reference). Items already there when a source is enabled are not reported.
 - **Does by itself:** types each new item into the director pane, which starts a prepared worktree (tab `⚗ [fix] <name>`) for a ticket or a bug report, or summarizes other Slack messages. The prepared tab's agent investigates, writes the fix and runs the checks, then reports "fix ready for review".
 - **Never does:** commit, push, open a pull request, write to Notion or reply on Slack. A prepared worktree applies no ticket workflow; you review and take it from there.
 
 ## Screensaver
 
-After a while without a key or a mouse move, the preview and the `Work` pane dim, and Pistache walks in: every letter it touches falls and piles up at the bottom, then it curls up on the pile and sleeps, waking now and then to nibble a letter. It is only visual: any key or mouse move brings the screen back untouched (that input does nothing else), and the data keeps refreshing underneath.
-
-```toml
-[screensaver]
-idle_minutes = 10   # 0 = off
-```
+After a while without a key or a mouse move (`[screensaver] idle_minutes`, see the [settings reference](#settings-reference)), the preview and the `Work` pane dim, and Pistache walks in: every letter it touches falls and piles up at the bottom, then it curls up on the pile and sleeps, waking now and then to nibble a letter. It is only visual: any key or mouse move brings the screen back untouched (that input does nothing else), and the data keeps refreshing underneath.
 
 ## Personas
 
@@ -164,6 +152,29 @@ Choosing `[m]anual` on first start asks for the token, then lists your people, d
    curl -s https://api.notion.com/v1/users -H "Authorization: Bearer $REXOMP_NOTION_TOKEN" -H "Notion-Version: 2022-06-28"
    ```
 4. Filter: write it with the database's property names ([filter reference](https://developers.notion.com/reference/post-database-query-filter)).
+
+## Settings reference
+
+Tunable values, with their defaults. Each table can also go in a `[projects."<folder>"]` entry, where it replaces the top-level table.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `preview.refresh_seconds` | `5` | How often the preview reloads tickets and worktrees |
+| `preview.pr_cache_seconds` | `30` | How long a worktree's PR and ticket are cached |
+| `preview.width_percent` | `40` | Width of the preview pane in the main tab |
+| `preview.slug_max_length` | `40` | Longest branch name proposed from a ticket title |
+| `work.refresh_seconds` | `2` | How often the `Work` pane reloads |
+| `work.pr_cache_seconds` | `30` | How long the `Work` pane caches the PR |
+| `work.width_percent` | `40` | Width of the `Work` pane in a worktree tab |
+| `work.max_commits` | `3` | Commits listed under Done (`0` = all) |
+| `work.task_pane_percent` | `50` | Height of a task pane |
+| `worktree.init_pane_percent` | `50` | Height of the `Init` pane |
+| `assistant.max_prepared` | `2` | Prepared worktrees alive at once |
+| `assistant.notion_seconds` | `5` | Notion poll interval |
+| `assistant.slack_seconds` | `60` | Slack poll interval |
+| `screensaver.idle_minutes` | `10` | Idle time before the screensaver (`0` = off) |
+| `ui.button_style` | `"two-tone"` | Button style, or `"outline"` |
+| `ui.icons` | `true` | Nerd Font icons on buttons and Work sections |
 
 ## License
 

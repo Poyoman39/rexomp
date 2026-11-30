@@ -6,7 +6,7 @@ use crate::config::Tasks;
 use crate::github::{self, Pr};
 use crate::screensaver::Idle;
 use crate::zed::Task;
-use crate::{Result, git, tasks, ui};
+use crate::{Result, config, git, tasks, ui};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, MouseButton, MouseEvent,
@@ -22,9 +22,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 use summary::Summary;
-
-const REFRESH: Duration = Duration::from_secs(2);
-const PR_REFRESH: Duration = Duration::from_secs(30);
 
 pub enum Row {
     Text(Line<'static>),
@@ -119,9 +116,9 @@ impl App {
             .ok()
             .map(|summary| summary.status.branch.clone());
         if let Some(branch) = branch
-            && self
-                .pr_checked
-                .is_none_or(|checked| checked.elapsed() >= PR_REFRESH)
+            && self.pr_checked.is_none_or(|checked| {
+                checked.elapsed() >= Duration::from_secs(config::tuning().work.pr_cache_seconds)
+            })
         {
             self.pr_checked = Some(Instant::now());
             self.spawn(move || Message::Pr(github::pr(&branch)));
@@ -308,7 +305,7 @@ fn mouse(app: &mut App, mouse: MouseEvent) {
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) -> Result<()> {
     while !app.quit {
         app.refresh();
-        let deadline = Instant::now() + REFRESH;
+        let deadline = Instant::now() + Duration::from_secs(config::tuning().work.refresh_seconds);
         while !app.quit && Instant::now() < deadline {
             app.receive();
             if idle.running() {

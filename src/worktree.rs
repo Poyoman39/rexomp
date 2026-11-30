@@ -107,7 +107,15 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
     {
         git::set_branch_config(branch, TAB, &block.window_id)?;
     }
-    rex::split(&omp, "right", 40, "Work", path, false, &[&exe, "status"])
+    rex::split(
+        &omp,
+        "right",
+        crate::config::tuning().work.width_percent,
+        "Work",
+        path,
+        false,
+        &[&exe, "status"],
+    )
 }
 
 pub fn create(request: &Request) -> Result<Created> {
@@ -146,7 +154,7 @@ pub fn create(request: &Request) -> Result<Created> {
         rex::split(
             &work,
             "below",
-            50,
+            crate::config::tuning().worktree.init_pane_percent,
             "Init",
             &path,
             false,

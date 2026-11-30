@@ -19,7 +19,7 @@ impl Source for Tickets {
     }
 
     fn every(&self) -> Duration {
-        Duration::from_secs(5)
+        Duration::from_secs(crate::config::tuning().assistant.notion_seconds)
     }
 
     fn poll(&mut self) -> Result<Vec<Item>> {

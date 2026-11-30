@@ -80,7 +80,7 @@ impl Source for Mentions {
     }
 
     fn every(&self) -> Duration {
-        Duration::from_secs(60)
+        Duration::from_secs(config::tuning().assistant.slack_seconds)
     }
 
     fn poll(&mut self) -> Result<Vec<Item>> {

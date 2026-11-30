@@ -47,11 +47,12 @@ pub fn run(task: &Task, main: &Path, worktree: &str) -> Result<String> {
         .as_deref()
         .is_none_or(|reveal| reveal == "always");
     let line = format!("{} && {}", zed::exports(main, worktree), task.shell());
+    let size = crate::config::tuning().work.task_pane_percent;
     match task.hide.as_deref() {
         Some("on_success") => rex::split(
             &here,
             "below",
-            50,
+            size,
             label,
             worktree,
             focus,
@@ -67,7 +68,7 @@ pub fn run(task: &Task, main: &Path, worktree: &str) -> Result<String> {
         Some("always") => rex::split(
             &here,
             "below",
-            50,
+            size,
             label,
             worktree,
             focus,
@@ -75,7 +76,7 @@ pub fn run(task: &Task, main: &Path, worktree: &str) -> Result<String> {
         )
         .map(drop)?,
         _ => rex::send(
-            &rex::split(&here, "below", 50, label, worktree, focus, &[])?,
+            &rex::split(&here, "below", size, label, worktree, focus, &[])?,
             &line,
         )?,
     }

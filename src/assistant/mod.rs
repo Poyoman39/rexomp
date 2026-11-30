@@ -71,7 +71,7 @@ pub fn new(config: &config::Assistant, notion: Option<&Notion>) -> Result<Option
     Ok(Some(Assistant {
         watchers,
         seen: Seen::load()?,
-        max_prepared: config.max_prepared(),
+        max_prepared: config.max_prepared,
         events: Vec::new(),
     }))
 }

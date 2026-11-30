@@ -1,6 +1,6 @@
 use crate::git::{self, Worktree};
 use crate::notion::Ticket;
-use crate::{Result, rex, run, worktree};
+use crate::{Result, config, rex, run, worktree};
 use std::path::Path;
 
 fn name(worktree: &Worktree) -> String {
@@ -70,6 +70,7 @@ pub fn open_ticket(ticket: &Ticket) -> Result<String> {
 }
 
 pub fn slug(title: &str) -> String {
+    let max = config::tuning().preview.slug_max_length;
     let lower = title.to_lowercase();
     let words: Vec<&str> = lower
         .split(|character: char| !character.is_ascii_alphanumeric())
@@ -81,14 +82,14 @@ pub fn slug(title: &str) -> String {
             *length += word.len() + 1;
             Some((*length, *word))
         })
-        .take_while(|(length, _)| *length <= 41)
+        .take_while(|(length, _)| *length <= max + 1)
         .map(|(_, word)| word)
         .collect::<Vec<_>>()
         .join("-");
     if joined.is_empty() {
         words
             .first()
-            .map(|word| word.chars().take(40).collect())
+            .map(|word| word.chars().take(max).collect())
             .unwrap_or_default()
     } else {
         joined

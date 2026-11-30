@@ -20,14 +20,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 use worker::Message;
 
-const REFRESH: Duration = Duration::from_secs(5);
 const SPINNER: Duration = Duration::from_millis(100);
 const MESSAGES: Duration = Duration::from_millis(250);
 
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) -> Result<()> {
     while !app.quit {
         app.refresh();
-        let deadline = Instant::now() + REFRESH;
+        let deadline = Instant::now() + refresh();
         while !app.quit && Instant::now() < deadline {
             app.receive();
             if idle.running() {
@@ -73,8 +72,12 @@ fn watch(assistant: Assistant, sender: Sender<Message>) {
             })
         })
         .take_while(Result::is_ok)
-        .for_each(|_| thread::sleep(REFRESH));
+        .for_each(|_| thread::sleep(refresh()));
     });
+}
+
+fn refresh() -> Duration {
+    Duration::from_secs(config::tuning().preview.refresh_seconds)
 }
 
 pub fn run(

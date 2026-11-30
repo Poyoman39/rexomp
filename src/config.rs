@@ -7,6 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Deserialize, Serialize)]
 pub struct Config {
@@ -17,6 +18,8 @@ pub struct Config {
     pub assistant: Option<Assistant>,
     pub ui: Option<Ui>,
     pub screensaver: Option<Screensaver>,
+    pub work: Option<Work>,
+    pub preview: Option<Preview>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, Project>,
 }
@@ -30,6 +33,8 @@ pub struct Project {
     pub assistant: Option<Assistant>,
     pub ui: Option<Ui>,
     pub screensaver: Option<Screensaver>,
+    pub work: Option<Work>,
+    pub preview: Option<Preview>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -48,16 +53,80 @@ pub struct Ui {
     pub icons: Option<bool>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
 pub struct Screensaver {
-    pub idle_minutes: Option<u64>,
+    pub idle_minutes: u64,
+}
+
+impl Default for Screensaver {
+    fn default() -> Screensaver {
+        Screensaver { idle_minutes: 10 }
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Preview {
+    pub refresh_seconds: u64,
+    pub pr_cache_seconds: u64,
+    pub width_percent: u8,
+    pub slug_max_length: usize,
+}
+
+impl Default for Preview {
+    fn default() -> Preview {
+        Preview {
+            refresh_seconds: 5,
+            pr_cache_seconds: 30,
+            width_percent: 40,
+            slug_max_length: 40,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Work {
+    pub refresh_seconds: u64,
+    pub pr_cache_seconds: u64,
+    pub width_percent: u8,
+    pub max_commits: usize,
+    pub task_pane_percent: u8,
+}
+
+impl Default for Work {
+    fn default() -> Work {
+        Work {
+            refresh_seconds: 2,
+            pr_cache_seconds: 30,
+            width_percent: 40,
+            max_commits: 3,
+            task_pane_percent: 50,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
 pub struct Assistant {
-    pub max_prepared: Option<usize>,
+    pub max_prepared: usize,
+    pub notion_seconds: u64,
+    pub slack_seconds: u64,
     pub notion: Option<Watch>,
     pub slack: Option<Slack>,
+}
+
+impl Default for Assistant {
+    fn default() -> Assistant {
+        Assistant {
+            max_prepared: 2,
+            notion_seconds: 5,
+            slack_seconds: 60,
+            notion: None,
+            slack: None,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -69,10 +138,39 @@ pub struct Slack {
     pub user: String,
 }
 
-impl Assistant {
-    pub fn max_prepared(&self) -> usize {
-        self.max_prepared.unwrap_or(2)
-    }
+#[derive(Clone, Default)]
+pub struct Tuning {
+    pub preview: Preview,
+    pub work: Work,
+    pub worktree: Worktree,
+    pub assistant: Assistant,
+    pub screensaver: Screensaver,
+}
+
+static TUNING: OnceLock<Tuning> = OnceLock::new();
+
+pub fn tuning() -> &'static Tuning {
+    TUNING.get_or_init(Tuning::default)
+}
+
+pub fn tune(config: Option<&Config>) {
+    let _ = TUNING.set(Tuning {
+        preview: config
+            .and_then(|config| config.preview.clone())
+            .unwrap_or_default(),
+        work: config
+            .and_then(|config| config.work.clone())
+            .unwrap_or_default(),
+        worktree: config
+            .and_then(|config| config.worktree.clone())
+            .unwrap_or_default(),
+        assistant: config
+            .and_then(|config| config.assistant.clone())
+            .unwrap_or_default(),
+        screensaver: config
+            .and_then(|config| config.screensaver.clone())
+            .unwrap_or_default(),
+    });
 }
 
 impl Config {
@@ -84,13 +182,25 @@ impl Config {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
 pub struct Worktree {
     pub init: Option<Init>,
     pub tasks: Option<Tasks>,
+    pub init_pane_percent: u8,
 }
 
-#[derive(Deserialize, Serialize)]
+impl Default for Worktree {
+    fn default() -> Worktree {
+        Worktree {
+            init: None,
+            tasks: None,
+            init_pane_percent: 50,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Init {
     pub zed_tasks: Option<PathBuf>,
 }
@@ -171,6 +281,8 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         assistant,
         ui,
         screensaver,
+        work,
+        preview,
         projects,
     } = config;
     let entry = project
@@ -198,6 +310,8 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         assistant: entry.assistant.or(assistant),
         ui: entry.ui.or(ui),
         screensaver: entry.screensaver.or(screensaver),
+        work: entry.work.or(work),
+        preview: entry.preview.or(preview),
         projects: BTreeMap::new(),
     }
 }

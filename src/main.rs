@@ -138,16 +138,12 @@ fn execute(action: Option<Action>) -> Result<()> {
     let tasks = config
         .as_ref()
         .and_then(|config| config.worktree.as_ref()?.tasks.clone());
+    config::tune(config.as_ref());
     let assistant = config.as_ref().and_then(|config| config.assistant.clone());
-    let max_prepared = assistant
-        .as_ref()
-        .map_or(2, config::Assistant::max_prepared);
+    let max_prepared = config::tuning().assistant.max_prepared;
     let config_found = config.is_some();
     let theme = button::Theme::from_config(config.as_ref().and_then(|config| config.ui.as_ref()));
-    let idle_minutes = config
-        .as_ref()
-        .and_then(|config| config.screensaver.as_ref()?.idle_minutes)
-        .unwrap_or(10);
+    let idle_minutes = config::tuning().screensaver.idle_minutes;
     let notion = config.and_then(|config| config.notion);
     let active = notion.as_ref().filter(|notion| !notion.is_off());
     let notion_required =

@@ -15,7 +15,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-const EXTRAS_REFRESH: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Panel {
@@ -343,7 +342,9 @@ impl App {
             return;
         };
         let fresh = self.extras.as_ref().is_some_and(|extras| {
-            extras.path == worktree.path && extras.checked.elapsed() < EXTRAS_REFRESH
+            extras.path == worktree.path
+                && extras.checked.elapsed()
+                    < Duration::from_secs(config::tuning().preview.pr_cache_seconds)
         });
         if fresh || self.loading_extras.as_ref() == Some(&worktree.path) {
             return;
