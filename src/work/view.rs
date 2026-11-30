@@ -233,7 +233,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         list,
         &mut app.state,
     );
-    ui::status(frame, status, app.status.as_ref());
+    match &app.busy {
+        Some(label) => frame.render_widget(
+            Line::from(format!("{} {label}…", ui::spinner())).cyan(),
+            status,
+        ),
+        None => ui::status(frame, status, app.status.as_ref()),
+    }
     frame.render_widget(
         Line::from(if app.typing {
             "type to filter tasks · ⏎ keep · Esc clear"

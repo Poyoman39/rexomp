@@ -15,7 +15,7 @@ pub struct Item {
     pub line: String,
 }
 
-pub trait Source {
+pub trait Source: Send {
     fn name(&self) -> &'static str;
     fn every(&self) -> Duration;
     fn poll(&mut self) -> Result<Vec<Item>>;

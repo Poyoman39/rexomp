@@ -1,18 +1,17 @@
 use super::actions;
-use crate::Result;
-use crate::assistant::Assistant;
+use super::worker::{self, Message};
 use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Notion};
 use crate::git::{self, Worktree};
 use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
-use crate::ui;
-use crate::{ticket, whats_new};
+use crate::{ticket, ui, whats_new};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
 use std::iter;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -86,7 +85,10 @@ pub struct App {
     pub hover: Option<Position>,
     pointer: bool,
     extras: Option<Extras>,
-    pub assistant: Option<Assistant>,
+    loading_extras: Option<String>,
+    refreshing: bool,
+    pub busy: Option<String>,
+    pub assistant: Option<Vec<String>>,
     pub panel: Panel,
     pub rows: Vec<Row>,
     pub worktrees: Result<Vec<Worktree>, String>,
@@ -95,6 +97,8 @@ pub struct App {
     pub status: Option<(String, bool)>,
     pub areas: Areas,
     last_click: Option<(Instant, Panel, usize)>,
+    sender: Sender<Message>,
+    receiver: Receiver<Message>,
     pub quit: bool,
 }
 
@@ -133,6 +137,10 @@ fn rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
     )
 }
 
+fn text(result: crate::Result<String>) -> Result<String, String> {
+    result.map_err(|error| error.to_string())
+}
+
 impl App {
     pub fn new(
         notion: Option<Notion>,
@@ -140,8 +148,9 @@ impl App {
         editor: String,
         theme: Theme,
     ) -> App {
+        let (sender, receiver) = mpsc::channel();
         App {
-            titles: notion.as_ref().map(notion::titles).unwrap_or_default(),
+            titles: Vec::new(),
             notion,
             zed_tasks,
             editor,
@@ -149,6 +158,9 @@ impl App {
             hover: None,
             pointer: false,
             extras: None,
+            loading_extras: None,
+            refreshing: false,
+            busy: None,
             assistant: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
@@ -158,37 +170,192 @@ impl App {
             status: None,
             areas: Areas::default(),
             last_click: None,
+            sender,
+            receiver,
             quit: false,
         }
     }
 
-    pub fn assist(&mut self) {
-        let errors = self
-            .assistant
-            .as_mut()
-            .map(Assistant::tick)
-            .unwrap_or_default();
-        if let Some(error) = errors.into_iter().last() {
-            self.status = Some((error, true));
+    pub fn sender(&self) -> Sender<Message> {
+        self.sender.clone()
+    }
+
+    pub fn pending(&self) -> bool {
+        self.busy.is_some() || self.extras_loading()
+    }
+
+    pub fn extras_loading(&self) -> bool {
+        self.loading_extras.is_some()
+            && self.loading_extras.as_ref() == self.worktree().map(|worktree| &worktree.path)
+    }
+
+    pub fn refresh(&mut self) {
+        if self.refreshing {
+            return;
         }
+        self.refreshing = true;
+        let notion = self.notion.clone();
+        let titles = self.titles.clone();
+        worker::spawn(&self.sender, move || {
+            let titles = if titles.is_empty() {
+                notion.as_ref().map(notion::titles).unwrap_or_default()
+            } else {
+                titles
+            };
+            Message::Refreshed {
+                rows: rows(notion.as_ref(), &titles),
+                worktrees: git::worktrees().map_err(|error| error.to_string()),
+                titles,
+            }
+        });
+    }
+
+    fn start(&mut self, label: &str, job: impl FnOnce() -> Message + Send + 'static) {
+        self.busy = Some(label.to_owned());
+        worker::spawn(&self.sender, job);
+    }
+
+    pub fn receive(&mut self) {
+        let messages: Vec<Message> = self.receiver.try_iter().collect();
+        messages.into_iter().for_each(|message| self.apply(message));
+    }
+
+    fn apply(&mut self, message: Message) {
+        match message {
+            Message::Refreshed {
+                titles,
+                rows,
+                worktrees,
+            } => {
+                self.refreshing = false;
+                self.titles = titles;
+                self.refreshed(rows, worktrees);
+            }
+            Message::Extras { path, ticket, pr } => {
+                if self.loading_extras.as_ref() == Some(&path) {
+                    self.loading_extras = None;
+                }
+                self.extras = Some(Extras {
+                    path,
+                    checked: Instant::now(),
+                    ticket,
+                    pr,
+                });
+            }
+            Message::Done(result) => self.report(result),
+            Message::RemoveQuestion { worktree, question } => {
+                self.busy = None;
+                self.modal = Some(Modal::Confirm {
+                    question,
+                    action: Confirmed::Remove {
+                        worktree,
+                        force: false,
+                    },
+                });
+            }
+            Message::Removed {
+                worktree,
+                force,
+                result,
+            } => {
+                match result {
+                    Err(error) if !force => {
+                        self.busy = None;
+                        self.status = Some((error, true));
+                        self.modal = Some(Modal::Confirm {
+                            question: "Force remove? Uncommitted changes will be lost".to_owned(),
+                            action: Confirmed::Remove {
+                                worktree,
+                                force: true,
+                            },
+                        });
+                    }
+                    result => self.report(result),
+                }
+                self.refresh();
+            }
+            Message::Created { ticket, result } => {
+                let created = result.is_ok();
+                self.report(result);
+                self.refresh();
+                if let Some(ticket) = ticket.filter(|_| created)
+                    && let Some(notion) = self.notion.clone().filter(|notion| !notion.is_off())
+                {
+                    self.start("Reading the ticket workflow", move || {
+                        Message::Plan(
+                            ticket::start_plan(&notion, &ticket.url)
+                                .map_err(|error| error.to_string()),
+                        )
+                    });
+                }
+            }
+            Message::Plan(plan) => {
+                self.busy = None;
+                match plan {
+                    Ok(Some(plan)) => {
+                        self.modal = Some(Modal::Confirm {
+                            question: plan.question(),
+                            action: Confirmed::Write(plan),
+                        })
+                    }
+                    Err(error) => self.status = Some((error, true)),
+                    Ok(None) => {}
+                }
+            }
+            Message::Assistant { events, errors } => {
+                self.assistant = Some(events);
+                if let Some(error) = errors.into_iter().last() {
+                    self.status = Some((error, true));
+                }
+            }
+            Message::Notice(text) => self.notice(text),
+        }
+    }
+
+    fn refreshed(&mut self, rows: Vec<Row>, worktrees: Result<Vec<Worktree>, String>) {
+        let ticket = self.ticket().map(|ticket| ticket.id.clone());
+        let worktree = self.worktree().map(|worktree| worktree.path.clone());
+        let previous = self.states.each_ref().map(ListState::selected);
+        self.rows = rows;
+        self.worktrees = worktrees;
+        let ticket_index = ticket
+            .and_then(|id| {
+                self.rows
+                    .iter()
+                    .position(|row| matches!(row, Row::Ticket(found) if found.id == id))
+            })
+            .or_else(|| self.nearest(Panel::Notion, previous[0]));
+        let worktree_index = worktree
+            .and_then(|path| {
+                self.worktrees
+                    .as_ref()
+                    .ok()?
+                    .iter()
+                    .position(|found| found.path == path)
+            })
+            .or_else(|| self.nearest(Panel::Worktrees, previous[1]));
+        self.states[0].select(ticket_index);
+        self.states[1].select(worktree_index);
     }
 
     pub fn update_extras(&mut self) {
         let Some(worktree) = self.worktree().cloned() else {
-            self.extras = None;
             return;
         };
-        if self.extras.as_ref().is_some_and(|extras| {
+        let fresh = self.extras.as_ref().is_some_and(|extras| {
             extras.path == worktree.path && extras.checked.elapsed() < EXTRAS_REFRESH
-        }) {
+        });
+        if fresh || self.loading_extras.as_ref() == Some(&worktree.path) {
             return;
         }
-        let branch = worktree.branch.clone().unwrap_or_default();
-        self.extras = Some(Extras {
-            ticket: git::branch_config(&branch, "rexomp-ticket"),
-            pr: github::pr(&branch),
-            path: worktree.path,
-            checked: Instant::now(),
+        self.loading_extras = Some(worktree.path.clone());
+        worker::spawn(&self.sender, move || {
+            let branch = worktree.branch.clone().unwrap_or_default();
+            Message::Extras {
+                ticket: git::branch_config(&branch, "rexomp-ticket"),
+                pr: github::pr(&branch),
+                path: worktree.path,
+            }
         });
     }
 
@@ -257,7 +424,7 @@ impl App {
             _ => None,
         };
         if let Some(result) = result {
-            self.report(result);
+            self.report(text(result));
         }
     }
 
@@ -296,32 +463,6 @@ impl App {
         ui::nearest(&self.selectable(panel), previous)
     }
 
-    pub fn refresh(&mut self) {
-        let ticket = self.ticket().map(|ticket| ticket.id.clone());
-        let worktree = self.worktree().map(|worktree| worktree.path.clone());
-        let previous = self.states.each_ref().map(ListState::selected);
-        self.rows = rows(self.notion.as_ref(), &self.titles);
-        self.worktrees = git::worktrees().map_err(|error| error.to_string());
-        let ticket_index = ticket
-            .and_then(|id| {
-                self.rows
-                    .iter()
-                    .position(|row| matches!(row, Row::Ticket(found) if found.id == id))
-            })
-            .or_else(|| self.nearest(Panel::Notion, previous[0]));
-        let worktree_index = worktree
-            .and_then(|path| {
-                self.worktrees
-                    .as_ref()
-                    .ok()?
-                    .iter()
-                    .position(|found| found.path == path)
-            })
-            .or_else(|| self.nearest(Panel::Worktrees, previous[1]));
-        self.states[0].select(ticket_index);
-        self.states[1].select(worktree_index);
-    }
-
     fn step(&mut self, delta: isize) {
         let items = self.selectable(self.panel);
         ui::step(&mut self.states[self.panel.index()], &items, delta);
@@ -337,20 +478,27 @@ impl App {
         }
     }
 
-    fn report(&mut self, result: Result<String>) {
-        self.status = Some(result.map_or_else(
-            |error| (error.to_string(), true),
-            |message| (message, false),
-        ));
+    fn report(&mut self, result: Result<String, String>) {
+        self.busy = None;
+        self.status = Some(result.map_or_else(|error| (error, true), |message| (message, false)));
     }
 
     fn activate(&mut self) {
-        let result = match self.panel {
-            Panel::Notion => self.ticket().map(actions::open_ticket),
-            Panel::Worktrees => self.worktree().map(actions::open_worktree),
-        };
-        if let Some(result) = result {
-            self.report(result);
+        match self.panel {
+            Panel::Notion => {
+                if let Some(ticket) = self.ticket().cloned() {
+                    self.start("Opening the ticket", move || {
+                        Message::Done(text(actions::open_ticket(&ticket)))
+                    });
+                }
+            }
+            Panel::Worktrees => {
+                if let Some(worktree) = self.worktree().cloned() {
+                    self.start("Opening the tab", move || {
+                        Message::Done(text(actions::open_worktree(&worktree)))
+                    });
+                }
+            }
         }
     }
 
@@ -358,68 +506,50 @@ impl App {
         if self.main_selected() {
             return;
         }
-        self.modal = self.worktree().cloned().map(|worktree| Modal::Confirm {
-            question: actions::remove_question(&worktree),
-            action: Confirmed::Remove {
+        if let Some(worktree) = self.worktree().cloned() {
+            self.start("Checking the worktree", move || Message::RemoveQuestion {
+                question: actions::remove_question(&worktree),
                 worktree,
-                force: false,
-            },
-        });
+            });
+        }
     }
 
     fn confirmed(&mut self, action: Confirmed) {
         match action {
-            Confirmed::Remove { worktree, force } => self.remove(worktree, force),
-            Confirmed::Write(plan) => {
-                let result = self
-                    .notion
-                    .as_ref()
-                    .ok_or_else(|| "No Notion settings".into())
-                    .and_then(|notion| ticket::apply(notion, &plan));
-                self.report(result);
-            }
-        }
-    }
-
-    fn remove(&mut self, worktree: Worktree, force: bool) {
-        match actions::remove(&worktree, force) {
-            Err(error) if !force => {
-                self.status = Some((error.to_string(), true));
-                self.modal = Some(Modal::Confirm {
-                    question: "Force remove? Uncommitted changes will be lost".to_owned(),
-                    action: Confirmed::Remove {
-                        worktree,
-                        force: true,
-                    },
+            Confirmed::Remove { worktree, force } => {
+                self.start("Removing the worktree", move || Message::Removed {
+                    result: text(actions::remove(&worktree, force)),
+                    worktree,
+                    force,
                 });
             }
-            result => self.report(result),
+            Confirmed::Write(plan) => {
+                let notion = self.notion.clone();
+                self.start("Writing to Notion", move || {
+                    Message::Done(
+                        notion
+                            .ok_or_else(|| "No Notion settings".to_owned())
+                            .and_then(|notion| text(ticket::apply(&notion, &plan))),
+                    )
+                });
+            }
         }
-        self.refresh();
     }
 
-    fn create(&mut self, branch: &str, ticket: Option<&Ticket>) {
-        if branch.trim().is_empty() {
+    fn create(&mut self, branch: &str, ticket: Option<Ticket>) {
+        let branch = branch.trim().to_owned();
+        if branch.is_empty() {
             return;
         }
-        let result = actions::new_worktree(branch.trim(), self.zed_tasks.as_deref(), ticket);
-        let created = result.is_ok();
-        self.report(result);
-        self.refresh();
-        let plan = ticket.filter(|_| created).and_then(|ticket| {
-            let notion = self.notion.as_ref().filter(|notion| !notion.is_off())?;
-            Some(ticket::start_plan(notion, &ticket.url))
+        let zed_tasks = self.zed_tasks.clone();
+        self.start("Creating the worktree", move || Message::Created {
+            result: text(actions::new_worktree(
+                &branch,
+                zed_tasks.as_deref(),
+                ticket.as_ref(),
+            )),
+            ticket,
         });
-        match plan {
-            Some(Ok(Some(plan))) => {
-                self.modal = Some(Modal::Confirm {
-                    question: plan.question(),
-                    action: Confirmed::Write(plan),
-                })
-            }
-            Some(Err(error)) => self.status = Some((error.to_string(), true)),
-            _ => {}
-        }
     }
 
     pub fn key(&mut self, key: KeyEvent) {
@@ -460,7 +590,7 @@ impl App {
                 mut text,
                 ticket,
             } => match code {
-                KeyCode::Enter => self.create(&text, ticket.as_ref()),
+                KeyCode::Enter => self.create(&text, ticket),
                 KeyCode::Esc => {}
                 _ => {
                     match code {

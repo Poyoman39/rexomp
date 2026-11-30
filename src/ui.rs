@@ -5,6 +5,16 @@ use ratatui::style::Color;
 use ratatui::widgets::{ListState, Paragraph, Wrap};
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+
+pub fn spinner() -> char {
+    let tenths = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() / 100);
+    FRAMES[usize::try_from(tenths % 10).unwrap_or(0)]
+}
 
 pub fn status(frame: &mut Frame, area: Rect, status: Option<&(String, bool)>) {
     if let Some((message, error)) = status {

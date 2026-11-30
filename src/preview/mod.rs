@@ -1,7 +1,9 @@
 mod actions;
 mod app;
 mod view;
+mod worker;
 
+use crate::assistant::Assistant;
 use crate::button::Theme;
 use crate::config::{self, Notion};
 use crate::screensaver::Idle;
@@ -11,17 +13,23 @@ use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
 use std::io;
+use std::iter;
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::thread;
 use std::time::{Duration, Instant};
+use worker::Message;
 
 const REFRESH: Duration = Duration::from_secs(5);
+const SPINNER: Duration = Duration::from_millis(100);
+const MESSAGES: Duration = Duration::from_millis(250);
 
 fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) -> Result<()> {
     while !app.quit {
         app.refresh();
-        app.assist();
         let deadline = Instant::now() + REFRESH;
         while !app.quit && Instant::now() < deadline {
+            app.receive();
             if idle.running() {
                 if idle.frame_due() {
                     terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
@@ -37,7 +45,10 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) ->
                 terminal.draw(|frame| view::draw(frame, app))?;
                 app.pointer();
             }
-            if event::poll(idle.wait(deadline))? {
+            let wait = idle
+                .wait(deadline)
+                .min(if app.pending() { SPINNER } else { MESSAGES });
+            if event::poll(wait)? {
                 match event::read()? {
                     Event::Key(_) | Event::Mouse(_) if idle.input() => {}
                     Event::Key(key) => app.key(key),
@@ -49,6 +60,21 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) ->
         }
     }
     Ok(())
+}
+
+fn watch(assistant: Assistant, sender: Sender<Message>) {
+    thread::spawn(move || {
+        let mut assistant = assistant;
+        iter::repeat_with(|| {
+            let errors = assistant.tick();
+            sender.send(Message::Assistant {
+                events: assistant.events.clone(),
+                errors,
+            })
+        })
+        .take_while(Result::is_ok)
+        .for_each(|_| thread::sleep(REFRESH));
+    });
 }
 
 pub fn run(
@@ -65,13 +91,20 @@ pub fn run(
         .transpose();
     let mut app = App::new(notion, zed_tasks, editor, theme);
     app.status = warning.map(|warning| (warning, true));
-    match watching {
-        Ok(watching) => app.assistant = watching.flatten(),
+    match watching.map(Option::flatten) {
+        Ok(Some(watching)) => {
+            app.assistant = Some(Vec::new());
+            watch(watching, app.sender());
+        }
+        Ok(None) => {}
         Err(error) => app.status = Some((format!("Assistant off: {error}"), true)),
     }
-    if let Some(text) = whats_new::check() {
-        app.notice(text);
-    }
+    let sender = app.sender();
+    thread::spawn(move || {
+        if let Some(text) = whats_new::check() {
+            let _ = sender.send(Message::Notice(text));
+        }
+    });
     let mut idle = Idle::new(idle_minutes);
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;

@@ -18,6 +18,8 @@ use ratatui::text::Line;
 use ratatui::widgets::ListState;
 use std::io;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::{Duration, Instant};
 use summary::Summary;
 
@@ -40,6 +42,12 @@ impl Row {
     }
 }
 
+enum Message {
+    Summary(Result<Summary, String>),
+    Pr(Option<Pr>),
+    Done(Result<String, String>),
+}
+
 pub struct App {
     editor: String,
     theme: Theme,
@@ -56,6 +64,10 @@ pub struct App {
     pr: Option<Pr>,
     pr_checked: Option<Instant>,
     status: Option<(String, bool)>,
+    busy: Option<String>,
+    loading: bool,
+    sender: Sender<Message>,
+    receiver: Receiver<Message>,
     buttons: Vec<(Rect, KeyCode)>,
     list: Rect,
     quit: bool,
@@ -89,20 +101,48 @@ impl App {
         self.state.select(index);
     }
 
+    fn spawn(&self, job: impl FnOnce() -> Message + Send + 'static) {
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            let _ = sender.send(job());
+        });
+    }
+
     fn refresh(&mut self) {
-        self.summary = summary::load().map_err(|error| error.to_string());
-        self.rebuild();
-        if self
-            .pr_checked
-            .is_none_or(|checked| checked.elapsed() >= PR_REFRESH)
+        if !self.loading {
+            self.loading = true;
+            self.spawn(|| Message::Summary(summary::load().map_err(|error| error.to_string())));
+        }
+        let branch = self
+            .summary
+            .as_ref()
+            .ok()
+            .map(|summary| summary.status.branch.clone());
+        if let Some(branch) = branch
+            && self
+                .pr_checked
+                .is_none_or(|checked| checked.elapsed() >= PR_REFRESH)
         {
             self.pr_checked = Some(Instant::now());
-            self.pr = self
-                .summary
-                .as_ref()
-                .ok()
-                .and_then(|summary| github::pr(&summary.status.branch));
+            self.spawn(move || Message::Pr(github::pr(&branch)));
         }
+    }
+
+    fn receive(&mut self) {
+        let messages: Vec<Message> = self.receiver.try_iter().collect();
+        messages.into_iter().for_each(|message| match message {
+            Message::Summary(summary) => {
+                self.loading = false;
+                self.summary = summary;
+                self.rebuild();
+            }
+            Message::Pr(pr) => self.pr = pr,
+            Message::Done(result) => {
+                self.busy = None;
+                self.status =
+                    Some(result.map_or_else(|error| (error, true), |message| (message, false)));
+            }
+        });
     }
 
     fn report(&mut self, result: Result<String>) {
@@ -112,10 +152,15 @@ impl App {
         ));
     }
 
-    fn run_task(&self, index: usize, root: &str) -> Option<Result<String>> {
-        self.tasks
-            .get(index)
-            .map(|task| tasks::run(task, &self.main, root))
+    fn run_task(&mut self, index: usize, root: &str) {
+        let Some(task) = self.tasks.get(index).cloned() else {
+            return;
+        };
+        let (main, root) = (self.main.clone(), root.to_owned());
+        self.busy = Some(format!("Starting {}", task.name()));
+        self.spawn(move || {
+            Message::Done(tasks::run(&task, &main, &root).map_err(|error| error.to_string()))
+        });
     }
 
     fn pinned_index(&self, digit: char) -> Option<usize> {
@@ -126,10 +171,29 @@ impl App {
     }
 
     fn action(&mut self, code: KeyCode) {
+        let Some(root) = self
+            .summary
+            .as_ref()
+            .ok()
+            .map(|summary| summary.root.clone())
+        else {
+            return;
+        };
+        let task = match code {
+            KeyCode::Enter => match self.selected() {
+                Some(Row::Task(_, index)) => Some(*index),
+                _ => None,
+            },
+            KeyCode::Char(digit @ '1'..='9') => self.pinned_index(digit),
+            _ => None,
+        };
+        if let Some(index) = task {
+            self.run_task(index, &root.to_string_lossy());
+            return;
+        }
         let Ok(summary) = &self.summary else {
             return;
         };
-        let root = summary.root.clone();
         let result = match code {
             KeyCode::Char('e') => Some(
                 ui::edit(&self.editor, &root.to_string_lossy())
@@ -143,12 +207,8 @@ impl App {
                             .map(|()| format!("Opened {file}")),
                     )
                 }
-                Some(Row::Task(_, index)) => self.run_task(*index, &root.to_string_lossy()),
                 _ => None,
             },
-            KeyCode::Char(digit @ '1'..='9') => self
-                .pinned_index(digit)
-                .and_then(|index| self.run_task(index, &root.to_string_lossy())),
             KeyCode::Char('t') => summary
                 .ticket
                 .clone()
@@ -250,6 +310,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) ->
         app.refresh();
         let deadline = Instant::now() + REFRESH;
         while !app.quit && Instant::now() < deadline {
+            app.receive();
             if idle.running() {
                 if idle.frame_due() {
                     terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
@@ -264,7 +325,14 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) ->
                 terminal.draw(|frame| view::draw(frame, app))?;
                 app.pointer();
             }
-            if event::poll(idle.wait(deadline))? {
+            let wait = idle
+                .wait(deadline)
+                .min(Duration::from_millis(if app.busy.is_some() {
+                    100
+                } else {
+                    250
+                }));
+            if event::poll(wait)? {
                 match event::read()? {
                     Event::Key(_) | Event::Mouse(_) if idle.input() => {}
                     Event::Key(key) if key.is_press() => app.key(key.code),
@@ -287,6 +355,7 @@ pub fn run(
     let config = config.unwrap_or_default();
     let main = git::root()?;
     let (tasks, warning) = tasks::list(&config, &main);
+    let (sender, receiver) = mpsc::channel();
     let mut app = App {
         editor,
         theme,
@@ -303,6 +372,10 @@ pub fn run(
         pr: None,
         pr_checked: None,
         status: warning.or(theme_warning).map(|warning| (warning, true)),
+        busy: None,
+        loading: false,
+        sender,
+        receiver,
         buttons: Vec::new(),
         list: Rect::default(),
         quit: false,

@@ -44,6 +44,17 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
     );
     if active {
         app.areas.buttons = button::row(frame, bar, &buttons, app.theme, app.hover);
+        if app.extras_loading() {
+            let x = app
+                .areas
+                .buttons
+                .iter()
+                .map(|(area, _)| area.right() + 1)
+                .max()
+                .unwrap_or(bar.x);
+            let spot = Rect::new(x, bar.y + 1, 1, 1).intersection(bar);
+            frame.render_widget(Line::from(ui::spinner().to_string()).cyan(), spot);
+        }
     }
 }
 
@@ -110,8 +121,8 @@ fn modal(frame: &mut Frame, app: &mut App) {
 const FOOTER: &str = "Tab panel · ↑↓ move · q quit";
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let assistant_height = app.assistant.as_ref().map_or(0, |assistant| {
-        u16::try_from(assistant.events.len().max(1)).unwrap_or(5) + 2
+    let assistant_height = app.assistant.as_ref().map_or(0, |events| {
+        u16::try_from(events.len().max(1)).unwrap_or(5) + 2
     });
     let [notion, assistant, worktrees, status, keys] = Layout::vertical([
         Constraint::Fill(1),
@@ -121,12 +132,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Constraint::Length(1),
     ])
     .areas(frame.area());
-    if let Some(watching) = &app.assistant {
-        let lines: Vec<Line> = if watching.events.is_empty() {
+    if let Some(events) = &app.assistant {
+        let lines: Vec<Line> = if events.is_empty() {
             vec![Line::from("Watching for new work…").dark_gray()]
         } else {
-            watching
-                .events
+            events
                 .iter()
                 .map(|event| Line::from(event.trim_start_matches("[assistant] ").to_owned()))
                 .collect()
@@ -174,7 +184,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     );
     panel(frame, app, Panel::Notion, notion, notion_items);
     panel(frame, app, Panel::Worktrees, worktrees, worktree_items);
-    ui::status(frame, status, app.status.as_ref());
+    match &app.busy {
+        Some(label) => frame.render_widget(
+            Line::from(format!("{} {label}…", ui::spinner())).cyan(),
+            status,
+        ),
+        None => ui::status(frame, status, app.status.as_ref()),
+    }
     frame.render_widget(Line::from(FOOTER).dark_gray(), keys);
     modal(frame, app);
 }
