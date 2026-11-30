@@ -14,6 +14,10 @@ pub struct State {
     pub workers: Vec<Worker>,
     pub panes: Vec<Pane>,
     pub debug_notes: BTreeMap<String, String>,
+    /// Memory tree (§6): path relative to `memory/` → markdown, without the generated files.
+    pub memory: BTreeMap<String, String>,
+    /// Done log (§6.1): ISO week → slug → line.
+    pub done: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// One state file. Every op touches exactly one.
@@ -24,15 +28,18 @@ pub enum Doc {
     Workers,
     Panes,
     DebugNotes,
+    /// `memory.json` (seq and done log) plus the markdown tree under `memory/`.
+    Memory,
 }
 
 impl Doc {
-    pub const ALL: [Doc; 5] = [
+    pub const ALL: [Doc; 6] = [
         Doc::Project,
         Doc::Masters,
         Doc::Workers,
         Doc::Panes,
         Doc::DebugNotes,
+        Doc::Memory,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -42,6 +49,7 @@ impl Doc {
             Doc::Workers => "workers.json",
             Doc::Panes => "panes.json",
             Doc::DebugNotes => "debug-notes.json",
+            Doc::Memory => "memory.json",
         }
     }
 
