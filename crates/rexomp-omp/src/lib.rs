@@ -1,5 +1,7 @@
 //! omp port of rexomp-next (architecture §14).
 
+pub mod agent;
+
 /// omp argv builder, prompts and model roles (§7.6, §14.2).
 pub mod argv {}
 
