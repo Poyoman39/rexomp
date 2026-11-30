@@ -28,6 +28,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`worktree-tasks.md`](decisions/product/worktree-tasks.md)
   - [`assistant.md`](decisions/product/assistant.md)
   - [`screensaver.md`](decisions/product/screensaver.md)
+  - [`button-style.md`](decisions/product/button-style.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
