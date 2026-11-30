@@ -9,3 +9,14 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+notify.workspace = true
+rexomp-domain = { path = "../rexomp-domain" }
+rexomp-store = { path = "../rexomp-store" }
+signal-hook.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
