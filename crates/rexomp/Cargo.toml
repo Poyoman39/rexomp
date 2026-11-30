@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+rexomp-config = { path = "../rexomp-config" }
 
 [dev-dependencies]
 serde_json.workspace = true
