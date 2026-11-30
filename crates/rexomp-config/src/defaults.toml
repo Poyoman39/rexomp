@@ -1,0 +1,35 @@
+[user]
+name = "the user"
+language = "English"
+
+[models]
+master = "@rexomp"
+worker = "@rexomp-worker"
+ask = "@rexomp-ask"
+
+[spawn]
+branch_template = "{slug}"
+
+[worktree]
+location = "auto"
+
+[editor]
+command = "zed"
+
+[timeouts]
+rex_ms = 3000
+git_ms = 5000
+git_worktree_ms = 60000
+fetch_interactive_ms = 3000
+fetch_background_ms = 30000
+gh_ms = 5000
+omp_config_ms = 5000
+omp_usage_ms = 20000
+
+[ui]
+button_style = "two-tone"
+work_band = true
+
+[ui.screensaver]
+enabled = true
+idle_minutes = 10

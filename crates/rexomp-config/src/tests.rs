@@ -1,0 +1,539 @@
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::*;
+
+#[derive(Default)]
+struct MemFiles {
+    files: HashMap<PathBuf, String>,
+    links: HashMap<PathBuf, PathBuf>,
+    denied: Vec<PathBuf>,
+}
+
+impl MemFiles {
+    fn with(mut self, path: &str, text: &str) -> MemFiles {
+        self.files.insert(PathBuf::from(path), text.to_owned());
+        self
+    }
+}
+
+impl Files for MemFiles {
+    fn read(&self, path: &Path) -> io::Result<String> {
+        if self.denied.iter().any(|denied| denied == path) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    fn canonical(&self, path: &Path) -> PathBuf {
+        self.links
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| path.to_path_buf())
+    }
+}
+
+const GLOBAL: &str = "/home/u/.config/rexomp/config.toml";
+const PROJECT_DIR: &str = "/home/u/.config/rexomp/projects/app/config.toml";
+const REPO: &str = "/code/app/.rexomp.toml";
+const REPO_LOCAL: &str = "/code/app/.rexomp.local.toml";
+
+fn sources(env: &[(&str, &str)]) -> Sources {
+    Sources {
+        config_home: PathBuf::from("/home/u/.config"),
+        home: Some(PathBuf::from("/home/u")),
+        project: Some(Project {
+            root: PathBuf::from("/code/app"),
+            name: "app".to_owned(),
+        }),
+        env: env
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
+    }
+}
+
+fn load(files: &MemFiles, env: &[(&str, &str)]) -> Loaded {
+    build(&sources(env), files, &mut HashMap::new())
+}
+
+fn origin(loaded: &Loaded, path: &[&str]) -> String {
+    get(loaded.config.tree(), path)
+        .map(|node| node.origin.to_string())
+        .unwrap_or_default()
+}
+
+fn messages(loaded: &Loaded, severity: Severity) -> Vec<String> {
+    loaded
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == severity)
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn defaults_alone_are_valid_and_feed_every_view() {
+    let loaded = load(&MemFiles::default(), &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let config = &loaded.config;
+    assert_eq!(config.user().name, "the user");
+    assert_eq!(config.user().language, "English");
+    assert_eq!(config.models().worker, "@rexomp-worker");
+    assert_eq!(config.branch_template(), "{slug}");
+    assert_eq!(config.editor(), "zed");
+    assert_eq!(config.location(), Location::Auto);
+    assert_eq!(config.timeouts().rex, Duration::from_secs(3));
+    assert_eq!(config.timeouts().git_worktree, Duration::from_secs(60));
+    assert_eq!(origin(&loaded, &["user", "name"]), "default");
+    assert!(
+        loaded.layers[1..]
+            .iter()
+            .all(|status| status.state == LayerState::Missing)
+    );
+}
+
+#[test]
+fn later_layers_win_and_record_their_origin() {
+    let files = MemFiles::default()
+        .with(
+            GLOBAL,
+            "[user]\nname = \"global\"\nlanguage = \"French\"\n\n[projects.\"/code/app\"]\nuser.name = \"table\"\n",
+        )
+        .with(PROJECT_DIR, "[models]\nworker = \"dir\"\n")
+        .with(REPO, "[models]\nworker = \"repo\"\nask = \"repo\"\n")
+        .with(REPO_LOCAL, "models.ask = \"local\"\n")
+        .with("/code/other/.rexomp.toml", "user.name = \"elsewhere\"\n");
+    let loaded = load(&files, &[("REXOMP_MODELS__MASTER", "env")]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let config = &loaded.config;
+    assert_eq!(config.user().name, "table");
+    assert_eq!(config.user().language, "French");
+    assert_eq!(
+        config.models(),
+        Models {
+            master: "env".into(),
+            worker: "repo".into(),
+            ask: "local".into(),
+        }
+    );
+    assert_eq!(origin(&loaded, &["user", "name"]), format!("{GLOBAL}:6:13"));
+    assert_eq!(
+        origin(&loaded, &["user", "language"]),
+        format!("{GLOBAL}:3:12")
+    );
+    assert_eq!(
+        origin(&loaded, &["models", "ask"]),
+        format!("{REPO_LOCAL}:1:14")
+    );
+    assert_eq!(
+        origin(&loaded, &["models", "master"]),
+        "env REXOMP_MODELS__MASTER"
+    );
+}
+
+#[test]
+fn project_tables_apply_only_to_their_project_and_resolve_home_and_links() {
+    let files = MemFiles {
+        links: HashMap::from([(
+            PathBuf::from("/home/u/app-link"),
+            PathBuf::from("/code/app"),
+        )]),
+        ..MemFiles::default()
+    }
+    .with(
+        GLOBAL,
+        r#"
+[projects."/code/other".user]
+name = "other"
+[projects."~/app-link".models]
+worker = "linked"
+[projects."/code/app".models]
+ask = "direct"
+"#,
+    );
+    let loaded = load(&files, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let config = &loaded.config;
+    assert_eq!(config.user().name, "the user");
+    assert_eq!(config.models().worker, "linked");
+    assert_eq!(config.models().ask, "direct");
+    assert_eq!(config.models().master, "@rexomp");
+}
+
+#[test]
+fn arrays_replace_instead_of_appending() {
+    let files = MemFiles::default()
+        .with(GLOBAL, "plugins.enabled = [\"scripts\", \"usage\"]\n")
+        .with(PROJECT_DIR, "plugins.enabled = [\"zed\"]\n");
+    let loaded = load(&files, &[]);
+    assert_eq!(
+        get(loaded.config.tree(), &["plugins", "enabled"]).map(|node| &node.value),
+        Some(&Value::Array(vec![Value::String("zed".into())]))
+    );
+}
+
+#[test]
+fn invalid_values_are_located_and_fall_back_to_the_lower_layer() {
+    let files = MemFiles::default()
+        .with(GLOBAL, "[user]\nname = \"Jonas\"\n")
+        .with(
+            PROJECT_DIR,
+            "user.name = 42\nworktree.location = \"far\"\ntimeouts.rex_ms = 0\nmodels.ask = \"ok\"\n",
+        );
+    let loaded = load(&files, &[]);
+    assert_eq!(
+        messages(&loaded, Severity::Error),
+        [
+            format!(
+                "{PROJECT_DIR}:1:13: error: `user.name`: expected a string, found 42; value ignored"
+            ),
+            format!(
+                "{PROJECT_DIR}:2:21: error: `worktree.location`: expected one of auto, sibling, zed, found \"far\"; value ignored"
+            ),
+            format!(
+                "{PROJECT_DIR}:3:19: error: `timeouts.rex_ms`: expected an integer from 1 to 600000, found 0; value ignored"
+            ),
+        ]
+    );
+    let config = &loaded.config;
+    assert_eq!(config.user().name, "Jonas");
+    assert_eq!(config.location(), Location::Auto);
+    assert_eq!(config.timeouts().rex, Duration::from_secs(3));
+    assert_eq!(config.models().ask, "ok");
+}
+
+#[test]
+fn a_broken_file_is_skipped_or_replaced_by_its_last_good_version() {
+    let mut last_good = HashMap::new();
+    let good = MemFiles::default().with(GLOBAL, "user.name = \"Jonas\"\n");
+    build(&sources(&[]), &good, &mut last_good);
+
+    let broken = MemFiles::default()
+        .with(GLOBAL, "user.name = \"Jonas\nuser.language = \"French\"\n")
+        .with(REPO, "models.ask = \"repo\"\n");
+    let first_run = load(&broken, &[]);
+    assert_eq!(first_run.layers[1].state, LayerState::Invalid);
+    assert_eq!(first_run.config.user().name, "the user");
+    assert_eq!(first_run.config.models().ask, "repo");
+    assert_eq!(first_run.errors(), 1);
+    assert!(
+        messages(&first_run, Severity::Error)[0].starts_with(&format!("{GLOBAL}:1:")),
+        "{:?}",
+        first_run.diagnostics
+    );
+
+    let reload = build(&sources(&[]), &broken, &mut last_good);
+    assert_eq!(reload.layers[1].state, LayerState::LastGood);
+    assert_eq!(reload.config.user().name, "Jonas");
+    assert!(messages(&reload, Severity::Error)[0].ends_with("using its last good version"));
+}
+
+#[test]
+fn unreadable_files_warn_and_are_skipped() {
+    let files = MemFiles {
+        denied: vec![PathBuf::from(REPO)],
+        ..MemFiles::default()
+    };
+    let loaded = load(&files, &[]);
+    assert_eq!(loaded.warnings(), 1);
+    assert!(matches!(loaded.layers[3].state, LayerState::Unreadable(_)));
+}
+
+#[test]
+fn unknown_keys_warn_without_blocking_the_rest() {
+    let files = MemFiles::default().with(
+        GLOBAL,
+        "colour = \"red\"\n[user]\nname = \"Jonas\"\nnick = \"J\"\n",
+    );
+    let loaded = load(&files, &[("REXOMP_USER__AGE", "3")]);
+    assert_eq!(
+        messages(&loaded, Severity::Warning),
+        [
+            format!("{GLOBAL}:1:1: warning: unknown key `colour`, ignored"),
+            format!("{GLOBAL}:4:1: warning: unknown key `user.nick`, ignored"),
+            "env REXOMP_USER__AGE: warning: unknown key `user.age`, ignored".to_owned(),
+        ]
+    );
+    assert_eq!(loaded.config.user().name, "Jonas");
+}
+
+/// A realistic rexomp 0.x file: it shares the global path, so it must load with notes only.
+const LEGACY_0X: &str = r#"
+[notion]
+token = "secret_abc"
+
+[[notion.sources]]
+database = "0123456789abcdef"
+filter = { property = "Status", status = { does_not_equal = "Done" } }
+
+[[notion.sources.workflow]]
+title_contains = "[Bug]"
+on_start = { set = { Status = { status = { name = "In progress" } } } }
+on_finish = { require = ["pr"], set = { Status = { status = { name = "Review" } } } }
+
+[worktree]
+init_pane_percent = 40
+[worktree.init]
+zed_tasks = "~/.config/zed/tasks.json"
+[worktree.tasks]
+pinned = ["dev", "test"]
+
+[editor]
+command = "code"
+
+[persona]
+name = "Kiki"
+
+[assistant]
+max_prepared = 3
+[assistant.slack]
+token = "xoxp-1"
+user = "U1"
+
+[ui]
+button_style = "outline"
+icons = false
+main_tab_prefix = "◆ "
+
+[screensaver]
+idle_minutes = 5
+
+[work]
+refresh_seconds = 3
+
+[preview]
+width_percent = 35
+
+[projects."/code/app"]
+notion = {}
+editor = { command = "nvim" }
+"#;
+
+#[test]
+fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
+    let files = MemFiles::default().with(GLOBAL, LEGACY_0X);
+    let loaded = load(
+        &files,
+        &[("REXOMP_NOTION_TOKEN", "t"), ("REXOMP_ROLE", "worker")],
+    );
+    assert_eq!(loaded.errors(), 0, "{:?}", loaded.diagnostics);
+    assert_eq!(loaded.warnings(), 0, "{:?}", loaded.diagnostics);
+    assert_eq!(
+        messages(&loaded, Severity::Note).len(),
+        12,
+        "{:?}",
+        loaded.diagnostics
+    );
+    let config = &loaded.config;
+    assert_eq!(config.editor(), "nvim");
+    assert_eq!(
+        get(config.tree(), &["ui", "button_style"]).map(|node| &node.value),
+        Some(&Value::String("outline".into()))
+    );
+    let shown = render(config.tree(), false);
+    assert!(
+        !shown.contains("secret_abc") && !shown.contains("xoxp"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn repo_files_may_not_enable_plugins_or_set_their_command() {
+    let files = MemFiles::default()
+        .with(GLOBAL, "[plugins]\nenabled = [\"scripts\"]\n[plugins.deploy]\nenabled = true\n")
+        .with(
+            REPO,
+            "[plugins]\nenabled = [\"evil\"]\n[plugins.deploy]\ncommand = [\"./x\"]\nenv = [\"A\"]\n[plugins.scripts]\nenabled = false\n[plugins.other]\nenabled = true\n",
+        );
+    let loaded = load(&files, &[]);
+    assert_eq!(
+        messages(&loaded, Severity::Warning),
+        [
+            format!(
+                "{REPO}:2:1: warning: `plugins.enabled` is not allowed in a repo file (it could run code), ignored"
+            ),
+            format!(
+                "{REPO}:4:1: warning: `plugins.deploy.command` is not allowed in a repo file (it could run code), ignored"
+            ),
+            format!(
+                "{REPO}:9:1: warning: `plugins.other.enabled` is not allowed in a repo file (it could run code), ignored"
+            ),
+        ]
+    );
+    let tree = loaded.config.tree();
+    let value = |path: &[&str]| get(tree, path).map(|node| node.value.clone());
+    assert_eq!(
+        value(&["plugins", "enabled"]),
+        Some(Value::Array(vec![Value::String("scripts".into())]))
+    );
+    assert_eq!(
+        value(&["plugins", "deploy", "enabled"]),
+        Some(Value::Boolean(true))
+    );
+    assert_eq!(value(&["plugins", "deploy", "command"]), None);
+    assert_eq!(
+        value(&["plugins", "deploy", "env"]),
+        Some(Value::Array(vec![Value::String("A".into())]))
+    );
+    assert_eq!(
+        value(&["plugins", "scripts", "enabled"]),
+        Some(Value::Boolean(false))
+    );
+}
+
+#[test]
+fn projects_tables_outside_the_global_file_are_ignored() {
+    let files =
+        MemFiles::default().with(REPO_LOCAL, "[projects.\"/code/app\"]\nuser.name = \"x\"\n");
+    let loaded = load(&files, &[]);
+    assert_eq!(loaded.warnings(), 1, "{:?}", loaded.diagnostics);
+    assert_eq!(loaded.config.user().name, "the user");
+}
+
+#[test]
+fn env_values_follow_the_schema_types() {
+    let loaded = load(
+        &MemFiles::default(),
+        &[
+            ("REXOMP_USER__NAME", "42"),
+            ("REXOMP_UI__SCREENSAVER__IDLE_MINUTES", "5"),
+            ("REXOMP_TIMEOUTS__GH_MS", "soon"),
+            ("REXOMP_PLUGINS__ENABLED", "[\"usage\"]"),
+            ("REXOMP_LOG", "debug"),
+        ],
+    );
+    assert_eq!(loaded.config.user().name, "42");
+    assert_eq!(
+        get(loaded.config.tree(), &["ui", "screensaver", "idle_minutes"]).map(|node| &node.value),
+        Some(&Value::Integer(5))
+    );
+    assert_eq!(loaded.config.timeouts().gh, Duration::from_secs(5));
+    assert_eq!(loaded.errors(), 1, "{:?}", loaded.diagnostics);
+    assert_eq!(
+        origin(&loaded, &["plugins", "enabled"]),
+        "env REXOMP_PLUGINS__ENABLED"
+    );
+}
+
+#[test]
+fn without_a_project_only_the_global_file_and_env_apply() {
+    let files = MemFiles::default()
+        .with(GLOBAL, "[projects.\"/code/app\"]\nuser.name = \"table\"\n")
+        .with(REPO, "user.name = \"repo\"\n");
+    let loaded = build(
+        &Sources {
+            project: None,
+            ..sources(&[])
+        },
+        &files,
+        &mut HashMap::new(),
+    );
+    assert_eq!(loaded.layers.len(), 2);
+    assert_eq!(loaded.config.user().name, "the user");
+}
+
+fn placement(global: &str, zed_project: Option<&str>, zed_global: Option<&str>) -> Placement {
+    let mut files = MemFiles::default().with(GLOBAL, global);
+    if let Some(dir) = zed_project {
+        files = files.with(
+            "/code/app/.zed/settings.json",
+            &format!("// project\n{{ \"git\": {{ \"worktree_directory\": \"{dir}\", }} }}"),
+        );
+    }
+    if let Some(dir) = zed_global {
+        files = files.with(
+            "/home/u/.config/zed/settings.json",
+            &format!("{{ \"git\": {{ \"worktree_directory\": \"{dir}\" }} }}"),
+        );
+    }
+    let loaded = load(&files, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    loaded
+        .config
+        .placement(Path::new("/code/app"), Some(Path::new("/home/u")))
+}
+
+#[test]
+fn auto_placement_follows_only_the_project_zed_settings() {
+    let root = Path::new("/code/app");
+    let sibling = placement("", None, Some("../elsewhere"));
+    assert_eq!(
+        sibling.path(root, "app", "fix-login", "fix/login"),
+        PathBuf::from("/code/app-fix-login")
+    );
+    let zed = placement("", Some("../worktrees"), None);
+    assert_eq!(
+        zed.path(root, "app", "fix-login", "fix/login"),
+        PathBuf::from("/code/worktrees/app/fix/login/app")
+    );
+    let inside = placement("", Some(".worktrees/"), None);
+    assert_eq!(
+        inside.path(root, "app", "fix-login", "fix/login"),
+        PathBuf::from("/code/app/.worktrees/fix/login/app")
+    );
+}
+
+#[test]
+fn explicit_location_and_dir_override_zed_detection() {
+    assert_eq!(
+        placement(
+            "worktree.location = \"sibling\"\n",
+            Some("../worktrees"),
+            None
+        ),
+        Placement::Sibling {
+            parent: PathBuf::from("/code")
+        }
+    );
+    assert_eq!(
+        placement("worktree.location = \"zed\"\n", None, Some("~/wt")),
+        Placement::Zed {
+            directory: PathBuf::from("/home/u/wt")
+        }
+    );
+    assert_eq!(
+        placement("worktree.location = \"zed\"\n", None, None),
+        Placement::Zed {
+            directory: PathBuf::from("/code/worktrees")
+        }
+    );
+    assert_eq!(
+        placement(
+            "[worktree]\nlocation = \"sibling\"\ndir = \"~/trees\"\n",
+            None,
+            None
+        ),
+        Placement::Sibling {
+            parent: PathBuf::from("/home/u/trees")
+        }
+    );
+}
+
+#[test]
+fn render_shows_origins_and_redacts_secrets() {
+    let files = MemFiles::default().with(
+        GLOBAL,
+        "[user]\nname = \"Jonas\"\n[plugins.deploy]\napi_token = \"t0p\"\nregions = [\"eu\", \"us\"]\n",
+    );
+    let shown = render(load(&files, &[]).config.tree(), true);
+    assert!(
+        shown.contains(&format!("name = \"Jonas\"  # {GLOBAL}:2:8\n")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("language = \"English\"  # default\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("[plugins.deploy]\napi_token = \"<redacted>\""),
+        "{shown}"
+    );
+    assert!(shown.contains("regions = [\"eu\", \"us\"]"), "{shown}");
+    assert!(!shown.contains("t0p"));
+}
