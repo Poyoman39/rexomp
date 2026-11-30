@@ -1,0 +1,3 @@
+# Proactive assistant
+
+Decided: Rexomp can act as a personal assistant, opt-in with an `[assistant]` table. It watches new Notion tickets and Slack messages that mention the user, and types each new item into the director pane. The director reacts without waiting: for a new ticket or a reported bug it starts a *prepared* worktree whose agent investigates and writes the fix, then reports it ready for review; for other messages it only summarizes them. A prepared worktree never commits, pushes, opens a pull request, writes to Notion or replies on Slack: those stay the user's call. Items already present when a source is enabled are ignored, and a limit caps how many prepared worktrees exist at once.

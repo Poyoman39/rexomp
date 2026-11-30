@@ -26,6 +26,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`ticket-workflow.md`](decisions/product/ticket-workflow.md)
   - [`whats-new.md`](decisions/product/whats-new.md)
   - [`worktree-tasks.md`](decisions/product/worktree-tasks.md)
+  - [`assistant.md`](decisions/product/assistant.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
