@@ -12,6 +12,7 @@ mod startup;
 mod todo;
 mod ui;
 mod update;
+mod whats_new;
 mod work;
 mod worktree;
 mod zed;

@@ -5,6 +5,7 @@ use crate::git::{self, Worktree};
 use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
 use crate::ui::{self, Button};
+use crate::whats_new;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
@@ -47,6 +48,10 @@ pub enum Modal {
         title: String,
         text: String,
         ticket: Option<Ticket>,
+    },
+    Notice {
+        text: String,
+        scroll: u16,
     },
 }
 
@@ -291,6 +296,16 @@ impl App {
         ui::step(&mut self.states[self.panel.index()], &items, delta);
     }
 
+    pub fn notice(&mut self, text: String) {
+        self.modal = Some(Modal::Notice { text, scroll: 0 });
+    }
+
+    fn dismiss_notice(&mut self) {
+        if let Err(error) = whats_new::seen() {
+            self.status = Some((error.to_string(), true));
+        }
+    }
+
     fn report(&mut self, result: Result<String>) {
         self.status = Some(result.map_or_else(
             |error| (error.to_string(), true),
@@ -355,6 +370,22 @@ impl App {
 
     fn modal_key(&mut self, modal: Modal, code: KeyCode) {
         match modal {
+            Modal::Notice { text, scroll } => match code {
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => self.dismiss_notice(),
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.modal = Some(Modal::Notice {
+                        text,
+                        scroll: scroll.saturating_sub(1),
+                    })
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.modal = Some(Modal::Notice {
+                        text,
+                        scroll: scroll.saturating_add(1),
+                    })
+                }
+                _ => self.modal = Some(Modal::Notice { text, scroll }),
+            },
             Modal::Confirm {
                 question,
                 worktree,
@@ -441,6 +472,7 @@ impl App {
                     worktree, force, ..
                 } if self.areas.yes.contains(at) => self.remove(worktree, force),
                 Modal::Confirm { .. } if self.areas.no.contains(at) => {}
+                Modal::Notice { .. } => self.dismiss_notice(),
                 modal => self.modal = Some(modal),
             }
             return;

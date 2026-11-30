@@ -2,8 +2,8 @@ mod actions;
 mod app;
 mod view;
 
-use crate::Result;
 use crate::config::Notion;
+use crate::{Result, whats_new};
 use app::App;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
@@ -37,6 +37,9 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
 
 pub fn run(notion: Option<Notion>, zed_tasks: Option<PathBuf>, editor: String) -> Result<()> {
     let mut app = App::new(notion, zed_tasks, editor);
+    if let Some(text) = whats_new::check() {
+        app.notice(text);
+    }
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
         let result = event_loop(terminal, &mut app);

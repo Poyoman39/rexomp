@@ -57,7 +57,11 @@ fn modal(frame: &mut Frame, app: &mut App) {
     let Some(modal) = &app.modal else {
         return;
     };
-    let area = centered(frame.area(), 6);
+    let height = match modal {
+        Modal::Notice { .. } => frame.area().height.saturating_sub(4),
+        _ => 6,
+    };
+    let area = centered(frame.area(), height);
     frame.render_widget(Clear, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -85,6 +89,17 @@ fn modal(frame: &mut Frame, app: &mut App) {
             .block(block.title(format!(" {title} "))),
             area,
         ),
+        Modal::Notice { text, scroll } => {
+            frame.render_widget(
+                Paragraph::new(text.clone())
+                    .wrap(Wrap { trim: false })
+                    .scroll((*scroll, 0))
+                    .block(block.title(" What's new ").title_bottom(
+                        Line::from(" ↑↓ scroll · Enter or Esc to close ").dark_gray(),
+                    )),
+                area,
+            )
+        }
     }
 }
 
