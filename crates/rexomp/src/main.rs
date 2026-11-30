@@ -17,6 +17,7 @@ enum Command {
     Core(cli::core::Args),
     Debug(cli::debug::Args),
     Memory(cli::memory::Args),
+    Import(cli::import::Args),
 }
 
 fn main() -> ExitCode {
@@ -24,5 +25,6 @@ fn main() -> ExitCode {
         Command::Core(args) => cli::core::run(args),
         Command::Debug(args) => cli::debug::run(args),
         Command::Memory(args) => cli::memory::run(args),
+        Command::Import(args) => cli::import::run(args),
     }
 }
