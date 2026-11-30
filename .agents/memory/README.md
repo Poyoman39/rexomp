@@ -16,6 +16,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`preview-rendering.md`](decisions/product/preview-rendering.md)
   - [`one-session-per-project.md`](decisions/product/one-session-per-project.md)
   - [`one-tab-per-worktree.md`](decisions/product/one-tab-per-worktree.md)
+  - [`worktree-location.md`](decisions/product/worktree-location.md)
   - [`relaunch-guard.md`](decisions/product/relaunch-guard.md)
   - [`mascot.md`](decisions/product/mascot.md)
   - [`browser.md`](decisions/product/browser.md)
