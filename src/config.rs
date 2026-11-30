@@ -1,4 +1,4 @@
-use crate::{Result, git, run, zed};
+use crate::{Result, git, zed};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Default)]
 pub struct Config {
     pub notion: Option<Notion>,
     pub github: Option<Github>,
@@ -23,24 +23,14 @@ pub struct Config {
     pub work: Option<Work>,
     pub preview: Option<Preview>,
     pub prompts: Option<BTreeMap<String, String>>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub projects: BTreeMap<String, Project>,
 }
 
-#[derive(Deserialize, Serialize, Default)]
-pub struct Project {
-    pub notion: Option<Notion>,
-    pub github: Option<Github>,
-    pub run: Option<Run>,
-    pub worktree: Option<Worktree>,
-    pub editor: Option<Editor>,
-    pub persona: Option<Persona>,
-    pub assistant: Option<Assistant>,
-    pub ui: Option<Ui>,
-    pub screensaver: Option<Screensaver>,
-    pub work: Option<Work>,
-    pub preview: Option<Preview>,
-    pub prompts: Option<BTreeMap<String, String>>,
+#[derive(Deserialize)]
+struct ConfigFile {
+    #[serde(flatten)]
+    config: Config,
+    #[serde(default)]
+    projects: BTreeMap<String, Config>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -165,30 +155,19 @@ pub fn tuning() -> &'static Tuning {
 }
 
 pub fn tune(config: Option<&Config>) {
-    let _ = TUNING.set(Tuning {
-        ui: config
-            .and_then(|config| config.ui.clone())
-            .unwrap_or_default(),
-        preview: config
-            .and_then(|config| config.preview.clone())
-            .unwrap_or_default(),
-        work: config
-            .and_then(|config| config.work.clone())
-            .unwrap_or_default(),
-        worktree: config
-            .and_then(|config| config.worktree.clone())
-            .unwrap_or_default(),
-        assistant: config
-            .and_then(|config| config.assistant.clone())
-            .unwrap_or_default(),
-        screensaver: config
-            .and_then(|config| config.screensaver.clone())
-            .unwrap_or_default(),
-        prompts: config
-            .and_then(|config| config.prompts.clone())
-            .unwrap_or_default(),
-        run: config.and_then(|config| config.run.clone()),
+    let tuning = config.map_or_else(Tuning::default, |config| Tuning {
+        ui: config.ui.clone().unwrap_or_default(),
+        preview: config.preview.clone().unwrap_or_default(),
+        work: config.work.clone().unwrap_or_default(),
+        worktree: config.worktree.clone().unwrap_or_default(),
+        assistant: config.assistant.clone().unwrap_or_default(),
+        screensaver: config.screensaver.clone().unwrap_or_default(),
+        prompts: config.prompts.clone().unwrap_or_default(),
+        run: config.run.clone(),
     });
+    if TUNING.set(tuning).is_err() {
+        panic!("config already tuned");
+    }
 }
 
 impl Config {
@@ -197,6 +176,23 @@ impl Config {
             .as_ref()
             .and_then(|editor| editor.command.clone())
             .unwrap_or_else(|| "zed".to_owned())
+    }
+
+    fn merge(self, project: Config) -> Config {
+        Config {
+            notion: project.notion.or(self.notion),
+            github: project.github.or(self.github),
+            run: project.run.or(self.run),
+            worktree: project.worktree.or(self.worktree),
+            editor: project.editor.or(self.editor),
+            persona: project.persona.or(self.persona),
+            assistant: project.assistant.or(self.assistant),
+            ui: project.ui.or(self.ui),
+            screensaver: project.screensaver.or(self.screensaver),
+            work: project.work.or(self.work),
+            preview: project.preview.or(self.preview),
+            prompts: project.prompts.or(self.prompts),
+        }
     }
 }
 
@@ -254,6 +250,10 @@ impl Notion {
     pub fn is_off(&self) -> bool {
         self.token.is_none() && self.sources.is_empty()
     }
+
+    pub fn is_active(&self) -> bool {
+        !self.is_off()
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -301,22 +301,8 @@ fn canonical(path: &str) -> PathBuf {
     expanded.canonicalize().unwrap_or(expanded)
 }
 
-fn resolve(config: Config, project: Option<&Path>) -> Config {
-    let Config {
-        notion,
-        github,
-        run,
-        worktree,
-        editor,
-        persona,
-        assistant,
-        ui,
-        screensaver,
-        work,
-        preview,
-        prompts,
-        projects,
-    } = config;
+fn resolve(file: ConfigFile, project: Option<&Path>) -> Config {
+    let ConfigFile { config, projects } = file;
     let entry = project
         .and_then(|project| {
             projects
@@ -325,59 +311,50 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
                 .map(|(_, entry)| entry)
         })
         .unwrap_or_default();
+    let merged = config.merge(entry);
     Config {
-        notion: entry.notion.or(notion).map(|notion| {
-            if notion.is_off() {
-                notion
-            } else {
+        notion: merged.notion.map(|notion| {
+            if notion.is_active() {
                 Notion {
                     token: env::var("REXOMP_NOTION_TOKEN").ok().or(notion.token),
                     ..notion
                 }
+            } else {
+                notion
             }
         }),
-        worktree: entry.worktree.or(worktree),
-        editor: entry.editor.or(editor),
-        persona: entry.persona.or(persona),
-        assistant: entry.assistant.or(assistant),
-        ui: entry.ui.or(ui),
-        screensaver: entry.screensaver.or(screensaver),
-        work: entry.work.or(work),
-        preview: entry.preview.or(preview),
-        prompts: entry.prompts.or(prompts),
-        github: entry.github.or(github),
-        run: entry.run.or(run),
-        projects: BTreeMap::new(),
+        ..merged
     }
 }
 
-pub fn path() -> Result<PathBuf> {
-    Ok(env::var_os("XDG_CONFIG_HOME")
+pub fn get_xdg_dir(variable: &str, fallback: &str) -> Result<PathBuf> {
+    Ok(env::var_os(variable)
         .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|home| home.join(".config")))
+        .or_else(|| env::home_dir().map(|home| home.join(fallback)))
         .ok_or("no home directory")?
-        .join("rexomp")
-        .join("config.toml"))
+        .join("rexomp"))
+}
+
+pub fn path() -> Result<PathBuf> {
+    Ok(get_xdg_dir("XDG_CONFIG_HOME", ".config")?.join("config.toml"))
 }
 
 pub fn load() -> Result<Option<Config>> {
     [
         env::current_dir().ok().map(|dir| dir.join(".rexomp.toml")),
-        run("git", &["rev-parse", "--show-toplevel"])
-            .ok()
-            .map(|root| PathBuf::from(root.trim()).join(".rexomp.toml")),
+        git::toplevel().ok().map(|root| root.join(".rexomp.toml")),
         path().ok(),
     ]
     .into_iter()
     .flatten()
     .find(|path| path.is_file())
     .map(|path| {
-        let config: Config = toml::from_str(&fs::read_to_string(&path)?)
+        let file: ConfigFile = toml::from_str(&fs::read_to_string(&path)?)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let project = git::root()
             .ok()
             .map(|root| root.canonicalize().unwrap_or(root));
-        Ok(resolve(config, project.as_deref()))
+        Ok(resolve(file, project.as_deref()))
     })
     .transpose()
 }

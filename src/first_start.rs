@@ -114,7 +114,6 @@ fn manual() -> Result<()> {
         work: None,
         preview: None,
         prompts: None,
-        projects: Default::default(),
     })?;
     println!("Wrote {}", path.display());
     Ok(())

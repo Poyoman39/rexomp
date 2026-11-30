@@ -1,7 +1,6 @@
-use crate::Result;
+use crate::{Result, config};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -16,14 +15,8 @@ struct Release {
     body: Option<String>,
 }
 
-fn state() -> Option<PathBuf> {
-    Some(
-        env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join(".local").join("state")))?
-            .join("rexomp")
-            .join("last-version"),
-    )
+fn state() -> Result<PathBuf> {
+    Ok(config::get_xdg_dir("XDG_STATE_HOME", ".local/state")?.join("last-version"))
 }
 
 fn version(text: &str) -> Option<(u64, u64, u64)> {
@@ -40,7 +33,7 @@ fn version(text: &str) -> Option<(u64, u64, u64)> {
 }
 
 pub fn seen() -> Result<()> {
-    let path = state().ok_or("no home directory")?;
+    let path = state()?;
     fs::create_dir_all(path.parent().ok_or("no state directory")?)?;
     fs::write(path, CURRENT)?;
     Ok(())
@@ -84,7 +77,7 @@ pub fn between(old: &str, new: &str) -> Option<String> {
 }
 
 pub fn check() -> Option<String> {
-    let stored = fs::read_to_string(state()?).ok();
+    let stored = fs::read_to_string(state().ok()?).ok();
     let Some(stored) = stored else {
         let _ = seen();
         return None;

@@ -1,6 +1,5 @@
-use crate::{Result, git};
+use crate::{Result, config, git};
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 
@@ -20,11 +19,7 @@ fn fnv(text: &str) -> u64 {
 impl Seen {
     pub fn load() -> Result<Seen> {
         let project = git::root()?;
-        let path = env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join(".local").join("state")))
-            .ok_or("no home directory")?
-            .join("rexomp")
+        let path = config::get_xdg_dir("XDG_STATE_HOME", ".local/state")?
             .join("seen")
             .join(format!("{:016x}.json", fnv(&project.to_string_lossy())));
         let sources = fs::read_to_string(&path)

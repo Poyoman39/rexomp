@@ -27,11 +27,7 @@ const FILES: [(&str, &str); 5] = [
 ];
 
 fn install(exe: &str) -> Result<PathBuf> {
-    let root = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|home| home.join(".local").join("share")))
-        .ok_or("no home directory")?
-        .join("rexomp")
+    let root = config::get_xdg_dir("XDG_DATA_HOME", ".local/share")?
         .join("omp-plugin")
         .join("rexomp");
     FILES.iter().try_for_each(|(name, text)| -> Result<()> {
