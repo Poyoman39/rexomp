@@ -13,7 +13,7 @@ Run these inside a Rex terminal, from a git repository:
 - `rexomp ticket show|set|comment|finish`: read and update the worktree's ticket (see [Notion](notion.md#ticket-workflow)).
 - `rexomp doctor`, `rexomp repair`, `rexomp clean`: check a session, set the director up again in this pane, and remove links to worktree tabs closed outside Rexomp. `rexomp` itself repairs what it safely can when it starts, and says what happened and why.
 
-Rexomp updates itself each time it starts.
+Rexomp updates itself each time it starts. `rexomp update` (or `rexomp upgrade`) updates now and shows what's new; if the install can't update itself in place (no install receipt, or one for another install), it explains why and offers to run the official installer again.
 
 ## Keyboard
 
