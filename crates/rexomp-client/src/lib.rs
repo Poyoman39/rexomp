@@ -5,6 +5,8 @@
 
 /// Core lifecycle seen from a client: running check, autostart, stop.
 pub mod core;
+/// `rexomp memory`: overlay reads, queued writes, client-side merge (§6.5).
+pub mod memory;
 
 /// Connection, handshake, kick and subscriptions.
 pub mod rpc {}
