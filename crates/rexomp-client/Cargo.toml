@@ -9,3 +9,9 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rexomp-domain = { path = "../rexomp-domain" }
+rexomp-exec = { path = "../rexomp-exec" }
+rexomp-store = { path = "../rexomp-store" }
+thiserror.workspace = true

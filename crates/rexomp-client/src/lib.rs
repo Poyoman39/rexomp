@@ -3,6 +3,9 @@
 //! It never depends on the core crate: writes are queue-only, so it performs worktree and Rex
 //! effects itself and queues them as intents, whether or not the core is up.
 
+/// Core lifecycle seen from a client: running check, autostart, stop.
+pub mod core;
+
 /// Connection, handshake, kick and subscriptions.
 pub mod rpc {}
 
