@@ -1,5 +1,6 @@
 use crate::Result;
 use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
@@ -84,6 +85,80 @@ pub fn nearest(items: &[usize], previous: Option<usize>) -> Option<usize> {
 
 pub fn clicked_row(state: &ListState, area: Rect, y: u16) -> Option<usize> {
     (y >= area.y && y < area.bottom()).then(|| state.offset() + usize::from(y - area.y))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Zone {
+    List,
+    Buttons(usize),
+}
+
+pub enum Nav {
+    Moved,
+    Step(isize),
+    Open,
+    Press(usize),
+    Shortcut,
+}
+
+#[derive(Default)]
+pub struct Focus {
+    pub zone: usize,
+    button: usize,
+}
+
+impl Focus {
+    pub fn at(zone: usize) -> Focus {
+        Focus { zone, button: 0 }
+    }
+
+    pub fn key(&mut self, ring: &[Zone], code: KeyCode) -> Nav {
+        let count = ring.len().max(1);
+        self.zone = self.zone.min(count - 1);
+        let zone = ring.get(self.zone).copied().unwrap_or(Zone::List);
+        match (code, zone) {
+            (KeyCode::Tab, _) => self.go((self.zone + 1) % count),
+            (KeyCode::BackTab, _) => self.go((self.zone + count - 1) % count),
+            (KeyCode::Up | KeyCode::Char('k'), Zone::List) => Nav::Step(-1),
+            (KeyCode::Down | KeyCode::Char('j'), Zone::List) => Nav::Step(1),
+            (KeyCode::Left | KeyCode::Char('h'), Zone::Buttons(_)) => {
+                self.button = self.button.saturating_sub(1);
+                Nav::Moved
+            }
+            (KeyCode::Right | KeyCode::Char('l'), Zone::Buttons(buttons)) => {
+                self.button = (self.button + 1).min(buttons.saturating_sub(1));
+                Nav::Moved
+            }
+            (KeyCode::Enter | KeyCode::Char(' '), Zone::Buttons(buttons)) if buttons > 0 => {
+                Nav::Press(self.button.min(buttons - 1))
+            }
+            (KeyCode::Enter | KeyCode::Char(' '), Zone::List) => Nav::Open,
+            _ => Nav::Shortcut,
+        }
+    }
+
+    fn go(&mut self, zone: usize) -> Nav {
+        self.zone = zone;
+        self.button = 0;
+        Nav::Moved
+    }
+
+    pub fn set(&mut self, zone: usize) {
+        if self.zone != zone {
+            self.go(zone);
+        }
+    }
+
+    pub fn button(&self, zone: usize, buttons: usize) -> Option<usize> {
+        (self.zone == zone && buttons > 0).then(|| self.button.min(buttons - 1))
+    }
+}
+
+pub fn zone_keys(zone: Zone) -> &'static str {
+    match zone {
+        Zone::List => "↑↓ move · ⏎ open · Tab next",
+        Zone::Buttons(_) => "←→ choose · ⏎ press · Tab next",
+    }
 }
 
 fn detach(command: &mut Command) -> Result<()> {

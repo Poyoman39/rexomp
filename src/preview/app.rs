@@ -5,6 +5,7 @@ use crate::config::{self, Notion};
 use crate::git::{self, Worktree};
 use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
+use crate::ui::{Focus, Nav, Zone};
 use crate::{ticket, ui, whats_new};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -98,6 +99,8 @@ pub struct App {
     last_click: Option<(Instant, Panel, usize)>,
     sender: Sender<Message>,
     receiver: Receiver<Message>,
+    pub focus: Focus,
+    pub focused: bool,
     pub quit: bool,
 }
 
@@ -171,6 +174,8 @@ impl App {
             last_click: None,
             sender,
             receiver,
+            focus: Focus::at(Panel::Worktrees.index() * 2),
+            focused: true,
             quit: false,
         }
     }
@@ -367,7 +372,56 @@ impl App {
     }
 
     pub fn buttons(&self) -> Vec<Button> {
-        match self.panel {
+        self.buttons_for(self.panel)
+    }
+
+    pub fn bar_zone(panel: Panel) -> usize {
+        panel.index() * 2 + 1
+    }
+
+    pub fn zone(&self) -> Zone {
+        self.ring()[self.focus.zone.min(3)]
+    }
+
+    fn ring(&self) -> [Zone; 4] {
+        let bar = |panel: Panel| {
+            Zone::Buttons(if self.panel == panel {
+                self.buttons_for(panel).len()
+            } else {
+                0
+            })
+        };
+        [
+            Zone::List,
+            bar(Panel::Notion),
+            Zone::List,
+            bar(Panel::Worktrees),
+        ]
+    }
+
+    fn navigate(&mut self, code: KeyCode) {
+        let ring = self.ring();
+        match self.focus.key(&ring, code) {
+            Nav::Moved => {
+                self.panel = if self.focus.zone < 2 {
+                    Panel::Notion
+                } else {
+                    Panel::Worktrees
+                }
+            }
+            Nav::Step(delta) => self.step(delta),
+            Nav::Open => self.activate(),
+            Nav::Press(index) => {
+                if let Some(button) = self.buttons().get(index) {
+                    self.panel_key(button.key);
+                }
+            }
+            Nav::Shortcut => self.panel_key(code),
+        }
+    }
+
+    fn buttons_for(&self, panel: Panel) -> Vec<Button> {
+        match panel {
             Panel::Notion => self
                 .ticket()
                 .map(|_| {
@@ -559,7 +613,7 @@ impl App {
         }
         match self.modal.take() {
             Some(modal) => self.modal_key(modal, key.code),
-            None => self.panel_key(key.code),
+            None => self.navigate(key.code),
         }
     }
 
@@ -614,8 +668,6 @@ impl App {
     fn panel_key(&mut self, code: KeyCode) {
         match (code, self.panel) {
             (KeyCode::Char('q'), _) => self.quit = true,
-            (KeyCode::Tab | KeyCode::BackTab, Panel::Notion) => self.panel = Panel::Worktrees,
-            (KeyCode::Tab | KeyCode::BackTab, Panel::Worktrees) => self.panel = Panel::Notion,
             (KeyCode::Up | KeyCode::Char('k'), _) => self.step(-1),
             (KeyCode::Down | KeyCode::Char('j'), _) => self.step(1),
             (KeyCode::Enter, _) => self.activate(),
@@ -651,7 +703,7 @@ impl App {
 
     pub fn mouse(&mut self, mouse: MouseEvent) {
         if mouse.kind == MouseEventKind::Moved {
-            self.hover = Some(Position::new(mouse.column, mouse.row));
+            self.hover = self.focused.then(|| Position::new(mouse.column, mouse.row));
             return;
         }
         match mouse.kind {
@@ -692,6 +744,7 @@ impl App {
             return;
         };
         self.panel = panel;
+        self.focus.set(panel.index() * 2);
         let Some(row) = ui::clicked_row(
             &self.states[panel.index()],
             self.areas.lists[panel.index()],

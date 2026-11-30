@@ -10,7 +10,9 @@ use crate::screensaver::Idle;
 use crate::{Result, assistant, whats_new};
 use app::App;
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
+use ratatui::crossterm::event::{
+    self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
+};
 use ratatui::crossterm::execute;
 use std::io;
 use std::iter;
@@ -53,6 +55,11 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) ->
                     Event::Key(key) => app.key(key),
                     Event::Mouse(mouse) => app.mouse(mouse),
                     Event::Resize(..) => idle.stop(),
+                    Event::FocusGained => app.focused = true,
+                    Event::FocusLost => {
+                        app.focused = false;
+                        app.hover = None;
+                    }
                     _ => {}
                 }
             }
@@ -110,9 +117,9 @@ pub fn run(
     });
     let mut idle = Idle::new(idle_minutes);
     ratatui::run(|terminal| {
-        execute!(io::stdout(), EnableMouseCapture)?;
+        execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
         let result = event_loop(terminal, &mut app, &mut idle);
-        execute!(io::stdout(), DisableMouseCapture)?;
+        execute!(io::stdout(), DisableMouseCapture, DisableFocusChange)?;
         result
     })
 }

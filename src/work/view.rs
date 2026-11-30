@@ -209,21 +209,12 @@ fn branch_line(app: &App) -> Line<'static> {
     ])
 }
 
-pub fn draw(frame: &mut Frame, app: &mut App) {
-    let [branch, buttons, list, status, footer] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(button::HEIGHT),
-        Constraint::Fill(1),
-        Constraint::Length(2),
-        Constraint::Length(1),
-    ])
-    .areas(frame.area());
-    frame.render_widget(branch_line(app), branch);
+pub fn buttons(app: &App) -> Vec<Button> {
     let ticket = app
         .summary
         .as_ref()
         .is_ok_and(|summary| summary.ticket.is_some());
-    let row: Vec<Button> = [
+    [
         Some(Button::new(
             KeyCode::Char('e'),
             ui::editor_label(&app.editor),
@@ -244,8 +235,22 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             .filter(|(name, _)| app.tasks.iter().any(|task| task.name() == name.as_str()))
             .map(|(name, digit)| Button::new(KeyCode::Char(digit), name, Kind::Task)),
     )
-    .collect();
-    app.buttons = button::row(frame, buttons, &row, app.theme, app.hover);
+    .collect()
+}
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let [branch, buttons_area, list, status, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(button::HEIGHT),
+        Constraint::Fill(1),
+        Constraint::Length(2),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
+    frame.render_widget(branch_line(app), branch);
+    let row = buttons(app);
+    let selected = app.focus.button(0, row.len());
+    app.buttons = button::row(frame, buttons_area, &row, app.theme, app.hover, selected);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Color::Cyan)
@@ -276,13 +281,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         ),
         None => ui::status(frame, status, app.status.as_ref()),
     }
-    frame.render_widget(
-        Line::from(if app.typing {
-            "type to filter tasks · ⏎ keep · Esc clear"
-        } else {
-            "e editor · ⏎ open file or run task · / filter tasks · q quit"
-        })
-        .dark_gray(),
-        footer,
-    );
+    let keys = if app.typing {
+        "type to filter tasks · ⏎ keep · Esc clear".to_owned()
+    } else {
+        format!("{} · / filter tasks · q quit", ui::zone_keys(app.zone()))
+    };
+    frame.render_widget(Line::from(keys).dark_gray(), footer);
 }

@@ -147,9 +147,15 @@ fn glyph(button: &Button, theme: Theme) -> String {
     }
 }
 
-fn two_tone(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, hover: bool) {
-    let segment = shade(button.kind.color(), 1.0);
-    let body = if hover {
+#[derive(Clone, Copy)]
+struct State {
+    hover: bool,
+    selected: bool,
+}
+
+fn two_tone(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, state: State) {
+    let segment = shade(button.kind.color(), if state.selected { 1.35 } else { 1.0 });
+    let body = if state.hover {
         Color::Rgb(70, 76, 90)
     } else {
         Color::Rgb(50, 54, 64)
@@ -169,28 +175,30 @@ fn two_tone(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, hove
         Rect::new(x + 3, y, width - 3, 1),
         Style::new().bg(body).fg(WHITE),
     );
-    buffer.set_string(
-        x + 4,
-        y,
-        &button.label,
-        Style::new().bg(body).fg(WHITE).bold(),
-    );
+    let label_width = u16::try_from(button.label.chars().count()).unwrap_or(u16::MAX);
+    let group = label_width + if theme.icons { 2 } else { 0 };
+    let start = x + 3 + (width - 3).saturating_sub(group) / 2;
+    let label = Style::new().bg(body).fg(WHITE).bold();
+    let label = if state.selected {
+        label.underlined().underline_color(CYAN)
+    } else {
+        label
+    };
+    buffer.set_string(start, y, &button.label, label);
     if theme.icons {
-        let cap = if hover {
+        let cap = if state.selected {
+            Style::new().fg(WHITE).bg(segment)
+        } else if state.hover {
             Style::new().fg(Color::Rgb(10, 20, 24)).bg(CYAN)
         } else {
             Style::new().fg(shade(button.kind.color(), 1.6)).bg(body)
         };
-        buffer.set_string(x + width - 2, y, button.key(), cap.bold());
+        buffer.set_string(start + label_width + 1, y, button.key(), cap.bold());
     }
-    [(x, segment), (x + width - 1, body)]
-        .into_iter()
-        .for_each(|(edge, color)| {
-            buffer.set_string(edge, y, "█", Style::new().fg(color).bg(Color::Reset));
-        });
 }
 
-fn outline(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, hover: bool) {
+fn outline(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, state: State) {
+    let hover = state.hover || state.selected;
     let color = shade(button.kind.color(), 1.25);
     let border = Style::new().fg(color);
     let block = Block::bordered()
@@ -235,23 +243,34 @@ pub fn row(
     buttons: &[Button],
     theme: Theme,
     hover: Option<Position>,
+    selected: Option<usize>,
 ) -> Vec<(Rect, KeyCode)> {
+    let inner = Rect::new(
+        area.x + 1,
+        area.y,
+        area.width.saturating_sub(2),
+        area.height,
+    );
     buttons
         .iter()
-        .scan(area.x, |x, button| {
-            let rect = Rect::new(*x, area.y, button.width(), HEIGHT);
+        .scan(inner.x, |x, button| {
+            let rect = Rect::new(*x, inner.y, button.width(), HEIGHT);
             *x = x.saturating_add(button.width() + 1);
             Some((rect, button))
         })
         .filter(|(rect, _)| {
-            area.contains(Position::new(rect.right().saturating_sub(1), rect.y))
-                && rect.height <= area.height
+            inner.contains(Position::new(rect.right().saturating_sub(1), rect.y))
+                && rect.height <= inner.height
         })
-        .map(|(rect, button)| {
-            let hovered = hover.is_some_and(|at| rect.contains(at));
+        .enumerate()
+        .map(|(index, (rect, button))| {
+            let state = State {
+                hover: hover.is_some_and(|at| rect.contains(at)),
+                selected: selected == Some(index),
+            };
             match theme.look {
-                Look::TwoTone => two_tone(frame.buffer_mut(), button, rect, theme, hovered),
-                Look::Outline => outline(frame.buffer_mut(), button, rect, theme, hovered),
+                Look::TwoTone => two_tone(frame.buffer_mut(), button, rect, theme, state),
+                Look::Outline => outline(frame.buffer_mut(), button, rect, theme, state),
             }
             (rect, button.key)
         })

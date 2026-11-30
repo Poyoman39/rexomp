@@ -43,7 +43,8 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
         &mut app.states[panel.index()],
     );
     if active {
-        app.areas.buttons = button::row(frame, bar, &buttons, app.theme, app.hover);
+        let selected = app.focus.button(App::bar_zone(panel), buttons.len());
+        app.areas.buttons = button::row(frame, bar, &buttons, app.theme, app.hover, selected);
         if app.extras_loading() {
             let x = app
                 .areas
@@ -118,8 +119,6 @@ fn modal(frame: &mut Frame, app: &mut App) {
     }
 }
 
-const FOOTER: &str = "Tab panel · ↑↓ move · q quit";
-
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let assistant_height = app.assistant.as_ref().map_or(0, |events| {
         u16::try_from(events.len().max(1)).unwrap_or(5) + 2
@@ -191,6 +190,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         ),
         None => ui::status(frame, status, app.status.as_ref()),
     }
-    frame.render_widget(Line::from(FOOTER).dark_gray(), keys);
+    frame.render_widget(
+        Line::from(format!("{} · q quit", ui::zone_keys(app.zone()))).dark_gray(),
+        keys,
+    );
     modal(frame, app);
 }

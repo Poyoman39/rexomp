@@ -5,12 +5,13 @@ use crate::button::{self, Theme};
 use crate::config::Tasks;
 use crate::github::{self, Pr};
 use crate::screensaver::Idle;
+use crate::ui::{Focus, Nav, Zone};
 use crate::zed::Task;
 use crate::{Result, config, git, tasks, ui};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, MouseButton, MouseEvent,
-    MouseEventKind,
+    self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
+    KeyCode, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
@@ -67,6 +68,8 @@ pub struct App {
     receiver: Receiver<Message>,
     buttons: Vec<(Rect, KeyCode)>,
     list: Rect,
+    focus: Focus,
+    focused: bool,
     quit: bool,
 }
 
@@ -222,8 +225,56 @@ impl App {
     }
 
     fn step(&mut self, delta: isize) {
-        let items = self.selectable();
+        let items = self.zone_rows(self.focus.zone);
         ui::step(&mut self.state, &items, delta);
+    }
+
+    fn zone_rows(&self, zone: usize) -> Vec<usize> {
+        self.selectable()
+            .into_iter()
+            .filter(|&index| match (zone, &self.rows[index]) {
+                (1, row) => matches!(row, Row::File(..)),
+                (2, row) => matches!(row, Row::Task(..)),
+                _ => true,
+            })
+            .collect()
+    }
+
+    fn ring(&self) -> [Zone; 3] {
+        [
+            Zone::Buttons(view::buttons(self).len()),
+            Zone::List,
+            Zone::List,
+        ]
+    }
+
+    fn zone(&self) -> Zone {
+        self.ring()[self.focus.zone.min(2)]
+    }
+
+    fn navigate(&mut self, code: KeyCode) {
+        let ring = self.ring();
+        match self.focus.key(&ring, code) {
+            Nav::Moved => {
+                let items = self.zone_rows(self.focus.zone);
+                if self.focus.zone > 0
+                    && !self
+                        .state
+                        .selected()
+                        .is_some_and(|selected| items.contains(&selected))
+                {
+                    self.state.select(items.first().copied());
+                }
+            }
+            Nav::Step(delta) => self.step(delta),
+            Nav::Open => self.action(KeyCode::Enter),
+            Nav::Press(index) => {
+                if let Some(button) = view::buttons(self).get(index) {
+                    self.action(button.key);
+                }
+            }
+            Nav::Shortcut => self.action(code),
+        }
     }
 
     fn filter_key(&mut self, code: KeyCode) {
@@ -257,9 +308,7 @@ impl App {
                 self.filter.clear();
                 self.rebuild();
             }
-            KeyCode::Up | KeyCode::Char('k') => self.step(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.step(1),
-            code => self.action(code),
+            code => self.navigate(code),
         }
     }
 
@@ -276,6 +325,11 @@ impl App {
             && self.selectable().contains(&row)
         {
             self.state.select(Some(row));
+            self.focus.set(if matches!(self.rows[row], Row::Task(..)) {
+                2
+            } else {
+                1
+            });
             self.action(KeyCode::Enter);
         }
     }
@@ -294,7 +348,7 @@ impl App {
 fn mouse(app: &mut App, mouse: MouseEvent) {
     let at = Position::new(mouse.column, mouse.row);
     match mouse.kind {
-        MouseEventKind::Moved => app.hover = Some(at),
+        MouseEventKind::Moved => app.hover = app.focused.then_some(at),
         MouseEventKind::Down(MouseButton::Left) => app.click(at),
         MouseEventKind::ScrollUp => app.step(-1),
         MouseEventKind::ScrollDown => app.step(1),
@@ -335,6 +389,11 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, idle: &mut Idle) ->
                     Event::Key(key) if key.is_press() => app.key(key.code),
                     Event::Mouse(event) => mouse(app, event),
                     Event::Resize(..) => idle.stop(),
+                    Event::FocusGained => app.focused = true,
+                    Event::FocusLost => {
+                        app.focused = false;
+                        app.hover = None;
+                    }
                     _ => {}
                 }
             }
@@ -375,13 +434,15 @@ pub fn run(
         receiver,
         buttons: Vec::new(),
         list: Rect::default(),
+        focus: Focus::default(),
+        focused: true,
         quit: false,
     };
     let mut idle = Idle::new(idle_minutes);
     ratatui::run(|terminal| {
-        execute!(io::stdout(), EnableMouseCapture)?;
+        execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
         let result = event_loop(terminal, &mut app, &mut idle);
-        execute!(io::stdout(), DisableMouseCapture)?;
+        execute!(io::stdout(), DisableMouseCapture, DisableFocusChange)?;
         result
     })
 }
