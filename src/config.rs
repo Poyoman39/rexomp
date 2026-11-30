@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 #[derive(Deserialize, Serialize)]
 pub struct Config {
     pub notion: Option<Notion>,
+    pub github: Option<Github>,
+    pub run: Option<Run>,
     pub worktree: Option<Worktree>,
     pub editor: Option<Editor>,
     pub persona: Option<Persona>,
@@ -28,6 +30,8 @@ pub struct Config {
 #[derive(Deserialize, Serialize, Default)]
 pub struct Project {
     pub notion: Option<Notion>,
+    pub github: Option<Github>,
+    pub run: Option<Run>,
     pub worktree: Option<Worktree>,
     pub editor: Option<Editor>,
     pub persona: Option<Persona>,
@@ -151,6 +155,7 @@ pub struct Tuning {
     pub screensaver: Screensaver,
     pub ui: Ui,
     pub prompts: BTreeMap<String, String>,
+    pub run: Option<Run>,
 }
 
 static TUNING: OnceLock<Tuning> = OnceLock::new();
@@ -182,6 +187,7 @@ pub fn tune(config: Option<&Config>) {
         prompts: config
             .and_then(|config| config.prompts.clone())
             .unwrap_or_default(),
+        run: config.and_then(|config| config.run.clone()),
     });
 }
 
@@ -224,6 +230,17 @@ pub struct Tasks {
     pub pinned: Vec<String>,
     #[serde(default)]
     pub list: Vec<zed::Task>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Github {
+    pub repo: String,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Run {
+    pub command: String,
+    pub url: String,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -287,6 +304,8 @@ fn canonical(path: &str) -> PathBuf {
 fn resolve(config: Config, project: Option<&Path>) -> Config {
     let Config {
         notion,
+        github,
+        run,
         worktree,
         editor,
         persona,
@@ -326,6 +345,8 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         work: entry.work.or(work),
         preview: entry.preview.or(preview),
         prompts: entry.prompts.or(prompts),
+        github: entry.github.or(github),
+        run: entry.run.or(run),
         projects: BTreeMap::new(),
     }
 }

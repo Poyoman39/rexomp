@@ -103,6 +103,8 @@ fn manual() -> Result<()> {
             token: Some(token),
             sources,
         }),
+        github: None,
+        run: None,
         worktree: None,
         editor: None,
         persona: None,

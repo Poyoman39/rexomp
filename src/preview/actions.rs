@@ -27,7 +27,7 @@ pub fn new_worktree(
     zed_tasks: Option<&Path>,
     ticket: Option<&Ticket>,
 ) -> Result<String> {
-    let task = ticket.map(|ticket| format!("Work on this Notion ticket: {}", ticket.title));
+    let task = ticket.map(|ticket| format!("Work on this issue: {}", ticket.title));
     let created = worktree::create(&worktree::Request {
         branch,
         zed_tasks,

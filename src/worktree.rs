@@ -110,8 +110,13 @@ pub fn forget_tab(branch: &str) -> Result<()> {
 
 pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
     let exe = env::current_exe()?.to_string_lossy().into_owned();
+    let check = crate::config::tuning().run.as_ref().map_or_else(String::new, |_| {
+        format!(
+            " To check a visible change, run `{exe} project start`, open the url from `{exe} project open` in your browser tab and take screenshots to attach to your final report."
+        )
+    });
     let report = format!(
-        "You work in the git worktree of branch `{branch}`. When your task is finished, run `{exe} report \"{branch}: <one-line summary>\"` so the Rexomp director is told."
+        "You work in the git worktree of branch `{branch}`. When your task is finished, run `{exe} report \"{branch}: <one-line summary>\"` so the Rexomp director is told.{check}"
     );
     let system = if is_prepared(branch) {
         format!(

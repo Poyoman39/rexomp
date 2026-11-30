@@ -1,4 +1,5 @@
-use crate::run;
+use crate::notion::Ticket;
+use crate::{Result, run};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone)]
@@ -44,6 +45,39 @@ pub fn pr(branch: &str) -> Option<Pr> {
         .ok()?,
     )
     .ok()
+}
+
+#[derive(Deserialize)]
+struct Issue {
+    number: u64,
+    title: String,
+    url: String,
+}
+
+pub fn issues(repo: &str) -> Result<Vec<Ticket>> {
+    let issues: Vec<Issue> = serde_json::from_str(&run(
+        "gh",
+        &[
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--assignee",
+            "@me",
+            "--state",
+            "open",
+            "--json",
+            "number,title,url",
+        ],
+    )?)?;
+    Ok(issues
+        .into_iter()
+        .map(|issue| Ticket {
+            id: issue.url.clone(),
+            title: format!("#{} {}", issue.number, issue.title),
+            url: issue.url,
+        })
+        .collect())
 }
 
 impl Pr {

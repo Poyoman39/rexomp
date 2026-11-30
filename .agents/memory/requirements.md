@@ -3,7 +3,7 @@
 - Lightweight: a native binary, no Electron-like app.
 - Does not replace the text editor; hands the work over to it when a task grows.
 - Takes and handles small tasks fast, without opening the editor.
-- Watches the Notion tickets assigned to the user and handles them quickly.
+- Watches the issues assigned to the user (Notion tickets and/or GitHub issues, per project) and handles them quickly.
 - Lists every active worktree and creates new ones on demand, without blocking the user.
 - Uses Rex sessions, tabs and panes: a main tab opens one tab per worktree or task.
 - Installs with one command: a `curl … | sh` line shown at the top of the README.

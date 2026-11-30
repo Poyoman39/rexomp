@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, Paragraph, Wrap
 fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<ListItem>) {
     let active = app.panel == panel;
     let title = match panel {
-        Panel::Notion => " Notion ",
+        Panel::Issues => " Issues ",
         Panel::Worktrees => " Worktrees ",
     };
     let block = Block::bordered()
@@ -117,7 +117,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let assistant_height = app.assistant.as_ref().map_or(0, |events| {
         u16::try_from(events.len().max(1)).unwrap_or(5) + 2
     });
-    let [notion, assistant, worktrees, status, keys] = Layout::vertical([
+    let [issues, assistant, worktrees, status, keys] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(assistant_height),
         Constraint::Fill(1),
@@ -144,8 +144,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             assistant,
         );
     }
-    app.areas.panels = [notion, worktrees];
-    let notion_items = app
+    app.areas.panels = [issues, worktrees];
+    let issue_items = app
         .rows
         .iter()
         .map(|row| match row {
@@ -175,7 +175,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 .collect()
         },
     );
-    panel(frame, app, Panel::Notion, notion, notion_items);
+    panel(frame, app, Panel::Issues, issues, issue_items);
     panel(frame, app, Panel::Worktrees, worktrees, worktree_items);
     match &app.busy {
         Some(label) => frame.render_widget(

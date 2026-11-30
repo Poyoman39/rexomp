@@ -1,7 +1,7 @@
 use super::actions;
 use super::worker::{self, Message};
 use crate::button::{Button, Kind, Theme};
-use crate::config::{self, Notion};
+use crate::config::{self, Github, Notion};
 use crate::git::{self, Worktree};
 use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
@@ -19,14 +19,14 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Panel {
-    Notion,
+    Issues,
     Worktrees,
 }
 
 impl Panel {
     pub fn index(self) -> usize {
         match self {
-            Panel::Notion => 0,
+            Panel::Issues => 0,
             Panel::Worktrees => 1,
         }
     }
@@ -78,6 +78,7 @@ struct Extras {
 
 pub struct App {
     notion: Option<Notion>,
+    github: Option<Github>,
     titles: Vec<String>,
     zed_tasks: Option<PathBuf>,
     editor: String,
@@ -104,7 +105,22 @@ pub struct App {
     pub quit: bool,
 }
 
-fn rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
+fn section(heading: String, tickets: crate::Result<Vec<Ticket>>) -> Vec<Row> {
+    iter::once(Row::Heading(heading))
+        .chain(tickets.map_or_else(
+            |error| vec![Row::Error(error.to_string())],
+            |tickets| {
+                if tickets.is_empty() {
+                    vec![Row::Empty]
+                } else {
+                    tickets.into_iter().map(Row::Ticket).collect()
+                }
+            },
+        ))
+        .collect()
+}
+
+fn notion_rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
     if notion.is_some_and(Notion::is_off) {
         return vec![Row::Heading("Notion is off for this project.".to_owned())];
     }
@@ -122,21 +138,28 @@ fn rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
             titles
                 .iter()
                 .zip(notion::tickets(notion))
-                .flat_map(|(title, tickets)| {
-                    iter::once(Row::Heading(title.clone())).chain(tickets.map_or_else(
-                        |error| vec![Row::Error(error.to_string())],
-                        |tickets| {
-                            if tickets.is_empty() {
-                                vec![Row::Empty]
-                            } else {
-                                tickets.into_iter().map(Row::Ticket).collect()
-                            }
-                        },
-                    ))
-                })
+                .flat_map(|(title, tickets)| section(title.clone(), tickets))
                 .collect()
         },
     )
+}
+
+fn rows(notion: Option<&Notion>, github: Option<&Github>, titles: &[String]) -> Vec<Row> {
+    let notion_hidden = github.is_some() && notion.is_none_or(Notion::is_off);
+    let notion_section = if notion_hidden {
+        Vec::new()
+    } else {
+        notion_rows(notion, titles)
+    };
+    notion_section
+        .into_iter()
+        .chain(github.into_iter().flat_map(|github| {
+            section(
+                format!("GitHub · {}", github.repo),
+                github::issues(&github.repo),
+            )
+        }))
+        .collect()
 }
 
 fn text(result: crate::Result<String>) -> Result<String, String> {
@@ -146,6 +169,7 @@ fn text(result: crate::Result<String>) -> Result<String, String> {
 impl App {
     pub fn new(
         notion: Option<Notion>,
+        github: Option<Github>,
         zed_tasks: Option<PathBuf>,
         editor: String,
         theme: Theme,
@@ -154,6 +178,7 @@ impl App {
         App {
             titles: Vec::new(),
             notion,
+            github,
             zed_tasks,
             editor,
             theme,
@@ -199,6 +224,7 @@ impl App {
         }
         self.refreshing = true;
         let notion = self.notion.clone();
+        let github = self.github.clone();
         let titles = self.titles.clone();
         worker::spawn(&self.sender, move || {
             let titles = if titles.is_empty() {
@@ -207,7 +233,7 @@ impl App {
                 titles
             };
             Message::Refreshed {
-                rows: rows(notion.as_ref(), &titles),
+                rows: rows(notion.as_ref(), github.as_ref(), &titles),
                 worktrees: git::worktrees().map_err(|error| error.to_string()),
                 titles,
             }
@@ -282,7 +308,8 @@ impl App {
                 let created = result.is_ok();
                 self.report(result);
                 self.refresh();
-                if let Some(ticket) = ticket.filter(|_| created)
+                if let Some(ticket) =
+                    ticket.filter(|ticket| created && ticket.url.contains("notion.so"))
                     && let Some(notion) = self.notion.clone().filter(|notion| !notion.is_off())
                 {
                     self.start("Reading the ticket workflow", move || {
@@ -328,7 +355,7 @@ impl App {
                     .iter()
                     .position(|row| matches!(row, Row::Ticket(found) if found.id == id))
             })
-            .or_else(|| self.nearest(Panel::Notion, previous[0]));
+            .or_else(|| self.nearest(Panel::Issues, previous[0]));
         let worktree_index = worktree
             .and_then(|path| {
                 self.worktrees
@@ -393,7 +420,7 @@ impl App {
         };
         [
             Zone::List,
-            bar(Panel::Notion),
+            bar(Panel::Issues),
             Zone::List,
             bar(Panel::Worktrees),
         ]
@@ -404,7 +431,7 @@ impl App {
         match self.focus.key(&ring, code) {
             Nav::Moved => {
                 self.panel = if self.focus.zone < 2 {
-                    Panel::Notion
+                    Panel::Issues
                 } else {
                     Panel::Worktrees
                 }
@@ -422,7 +449,7 @@ impl App {
 
     fn buttons_for(&self, panel: Panel) -> Vec<Button> {
         match panel {
-            Panel::Notion => self
+            Panel::Issues => self
                 .ticket()
                 .map(|_| {
                     vec![
@@ -503,7 +530,7 @@ impl App {
 
     fn selectable(&self, panel: Panel) -> Vec<usize> {
         match panel {
-            Panel::Notion => self
+            Panel::Issues => self
                 .rows
                 .iter()
                 .enumerate()
@@ -540,7 +567,7 @@ impl App {
 
     fn activate(&mut self) {
         match self.panel {
-            Panel::Notion => {
+            Panel::Issues => {
                 if let Some(ticket) = self.ticket().cloned() {
                     self.start("Opening the ticket", move || {
                         Message::Done(text(actions::open_ticket(&ticket)))
@@ -680,7 +707,7 @@ impl App {
             }
             (KeyCode::Char('d'), Panel::Worktrees) => self.ask_remove(),
             (KeyCode::Char('e' | 't' | 'p'), Panel::Worktrees) => self.open_extra(code),
-            (KeyCode::Char('w'), Panel::Notion) => {
+            (KeyCode::Char('w'), Panel::Issues) => {
                 self.modal = self.ticket().cloned().map(|ticket| Modal::Input {
                     title: "Branch for this ticket".to_owned(),
                     text: actions::slug(&ticket.title),
@@ -737,7 +764,7 @@ impl App {
         {
             return self.panel_key(code);
         }
-        let Some(panel) = [Panel::Notion, Panel::Worktrees]
+        let Some(panel) = [Panel::Issues, Panel::Worktrees]
             .into_iter()
             .find(|panel| self.areas.panels[panel.index()].contains(at))
         else {

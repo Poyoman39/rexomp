@@ -3,7 +3,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-const FILES: [(&str, &str); 3] = [
+const FILES: [(&str, &str); 5] = [
     (
         "commands/new-worktree.md",
         include_str!("../plugin/commands/new-worktree.md"),
@@ -11,6 +11,14 @@ const FILES: [(&str, &str); 3] = [
     (
         "commands/finish.md",
         include_str!("../plugin/commands/finish.md"),
+    ),
+    (
+        "commands/project-start.md",
+        include_str!("../plugin/commands/project-start.md"),
+    ),
+    (
+        "commands/project-open.md",
+        include_str!("../plugin/commands/project-open.md"),
     ),
     (
         "skills/rexomp/SKILL.md",

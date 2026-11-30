@@ -5,7 +5,7 @@ mod worker;
 
 use crate::assistant::Assistant;
 use crate::button::Theme;
-use crate::config::{self, Notion};
+use crate::config::{self, Github, Notion};
 use crate::screensaver::Idle;
 use crate::{Result, assistant, whats_new};
 use app::App;
@@ -91,6 +91,7 @@ fn refresh() -> Duration {
 
 pub fn run(
     notion: Option<Notion>,
+    github: Option<Github>,
     zed_tasks: Option<PathBuf>,
     editor: String,
     (theme, warning): (Theme, Option<String>),
@@ -101,7 +102,7 @@ pub fn run(
         .as_ref()
         .map(|assistant| assistant::new(assistant, notion.as_ref()))
         .transpose();
-    let mut app = App::new(notion, zed_tasks, editor, theme);
+    let mut app = App::new(notion, github, zed_tasks, editor, theme);
     app.status = warning.map(|warning| (warning, true));
     match watching.map(Option::flatten) {
         Ok(Some(watching)) => {

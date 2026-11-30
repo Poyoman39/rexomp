@@ -8,6 +8,7 @@ mod notion;
 mod persona;
 mod plugin;
 mod preview;
+mod project;
 mod prompt;
 mod rex;
 mod screensaver;
@@ -38,7 +39,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    #[command(about = "Show the Notion tickets and the worktrees")]
+    #[command(about = "Show the issues and the worktrees")]
     Preview,
     #[command(about = "Manage worktrees")]
     Worktree {
@@ -75,6 +76,19 @@ enum Action {
         #[command(subcommand)]
         action: TicketAction,
     },
+    #[command(about = "Start this worktree's project or print its url")]
+    Project {
+        #[command(subcommand)]
+        action: ProjectAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectAction {
+    #[command(about = "Run the project in a Project pane and wait until its port answers")]
+    Start,
+    #[command(about = "Print the url of this worktree's project")]
+    Open,
 }
 
 #[derive(Subcommand)]
@@ -155,15 +169,22 @@ fn execute(action: Option<Action>) -> Result<()> {
     let config_found = config.is_some();
     let theme = button::Theme::from_config(config.as_ref().and_then(|config| config.ui.as_ref()));
     let idle_minutes = config::tuning().screensaver.idle_minutes;
+    let github = config.as_ref().and_then(|config| config.github.clone());
     let notion = config.and_then(|config| config.notion);
     let active = notion.as_ref().filter(|notion| !notion.is_off());
     let notion_required =
         || active.ok_or("No Notion settings for this project in the Rexomp config");
     match action {
         None => startup::run(config_found),
-        Some(Action::Preview) => {
-            preview::run(notion, zed_tasks, editor, theme, assistant, idle_minutes)
-        }
+        Some(Action::Preview) => preview::run(
+            notion,
+            github,
+            zed_tasks,
+            editor,
+            theme,
+            assistant,
+            idle_minutes,
+        ),
         Some(Action::Status) => work::run(editor, tasks, theme, idle_minutes),
         Some(Action::Worktree {
             action:
@@ -230,6 +251,10 @@ fn execute(action: Option<Action>) -> Result<()> {
         Some(Action::Repair) => startup::run(config_found),
         Some(Action::Clean) => startup::clean(),
         Some(Action::Update) => update::now(),
+        Some(Action::Project { action }) => match action {
+            ProjectAction::Start => project::start(),
+            ProjectAction::Open => project::open(),
+        },
     }
 }
 

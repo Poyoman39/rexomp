@@ -35,6 +35,20 @@ fn double(text: &str) -> String {
 }
 
 impl Task {
+    pub fn new(label: &str, command: String) -> Task {
+        Task {
+            label: Some(label.to_owned()),
+            command,
+            args: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            hooks: Vec::new(),
+            allow_concurrent_runs: None,
+            reveal: Some("never".to_owned()),
+            hide: None,
+        }
+    }
+
     pub fn name(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.command)
     }
