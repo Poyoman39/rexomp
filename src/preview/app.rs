@@ -2,7 +2,9 @@ use super::actions;
 use crate::Result;
 use crate::config::{self, Notion};
 use crate::git::{self, Worktree};
+use crate::github::{self, Pr};
 use crate::notion::{self, Ticket};
+use crate::ui::{self, Button};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
@@ -11,6 +13,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+const EXTRAS_REFRESH: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Panel {
@@ -30,6 +33,7 @@ impl Panel {
 pub enum Row {
     Heading(String),
     Error(String),
+    Empty,
     Ticket(Ticket),
 }
 
@@ -49,14 +53,25 @@ pub enum Modal {
 #[derive(Default)]
 pub struct Areas {
     pub panels: [Rect; 2],
+    pub lists: [Rect; 2],
+    pub buttons: Vec<(Rect, KeyCode)>,
     pub yes: Rect,
     pub no: Rect,
+}
+
+struct Extras {
+    path: String,
+    checked: Instant,
+    ticket: Option<String>,
+    pr: Option<Pr>,
 }
 
 pub struct App {
     notion: Option<Notion>,
     titles: Vec<String>,
     zed_tasks: Option<PathBuf>,
+    editor: String,
+    extras: Option<Extras>,
     pub panel: Panel,
     pub rows: Vec<Row>,
     pub worktrees: Result<Vec<Worktree>, String>,
@@ -89,7 +104,13 @@ fn rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
                 .flat_map(|(title, tickets)| {
                     iter::once(Row::Heading(title.clone())).chain(tickets.map_or_else(
                         |error| vec![Row::Error(error.to_string())],
-                        |tickets| tickets.into_iter().map(Row::Ticket).collect(),
+                        |tickets| {
+                            if tickets.is_empty() {
+                                vec![Row::Empty]
+                            } else {
+                                tickets.into_iter().map(Row::Ticket).collect()
+                            }
+                        },
                     ))
                 })
                 .collect()
@@ -98,11 +119,13 @@ fn rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
 }
 
 impl App {
-    pub fn new(notion: Option<Notion>, zed_tasks: Option<PathBuf>) -> App {
+    pub fn new(notion: Option<Notion>, zed_tasks: Option<PathBuf>, editor: String) -> App {
         App {
             titles: notion.as_ref().map(notion::titles).unwrap_or_default(),
             notion,
             zed_tasks,
+            editor,
+            extras: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
             worktrees: Ok(Vec::new()),
@@ -112,6 +135,93 @@ impl App {
             areas: Areas::default(),
             last_click: None,
             quit: false,
+        }
+    }
+
+    pub fn update_extras(&mut self) {
+        let Some(worktree) = self.worktree().cloned() else {
+            self.extras = None;
+            return;
+        };
+        if self.extras.as_ref().is_some_and(|extras| {
+            extras.path == worktree.path && extras.checked.elapsed() < EXTRAS_REFRESH
+        }) {
+            return;
+        }
+        let branch = worktree.branch.clone().unwrap_or_default();
+        self.extras = Some(Extras {
+            ticket: git::branch_config(&branch, "rexomp-ticket"),
+            pr: github::pr(&branch),
+            path: worktree.path,
+            checked: Instant::now(),
+        });
+    }
+
+    fn extras(&self) -> Option<&Extras> {
+        self.extras
+            .as_ref()
+            .filter(|extras| Some(&extras.path) == self.worktree().map(|worktree| &worktree.path))
+    }
+
+    pub fn buttons(&self) -> Vec<Button> {
+        match self.panel {
+            Panel::Notion => self
+                .ticket()
+                .map(|_| {
+                    vec![
+                        Button::new(KeyCode::Enter, "Open in browser"),
+                        Button::new(KeyCode::Char('w'), "Start work"),
+                    ]
+                })
+                .unwrap_or_default(),
+            Panel::Worktrees => self
+                .worktree()
+                .map(|_| {
+                    [
+                        Some(Button::new(KeyCode::Enter, "Open tab")),
+                        Some(Button::new(
+                            KeyCode::Char('e'),
+                            ui::editor_label(&self.editor),
+                        )),
+                        self.extras()
+                            .and_then(|extras| extras.ticket.as_ref())
+                            .map(|_| Button::new(KeyCode::Char('t'), "Open ticket")),
+                        self.extras()
+                            .and_then(|extras| extras.pr.as_ref())
+                            .map(|_| Button::new(KeyCode::Char('p'), "Open PR")),
+                        Some(Button::new(KeyCode::Char('n'), "New worktree")),
+                        (!self.main_selected())
+                            .then(|| Button::new(KeyCode::Char('d'), "Remove").danger()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    fn open_extra(&mut self, code: KeyCode) {
+        let Some(worktree) = self.worktree().cloned() else {
+            return;
+        };
+        let result = match code {
+            KeyCode::Char('e') => Some(
+                ui::edit(&self.editor, &worktree.path)
+                    .map(|()| format!("Opened {} in {}", worktree.path, self.editor)),
+            ),
+            KeyCode::Char('t') => self
+                .extras()
+                .and_then(|extras| extras.ticket.clone())
+                .map(|ticket| ui::open(&ticket).map(|()| "Opened the ticket".to_owned())),
+            KeyCode::Char('p') => self
+                .extras()
+                .and_then(|extras| extras.pr.clone())
+                .map(|pr| ui::open(&pr.url).map(|()| format!("Opened PR #{}", pr.number))),
+            _ => None,
+        };
+        if let Some(result) = result {
+            self.report(result);
         }
     }
 
@@ -147,13 +257,7 @@ impl App {
     }
 
     fn nearest(&self, panel: Panel, previous: Option<usize>) -> Option<usize> {
-        let items = self.selectable(panel);
-        items
-            .iter()
-            .rev()
-            .find(|&&item| previous.is_some_and(|previous| item <= previous))
-            .or(items.first())
-            .copied()
+        ui::nearest(&self.selectable(panel), previous)
     }
 
     pub fn refresh(&mut self) {
@@ -184,15 +288,7 @@ impl App {
 
     fn step(&mut self, delta: isize) {
         let items = self.selectable(self.panel);
-        let state = &mut self.states[self.panel.index()];
-        let current = state
-            .selected()
-            .and_then(|selected| items.iter().position(|&item| item == selected))
-            .unwrap_or(0);
-        let next = current
-            .saturating_add_signed(delta)
-            .min(items.len().saturating_sub(1));
-        state.select(items.get(next).copied());
+        ui::step(&mut self.states[self.panel.index()], &items, delta);
     }
 
     fn report(&mut self, result: Result<String>) {
@@ -315,6 +411,7 @@ impl App {
                 })
             }
             (KeyCode::Char('d'), Panel::Worktrees) => self.ask_remove(),
+            (KeyCode::Char('e' | 't' | 'p'), Panel::Worktrees) => self.open_extra(code),
             (KeyCode::Char('w'), Panel::Notion) => {
                 self.modal = self.ticket().cloned().map(|ticket| Modal::Input {
                     title: "Branch for this ticket".to_owned(),
@@ -348,18 +445,29 @@ impl App {
             }
             return;
         }
-        let Some((panel, area)) = [Panel::Notion, Panel::Worktrees]
+        if let Some(code) = self
+            .areas
+            .buttons
+            .iter()
+            .find(|(area, _)| area.contains(at))
+            .map(|(_, code)| *code)
+        {
+            return self.panel_key(code);
+        }
+        let Some(panel) = [Panel::Notion, Panel::Worktrees]
             .into_iter()
-            .map(|panel| (panel, self.areas.panels[panel.index()]))
-            .find(|(_, area)| area.contains(at))
+            .find(|panel| self.areas.panels[panel.index()].contains(at))
         else {
             return;
         };
         self.panel = panel;
-        if at.y <= area.y {
+        let Some(row) = ui::clicked_row(
+            &self.states[panel.index()],
+            self.areas.lists[panel.index()],
+            at.y,
+        ) else {
             return;
-        }
-        let row = self.states[panel.index()].offset() + usize::from(at.y - area.y - 1);
+        };
         if !self.selectable(panel).contains(&row) {
             return;
         }

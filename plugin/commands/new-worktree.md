@@ -12,4 +12,4 @@ Start this work in a new Rexomp worktree: $ARGUMENTS
    - 50 characters at most in total.
 3. Check that the name is free: `git branch --list <name>` and `git ls-remote --heads origin <name>` must print nothing. If it is taken, propose another one.
 4. Ask the user to confirm or edit the branch name, with the `ask` tool if you have it. Never create the worktree without that confirmation.
-5. Run `{{rexomp}} worktree new <branch> --task "<the task in one or two sentences, with the ticket link if any>"` and report the path it prints.
+5. Run `{{rexomp}} worktree new <branch> --task "<the task in one or two sentences>"`, adding `--ticket <url>` when the user gave a ticket link or you found one, and report the path it prints.

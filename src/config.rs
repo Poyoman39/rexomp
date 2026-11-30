@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     pub notion: Option<Notion>,
     pub worktree: Option<Worktree>,
+    pub editor: Option<Editor>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, Project>,
 }
@@ -20,6 +21,21 @@ pub struct Config {
 pub struct Project {
     pub notion: Option<Notion>,
     pub worktree: Option<Worktree>,
+    pub editor: Option<Editor>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Editor {
+    pub command: Option<String>,
+}
+
+impl Config {
+    pub fn editor(&self) -> String {
+        self.editor
+            .as_ref()
+            .and_then(|editor| editor.command.clone())
+            .unwrap_or_else(|| "zed".to_owned())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -67,11 +83,17 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
             .find(|(key, _)| canonical(key) == project)
             .map(|(_, entry)| entry)
     });
-    let (notion, worktree) = match entry {
-        Some(Project { notion, worktree }) => {
-            (notion.or(config.notion), worktree.or(config.worktree))
-        }
-        None => (config.notion, config.worktree),
+    let (notion, worktree, editor) = match entry {
+        Some(Project {
+            notion,
+            worktree,
+            editor,
+        }) => (
+            notion.or(config.notion),
+            worktree.or(config.worktree),
+            editor.or(config.editor),
+        ),
+        None => (config.notion, config.worktree, config.editor),
     };
     Config {
         notion: notion.map(|notion| {
@@ -85,6 +107,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
             }
         }),
         worktree,
+        editor,
         projects: BTreeMap::new(),
     }
 }

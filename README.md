@@ -19,10 +19,13 @@ Rexomp updates itself each time it starts.
 Run these inside a Rex terminal, from a git repository:
 
 - `rexomp`: sets up the session, with the director (omp) on the left and the preview on the right.
-- `rexomp preview`: your Notion tickets and the active worktrees, with the keyboard or the mouse. On a worktree: `Enter` opens its tab, `n` creates one, `d` removes it after a confirmation. On a ticket: `Enter` opens it in the browser, `w` starts a worktree for it. `q` quits.
-- `rexomp worktree new <branch> [--task "<text>"]`: creates `../<project>-<branch>` on a new branch and opens it in a new tab running omp; `--task` becomes that omp's first message.
+- `rexomp preview`: your Notion tickets and the active worktrees, with the keyboard or the mouse. The selected row shows its actions as buttons: on a worktree, open its tab, open it in the editor, open its ticket or pull request, create a worktree, remove it (after a confirmation); on a ticket, open it in the browser or start a worktree for it. `q` quits.
+- `rexomp worktree new <branch> [--task "<text>"] [--ticket <url>]`: creates `../<project>-<branch>` on a new branch and opens it in a new tab running omp; `--task` becomes that omp's first message, and both are stored on the branch.
 - `rexomp report <message>`: types a message into the director pane.
 - `rexomp setup`: an agent sets up Notion and writes the config file (see [Notion setup](#notion-setup)).
+- `rexomp status`: the `Work` pane on the right of each worktree tab: the task, the agent's todo list, the commits since the base branch, the uncommitted changes and the pull request, with buttons to open the editor, a file, the ticket or the PR.
+
+The editor is `zed` unless the config says otherwise: `[editor] command = "code"`.
 
 Inside Rexomp's omp sessions (director, work tabs, setup), `/rexomp:new-worktree <task>` proposes a branch name, asks you to confirm it and starts the work in a new tab, and the `rexomp` skill lists these commands. They come from a plugin directory Rexomp writes to `~/.local/share/rexomp/omp-plugin` and passes with `--plugin-dir`; a plain `omp` does not see them.
 

@@ -1,13 +1,17 @@
 mod config;
 mod first_start;
 mod git;
+mod github;
 mod notion;
 mod plugin;
 mod preview;
 mod rex;
 mod setup;
 mod startup;
+mod todo;
+mod ui;
 mod update;
+mod work;
 mod worktree;
 mod zed;
 
@@ -40,6 +44,8 @@ enum Action {
     },
     #[command(about = "Let an agent set up Notion and write ~/.rexomp")]
     Setup,
+    #[command(about = "Show a live summary of the work in this worktree")]
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -49,6 +55,8 @@ enum WorktreeAction {
         branch: String,
         #[arg(long, help = "First message for the new tab's omp")]
         task: Option<String>,
+        #[arg(long, help = "Notion ticket URL of this work")]
+        ticket: Option<String>,
     },
 }
 
@@ -70,15 +78,31 @@ fn run(program: &str, args: &[&str]) -> Result<String> {
 
 fn execute(action: Option<Action>) -> Result<()> {
     let config = config::load()?;
+    let editor = config
+        .as_ref()
+        .map_or_else(|| "zed".to_owned(), config::Config::editor);
     let zed_tasks = config
         .as_ref()
         .and_then(|config| config.worktree.as_ref()?.init.as_ref()?.zed_tasks.clone());
     match action {
         None => startup::run(config.is_some()),
-        Some(Action::Preview) => preview::run(config.and_then(|config| config.notion), zed_tasks),
+        Some(Action::Preview) => {
+            preview::run(config.and_then(|config| config.notion), zed_tasks, editor)
+        }
+        Some(Action::Status) => work::run(editor),
         Some(Action::Worktree {
-            action: WorktreeAction::New { branch, task },
-        }) => worktree::new(&branch, zed_tasks.as_deref(), task.as_deref()),
+            action:
+                WorktreeAction::New {
+                    branch,
+                    task,
+                    ticket,
+                },
+        }) => worktree::new(
+            &branch,
+            zed_tasks.as_deref(),
+            task.as_deref(),
+            ticket.as_deref(),
+        ),
         Some(Action::Report { message }) => rex::send(
             &rex::director()?
                 .ok_or("no Director pane in this Rex session")?
@@ -91,7 +115,7 @@ fn execute(action: Option<Action>) -> Result<()> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if !matches!(cli.action, Some(Action::Preview)) {
+    if !matches!(cli.action, Some(Action::Preview | Action::Status)) {
         update::run();
     }
     execute(cli.action).map_or_else(

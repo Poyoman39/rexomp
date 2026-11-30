@@ -26,13 +26,13 @@ pub fn new_worktree(
     zed_tasks: Option<&Path>,
     ticket: Option<&Ticket>,
 ) -> Result<String> {
-    let prompt = ticket.map(|ticket| {
-        format!(
-            "Work on this Notion ticket: {}\n{}",
-            ticket.title, ticket.url
-        )
-    });
-    let created = worktree::create(branch, zed_tasks, prompt.as_deref())?;
+    let task = ticket.map(|ticket| format!("Work on this Notion ticket: {}", ticket.title));
+    let created = worktree::create(
+        branch,
+        zed_tasks,
+        task.as_deref(),
+        ticket.map(|ticket| ticket.url.as_str()),
+    )?;
     Ok(created.warning.map_or_else(
         || format!("Created {}", created.path),
         |warning| format!("Created {} ({warning})", created.path),

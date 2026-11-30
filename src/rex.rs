@@ -65,8 +65,28 @@ pub fn focus(target: &str) -> Result<()> {
     run("rex", &["focus", target]).map(drop)
 }
 
-pub fn split_right(block: &str, label: &str, cwd: &str, command: &[&str]) -> Result<()> {
-    run(
+#[derive(Deserialize)]
+struct Created {
+    block_ids: Vec<String>,
+}
+
+fn created(output: &str) -> Result<String> {
+    serde_json::from_str::<Created>(output)?
+        .block_ids
+        .into_iter()
+        .next()
+        .ok_or_else(|| "rex returned no block".into())
+}
+
+pub fn split(
+    block: &str,
+    direction: &str,
+    ratio: u8,
+    label: &str,
+    cwd: &str,
+    command: &[&str],
+) -> Result<String> {
+    created(&run(
         "rex",
         &[
             &[
@@ -74,9 +94,9 @@ pub fn split_right(block: &str, label: &str, cwd: &str, command: &[&str]) -> Res
                 "-b",
                 block,
                 "--split",
-                "right",
+                direction,
                 "--ratio",
-                "40",
+                &ratio.to_string(),
                 "--label",
                 label,
                 "-c",
@@ -88,28 +108,18 @@ pub fn split_right(block: &str, label: &str, cwd: &str, command: &[&str]) -> Res
             command,
         ]
         .concat(),
-    )
-    .map(drop)
-}
-
-#[derive(Deserialize)]
-struct Created {
-    block_ids: Vec<String>,
+    )?)
 }
 
 pub fn new_window(label: &str, cwd: &str, command: &[&str]) -> Result<String> {
-    serde_json::from_str::<Created>(&run(
+    created(&run(
         "rex",
         &[
             &["window", "new", label, "-c", cwd, "--json", "--"],
             command,
         ]
         .concat(),
-    )?)?
-    .block_ids
-    .into_iter()
-    .next()
-    .ok_or_else(|| "rex window new returned no block".into())
+    )?)
 }
 
 pub fn send(block: &str, text: &str) -> Result<()> {

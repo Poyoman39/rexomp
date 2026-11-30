@@ -62,3 +62,120 @@ pub fn remove_worktree(path: &str, force: bool) -> Result<()> {
     let flags: &[&str] = if force { &["--force"] } else { &[] };
     run("git", &[&["worktree", "remove"], flags, &[path]].concat()).map(drop)
 }
+
+pub fn branch_config(branch: &str, key: &str) -> Option<String> {
+    run(
+        "git",
+        &["config", "--get", &format!("branch.{branch}.{key}")],
+    )
+    .ok()
+    .map(|value| value.trim().to_owned())
+    .filter(|value| !value.is_empty())
+}
+
+pub fn set_branch_config(branch: &str, key: &str, value: &str) -> Result<()> {
+    run("git", &["config", &format!("branch.{branch}.{key}"), value]).map(drop)
+}
+
+pub struct Change {
+    pub code: char,
+    pub path: String,
+}
+
+pub struct Status {
+    pub branch: String,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    pub staged: Vec<Change>,
+    pub unstaged: Vec<Change>,
+    pub untracked: Vec<String>,
+}
+
+fn entry(line: &str) -> Option<(char, char, String)> {
+    let (kind, rest) = line.split_once(' ')?;
+    let count = match kind {
+        "1" => 8,
+        "2" => 9,
+        "u" => 10,
+        _ => return None,
+    };
+    let parts: Vec<&str> = rest.splitn(count, ' ').collect();
+    let codes: Vec<char> = parts.first()?.chars().collect();
+    let path = parts.get(count - 1)?.split('\t').next()?;
+    Some((*codes.first()?, *codes.get(1)?, path.to_owned()))
+}
+
+pub fn status() -> Result<Status> {
+    let output = run("git", &["status", "--porcelain=v2", "--branch"])?;
+    let header = |key: &str| {
+        output
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .map(str::to_owned)
+    };
+    let (ahead, behind) = header("# branch.ab ")
+        .and_then(|counts| {
+            let (ahead, behind) = counts.split_once(' ')?;
+            Some((
+                ahead.trim_start_matches('+').parse().ok()?,
+                behind.trim_start_matches('-').parse().ok()?,
+            ))
+        })
+        .unwrap_or((0, 0));
+    let entries: Vec<(char, char, String)> = output.lines().filter_map(entry).collect();
+    let changes = |pick: fn(&(char, char, String)) -> char| {
+        entries
+            .iter()
+            .filter(|entry| pick(entry) != '.')
+            .map(|entry| Change {
+                code: pick(entry),
+                path: entry.2.clone(),
+            })
+            .collect()
+    };
+    Ok(Status {
+        branch: header("# branch.head ").unwrap_or_else(|| "(unknown)".to_owned()),
+        upstream: header("# branch.upstream "),
+        ahead,
+        behind,
+        staged: changes(|entry| entry.0),
+        unstaged: changes(|entry| entry.1),
+        untracked: output
+            .lines()
+            .filter_map(|line| line.strip_prefix("? "))
+            .map(str::to_owned)
+            .collect(),
+    })
+}
+
+pub fn base() -> Option<String> {
+    run("git", &["merge-base", "HEAD", "origin/HEAD"])
+        .ok()
+        .or_else(|| {
+            let main = worktrees().ok()?.into_iter().next()?.branch?;
+            run("git", &["merge-base", "HEAD", &main]).ok()
+        })
+        .map(|base| base.trim().to_owned())
+}
+
+pub fn commits_since(base: &str) -> Result<Vec<String>> {
+    Ok(run("git", &["log", "--oneline", &format!("{base}..HEAD")])?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+pub fn shortstat_since(base: &str) -> Result<String> {
+    Ok(
+        run("git", &["diff", "--shortstat", &format!("{base}..HEAD")])?
+            .trim()
+            .to_owned(),
+    )
+}
+
+pub fn toplevel() -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        run("git", &["rev-parse", "--show-toplevel"])?.trim(),
+    ))
+}

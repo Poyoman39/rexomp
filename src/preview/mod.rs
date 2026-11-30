@@ -21,6 +21,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
         while !app.quit
             && let Some(timeout) = deadline.checked_duration_since(Instant::now())
         {
+            app.update_extras();
             terminal.draw(|frame| view::draw(frame, app))?;
             if event::poll(timeout)? {
                 match event::read()? {
@@ -34,8 +35,8 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     Ok(())
 }
 
-pub fn run(notion: Option<Notion>, zed_tasks: Option<PathBuf>) -> Result<()> {
-    let mut app = App::new(notion, zed_tasks);
+pub fn run(notion: Option<Notion>, zed_tasks: Option<PathBuf>, editor: String) -> Result<()> {
+    let mut app = App::new(notion, zed_tasks, editor);
     ratatui::run(|terminal| {
         execute!(io::stdout(), EnableMouseCapture)?;
         let result = event_loop(terminal, &mut app);

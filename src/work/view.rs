@@ -1,0 +1,190 @@
+use super::summary::Summary;
+use super::{App, Row};
+use crate::git::Change;
+use crate::ui::{self, Button};
+use ratatui::Frame;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::{Constraint, Layout};
+use ratatui::style::{Color, Style, Stylize};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, BorderType, List, ListItem};
+use std::iter;
+
+fn heading(title: String) -> Row {
+    Row::Text(Line::from(title).bold().light_magenta())
+}
+
+fn text(line: Line<'static>) -> Row {
+    Row::Text(line)
+}
+
+fn changes(title: &str, changes: &[Change], color: Color) -> Vec<Row> {
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    iter::once(text(Line::from(format!(" {title}")).bold()))
+        .chain(changes.iter().map(|change| {
+            Row::File(
+                Line::from(format!("   {} {}", change.code, change.path)).fg(color),
+                change.path.clone(),
+            )
+        }))
+        .collect()
+}
+
+fn summary_rows(summary: &Summary) -> Vec<Row> {
+    let task = iter::once(heading("Task".to_owned()))
+        .chain(iter::once(text(summary.task.as_ref().map_or_else(
+            || Line::from(" No task recorded").dark_gray(),
+            |task| Line::from(format!(" {task}")),
+        ))))
+        .chain(
+            summary
+                .ticket
+                .iter()
+                .map(|ticket| text(Line::from(format!(" {ticket}")).dark_gray())),
+        );
+    let progress =
+        iter::once(heading("Progress".to_owned())).chain(summary.todo.as_ref().map_or_else(
+            || vec![text(Line::from(" No todo list yet").dark_gray())],
+            |items| {
+                items
+                    .iter()
+                    .map(|item| {
+                        text(match item.status.as_str() {
+                            "completed" => Line::from(format!(" ✔ {}", item.content)).green(),
+                            "in_progress" => {
+                                Line::from(format!(" ▶ {}", item.content)).yellow().bold()
+                            }
+                            "abandoned" => Line::from(format!(" ✗ {}", item.content)).dark_gray(),
+                            _ => Line::from(format!(" ○ {}", item.content)),
+                        })
+                    })
+                    .collect()
+            },
+        ));
+    let done = summary.commits.as_ref().map_or_else(
+        |error| {
+            vec![
+                heading("Done".to_owned()),
+                text(Line::from(format!(" {error}")).red()),
+            ]
+        },
+        |commits| {
+            let title = if summary.stat.is_empty() {
+                format!("Done · {} commits", commits.len())
+            } else {
+                format!("Done · {} commits · {}", commits.len(), summary.stat)
+            };
+            iter::once(heading(title))
+                .chain(
+                    commits
+                        .iter()
+                        .map(|commit| text(Line::from(format!(" {commit}")).dark_gray())),
+                )
+                .collect()
+        },
+    );
+    let status = &summary.status;
+    let clean =
+        status.staged.is_empty() && status.unstaged.is_empty() && status.untracked.is_empty();
+    let untracked: Vec<Change> = status
+        .untracked
+        .iter()
+        .map(|path| Change {
+            code: '?',
+            path: path.clone(),
+        })
+        .collect();
+    let progress_rows = iter::once(heading("In progress".to_owned()))
+        .chain(clean.then(|| text(Line::from(" Working tree clean").dark_gray())))
+        .chain(changes("Staged", &status.staged, Color::Green))
+        .chain(changes("Not staged", &status.unstaged, Color::Yellow))
+        .chain(changes("Untracked", &untracked, Color::DarkGray));
+    task.chain(progress)
+        .chain(done)
+        .chain(progress_rows)
+        .collect()
+}
+
+pub fn rows(summary: &Result<Summary, String>) -> Vec<Row> {
+    summary.as_ref().map_or_else(
+        |error| vec![text(Line::from(error.clone()).red())],
+        summary_rows,
+    )
+}
+
+fn branch_line(app: &App) -> Line<'static> {
+    let Ok(summary) = &app.summary else {
+        return Line::from("");
+    };
+    let status = &summary.status;
+    let upstream = status.upstream.as_ref().map_or_else(
+        || " · no upstream".to_owned(),
+        |upstream| format!(" → {upstream} ↑{} ↓{}", status.ahead, status.behind),
+    );
+    let pr = app
+        .pr
+        .as_ref()
+        .map(|pr| format!(" · {}", pr.summary()))
+        .unwrap_or_default();
+    Line::from(vec![
+        status.branch.clone().light_green().bold(),
+        upstream.into(),
+        pr.cyan(),
+    ])
+}
+
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let [branch, buttons, list, status, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+        Constraint::Length(2),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
+    frame.render_widget(branch_line(app), branch);
+    let ticket = app
+        .summary
+        .as_ref()
+        .is_ok_and(|summary| summary.ticket.is_some());
+    let row: Vec<Button> = [
+        Some(Button::new(
+            KeyCode::Char('e'),
+            ui::editor_label(&app.editor),
+        )),
+        ticket.then(|| Button::new(KeyCode::Char('t'), "Open ticket")),
+        app.pr
+            .as_ref()
+            .map(|_| Button::new(KeyCode::Char('p'), "Open PR")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    app.buttons = ui::buttons(frame, buttons, &row);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Color::Cyan)
+        .title(Line::from(" Work ").bold().light_magenta());
+    app.list = block.inner(list);
+    let items: Vec<ListItem> = app
+        .rows
+        .iter()
+        .map(|row| match row {
+            Row::Text(line) | Row::File(line, _) => ListItem::new(line.clone()),
+        })
+        .collect();
+    frame.render_stateful_widget(
+        List::new(items)
+            .block(block)
+            .highlight_style(Style::new().reversed()),
+        list,
+        &mut app.state,
+    );
+    ui::status(frame, status, app.status.as_ref());
+    frame.render_widget(
+        Line::from("e editor · ⏎ open file · q quit").dark_gray(),
+        footer,
+    );
+}

@@ -22,8 +22,10 @@ pub fn run(config_found: bool) -> Result<()> {
     }
     rex::rename_session(&format!("{}{SUFFIX}", git::project_name(&root)))?;
     rex::rename_block(&block, "Director")?;
-    rex::split_right(
+    rex::split(
         &block,
+        "right",
+        40,
         "Preview",
         &root.to_string_lossy(),
         &[&exe, "preview"],

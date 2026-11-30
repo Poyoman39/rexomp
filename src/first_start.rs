@@ -113,6 +113,7 @@ fn manual() -> Result<()> {
             sources,
         }),
         worktree: None,
+        editor: None,
         projects: Default::default(),
     })?;
     println!("Wrote {}", path.display());

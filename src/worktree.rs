@@ -62,21 +62,27 @@ pub struct Created {
 }
 
 pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
+    let exe = env::current_exe()?.to_string_lossy().into_owned();
     let system = format!(
-        "You work in the git worktree of branch `{branch}`. When your task is finished, run `{} report \"{branch}: <one-line summary>\"` so the Rexomp director is told.",
-        env::current_exe()?.to_string_lossy()
+        "You work in the git worktree of branch `{branch}`. When your task is finished, run `{exe} report \"{branch}: <one-line summary>\"` so the Rexomp director is told."
     );
-    rex::new_window(
+    let omp = rex::new_window(
         branch,
         path,
         &plugin::omp(&system, prompt)?
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
-    )
+    )?;
+    rex::split(&omp, "right", 40, "Work", path, &[&exe, "status"])
 }
 
-pub fn create(branch: &str, zed_tasks: Option<&Path>, prompt: Option<&str>) -> Result<Created> {
+pub fn create(
+    branch: &str,
+    zed_tasks: Option<&Path>,
+    task: Option<&str>,
+    ticket: Option<&str>,
+) -> Result<Created> {
     let root = git::root()?;
     let path = root
         .with_file_name(format!(
@@ -94,10 +100,22 @@ pub fn create(branch: &str, zed_tasks: Option<&Path>, prompt: Option<&str>) -> R
             |tasks| (tasks.unwrap_or_default(), None),
         );
     git::add_worktree(&path, branch)?;
-    let block = open(branch, &path, prompt)?;
+    [("description", task), ("rexomp-ticket", ticket)]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?)))
+        .try_for_each(|(key, value)| git::set_branch_config(branch, key, value))?;
+    let prompt = match (task, ticket) {
+        (Some(task), Some(ticket)) => Some(format!("{task}\n{ticket}")),
+        (Some(task), None) => Some(task.to_owned()),
+        (None, Some(ticket)) => Some(format!("Work on this ticket: {ticket}")),
+        (None, None) => None,
+    };
+    let work = open(branch, &path, prompt.as_deref())?;
     if !tasks.is_empty() {
-        rex::split_right(
-            &block,
+        rex::split(
+            &work,
+            "below",
+            50,
             "Init",
             &path,
             &["sh", "-c", &script(&root, &path, &tasks)],
@@ -106,8 +124,13 @@ pub fn create(branch: &str, zed_tasks: Option<&Path>, prompt: Option<&str>) -> R
     Ok(Created { path, warning })
 }
 
-pub fn new(branch: &str, zed_tasks: Option<&Path>, task: Option<&str>) -> Result<()> {
-    let created = create(branch, zed_tasks, task)?;
+pub fn new(
+    branch: &str,
+    zed_tasks: Option<&Path>,
+    task: Option<&str>,
+    ticket: Option<&str>,
+) -> Result<()> {
+    let created = create(branch, zed_tasks, task, ticket)?;
     if let Some(warning) = created.warning {
         eprintln!("rexomp: {warning}");
     }

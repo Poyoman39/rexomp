@@ -1,27 +1,46 @@
 use super::app::{App, Modal, Panel, Row};
+use crate::ui;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, Paragraph, Wrap};
 
-fn panel<'a>(title: &'a str, items: Vec<ListItem<'a>>, active: bool) -> List<'a> {
-    List::new(items)
-        .block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(if active {
-                    Color::LightMagenta
-                } else {
-                    Color::Cyan
-                })
-                .title(Line::from(format!(" {title} ")).bold().light_magenta()),
-        )
-        .highlight_style(if active {
+fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<ListItem>) {
+    let active = app.panel == panel;
+    let title = match panel {
+        Panel::Notion => " Notion ",
+        Panel::Worktrees => " Worktrees ",
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(if active {
+            Color::LightMagenta
+        } else {
+            Color::Cyan
+        })
+        .title(Line::from(title).bold().light_magenta());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let buttons = if active { app.buttons() } else { Vec::new() };
+    let [list, bar] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(u16::from(!buttons.is_empty())),
+    ])
+    .areas(inner);
+    app.areas.lists[panel.index()] = list;
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(if active {
             Style::new().reversed()
         } else {
             Style::new().bold()
-        })
+        }),
+        list,
+        &mut app.states[panel.index()],
+    );
+    if active {
+        app.areas.buttons = ui::buttons(frame, bar, &buttons);
+    }
 }
 
 fn centered(area: Rect, height: u16) -> Rect {
@@ -69,20 +88,7 @@ fn modal(frame: &mut Frame, app: &mut App) {
     }
 }
 
-fn footer(app: &App) -> String {
-    match app.panel {
-        Panel::Notion => {
-            "Tab panel · ↑↓ move · Enter open in browser · w start work · q quit".to_owned()
-        }
-        Panel::Worktrees if app.main_selected() => {
-            "Tab panel · ↑↓ move · Enter open · n new · main worktree can't be removed · q quit"
-                .to_owned()
-        }
-        Panel::Worktrees => {
-            "Tab panel · ↑↓ move · Enter open · n new · d remove · q quit".to_owned()
-        }
-    }
-}
+const FOOTER: &str = "Tab panel · ↑↓ move · q quit";
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let [notion, worktrees, status, keys] = Layout::vertical([
@@ -99,6 +105,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .map(|row| match row {
             Row::Heading(title) => ListItem::new(Line::from(title.clone()).bold().light_yellow()),
             Row::Error(error) => ListItem::new(Line::from(error.clone()).red()),
+            Row::Empty => ListItem::new(Line::from("  No open tickets").dark_gray()),
             Row::Ticket(ticket) => ListItem::new(format!("  {}", ticket.title)),
         })
         .collect();
@@ -122,25 +129,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 .collect()
         },
     );
-    let active = app.panel;
-    frame.render_stateful_widget(
-        panel("Notion", notion_items, active == Panel::Notion),
-        notion,
-        &mut app.states[0],
-    );
-    frame.render_stateful_widget(
-        panel("Worktrees", worktree_items, active == Panel::Worktrees),
-        worktrees,
-        &mut app.states[1],
-    );
-    if let Some((message, error)) = &app.status {
-        frame.render_widget(
-            Paragraph::new(message.clone())
-                .wrap(Wrap { trim: true })
-                .style(if *error { Color::Red } else { Color::Green }),
-            status,
-        );
-    }
-    frame.render_widget(Line::from(footer(app)).dark_gray(), keys);
+    panel(frame, app, Panel::Notion, notion, notion_items);
+    panel(frame, app, Panel::Worktrees, worktrees, worktree_items);
+    ui::status(frame, status, app.status.as_ref());
+    frame.render_widget(Line::from(FOOTER).dark_gray(), keys);
     modal(frame, app);
 }
