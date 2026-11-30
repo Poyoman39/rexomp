@@ -32,13 +32,18 @@ fn ask(question: &str) -> Result<String> {
     Ok(answer.trim().to_owned())
 }
 
-pub fn setup() -> Result<()> {
-    if ask("No .rexomp found. Set up Notion now? [Y/n] ")?
+pub fn setup() -> Result<bool> {
+    match ask("No .rexomp found. [A]gent setup (recommended), [m]anual, [s]kip? ")?
         .to_lowercase()
-        .starts_with('n')
+        .as_str()
     {
-        return Ok(());
+        "" | "a" => Ok(true),
+        "m" => manual().map(|()| false),
+        _ => Ok(false),
     }
+}
+
+fn manual() -> Result<()> {
     let lines = FIELDS
         .into_iter()
         .map(|(name, hint)| ask(&format!("{name}\n  {hint}\n> ")).map(|value| (name, value)))

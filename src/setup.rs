@@ -10,6 +10,7 @@ Be transparent:
 - Before starting, show the plan below as a numbered list.
 - Announce each step before doing it, and say what you found after it.
 - Ask the user for one explicit confirmation before any action that writes in Notion (creating the integration, connecting it to a database).
+- Whenever information is missing or two choices are possible (which database, which person, which property, a failed step), ask the user a short question instead of guessing, and wait for the answer. Use the `ask` tool if you have it.
 - Never print the token in full: show only its last 4 characters.
 
 Use the user's own signed-in browser through the `ardia` CLI: read skill://ardia first, and work in your own tab in the `omp` group. If `ardia` is unavailable, guide the user step by step with links instead.

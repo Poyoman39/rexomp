@@ -16,10 +16,10 @@ pub fn run(config_found: bool) -> Result<()> {
         );
     }
     let root = git::root()?;
-    if !config_found {
-        config::setup()?;
-    }
     let exe = env::current_exe()?.to_string_lossy().into_owned();
+    if !config_found && config::setup()? {
+        rex::new_window("Setup", &root.to_string_lossy(), &[&exe, "setup"])?;
+    }
     rex::rename_session(&format!("{}{SUFFIX}", git::project_name(&root)))?;
     rex::rename_block(&block, "Director")?;
     rex::split_right(
