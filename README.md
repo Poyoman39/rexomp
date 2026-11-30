@@ -44,6 +44,13 @@ database = "fedcba9876543210fedcba9876543210"
 filter = { property = "Assignee", people = { contains = "<user id>" } }
 ```
 
+Worktree init (opt-in): Rexomp runs the tasks of a Zed `tasks.json` that have the `create_worktree` hook, one after another, in an `Init` pane of the new tab. The pane closes when they succeed and stays open on a failure. Enable it with a path relative to the main worktree:
+
+```toml
+[worktree.init]
+zed_tasks = ".zed/tasks.json"
+```
+
 ## Notion setup
 
 Run `rexomp setup`: an agent asks for the link of the Notion page where you see your issues, reads its views, turns the ones you pick into sources, creates the token and writes `~/.config/rexomp/config.toml`, asking before anything it does in Notion. It can reuse the token and user id of an old `~/.rexomp`.
