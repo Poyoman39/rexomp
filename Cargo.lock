@@ -2025,6 +2025,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "rexomp-client"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-config"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-core"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-domain"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-exec"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-gh"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-git"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-memory"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-next"
+version = "0.0.0"
+dependencies = [
+ "clap",
+]
+
+[[package]]
+name = "rexomp-omp"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-plugin"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-proto"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-pty"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-rex"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-store"
+version = "0.0.0"
+
+[[package]]
+name = "rexomp-tui"
+version = "0.0.0"
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

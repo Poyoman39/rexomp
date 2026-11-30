@@ -1,0 +1,11 @@
+[package]
+name = "rexomp-client"
+description = "Client of the rexomp core: kick, subscribe, layout fast path, and effects run in the client when the core is down."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

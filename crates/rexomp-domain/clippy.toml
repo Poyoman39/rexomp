@@ -1,0 +1,28 @@
+# Replaces the root clippy.toml for this crate: the domain does no IO and reads time through `Clock`.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "take a `Clock`" },
+    { path = "std::time::Instant::now", reason = "take a `Clock`" },
+    { path = "std::env::var", reason = "the domain does no IO" },
+    { path = "std::env::var_os", reason = "the domain does no IO" },
+    { path = "std::fs::read", reason = "the domain does no IO" },
+    { path = "std::fs::read_to_string", reason = "the domain does no IO" },
+    { path = "std::fs::write", reason = "the domain does no IO" },
+    { path = "std::fs::read_dir", reason = "the domain does no IO" },
+    { path = "std::fs::create_dir_all", reason = "the domain does no IO" },
+    { path = "std::fs::remove_file", reason = "the domain does no IO" },
+    { path = "std::fs::rename", reason = "the domain does no IO" },
+    { path = "std::fs::metadata", reason = "the domain does no IO" },
+]
+disallowed-types = [
+    { path = "std::fs::File", reason = "the domain does no IO" },
+    { path = "std::fs::OpenOptions", reason = "the domain does no IO" },
+    { path = "std::process::Command", reason = "the domain does no IO" },
+    { path = "std::net::TcpStream", reason = "the domain does no IO" },
+    { path = "std::net::TcpListener", reason = "the domain does no IO" },
+    { path = "std::net::UdpSocket", reason = "the domain does no IO" },
+    { path = "std::os::unix::net::UnixStream", reason = "the domain does no IO" },
+    { path = "std::os::unix::net::UnixListener", reason = "the domain does no IO" },
+]
