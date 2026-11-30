@@ -3,6 +3,7 @@ mod git;
 mod notion;
 mod preview;
 mod rex;
+mod setup;
 mod startup;
 mod update;
 mod worktree;
@@ -34,6 +35,8 @@ enum Action {
         #[arg(required = true)]
         message: Vec<String>,
     },
+    #[command(about = "Let an agent set up Notion and write ~/.rexomp")]
+    Setup,
 }
 
 #[derive(Subcommand)]
@@ -72,6 +75,7 @@ fn execute(action: Option<Action>) -> Result<()> {
                 .block_id,
             &message.join(" "),
         ),
+        Some(Action::Setup) => setup::run(),
     }
 }
 
