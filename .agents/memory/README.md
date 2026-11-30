@@ -21,6 +21,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`browser.md`](decisions/product/browser.md)
   - [`notion-setup.md`](decisions/product/notion-setup.md)
   - [`worktree-init.md`](decisions/product/worktree-init.md)
+  - [`personas.md`](decisions/product/personas.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
