@@ -4,9 +4,11 @@
 //! The dependency-rule test and this crate's `clippy.toml` enforce it.
 
 pub mod clock;
-
+pub mod ids;
+pub mod inbox;
 /// Ops and the idempotent reducer that applies them to the state (§12.5).
-pub mod ops {}
+pub mod ops;
+pub mod state;
 
 /// Layout planner: pane placement, reuse and equalize as pure plans (§13).
 pub mod layout {}
