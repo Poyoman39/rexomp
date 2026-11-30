@@ -443,17 +443,28 @@ impl Saver {
             self.pose().draw(buffer);
         }
         if let Some((text, _)) = self.speech {
-            let x = u16::try_from((self.x + WIDTH / 2).max(0)).unwrap_or(0);
-            let y = u16::try_from((self.y / 2 - 1).max(0)).unwrap_or(0);
-            if x < width && y < height {
-                buffer.set_stringn(
-                    x,
-                    y,
-                    text,
-                    usize::from(width - x),
-                    Style::new().fg(Color::Rgb(181, 189, 104)).bold(),
-                );
-            }
+            let characters = text.chars().collect::<Vec<_>>();
+            let lines = characters
+                .chunks(usize::from(width).max(1))
+                .map(|chunk| chunk.iter().collect::<String>())
+                .collect::<Vec<_>>();
+            let top = (self.y / 2 - i32::try_from(lines.len()).unwrap_or(0)).max(0);
+            lines.iter().enumerate().for_each(|(row, line)| {
+                let length = i32::try_from(line.chars().count()).unwrap_or(0);
+                let column = (self.x + WIDTH / 2).min(i32::from(width) - length).max(0);
+                let row = i32::try_from(row).map(|row| top + row);
+                if let (Ok(x), Ok(Ok(y))) = (u16::try_from(column), row.map(u16::try_from))
+                    && x < width
+                    && y < height
+                {
+                    buffer.set_string(
+                        x,
+                        y,
+                        line,
+                        Style::new().fg(Color::Rgb(181, 189, 104)).bold(),
+                    );
+                }
+            });
         }
     }
 }
