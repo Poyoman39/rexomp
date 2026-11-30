@@ -22,28 +22,35 @@ Run these inside a Rex terminal, from a git repository:
 - `rexomp preview`: shows your Notion tickets and the active worktrees (`q` quits).
 - `rexomp worktree new <branch>`: creates `../<project>-<branch>` on a new branch and opens it in a new tab running omp.
 - `rexomp report <message>`: types a message into the director pane.
-- `rexomp setup`: an agent sets up Notion and writes `~/.rexomp` (see [Notion setup](#notion-setup)).
+- `rexomp setup`: an agent sets up Notion and writes the config file (see [Notion setup](#notion-setup)).
 
-Settings come from a `.rexomp` file (`.env` format), looked up in the current directory, then the git root, then `~/.rexomp`; the first one found wins. Real environment variables override it. When none exists, `rexomp` offers to create `~/.rexomp`.
+Settings live in a TOML file. The first one found wins: `./.rexomp.toml`, then `.rexomp.toml` at the git root, then `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME/rexomp/config.toml` if set). `REXOMP_NOTION_TOKEN` in the environment overrides `notion.token`. When none exists, `rexomp` offers to create one.
 
-- `REXOMP_NOTION_TOKEN`: an internal integration token.
-- `REXOMP_NOTION_<n>_DATABASE` and `REXOMP_NOTION_<n>_FILTER`: one source per database, numbered from 1. The filter is the `filter` of a [database query](https://developers.notion.com/reference/post-database-query), with property names, in single quotes.
+Each `[[notion.sources]]` is a database id and the `filter` of a [database query](https://developers.notion.com/reference/post-database-query), written in TOML with property names:
 
-```sh
-REXOMP_NOTION_TOKEN=ntn_xxxxxxxxxxxx
-REXOMP_NOTION_1_DATABASE=0123456789abcdef0123456789abcdef
-REXOMP_NOTION_1_FILTER='{"and":[{"property":"Dev","people":{"contains":"<user id>"}},{"property":"Lifecycle","select":{"equals":"Ongoing"}}]}'
-REXOMP_NOTION_2_DATABASE=fedcba9876543210fedcba9876543210
-REXOMP_NOTION_2_FILTER='{"property":"Assignee","people":{"contains":"<user id>"}}'
+```toml
+[notion]
+token = "ntn_xxxxxxxxxxxx"
+
+[[notion.sources]]
+database = "0123456789abcdef0123456789abcdef"
+filter = { and = [
+  { property = "Dev", people = { contains = "<user id>" } },
+  { property = "Lifecycle", select = { equals = "Ongoing" } },
+] }
+
+[[notion.sources]]
+database = "fedcba9876543210fedcba9876543210"
+filter = { property = "Assignee", people = { contains = "<user id>" } }
 ```
 
 ## Notion setup
 
-Run `rexomp setup`: an agent asks for the link of the Notion page where you see your issues, reads its views, turns the ones you pick into sources, creates the token and writes `~/.rexomp`, asking before anything it does in Notion.
+Run `rexomp setup`: an agent asks for the link of the Notion page where you see your issues, reads its views, turns the ones you pick into sources, creates the token and writes `~/.config/rexomp/config.toml`, asking before anything it does in Notion. It can reuse the token and user id of an old `~/.rexomp`.
 
 ### Manual setup
 
-Choosing `[m]anual` on first start asks for the token, then lists your people, databases and people properties so you pick each by number; each source filters on you in the chosen property. To set the values by hand:
+Choosing `[m]anual` on first start asks for the token, then lists your people, databases and people properties so you pick each by number; each source filters on you in the chosen property. It writes `~/.config/rexomp/config.toml` and never overwrites an existing one. To set the values by hand:
 
 1. Token: create an internal integration at [notion.so/profile/integrations](https://www.notion.so/profile/integrations) ([guide](https://developers.notion.com/docs/create-a-notion-integration)) and copy its secret. Connect it to each database: `…` menu → Connections. A dashboard usually shows linked views: connect the **source** database (`…` → Source on the view).
 2. Database id: open the database as a full page and copy the 32-character id from its URL, `notion.so/<workspace>/<DATABASE_ID>?v=…`.
