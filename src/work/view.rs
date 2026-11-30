@@ -12,7 +12,18 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, List, ListItem};
 use std::iter;
 
-fn heading(title: String) -> Row {
+const TASK: char = '\u{f0a38}';
+const PROGRESS: char = '\u{f0756}';
+const DONE: char = '\u{f0718}';
+const CHANGES: char = '\u{f0cb6}';
+const TASKS: char = '\u{f040d}';
+
+fn heading(title: String, icon: char, icons: bool) -> Row {
+    let title = if icons {
+        format!("{icon} {title}")
+    } else {
+        title
+    };
     Row::Text(Line::from(title).bold().light_magenta())
 }
 
@@ -34,8 +45,8 @@ fn changes(title: &str, changes: &[Change], color: Color) -> Vec<Row> {
         .collect()
 }
 
-fn summary_rows(summary: &Summary) -> Vec<Row> {
-    let task = iter::once(heading("Task".to_owned()))
+fn summary_sections(summary: &Summary, icons: bool) -> Vec<Vec<Row>> {
+    let task = iter::once(heading("Task".to_owned(), TASK, icons))
         .chain(iter::once(text(summary.task.as_ref().map_or_else(
             || Line::from(" No task recorded").dark_gray(),
             |task| Line::from(format!(" {task}")),
@@ -46,8 +57,8 @@ fn summary_rows(summary: &Summary) -> Vec<Row> {
                 .iter()
                 .map(|ticket| text(Line::from(format!(" {ticket}")).dark_gray())),
         );
-    let progress =
-        iter::once(heading("Progress".to_owned())).chain(summary.todo.as_ref().map_or_else(
+    let progress = iter::once(heading("Progress".to_owned(), PROGRESS, icons)).chain(
+        summary.todo.as_ref().map_or_else(
             || vec![text(Line::from(" No todo list yet").dark_gray())],
             |items| {
                 items
@@ -64,11 +75,12 @@ fn summary_rows(summary: &Summary) -> Vec<Row> {
                     })
                     .collect()
             },
-        ));
+        ),
+    );
     let done = summary.commits.as_ref().map_or_else(
         |error| {
             vec![
-                heading("Done".to_owned()),
+                heading("Done".to_owned(), DONE, icons),
                 text(Line::from(format!(" {error}")).red()),
             ]
         },
@@ -78,7 +90,7 @@ fn summary_rows(summary: &Summary) -> Vec<Row> {
             } else {
                 format!("Done · {} commits · {}", commits.len(), summary.stat)
             };
-            iter::once(heading(title))
+            iter::once(heading(title, DONE, icons))
                 .chain(
                     commits
                         .iter()
@@ -98,18 +110,20 @@ fn summary_rows(summary: &Summary) -> Vec<Row> {
             path: path.clone(),
         })
         .collect();
-    let progress_rows = iter::once(heading("In progress".to_owned()))
+    let progress_rows = iter::once(heading("In progress".to_owned(), CHANGES, icons))
         .chain(clean.then(|| text(Line::from(" Working tree clean").dark_gray())))
         .chain(changes("Staged", &status.staged, Color::Green))
         .chain(changes("Not staged", &status.unstaged, Color::Yellow))
         .chain(changes("Untracked", &untracked, Color::DarkGray));
-    task.chain(progress)
-        .chain(done)
-        .chain(progress_rows)
-        .collect()
+    vec![
+        task.collect(),
+        progress.collect(),
+        done,
+        progress_rows.collect(),
+    ]
 }
 
-fn task_rows(tasks: &[Task], filter: &str) -> Vec<Row> {
+fn task_rows(tasks: &[Task], filter: &str, icons: bool) -> Vec<Row> {
     let matching: Vec<Row> = tasks
         .iter()
         .enumerate()
@@ -126,7 +140,7 @@ fn task_rows(tasks: &[Task], filter: &str) -> Vec<Row> {
     } else {
         " No task matches"
     };
-    iter::once(heading(title))
+    iter::once(heading(title, TASKS, icons))
         .chain(
             matching
                 .is_empty()
@@ -136,15 +150,27 @@ fn task_rows(tasks: &[Task], filter: &str) -> Vec<Row> {
         .collect()
 }
 
-pub fn rows(summary: &Result<Summary, String>, tasks: &[Task], filter: &str) -> Vec<Row> {
+pub fn rows(
+    summary: &Result<Summary, String>,
+    tasks: &[Task],
+    filter: &str,
+    icons: bool,
+) -> Vec<Row> {
     summary
         .as_ref()
         .map_or_else(
-            |error| vec![text(Line::from(error.clone()).red())],
-            summary_rows,
+            |error| vec![vec![text(Line::from(error.clone()).red())]],
+            |summary| summary_sections(summary, icons),
         )
         .into_iter()
-        .chain(task_rows(tasks, filter))
+        .chain(iter::once(task_rows(tasks, filter, icons)))
+        .enumerate()
+        .flat_map(|(index, section)| {
+            (index > 0)
+                .then(|| text(Line::default()))
+                .into_iter()
+                .chain(section)
+        })
         .collect()
 }
 
@@ -217,13 +243,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .border_style(Color::Cyan)
         .title(Line::from(" Work ").bold().light_magenta());
     app.list = block.inner(list);
+    let width = usize::from(app.list.width);
     let items: Vec<ListItem> = app
         .rows
         .iter()
-        .map(|row| match row {
-            Row::Text(line) | Row::File(line, _) | Row::Task(line, _) => {
-                ListItem::new(line.clone())
-            }
+        .map(|row| {
+            ListItem::new(match row {
+                Row::File(line, path) => ui::clip_path(line, path, width),
+                Row::Text(line) | Row::Task(line, _) => ui::clip_end(line, width),
+            })
         })
         .collect();
     frame.render_stateful_widget(

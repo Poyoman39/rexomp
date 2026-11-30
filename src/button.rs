@@ -114,6 +114,10 @@ impl Theme {
             }),
         )
     }
+
+    pub fn icons(self) -> bool {
+        self.icons
+    }
 }
 
 fn shade((red, green, blue): (u8, u8, u8), factor: f32) -> Color {
@@ -179,19 +183,22 @@ fn two_tone(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, hove
         };
         buffer.set_string(x + width - 2, y, button.key(), cap.bold());
     }
+    [(x, segment), (x + width - 1, body)]
+        .into_iter()
+        .for_each(|(edge, color)| {
+            buffer.set_string(edge, y, "█", Style::new().fg(color).bg(Color::Reset));
+        });
 }
 
 fn outline(buffer: &mut Buffer, button: &Button, area: Rect, theme: Theme, hover: bool) {
     let color = shade(button.kind.color(), 1.25);
-    let (fill, border) = if hover {
-        (Style::new().bg(color), Style::new().fg(color))
-    } else {
-        (Style::new(), Style::new().fg(color))
-    };
+    let border = Style::new().fg(color);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(border)
-        .style(fill);
+        .border_style(border);
+    if hover {
+        buffer.set_style(block.inner(area), Style::new().bg(color));
+    }
     let block = if theme.icons {
         let cap = if hover {
             Span::styled(

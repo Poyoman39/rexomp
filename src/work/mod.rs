@@ -90,7 +90,7 @@ impl App {
     fn rebuild(&mut self) {
         let selected = self.selected().and_then(Row::key);
         let previous = self.state.selected();
-        self.rows = view::rows(&self.summary, &self.tasks, &self.filter);
+        self.rows = view::rows(&self.summary, &self.tasks, &self.filter, self.theme.icons());
         let index = selected
             .and_then(|key| {
                 self.rows

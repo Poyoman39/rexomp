@@ -2,10 +2,45 @@ use crate::Result;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{ListState, Paragraph, Wrap};
+use std::iter;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn clip_end(line: &Line<'static>, width: usize) -> Line<'static> {
+    if line.width() <= width {
+        return line.clone();
+    }
+    let room = width.saturating_sub(1);
+    let spans: Vec<Span<'static>> = line
+        .spans
+        .iter()
+        .scan(0, |used: &mut usize, span| {
+            let kept: String = span.content.chars().take(room - *used).collect();
+            *used += kept.chars().count();
+            Some(Span::styled(kept, span.style))
+        })
+        .filter(|span| !span.content.is_empty())
+        .chain(iter::once(Span::raw("…")))
+        .collect();
+    Line::from(spans).style(line.style)
+}
+
+pub fn clip_path(line: &Line<'static>, path: &str, width: usize) -> Line<'static> {
+    let text = line.to_string();
+    let Some(prefix) = text.strip_suffix(path).filter(|_| line.width() > width) else {
+        return clip_end(line, width);
+    };
+    let room = width.saturating_sub(prefix.chars().count() + 1);
+    let tail: String = path
+        .chars()
+        .skip(path.chars().count().saturating_sub(room))
+        .collect();
+    let tail = tail.find('/').map_or(tail.as_str(), |slash| &tail[slash..]);
+    Line::from(format!("{prefix}…{tail}")).style(line.style)
+}
 
 const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
