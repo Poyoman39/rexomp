@@ -2,6 +2,8 @@
 
 Decisions and context gathered while designing the project. One idea per file.
 
+The next architecture is described in [`docs/architecture.md`](../../docs/architecture.md) and built as `rexomp-next` until the cutover. A decision it changes states the new rule first and keeps the rule rexomp 0.x still follows under a `Superseded: rexomp 0.x` heading.
+
 ## Goal
 
 A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.superlogical.com/rex/docs) and drives [omp](https://github.com/can1357/oh-my-pi) agents. It is the entry point for new worktrees, quick tasks and fixes. The text editor stays the place for complex work.
