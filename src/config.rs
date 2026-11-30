@@ -14,6 +14,7 @@ pub struct Config {
     pub worktree: Option<Worktree>,
     pub editor: Option<Editor>,
     pub persona: Option<Persona>,
+    pub assistant: Option<Assistant>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, Project>,
 }
@@ -24,6 +25,7 @@ pub struct Project {
     pub worktree: Option<Worktree>,
     pub editor: Option<Editor>,
     pub persona: Option<Persona>,
+    pub assistant: Option<Assistant>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -34,6 +36,28 @@ pub struct Editor {
 #[derive(Deserialize, Serialize)]
 pub struct Persona {
     pub name: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Assistant {
+    pub max_prepared: Option<usize>,
+    pub notion: Option<Watch>,
+    pub slack: Option<Slack>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Watch {}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Slack {
+    pub token: String,
+    pub user: String,
+}
+
+impl Assistant {
+    pub fn max_prepared(&self) -> usize {
+        self.max_prepared.unwrap_or(2)
+    }
 }
 
 impl Config {
@@ -129,6 +153,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         worktree,
         editor,
         persona,
+        assistant,
         projects,
     } = config;
     let entry = project
@@ -153,6 +178,7 @@ fn resolve(config: Config, project: Option<&Path>) -> Config {
         worktree: entry.worktree.or(worktree),
         editor: entry.editor.or(editor),
         persona: entry.persona.or(persona),
+        assistant: entry.assistant.or(assistant),
         projects: BTreeMap::new(),
     }
 }

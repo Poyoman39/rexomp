@@ -161,9 +161,15 @@ fn branch_line(app: &App) -> Line<'static> {
         .as_ref()
         .map(|pr| format!(" · {}", pr.summary()))
         .unwrap_or_default();
+    let prepared = if summary.prepared {
+        " · Prepared — not committed"
+    } else {
+        ""
+    };
     Line::from(vec![
         status.branch.clone().light_green().bold(),
         upstream.into(),
+        prepared.yellow().bold(),
         pr.cyan(),
     ])
 }

@@ -106,6 +106,7 @@ fn manual() -> Result<()> {
         worktree: None,
         editor: None,
         persona: None,
+        assistant: None,
         projects: Default::default(),
     })?;
     println!("Wrote {}", path.display());

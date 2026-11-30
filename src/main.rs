@@ -94,6 +94,11 @@ enum WorktreeAction {
         ticket: Option<String>,
         #[arg(long, help = "Apply the ticket's start workflow without asking")]
         yes: bool,
+        #[arg(
+            long,
+            help = "Prepared by the assistant: no Notion write, the agent never commits"
+        )]
+        prepare: bool,
     },
 }
 
@@ -125,6 +130,10 @@ fn execute(action: Option<Action>) -> Result<()> {
     let tasks = config
         .as_ref()
         .and_then(|config| config.worktree.as_ref()?.tasks.clone());
+    let assistant = config.as_ref().and_then(|config| config.assistant.clone());
+    let max_prepared = assistant
+        .as_ref()
+        .map_or(2, config::Assistant::max_prepared);
     let config_found = config.is_some();
     let notion = config.and_then(|config| config.notion);
     let active = notion.as_ref().filter(|notion| !notion.is_off());
@@ -141,11 +150,19 @@ fn execute(action: Option<Action>) -> Result<()> {
                     task,
                     ticket,
                     yes,
+                    prepare,
                 },
         }) => {
+            if prepare && worktree::prepared_count()? >= max_prepared {
+                return Err(format!(
+                    "{max_prepared} prepared worktrees already exist (assistant.max_prepared): list this one as pending"
+                )
+                .into());
+            }
             let plan = ticket
                 .as_deref()
                 .zip(active)
+                .filter(|_| !prepare)
                 .map(|(url, notion)| ticket::start_plan(notion, url))
                 .transpose()?
                 .flatten();
@@ -154,12 +171,13 @@ fn execute(action: Option<Action>) -> Result<()> {
                 .map(|plan| prompt::approve(&plan.question(), yes))
                 .transpose()?
                 .unwrap_or(false);
-            worktree::new(
-                &branch,
-                zed_tasks.as_deref(),
-                task.as_deref(),
-                ticket.as_deref(),
-            )?;
+            worktree::new(&worktree::Request {
+                branch: &branch,
+                zed_tasks: zed_tasks.as_deref(),
+                task: task.as_deref(),
+                ticket: ticket.as_deref(),
+                prepare,
+            })?;
             match (plan, active) {
                 (Some(plan), Some(notion)) if approved => {
                     println!("{}", ticket::apply(notion, &plan)?)

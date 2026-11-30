@@ -3,7 +3,7 @@ use crate::notion::Ticket;
 use crate::{Result, rex, run, worktree};
 use std::path::Path;
 
-pub fn label(worktree: &Worktree) -> String {
+fn name(worktree: &Worktree) -> String {
     worktree.branch.clone().unwrap_or_else(|| {
         Path::new(&worktree.path)
             .file_name()
@@ -13,11 +13,17 @@ pub fn label(worktree: &Worktree) -> String {
     })
 }
 
+pub fn label(worktree: &Worktree) -> String {
+    worktree::tab_label(&name(worktree))
+}
+
 pub fn open_worktree(worktree: &Worktree) -> Result<String> {
     let label = label(worktree);
     match rex::window(&label)? {
         Some(window) => rex::focus(&window).map(|()| format!("Focused {label}")),
-        None => worktree::open(&label, &worktree.path, None).map(|_| format!("Opened {label}")),
+        None => {
+            worktree::open(&name(worktree), &worktree.path, None).map(|_| format!("Opened {label}"))
+        }
     }
 }
 
@@ -27,12 +33,13 @@ pub fn new_worktree(
     ticket: Option<&Ticket>,
 ) -> Result<String> {
     let task = ticket.map(|ticket| format!("Work on this Notion ticket: {}", ticket.title));
-    let created = worktree::create(
+    let created = worktree::create(&worktree::Request {
         branch,
         zed_tasks,
-        task.as_deref(),
-        ticket.map(|ticket| ticket.url.as_str()),
-    )?;
+        task: task.as_deref(),
+        ticket: ticket.map(|ticket| ticket.url.as_str()),
+        prepare: false,
+    })?;
     Ok(created.warning.map_or_else(
         || format!("Created {}", created.path),
         |warning| format!("Created {} ({warning})", created.path),

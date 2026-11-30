@@ -33,13 +33,48 @@ pub struct Created {
     pub warning: Option<String>,
 }
 
+pub struct Request<'a> {
+    pub branch: &'a str,
+    pub zed_tasks: Option<&'a Path>,
+    pub task: Option<&'a str>,
+    pub ticket: Option<&'a str>,
+    pub prepare: bool,
+}
+
+pub fn is_prepared(branch: &str) -> bool {
+    git::branch_config(branch, "rexomp-prepared").as_deref() == Some("true")
+}
+
+pub fn prepared_count() -> Result<usize> {
+    Ok(git::worktrees()?
+        .iter()
+        .filter_map(|worktree| worktree.branch.as_deref())
+        .filter(|branch| is_prepared(branch))
+        .count())
+}
+
+pub fn tab_label(branch: &str) -> String {
+    if is_prepared(branch) {
+        format!("⚗ {branch}")
+    } else {
+        branch.to_owned()
+    }
+}
+
 pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
     let exe = env::current_exe()?.to_string_lossy().into_owned();
-    let system = format!(
+    let report = format!(
         "You work in the git worktree of branch `{branch}`. When your task is finished, run `{exe} report \"{branch}: <one-line summary>\"` so the Rexomp director is told."
     );
+    let system = if is_prepared(branch) {
+        format!(
+            "{report}\n\nThis is a prepared worktree, started by the Rexomp assistant before the user looked at the task. Investigate, write the fix and run the project's checks. Never commit, push, open a pull request, write to Notion or reply on Slack: the user reviews first. When the fix is ready, run `{exe} report \"{branch}: fix ready for review — <summary>\"`."
+        )
+    } else {
+        report
+    };
     let omp = rex::new_window(
-        branch,
+        &tab_label(branch),
         path,
         &plugin::omp(&system, prompt)?
             .iter()
@@ -49,12 +84,8 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
     rex::split(&omp, "right", 40, "Work", path, false, &[&exe, "status"])
 }
 
-pub fn create(
-    branch: &str,
-    zed_tasks: Option<&Path>,
-    task: Option<&str>,
-    ticket: Option<&str>,
-) -> Result<Created> {
+pub fn create(request: &Request) -> Result<Created> {
+    let branch = request.branch;
     let root = git::root()?;
     let path = root
         .with_file_name(format!(
@@ -64,7 +95,8 @@ pub fn create(
         ))
         .to_string_lossy()
         .into_owned();
-    let (tasks, warning) = zed_tasks
+    let (tasks, warning) = request
+        .zed_tasks
         .map(|file| zed::init_tasks(&root.join(file)))
         .transpose()
         .map_or_else(
@@ -72,11 +104,15 @@ pub fn create(
             |tasks| (tasks.unwrap_or_default(), None),
         );
     git::add_worktree(&path, branch)?;
-    [("description", task), ("rexomp-ticket", ticket)]
-        .into_iter()
-        .filter_map(|(key, value)| Some((key, value?)))
-        .try_for_each(|(key, value)| git::set_branch_config(branch, key, value))?;
-    let prompt = match (task, ticket) {
+    [
+        ("description", request.task),
+        ("rexomp-ticket", request.ticket),
+        ("rexomp-prepared", request.prepare.then_some("true")),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key, value?)))
+    .try_for_each(|(key, value)| git::set_branch_config(branch, key, value))?;
+    let prompt = match (request.task, request.ticket) {
         (Some(task), Some(ticket)) => Some(format!("{task}\n{ticket}")),
         (Some(task), None) => Some(task.to_owned()),
         (None, Some(ticket)) => Some(format!("Work on this ticket: {ticket}")),
@@ -97,13 +133,8 @@ pub fn create(
     Ok(Created { path, warning })
 }
 
-pub fn new(
-    branch: &str,
-    zed_tasks: Option<&Path>,
-    task: Option<&str>,
-    ticket: Option<&str>,
-) -> Result<()> {
-    let created = create(branch, zed_tasks, task, ticket)?;
+pub fn new(request: &Request) -> Result<()> {
+    let created = create(request)?;
     if let Some(warning) = created.warning {
         eprintln!("rexomp: {warning}");
     }
