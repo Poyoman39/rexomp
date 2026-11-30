@@ -17,6 +17,7 @@ const PROGRESS: char = '\u{f0756}';
 const DONE: char = '\u{f0718}';
 const CHANGES: char = '\u{f0cb6}';
 const TASKS: char = '\u{f040d}';
+const RECENT: usize = 3;
 
 fn heading(title: String, icon: char, icons: bool) -> Row {
     let title = if icons {
@@ -94,8 +95,12 @@ fn summary_sections(summary: &Summary, icons: bool) -> Vec<Vec<Row>> {
                 .chain(
                     commits
                         .iter()
+                        .take(RECENT)
                         .map(|commit| text(Line::from(format!(" {commit}")).dark_gray())),
                 )
+                .chain((commits.len() > RECENT).then(|| {
+                    text(Line::from(format!(" … {} more", commits.len() - RECENT)).dark_gray())
+                }))
                 .collect()
         },
     );
