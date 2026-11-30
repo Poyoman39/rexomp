@@ -113,6 +113,21 @@ set_by = { property = "Reason", values = { "🔧 code bug" = { Lifecycle = { sel
 - `rexomp ticket show`, `ticket set <property> <json>` and `ticket comment <text>` read and write the worktree's ticket; `/rexomp:finish` lets the agent draft the required values, confirm them with you and write them.
 - Values are Notion API property values. Writes need the integration's "Update content" capability, comments "Insert comments".
 
+## Assistant
+
+Optional: the preview watches for new work and hands it to the director.
+
+```toml
+[assistant]
+max_prepared = 2                                  # prepared worktrees alive at once
+notion = {}                                       # new tickets of the [notion] sources
+slack = { token = "xoxp-…", user = "U…" }         # messages that mention you
+```
+
+- **Watches:** new Notion tickets (every 5 s) and Slack mentions (every 60 s, user token with the `search:read` scope; `rexomp setup slack` lets an agent create it). Items already there when a source is enabled are not reported.
+- **Does by itself:** types each new item into the director pane, which starts a prepared worktree (tab `⚗ <branch>`) for a ticket or a bug report, or summarizes other Slack messages. The prepared tab's agent investigates, writes the fix and runs the checks, then reports "fix ready for review".
+- **Never does:** commit, push, open a pull request, write to Notion or reply on Slack. A prepared worktree applies no ticket workflow; you review and take it from there.
+
 ## Personas
 
 Optional: the omp agents Rexomp starts can talk in character. Only the tone of their chat replies changes; code, commits and files stay neutral.

@@ -49,8 +49,13 @@ enum Action {
         #[arg(required = true)]
         message: Vec<String>,
     },
-    #[command(about = "Let an agent set up Notion and write ~/.rexomp")]
-    Setup,
+    #[command(
+        about = "Let an agent set up Notion (or Slack with `setup slack`) and write the config"
+    )]
+    Setup {
+        #[arg(value_parser = ["slack"])]
+        target: Option<String>,
+    },
     #[command(about = "Show a live summary of the work in this worktree")]
     Status,
     #[command(about = "Read and update the Notion ticket of this worktree")]
@@ -208,7 +213,7 @@ fn execute(action: Option<Action>) -> Result<()> {
                 .block_id,
             &message.join(" "),
         ),
-        Some(Action::Setup) => setup::run(),
+        Some(Action::Setup { target }) => setup::run(target.is_some()),
     }
 }
 

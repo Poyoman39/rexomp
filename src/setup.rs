@@ -43,10 +43,20 @@ An old `~/.rexomp` (`.env` format, keys `REXOMP_NOTION_*`) may hold the user's t
 
 Send `Authorization: Bearer <token>` and `Notion-Version: 2022-06-28` with every public API call."#;
 
-pub fn run() -> Result<()> {
-    let omp = plugin::omp(
-        INSTRUCTION,
-        Some("Set up Rexomp's Notion access for me. Show the plan, then ask your first question."),
-    )?;
+const SLACK: &str = include_str!("../plugin/setup/slack.md");
+
+pub fn run(slack: bool) -> Result<()> {
+    let (instruction, first) = if slack {
+        (
+            SLACK,
+            "Set up Slack for Rexomp's assistant. Show the plan, then ask your first question.",
+        )
+    } else {
+        (
+            INSTRUCTION,
+            "Set up Rexomp's Notion access for me. Show the plan, then ask your first question.",
+        )
+    };
+    let omp = plugin::omp(instruction, Some(first))?;
     Err(Command::new(&omp[0]).args(&omp[1..]).exec().into())
 }
