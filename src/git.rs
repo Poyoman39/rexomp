@@ -58,6 +58,29 @@ pub fn unpushed(path: &str) -> Option<usize> {
         .map(|log| log.lines().count())
 }
 
+pub fn diffstat(path: &str, main: &str) -> Option<String> {
+    let base = run("git", &["-C", path, "merge-base", "HEAD", main]).ok()?;
+    let stat = run("git", &["-C", path, "diff", "--shortstat", base.trim()]).ok()?;
+    let parts: Vec<(&str, &str)> = stat
+        .trim()
+        .split(", ")
+        .filter_map(|part| part.split_once(' '))
+        .collect();
+    let (files, unit) = parts.first()?;
+    let count = |kind: &str| {
+        parts
+            .iter()
+            .find(|(_, label)| label.starts_with(kind))
+            .map_or("0", |(number, _)| *number)
+    };
+    Some(format!(
+        "{files} {} +{} -{}",
+        unit.split(' ').next()?,
+        count("insertion"),
+        count("deletion")
+    ))
+}
+
 pub fn remove_worktree(path: &str, force: bool) -> Result<()> {
     let flags: &[&str] = if force { &["--force"] } else { &[] };
     run("git", &[&["worktree", "remove"], flags, &[path]].concat()).map(drop)

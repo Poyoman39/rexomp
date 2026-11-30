@@ -46,6 +46,7 @@ pub struct Entry {
     pub worktree: Option<Worktree>,
     pub tab: Option<String>,
     pub state: Option<State>,
+    pub diffstat: Option<String>,
 }
 
 pub enum Confirmed {
@@ -181,6 +182,7 @@ fn read_entries() -> Result<Vec<Entry>, String> {
     let worktrees = git::worktrees().map_err(|error| error.to_string())?;
     let windows = rex::windows().unwrap_or_default();
     let blocks = rex::blocks().unwrap_or_default();
+    let main = worktrees.first().and_then(|worktree| worktree.branch.clone());
     let opened: Vec<Entry> = worktrees
         .into_iter()
         .skip(1)
@@ -190,11 +192,15 @@ fn read_entries() -> Result<Vec<Entry>, String> {
             let state = tab
                 .as_ref()
                 .and_then(|_| session::read_state(Path::new(&worktree.path)));
+            let diffstat = main
+                .as_deref()
+                .and_then(|main| git::diffstat(&worktree.path, main));
             Entry {
                 branch,
                 worktree: Some(worktree),
                 tab,
                 state,
+                diffstat,
             }
         })
         .collect();
@@ -211,6 +217,7 @@ fn read_entries() -> Result<Vec<Entry>, String> {
             worktree: None,
             tab: Some(window.window_id.clone()),
             state: None,
+            diffstat: None,
         })
         .collect();
     Ok(opened.into_iter().chain(removed).collect())
