@@ -66,6 +66,27 @@ notion = {}
 worktree = { init = { zed_tasks = ".zed/tasks.json" } }
 ```
 
+## Ticket workflow
+
+Optional, per Notion source: what to change on a ticket when work starts and when it finishes. Every write asks for a confirmation first.
+
+```toml
+[[notion.sources.workflow]]
+title_contains = "intercom#"
+on_start = { set = { Lifecycle = { select = { name = "🔨 Ongoing" } } } }
+
+[notion.sources.workflow.on_finish]
+require = ["Reason", "Root Cause"]
+guide = "How to word the values."
+comment_unless = ["⏳ Fixed next deploy"]
+set_by = { property = "Reason", values = { "🔧 code bug" = { Lifecycle = { select = { name = "⏳ Fixed next deploy" } } } } }
+```
+
+- `on_start.set` is applied when a worktree starts from that ticket (preview `Start work`, `worktree new --ticket`).
+- `rexomp ticket finish` refuses while a `require`d property is empty, then applies `on_finish.set` and the `set_by` entry matching the current value of its property.
+- `rexomp ticket show`, `ticket set <property> <json>` and `ticket comment <text>` read and write the worktree's ticket; `/rexomp:finish` lets the agent draft the required values, confirm them with you and write them.
+- Values are Notion API property values. Writes need the integration's "Update content" capability, comments "Insert comments".
+
 ## Personas
 
 Optional: the omp agents Rexomp starts can talk in character. Only the tone of their chat replies changes; code, commits and files stay neutral.

@@ -13,6 +13,8 @@ Rexomp is a workflow hub on top of Rex and omp. Its main tab holds a director ag
 - `{{rexomp}} setup`: let an agent set up Notion and write the Rexomp config.
 - `{{rexomp}} preview`: show the Notion tickets and the worktrees.
 - `{{rexomp}} status`: the Work pane of a worktree tab: task, todo progress, commits, uncommitted changes, PR.
+- `{{rexomp}} ticket show`: the worktree's Notion ticket and its finish workflow, as JSON.
+- `{{rexomp}} ticket set "<property>" '<JSON value>'`, `{{rexomp}} ticket finish`, `{{rexomp}} ticket comment "<text>"`: write to that ticket, each after a confirmation in the terminal. `/rexomp:finish` walks through them.
 
 ## Rule
 
