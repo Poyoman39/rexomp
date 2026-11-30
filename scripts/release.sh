@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+
+usage() {
+  echo "usage: scripts/release.sh <version> --notes-file <file>" >&2
+  exit 2
+}
+
+[ $# -eq 3 ] && [ "$2" = "--notes-file" ] || usage
+version=$1
+notes=$3
+tag="v$version"
+[ -f "$notes" ] || { echo "notes file not found: $notes" >&2; exit 1; }
+
+cd "$(dirname "$0")/.."
+
+[ -z "$(git status --porcelain)" ] || { echo "the working tree is not clean" >&2; exit 1; }
+[ "$(git rev-parse --abbrev-ref HEAD)" = main ] || { echo "not on main" >&2; exit 1; }
+current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+[ "$current" = "$version" ] || { echo "Cargo.toml is at $current, not $version" >&2; exit 1; }
+git fetch -q origin main
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "main is not in sync with origin/main" >&2; exit 1; }
+! git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "tag $tag already exists" >&2; exit 1; }
+
+cargo clippy --quiet -- -D warnings
+
+rm -rf target/distrib
+dist build --artifacts=all --tag="$tag" \
+  --target aarch64-apple-darwin --target x86_64-apple-darwin \
+  --target aarch64-unknown-linux-gnu --target x86_64-unknown-linux-gnu
+dist manifest --artifacts=all --output-format=json --no-local-paths --tag="$tag" > target/distrib/dist-manifest.json
+
+assets="dist-manifest.json rexomp-installer.sh sha256.sum source.tar.gz source.tar.gz.sha256"
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+  assets="$assets rexomp-$target.tar.xz rexomp-$target.tar.xz.sha256"
+done
+files=""
+for asset in $assets; do
+  [ -s "target/distrib/$asset" ] || { echo "missing artifact: $asset" >&2; exit 1; }
+  files="$files target/distrib/$asset"
+done
+
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+{ cat "$notes"; echo; jq -r .announcement_github_body target/distrib/dist-manifest.json; } > "$body"
+
+git tag "$tag"
+git push -q origin "$tag"
+gh release create "$tag" --title "$tag" --notes-file "$body" $files
+
+status=$(curl -sIL -o /dev/null -w '%{http_code}' https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh)
+echo "Released $tag; installer URL status: $status"
+[ "$status" = 200 ]
