@@ -3,7 +3,7 @@
 //! It speeds clients up but is never a gate: clients keep working when it is down.
 
 /// Actor loop and leader lock.
-pub mod actor {}
+pub mod actor;
 
 /// Unix socket JSON-RPC server (§12.7).
 pub mod server {}
