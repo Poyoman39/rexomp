@@ -22,6 +22,7 @@ Run these inside a Rex terminal, from a git repository:
 - `rexomp preview`: shows your Notion tickets and the active worktrees (`q` quits).
 - `rexomp worktree new <branch>`: creates `../<project>-<branch>` on a new branch and opens it in a new tab running omp.
 - `rexomp report <message>`: types a message into the director pane.
+- `rexomp setup`: an agent sets up Notion and writes `~/.rexomp` (see [Notion setup](#notion-setup)).
 
 Settings come from a `.rexomp` file (`.env` format), looked up in the current directory, then the git root, then `~/.rexomp`; the first one found wins. Real environment variables override it. When none exists, `rexomp` offers to create `~/.rexomp`.
 
@@ -38,7 +39,14 @@ REXOMP_NOTION_USER=01234567-89ab-cdef-0123-456789abcdef
 
 ## Notion setup
 
+Run `rexomp setup`: an agent creates the token, finds your ids and writes `~/.rexomp`, asking before anything it does in Notion.
+
+### Manual setup
+
+Choosing `[m]anual` on first start asks for the token, then lists your databases, people and people properties so you pick each by number. To set the values by hand:
+
 1. `REXOMP_NOTION_TOKEN`: create an internal integration at [notion.so/profile/integrations](https://www.notion.so/profile/integrations) ([guide](https://developers.notion.com/docs/create-a-notion-integration)) and copy its secret. Then share the database with it: database `…` menu → Connections → add the integration.
+   A dashboard usually shows linked views: connect the integration to the **source** database (`…` → Source on the view, then `…` → Connections).
 2. `REXOMP_NOTION_DATABASE`: open the database as a full page and copy the 32-character id from its URL, `notion.so/<workspace>/<DATABASE_ID>?v=…` ([reference](https://developers.notion.com/reference/retrieve-a-database)).
 3. `REXOMP_NOTION_USER`: run the command below and copy the `id` of the entry with your name ([reference](https://developers.notion.com/reference/get-users)). If it is refused, enable "Read user information" in the integration's Capabilities.
    ```sh
