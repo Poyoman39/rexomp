@@ -2,6 +2,7 @@ use super::summary::Summary;
 use super::{App, Row};
 use crate::git::Change;
 use crate::ui::{self, Button};
+use crate::zed::Task;
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout};
@@ -107,11 +108,43 @@ fn summary_rows(summary: &Summary) -> Vec<Row> {
         .collect()
 }
 
-pub fn rows(summary: &Result<Summary, String>) -> Vec<Row> {
-    summary.as_ref().map_or_else(
-        |error| vec![text(Line::from(error.clone()).red())],
-        summary_rows,
-    )
+fn task_rows(tasks: &[Task], filter: &str) -> Vec<Row> {
+    let matching: Vec<Row> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| task.name().contains(filter))
+        .map(|(index, task)| Row::Task(Line::from(format!(" ▸ {}", task.name())), index))
+        .collect();
+    let title = if filter.is_empty() {
+        "Tasks".to_owned()
+    } else {
+        format!("Tasks · /{filter}")
+    };
+    let empty = if tasks.is_empty() {
+        " No tasks: add [worktree.tasks] to the Rexomp config"
+    } else {
+        " No task matches"
+    };
+    iter::once(heading(title))
+        .chain(
+            matching
+                .is_empty()
+                .then(|| text(Line::from(empty).dark_gray())),
+        )
+        .chain(matching)
+        .collect()
+}
+
+pub fn rows(summary: &Result<Summary, String>, tasks: &[Task], filter: &str) -> Vec<Row> {
+    summary
+        .as_ref()
+        .map_or_else(
+            |error| vec![text(Line::from(error.clone()).red())],
+            summary_rows,
+        )
+        .into_iter()
+        .chain(task_rows(tasks, filter))
+        .collect()
 }
 
 fn branch_line(app: &App) -> Line<'static> {
@@ -161,6 +194,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     ]
     .into_iter()
     .flatten()
+    .chain(
+        app.pinned
+            .iter()
+            .take(9)
+            .zip('1'..='9')
+            .filter(|(name, _)| app.tasks.iter().any(|task| task.name() == name.as_str()))
+            .map(|(name, digit)| Button::new(KeyCode::Char(digit), name)),
+    )
     .collect();
     app.buttons = ui::buttons(frame, buttons, &row);
     let block = Block::bordered()
@@ -172,7 +213,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .rows
         .iter()
         .map(|row| match row {
-            Row::Text(line) | Row::File(line, _) => ListItem::new(line.clone()),
+            Row::Text(line) | Row::File(line, _) | Row::Task(line, _) => {
+                ListItem::new(line.clone())
+            }
         })
         .collect();
     frame.render_stateful_widget(
@@ -184,7 +227,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     );
     ui::status(frame, status, app.status.as_ref());
     frame.render_widget(
-        Line::from("e editor · ⏎ open file · q quit").dark_gray(),
+        Line::from(if app.typing {
+            "type to filter tasks · ⏎ keep · Esc clear"
+        } else {
+            "e editor · ⏎ open file or run task · / filter tasks · q quit"
+        })
+        .dark_gray(),
         footer,
     );
 }

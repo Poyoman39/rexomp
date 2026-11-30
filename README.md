@@ -66,6 +66,24 @@ notion = {}
 worktree = { init = { zed_tasks = ".zed/tasks.json" } }
 ```
 
+## Worktree tasks
+
+The `Work` pane lists the project's tasks: `Enter` or a click runs the selected one, `/` filters them, and pinned tasks get buttons with keys `1`–`9`. A task runs in its own pane in the tab's right column, from a shell so a server can be stopped with Ctrl-C and started again; `hide = "on_success"` runs it as the pane's program and closes the pane when it succeeds. Tasks use Zed's fields (`label`, `command`, `args`, `cwd`, `env`, `allow_concurrent_runs`, `reveal`, `hide`) and see `ZED_MAIN_GIT_WORKTREE`/`ZED_WORKTREE_ROOT` (also `REXOMP_MAIN_WORKTREE`/`REXOMP_WORKTREE_ROOT`). Tasks with the `create_worktree` hook are not listed: they are the worktree init.
+
+```toml
+[worktree.tasks]
+zed_tasks = ".zed/tasks.json"
+pinned = ["run:lemapp:dekit", "check:ts"]
+
+[[worktree.tasks.list]]
+label = "run:lemapp:dekit"
+command = "$ZED_WORKTREE_ROOT/lemapp/bin/run"
+args = ["--dekit", "--no-cron", "--no-worker"]
+cwd = "$ZED_WORKTREE_ROOT"
+```
+
+`zed_tasks` imports a Zed tasks file (relative to the main worktree); a task in `list` replaces an imported one with the same label.
+
 ## Ticket workflow
 
 Optional, per Notion source: what to change on a ticket when work starts and when it finishes. Every write asks for a confirmation first: `[y/N]` in a terminal; without one (an agent), the command prints the change, refuses and exits 1 until it is rerun with `--yes`, which agents pass only after asking you.

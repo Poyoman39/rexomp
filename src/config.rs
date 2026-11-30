@@ -1,4 +1,4 @@
-use crate::{Result, git, run};
+use crate::{Result, git, run, zed};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -48,11 +48,21 @@ impl Config {
 #[derive(Deserialize, Serialize)]
 pub struct Worktree {
     pub init: Option<Init>,
+    pub tasks: Option<Tasks>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct Init {
     pub zed_tasks: Option<PathBuf>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Default)]
+pub struct Tasks {
+    pub zed_tasks: Option<PathBuf>,
+    #[serde(default)]
+    pub pinned: Vec<String>,
+    #[serde(default)]
+    pub list: Vec<zed::Task>,
 }
 
 #[derive(Deserialize, Serialize)]

@@ -1,8 +1,10 @@
 mod summary;
 mod view;
 
+use crate::config::Tasks;
 use crate::github::{self, Pr};
-use crate::{Result, ui};
+use crate::zed::Task;
+use crate::{Result, git, tasks, ui};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, MouseButton, MouseEventKind,
@@ -12,6 +14,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::ListState;
 use std::io;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use summary::Summary;
 
@@ -21,10 +24,26 @@ const PR_REFRESH: Duration = Duration::from_secs(30);
 pub enum Row {
     Text(Line<'static>),
     File(Line<'static>, String),
+    Task(Line<'static>, usize),
+}
+
+impl Row {
+    fn key(&self) -> Option<String> {
+        match self {
+            Row::Text(_) => None,
+            Row::File(_, path) => Some(format!("file:{path}")),
+            Row::Task(_, index) => Some(format!("task:{index}")),
+        }
+    }
 }
 
 pub struct App {
     editor: String,
+    main: PathBuf,
+    tasks: Vec<Task>,
+    pinned: Vec<String>,
+    filter: String,
+    typing: bool,
     summary: Result<Summary, String>,
     rows: Vec<Row>,
     state: ListState,
@@ -37,35 +56,36 @@ pub struct App {
 }
 
 impl App {
-    fn files(&self) -> Vec<usize> {
+    fn selectable(&self) -> Vec<usize> {
         self.rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| matches!(row, Row::File(..)))
+            .filter(|(_, row)| row.key().is_some())
             .map(|(index, _)| index)
             .collect()
     }
 
-    fn file(&self) -> Option<&str> {
-        match self.rows.get(self.state.selected()?)? {
-            Row::File(_, path) => Some(path),
-            Row::Text(_) => None,
-        }
+    fn selected(&self) -> Option<&Row> {
+        self.rows.get(self.state.selected()?)
+    }
+
+    fn rebuild(&mut self) {
+        let selected = self.selected().and_then(Row::key);
+        let previous = self.state.selected();
+        self.rows = view::rows(&self.summary, &self.tasks, &self.filter);
+        let index = selected
+            .and_then(|key| {
+                self.rows
+                    .iter()
+                    .position(|row| row.key() == Some(key.clone()))
+            })
+            .or_else(|| ui::nearest(&self.selectable(), previous));
+        self.state.select(index);
     }
 
     fn refresh(&mut self) {
-        let selected = self.file().map(str::to_owned);
-        let previous = self.state.selected();
         self.summary = summary::load().map_err(|error| error.to_string());
-        self.rows = view::rows(&self.summary);
-        let index = selected
-            .and_then(|path| {
-                self.rows
-                    .iter()
-                    .position(|row| matches!(row, Row::File(_, found) if *found == path))
-            })
-            .or_else(|| ui::nearest(&self.files(), previous));
-        self.state.select(index);
+        self.rebuild();
         if self
             .pr_checked
             .is_none_or(|checked| checked.elapsed() >= PR_REFRESH)
@@ -86,6 +106,19 @@ impl App {
         ));
     }
 
+    fn run_task(&self, index: usize, root: &str) -> Option<Result<String>> {
+        self.tasks
+            .get(index)
+            .map(|task| tasks::run(task, &self.main, root))
+    }
+
+    fn pinned_index(&self, digit: char) -> Option<usize> {
+        let name = self
+            .pinned
+            .get(digit.to_digit(10)?.checked_sub(1)? as usize)?;
+        self.tasks.iter().position(|task| task.name() == name)
+    }
+
     fn action(&mut self, code: KeyCode) {
         let Ok(summary) = &self.summary else {
             return;
@@ -96,10 +129,20 @@ impl App {
                 ui::edit(&self.editor, &root.to_string_lossy())
                     .map(|()| format!("Opened {} in {}", root.display(), self.editor)),
             ),
-            KeyCode::Enter => self.file().map(|file| {
-                let path = root.join(file);
-                ui::edit(&self.editor, &path.to_string_lossy()).map(|()| format!("Opened {file}"))
-            }),
+            KeyCode::Enter => match self.selected() {
+                Some(Row::File(_, file)) => {
+                    let path = root.join(file);
+                    Some(
+                        ui::edit(&self.editor, &path.to_string_lossy())
+                            .map(|()| format!("Opened {file}")),
+                    )
+                }
+                Some(Row::Task(_, index)) => self.run_task(*index, &root.to_string_lossy()),
+                _ => None,
+            },
+            KeyCode::Char(digit @ '1'..='9') => self
+                .pinned_index(digit)
+                .and_then(|index| self.run_task(index, &root.to_string_lossy())),
             KeyCode::Char('t') => summary
                 .ticket
                 .clone()
@@ -116,13 +159,41 @@ impl App {
     }
 
     fn step(&mut self, delta: isize) {
-        let files = self.files();
-        ui::step(&mut self.state, &files, delta);
+        let items = self.selectable();
+        ui::step(&mut self.state, &items, delta);
+    }
+
+    fn filter_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc => {
+                self.filter.clear();
+                self.typing = false;
+            }
+            KeyCode::Enter => self.typing = false,
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            KeyCode::Char(character) => self.filter.push(character),
+            _ => {}
+        }
+        self.rebuild();
     }
 
     fn key(&mut self, code: KeyCode) {
+        if self.typing {
+            return self.filter_key(code);
+        }
         match code {
             KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('/') => {
+                self.typing = true;
+                self.filter.clear();
+                self.rebuild();
+            }
+            KeyCode::Esc if !self.filter.is_empty() => {
+                self.filter.clear();
+                self.rebuild();
+            }
             KeyCode::Up | KeyCode::Char('k') => self.step(-1),
             KeyCode::Down | KeyCode::Char('j') => self.step(1),
             code => self.action(code),
@@ -139,7 +210,7 @@ impl App {
             return self.action(code);
         }
         if let Some(row) = ui::clicked_row(&self.state, self.list, at.y)
-            && self.files().contains(&row)
+            && self.selectable().contains(&row)
         {
             self.state.select(Some(row));
             self.action(KeyCode::Enter);
@@ -174,15 +245,23 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     Ok(())
 }
 
-pub fn run(editor: String) -> Result<()> {
+pub fn run(editor: String, config: Option<Tasks>) -> Result<()> {
+    let config = config.unwrap_or_default();
+    let main = git::root()?;
+    let (tasks, warning) = tasks::list(&config, &main);
     let mut app = App {
         editor,
+        main,
+        tasks,
+        pinned: config.pinned,
+        filter: String::new(),
+        typing: false,
         summary: Err(String::new()),
         rows: Vec::new(),
         state: ListState::default(),
         pr: None,
         pr_checked: None,
-        status: None,
+        status: warning.map(|warning| (warning, true)),
         buttons: Vec::new(),
         list: Rect::default(),
         quit: false,

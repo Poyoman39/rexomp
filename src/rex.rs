@@ -23,7 +23,14 @@ struct Blocks {
 pub struct Block {
     pub block_id: String,
     pub window_id: String,
-    label: String,
+    pub label: String,
+}
+
+pub fn blocks() -> Result<Vec<Block>> {
+    Ok(
+        serde_json::from_str::<Blocks>(&run("rex", &["block", "ls", "--json", "--short=false"])?)?
+            .blocks,
+    )
 }
 
 pub fn session_label() -> Result<String> {
@@ -45,12 +52,9 @@ pub fn close_window(window: &str) -> Result<()> {
 }
 
 pub fn director() -> Result<Option<Block>> {
-    Ok(
-        serde_json::from_str::<Blocks>(&run("rex", &["block", "ls", "--json", "--short=false"])?)?
-            .blocks
-            .into_iter()
-            .find(|block| block.label == "Director"),
-    )
+    Ok(blocks()?
+        .into_iter()
+        .find(|block| block.label == "Director"))
 }
 
 pub fn rename_session(label: &str) -> Result<()> {
@@ -84,31 +88,31 @@ pub fn split(
     ratio: u8,
     label: &str,
     cwd: &str,
+    focus: bool,
     command: &[&str],
 ) -> Result<String> {
-    created(&run(
-        "rex",
-        &[
-            &[
-                "split",
-                "-b",
-                block,
-                "--split",
-                direction,
-                "--ratio",
-                &ratio.to_string(),
-                "--label",
-                label,
-                "-c",
-                cwd,
-                "--focus=false",
-                "--json",
-                "--",
-            ],
-            command,
-        ]
-        .concat(),
-    )?)
+    let ratio = ratio.to_string();
+    let separator: &[&str] = if command.is_empty() { &[] } else { &["--"] };
+    let options: &[&str] = &[
+        "split",
+        "-b",
+        block,
+        "--split",
+        direction,
+        "--ratio",
+        &ratio,
+        "--label",
+        label,
+        "-c",
+        cwd,
+        if focus {
+            "--focus=true"
+        } else {
+            "--focus=false"
+        },
+        "--json",
+    ];
+    created(&run("rex", &[options, separator, command].concat())?)
 }
 
 pub fn new_window(label: &str, cwd: &str, command: &[&str]) -> Result<String> {

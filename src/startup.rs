@@ -28,6 +28,7 @@ pub fn run(config_found: bool) -> Result<()> {
         40,
         "Preview",
         &root.to_string_lossy(),
+        false,
         &[&exe, "preview"],
     )?;
     let omp = plugin::omp(

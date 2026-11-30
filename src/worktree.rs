@@ -2,41 +2,14 @@ use crate::{Result, git, plugin, rex, zed};
 use std::env;
 use std::path::Path;
 
-fn single(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
-fn double(text: &str) -> String {
-    format!(
-        "\"{}\"",
-        text.replace('\\', r"\\")
-            .replace('"', "\\\"")
-            .replace('`', "\\`")
-    )
-}
-
 fn script(main: &Path, worktree: &str, tasks: &[zed::Task]) -> String {
     let steps = tasks
         .iter()
         .map(|task| {
-            let exports = task
-                .env
-                .iter()
-                .map(|(name, value)| format!("export {name}={} && ", double(value)))
-                .collect::<String>();
-            let args = task
-                .args
-                .iter()
-                .map(|arg| format!(" {}", double(arg)))
-                .collect::<String>();
             format!(
-                "echo {} && (cd {} && {exports}{}{args})",
-                single(&format!(
-                    "> {}",
-                    task.label.as_deref().unwrap_or(&task.command)
-                )),
-                double(task.cwd.as_deref().unwrap_or("$ZED_WORKTREE_ROOT")),
-                task.command
+                "{} && {}",
+                zed::echo(&format!("> {}", task.name())),
+                task.shell()
             )
         })
         .collect::<Vec<_>>()
@@ -50,9 +23,8 @@ fn script(main: &Path, worktree: &str, tasks: &[zed::Task]) -> String {
         ""
     };
     format!(
-        "export ZED_MAIN_GIT_WORKTREE={} ZED_WORKTREE_ROOT={} && {{ {steps}; }} || {{ echo; echo 'rexomp: worktree init failed'; read _; exit 1; }}{keep}",
-        single(&main.to_string_lossy()),
-        single(worktree)
+        "{} && {{ {steps}; }} || {{ echo; echo 'rexomp: worktree init failed'; read _; exit 1; }}{keep}",
+        zed::exports(main, worktree)
     )
 }
 
@@ -74,7 +46,7 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )?;
-    rex::split(&omp, "right", 40, "Work", path, &[&exe, "status"])
+    rex::split(&omp, "right", 40, "Work", path, false, &[&exe, "status"])
 }
 
 pub fn create(
@@ -118,6 +90,7 @@ pub fn create(
             50,
             "Init",
             &path,
+            false,
             &["sh", "-c", &script(&root, &path, &tasks)],
         )?;
     }

@@ -10,6 +10,7 @@ mod prompt;
 mod rex;
 mod setup;
 mod startup;
+mod tasks;
 mod ticket;
 mod todo;
 mod ui;
@@ -121,6 +122,9 @@ fn execute(action: Option<Action>) -> Result<()> {
     let zed_tasks = config
         .as_ref()
         .and_then(|config| config.worktree.as_ref()?.init.as_ref()?.zed_tasks.clone());
+    let tasks = config
+        .as_ref()
+        .and_then(|config| config.worktree.as_ref()?.tasks.clone());
     let config_found = config.is_some();
     let notion = config.and_then(|config| config.notion);
     let active = notion.as_ref().filter(|notion| !notion.is_off());
@@ -129,7 +133,7 @@ fn execute(action: Option<Action>) -> Result<()> {
     match action {
         None => startup::run(config_found),
         Some(Action::Preview) => preview::run(notion, zed_tasks, editor),
-        Some(Action::Status) => work::run(editor),
+        Some(Action::Status) => work::run(editor, tasks),
         Some(Action::Worktree {
             action:
                 WorktreeAction::New {
