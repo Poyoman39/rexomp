@@ -463,11 +463,7 @@ impl App {
                 .map(|_| {
                     [
                         Some(Button::new(KeyCode::Enter, "Open tab", Kind::Tab)),
-                        Some(Button::new(
-                            KeyCode::Char('e'),
-                            ui::editor_label(&self.editor),
-                            Kind::Editor,
-                        )),
+                        Some(ui::editor_button(&self.editor)),
                         self.extras()
                             .and_then(|extras| extras.ticket.as_ref())
                             .map(|_| Button::new(KeyCode::Char('t'), "Open ticket", Kind::Ticket)),

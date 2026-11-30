@@ -16,6 +16,7 @@ pub const HEIGHT: u16 = 3;
 #[derive(Clone, Copy)]
 pub enum Kind {
     Editor,
+    VsCode,
     Ticket,
     Pr,
     Tab,
@@ -30,6 +31,7 @@ impl Kind {
     fn icon(self) -> char {
         match self {
             Kind::Editor => '\u{f0c36}',
+            Kind::VsCode => '\u{f0a1e}',
             Kind::Ticket => '\u{e848}',
             Kind::Pr => '\u{f408}',
             Kind::Tab => '\u{f04e9}',
@@ -43,7 +45,7 @@ impl Kind {
 
     fn color(self) -> (u8, u8, u8) {
         match self {
-            Kind::Editor => (34, 98, 214),
+            Kind::Editor | Kind::VsCode => (34, 98, 214),
             Kind::Ticket | Kind::Browser => (88, 88, 96),
             Kind::Pr => (38, 134, 62),
             Kind::Tab => (110, 84, 196),

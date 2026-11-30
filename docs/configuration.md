@@ -30,6 +30,8 @@ The editor is `zed` unless the config says otherwise:
 command = "code"
 ```
 
+The editor button shows the command's name, so `subl` gives "Open in Subl", and `code` gives "Open in VS Code" with the VS Code icon.
+
 ## Command prompts
 
 `[prompts]` appends extra instructions to Rexomp's omp commands, keyed by command name (`finish`, `new-worktree`). Each text is added after the command's own text and may use `{{rexomp}}` for the path of the Rexomp executable:

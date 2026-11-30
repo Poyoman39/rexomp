@@ -215,11 +215,7 @@ pub fn buttons(app: &App) -> Vec<Button> {
         .as_ref()
         .is_ok_and(|summary| summary.ticket.is_some());
     [
-        Some(Button::new(
-            KeyCode::Char('e'),
-            ui::editor_label(&app.editor),
-            Kind::Editor,
-        )),
+        Some(ui::editor_button(&app.editor)),
         ticket.then(|| Button::new(KeyCode::Char('t'), "Open ticket", Kind::Ticket)),
         app.pr
             .as_ref()

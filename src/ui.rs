@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::button::{Button, Kind};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
@@ -171,11 +172,28 @@ fn detach(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-pub fn editor_label(editor: &str) -> &'static str {
-    if editor == "zed" || editor.starts_with("zed ") {
-        "Open in Zed"
-    } else {
-        "Open in editor"
+pub fn editor_button(editor: &str) -> Button {
+    let program = editor
+        .split_whitespace()
+        .next()
+        .and_then(|program| program.rsplit('/').next())
+        .filter(|program| !program.is_empty());
+    match program {
+        Some("code") => Button::new(KeyCode::Char('e'), "Open in VS Code", Kind::VsCode),
+        Some(program) => Button::new(
+            KeyCode::Char('e'),
+            &format!(
+                "Open in {}",
+                program
+                    .chars()
+                    .take(1)
+                    .flat_map(char::to_uppercase)
+                    .chain(program.chars().skip(1))
+                    .collect::<String>()
+            ),
+            Kind::Editor,
+        ),
+        None => Button::new(KeyCode::Char('e'), "Open in editor", Kind::Editor),
     }
 }
 
