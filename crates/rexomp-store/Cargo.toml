@@ -10,3 +10,15 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+fastrand.workspace = true
+rexomp-domain = { path = "../rexomp-domain" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
