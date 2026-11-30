@@ -1,0 +1,3 @@
+# Notion setup
+
+Decided: `rexomp setup` starts an omp agent whose only job is to configure Notion and write `~/.rexomp`. It works in the user's browser through Ardia, shows its plan first, announces each step, asks before anything it does in Notion, asks a question whenever information is missing instead of guessing, and never shows the token in full. On first start without `.rexomp`, `rexomp` offers this agent setup (in a `Setup` tab), a manual setup, or skipping. The manual setup lists the databases, people and people properties the integration can see, so the user picks numbers instead of hunting ids.

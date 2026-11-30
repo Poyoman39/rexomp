@@ -19,6 +19,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`relaunch-guard.md`](decisions/product/relaunch-guard.md)
   - [`mascot.md`](decisions/product/mascot.md)
   - [`browser.md`](decisions/product/browser.md)
+  - [`notion-setup.md`](decisions/product/notion-setup.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
