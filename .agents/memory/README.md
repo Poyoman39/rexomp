@@ -30,6 +30,8 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`assistant.md`](decisions/product/assistant.md)
   - [`screensaver.md`](decisions/product/screensaver.md)
   - [`button-style.md`](decisions/product/button-style.md)
+  - [`governance.md`](decisions/product/governance.md)
+  - [`versioning.md`](decisions/product/versioning.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
