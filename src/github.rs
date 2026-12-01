@@ -200,7 +200,11 @@ impl Pr {
             .to_checks()
             .map(|checks| format!(" · {checks}"))
             .unwrap_or_default();
-        format!("#{} {}{review}{checks}", self.number, self.state.to_lowercase())
+        format!(
+            "#{} {}{review}{checks}",
+            self.number,
+            self.state.to_lowercase()
+        )
     }
 
     fn to_checks(&self) -> Option<&'static str> {
