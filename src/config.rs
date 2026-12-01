@@ -23,6 +23,13 @@ pub struct Config {
     pub work: Option<Work>,
     pub preview: Option<Preview>,
     pub prompts: Option<BTreeMap<String, String>>,
+    pub templates: Option<Vec<Template>>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Template {
+    pub label: String,
+    pub task: String,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +199,7 @@ impl Config {
             work: project.work.or(self.work),
             preview: project.preview.or(self.preview),
             prompts: project.prompts.or(self.prompts),
+            templates: project.templates.or(self.templates),
         }
     }
 }

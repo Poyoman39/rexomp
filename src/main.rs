@@ -156,6 +156,10 @@ fn execute(action: Option<Action>) -> Result<()> {
     let config_found = config.is_some();
     let theme = button::Theme::from_config(config.as_ref().and_then(|config| config.ui.as_ref()));
     let idle_minutes = config::tuning().screensaver.idle_minutes;
+    let templates = config
+        .as_ref()
+        .and_then(|config| config.templates.clone())
+        .unwrap_or_default();
     let github = config.as_ref().and_then(|config| config.github.clone());
     let notion = config.and_then(|config| config.notion);
     let active = notion.as_ref().filter(|notion| !notion.is_off());
@@ -168,6 +172,7 @@ fn execute(action: Option<Action>) -> Result<()> {
             github,
             zed_tasks,
             editor,
+            templates,
             theme,
             assistant,
             idle_minutes,

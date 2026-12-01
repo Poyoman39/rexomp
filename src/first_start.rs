@@ -114,6 +114,7 @@ fn manual() -> Result<()> {
         work: None,
         preview: None,
         prompts: None,
+        templates: None,
     })?;
     println!("Wrote {}", path.display());
     Ok(())
