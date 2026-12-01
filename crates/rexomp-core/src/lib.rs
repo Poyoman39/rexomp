@@ -6,13 +6,10 @@
 pub mod actor;
 
 /// Unix socket JSON-RPC server (§12.7).
-pub mod server {}
+pub mod server;
 
 /// Supervisors of background loops and plugins.
 pub mod supervise {}
 
 /// Scheduler of cached jobs: PR, usage, deploy, work sources.
 pub mod scheduler {}
-
-/// Inbox notifier, exactly once across masters (§6.4).
-pub mod inbox {}

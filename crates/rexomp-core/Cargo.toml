@@ -12,10 +12,15 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+libc.workspace = true
 notify.workspace = true
 rexomp-domain = { path = "../rexomp-domain" }
+rexomp-exec = { path = "../rexomp-exec" }
 rexomp-memory = { path = "../rexomp-memory" }
+rexomp-proto = { path = "../rexomp-proto" }
+rexomp-rex = { path = "../rexomp-rex" }
 rexomp-store = { path = "../rexomp-store" }
+serde_json.workspace = true
 signal-hook.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
