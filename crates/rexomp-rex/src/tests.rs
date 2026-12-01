@@ -188,6 +188,18 @@ fn selects_a_session_window_in_an_app() {
 }
 
 #[test]
+fn reads_a_block_width_in_columns() {
+    let size = r#"{"columns":104,"rows":73,"cell_width_px":14,"cell_height_px":28,
+      "owner":"client:c1","desired":[{"client_id":"client:c1","columns":104,"rows":73}]}"#;
+    let (cli, runner) = rex(vec![ok(size)]);
+    assert_eq!(cli.block_columns("block:b1").unwrap(), 104);
+    assert_eq!(
+        runner.seen.lock().unwrap()[0],
+        "rex --timeout 3000ms block call -b block:b1 size"
+    );
+}
+
+#[test]
 fn unexpected_output_is_a_parse_error() {
     let (cli, _) = rex(vec![ok("not json")]);
     assert!(matches!(

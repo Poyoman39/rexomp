@@ -112,6 +112,11 @@ struct RawView {
     windows: Option<Vec<RawViewWindow>>,
 }
 
+#[derive(Deserialize)]
+struct RawSize {
+    columns: u16,
+}
+
 pub struct Parse;
 
 impl Parse {
@@ -182,6 +187,11 @@ impl Parse {
                 })
             })
             .collect())
+    }
+
+    pub fn columns(text: &str) -> Result<u16, String> {
+        let raw: RawSize = Self::from(text)?;
+        Ok(raw.columns)
     }
 
     /// `session.view`: every block of each window, and the tiled layer's layout tree.

@@ -17,7 +17,8 @@ use rexomp_client::lifecycle::sync_main::SyncMainCommand;
 use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
-use rexomp_config::{Config, Loader, Sources};
+use rexomp_config::{Config, Loader, Sources, Value};
+use rexomp_domain::layout::Layout;
 use rexomp_domain::state::WorkerStatus;
 use rexomp_domain::wrap::WrapResult;
 use rexomp_exec::Detached;
@@ -289,6 +290,15 @@ impl Session {
                 forward,
                 config_dir: self.config_home.join("rexomp"),
             },
+            subagent_pane_percent: rexomp_config::get(
+                self.config.tree(),
+                &["ui", "subagent_pane_percent"],
+            )
+            .and_then(|node| match node.value {
+                Value::Integer(percent) => u8::try_from(percent).ok(),
+                _ => None,
+            })
+            .unwrap_or(Layout::DEFAULT_AGENT_COLUMN_PERCENT),
             plugins: &self.plugins,
         })
     }
