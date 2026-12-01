@@ -326,3 +326,12 @@ fn the_environment_is_the_base_set_and_the_allowlist_only() {
     let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(keys, ["PATH", "HOME", "DEPLOY_TOKEN"]);
 }
+
+#[test]
+fn shutdown_ends_a_plugin_that_ignores_it_without_waiting() {
+    let w = world(|_, _| Act::Silent);
+    let _ = w.plugin.call("data/fetch", Value::Null, Duration::ZERO);
+    assert!(w.plugin.status().running);
+    w.plugin.shutdown(Duration::ZERO);
+    assert!(!w.plugin.status().running);
+}

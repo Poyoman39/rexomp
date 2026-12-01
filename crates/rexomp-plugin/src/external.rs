@@ -23,7 +23,7 @@ use crate::supervise::{Start, Supervisor};
 
 /// Calls in flight per plugin.
 pub const MAX_IN_FLIGHT: usize = 4;
-/// `shutdown` may take this long before the process is terminated.
+/// After TERM, a process has this long before KILL.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// The variables every plugin gets, on top of its manifest's `env`.
 const BASE_ENV: [&str; 4] = ["PATH", "HOME", "LANG", "TERM"];
@@ -652,8 +652,8 @@ impl crate::api::Plugin for External {
         }
     }
 
-    /// `shutdown`, then `exit`, then the process is ended (TERM, KILL) in the background.
-    fn shutdown(&self) {
+    /// `shutdown` within `grace`, then `exit`, then TERM (and KILL later, in the background).
+    fn shutdown(&self, grace: Duration) {
         let rx = {
             let mut inner = self.shared.lock();
             if inner.live.as_ref().is_none_or(|l| !l.ready) {
@@ -665,7 +665,7 @@ impl crate::api::Plugin for External {
             self.send(&mut inner, method::SHUTDOWN, Value::Null).ok()
         };
         if let Some(rx) = rx {
-            let _ = rx.recv_timeout(SHUTDOWN_GRACE);
+            let _ = rx.recv_timeout(grace);
         }
         let mut inner = self.shared.lock();
         if let Some(mut live) = inner.live.take() {

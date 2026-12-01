@@ -86,6 +86,9 @@ impl Plugin for StaticPersonas {
     }
 }
 
+/// A process started during a core outage gets this long to stop once the core is back.
+const RELEASE_GRACE: Duration = Duration::from_secs(1);
+
 /// An external plugin hosted by the core when it can, else here (P1).
 struct Routed {
     route: Arc<dyn Route>,
@@ -96,7 +99,7 @@ impl Routed {
     /// The core answered: a local process started during an outage is no longer needed.
     fn release(&self) {
         if self.local.status().running {
-            self.local.shutdown();
+            self.local.shutdown(RELEASE_GRACE);
         }
     }
 }
@@ -141,8 +144,8 @@ impl Plugin for Routed {
         self.local.status()
     }
 
-    fn shutdown(&self) {
-        self.local.shutdown();
+    fn shutdown(&self, grace: Duration) {
+        self.local.shutdown(grace);
     }
 }
 
@@ -545,10 +548,14 @@ impl Plugins {
             .collect()
     }
 
-    pub fn shutdown(&self) {
-        for plugin in &self.plugins {
-            plugin.shutdown();
-        }
+    /// Every plugin at once, each given `grace` to answer `shutdown` before it is ended, so
+    /// this returns within about `grace` whatever the plugins do.
+    pub fn shutdown(&self, grace: Duration) {
+        std::thread::scope(|scope| {
+            for plugin in &self.plugins {
+                scope.spawn(move || plugin.shutdown(grace));
+            }
+        });
     }
 }
 

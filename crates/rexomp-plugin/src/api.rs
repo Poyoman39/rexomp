@@ -234,7 +234,10 @@ pub trait Plugin: Send + Sync {
     fn status(&self) -> Status {
         Status::default()
     }
-    fn shutdown(&self) {}
+    /// `shutdown` and `exit`, then the process ends: it has `grace` to answer.
+    fn shutdown(&self, grace: Duration) {
+        let _ = grace;
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
