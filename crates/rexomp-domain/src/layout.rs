@@ -252,11 +252,11 @@ impl Layout {
     pub const AGENT_COLUMN_PERCENT: u8 = 25;
     const AREA_SHARE: f64 = 1.0 - Self::AGENT_COLUMN_PERCENT as f64 / 100.0;
 
-    /// The column of a kind; the band has none.
+    /// The column of a kind; the band has none. Asks join the subagents next to the agent.
     pub fn column(kind: PaneKind) -> Option<Column> {
         match kind {
-            PaneKind::Agent => Some(Column::L),
-            PaneKind::Ask | PaneKind::Service | PaneKind::Init => Some(Column::R),
+            PaneKind::Agent | PaneKind::Ask => Some(Column::L),
+            PaneKind::Service | PaneKind::Init => Some(Column::R),
             PaneKind::Band => None,
         }
     }
