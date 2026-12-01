@@ -22,6 +22,7 @@ mod tasks;
 mod ticket;
 mod ui;
 mod update;
+mod view;
 mod whats_new;
 mod work;
 mod worktree;
@@ -81,6 +82,8 @@ enum Action {
         #[command(subcommand)]
         action: ProjectAction,
     },
+    #[command(about = "Follow an omp session transcript live")]
+    View { transcript: std::path::PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -227,6 +230,7 @@ fn execute(action: Option<Action>) -> Result<()> {
             ProjectAction::Start => project::start(),
             ProjectAction::Open => project::open(),
         },
+        Some(Action::View { transcript }) => view::run(&transcript),
     }
 }
 
@@ -234,7 +238,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     if !matches!(
         cli.action,
-        Some(Action::Preview | Action::Status | Action::Update)
+        Some(Action::Preview | Action::Status | Action::Update | Action::View { .. })
     ) {
         update::run();
     }
