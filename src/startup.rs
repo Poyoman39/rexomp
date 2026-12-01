@@ -140,7 +140,13 @@ fn clean_merged(root: &Path, branch: &str, path: &str) -> Result<()> {
 }
 
 fn main_label(project: &str) -> String {
-    format!("{}{project}", crate::config::tuning().ui.main_tab_prefix)
+    let capitalized: String = project
+        .chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .chain(project.chars().skip(1))
+        .collect();
+    format!("{}{capitalized}", crate::config::tuning().ui.main_tab_prefix)
 }
 
 fn name_main_tab(window: &str, project: &str) -> Result<()> {
