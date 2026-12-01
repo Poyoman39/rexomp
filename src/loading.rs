@@ -1,4 +1,5 @@
-use crate::screensaver::sprite::{self, Pose};
+use crate::screensaver::holiday::{self, Holiday};
+use crate::screensaver::sprite::{self, Pose, Rows};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -9,8 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const TEXT: &str = "Loading…";
 const WIDTH: u16 = 11;
 const HEIGHT: u16 = 6;
-
-type Rows = &'static [&'static str];
 
 pub fn draw_dream(frame: &mut Frame, area: Rect) {
     match center(area, 15, HEIGHT + 1) {
@@ -90,6 +89,8 @@ fn stamp(frame: &mut Frame, target: Rect, rows: Rows) {
         flip: false,
         x: 1,
         y: 2,
+        hat: holiday::get_today().map_or(&[], Holiday::to_mini_hat),
+        ground: &[],
         body: Color::Rgb(255, 246, 220),
     }
     .draw(&mut canvas);
