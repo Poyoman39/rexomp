@@ -67,6 +67,7 @@ pub struct Entry {
     pub state: Option<State>,
     pub diffstat: Option<String>,
     pub usage: Option<String>,
+    pub behind: usize,
 }
 
 pub enum Confirmed {
@@ -474,6 +475,9 @@ impl App {
                         self.extras()
                             .filter(|extras| !extras.threads.is_empty())
                             .map(|_| Button::new(KeyCode::Char('r'), "Address review", Kind::Pr)),
+                        self.entry()
+                            .filter(|entry| entry.behind > 0)
+                            .map(|_| Button::new(KeyCode::Char('b'), "Rebase", Kind::Rebase)),
                         Some(new),
                         Some(Button::new(KeyCode::Char('d'), "Remove", Kind::Remove)),
                     ]
@@ -632,6 +636,19 @@ impl App {
         };
         self.start("Sending the review comments", move || {
             Message::Done(text(actions::address_review(&worktree, &threads)))
+        });
+    }
+
+    pub(super) fn rebase(&mut self) {
+        let Some(entry) = self
+            .entry()
+            .filter(|entry| entry.worktree.is_some() && entry.behind > 0)
+        else {
+            return;
+        };
+        let window = entry.tab.clone();
+        self.start("Asking the agent to rebase", move || {
+            Message::Done(text(actions::rebase(window.as_deref())))
         });
     }
 

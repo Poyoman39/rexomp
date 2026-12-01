@@ -219,6 +219,11 @@ fn branch_line(app: &App) -> Line<'static> {
         .as_ref()
         .map(|pr| format!(" · {}", pr.summary()))
         .unwrap_or_default();
+    let behind = if summary.behind > 0 {
+        format!(" · ↓{}", summary.behind)
+    } else {
+        String::new()
+    };
     let prepared = if summary.prepared {
         " · Prepared — not committed"
     } else {
@@ -227,22 +232,23 @@ fn branch_line(app: &App) -> Line<'static> {
     Line::from(vec![
         status.branch.clone().light_green().bold(),
         upstream.into(),
+        behind.yellow().bold(),
         prepared.yellow().bold(),
         pr.cyan(),
     ])
 }
 
 pub fn buttons(app: &App) -> Vec<Button> {
-    let ticket = app
-        .summary
-        .as_ref()
-        .is_ok_and(|summary| summary.ticket.is_some());
+    let (ticket, behind) = app.summary.as_ref().map_or((false, false), |summary| {
+        (summary.ticket.is_some(), summary.behind > 0)
+    });
     [
         Some(ui::editor_button(&app.editor)),
         ticket.then(|| Button::new(KeyCode::Char('t'), "Open ticket", Kind::Ticket)),
         app.pr
             .as_ref()
             .map(|_| Button::new(KeyCode::Char('p'), "Open PR", Kind::Pr)),
+        behind.then(|| Button::new(KeyCode::Char('b'), "Rebase", Kind::Rebase)),
     ]
     .into_iter()
     .flatten()

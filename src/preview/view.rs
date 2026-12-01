@@ -46,6 +46,12 @@ fn build_entry_item(entry: &Entry) -> ListItem<'static> {
                     .into_iter()
                     .flat_map(|usage| [Span::from("  "), usage.dark_gray()]),
             )
+            .chain(
+                (entry.behind > 0)
+                    .then(|| [Span::from("  "), format!("↓{}", entry.behind).yellow()])
+                    .into_iter()
+                    .flatten(),
+            )
             .collect::<Vec<_>>(),
     ))
 }

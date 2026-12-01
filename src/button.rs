@@ -25,6 +25,7 @@ pub enum Kind {
     Task,
     Browser,
     Start,
+    Rebase,
 }
 
 impl Kind {
@@ -40,6 +41,7 @@ impl Kind {
             Kind::Task => '\u{f040a}',
             Kind::Browser => '\u{f03cc}',
             Kind::Start => '\u{f14de}',
+            Kind::Rebase => '\u{f419}',
         }
     }
 
@@ -53,6 +55,7 @@ impl Kind {
             Kind::Remove => (184, 48, 48),
             Kind::Task => (196, 124, 32),
             Kind::Start => (150, 70, 172),
+            Kind::Rebase => (190, 70, 120),
         }
     }
 }

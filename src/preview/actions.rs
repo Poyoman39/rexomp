@@ -134,6 +134,15 @@ pub fn address_review(worktree: &Worktree, threads: &[Thread]) -> Result<String>
     Ok(format!("Sent {count} review comments to {branch}"))
 }
 
+pub fn rebase(window: Option<&str>) -> Result<String> {
+    let main = git::worktrees()?
+        .into_iter()
+        .next()
+        .and_then(|worktree| worktree.branch)
+        .ok_or("No main branch found")?;
+    worktree::ask_rebase(&rex::blocks()?, window, &main)
+}
+
 pub fn open_ticket(ticket: &Issue) -> Result<String> {
     run("open", &[&ticket.url])?;
     Ok(format!("Opened {}", ticket.title))

@@ -38,6 +38,10 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
                 .and_then(|main| git::diffstat(&worktree.path, main));
             let usage = session::read_usage(Path::new(&worktree.path))
                 .map(|usage| session::to_usage_text(&usage));
+            let behind = main
+                .as_deref()
+                .and_then(|main| git::behind(&worktree.path, main))
+                .unwrap_or(0);
             Entry {
                 branch,
                 worktree: Some(worktree),
@@ -45,6 +49,7 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
                 state,
                 diffstat,
                 usage,
+                behind,
             }
         })
         .collect();
@@ -63,6 +68,7 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
             state: None,
             diffstat: None,
             usage: None,
+            behind: 0,
         })
         .collect();
     Ok(opened.into_iter().chain(removed).collect())
