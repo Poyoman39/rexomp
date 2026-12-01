@@ -328,7 +328,7 @@ pub(crate) const ROOT: Fields = &[
             "enabled",
             Kind::Bool,
             V1_1_0,
-            "Lets the master open ask panes (/rx-ask) for questions; false makes it answer them through a subagent; defaults to false.",
+            "Enables /rx-ask and rexomp ask, an ask pane beside the master opened only on demand; defaults to false.",
         )]),
         V1_1_0,
         "The ask pane beside the master.",

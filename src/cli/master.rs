@@ -116,7 +116,6 @@ impl Launch {
             memory: &ctx.dir.memory().display().to_string(),
             bin: &bin,
             slug,
-            ask: session.config.ask_enabled(),
         };
         let mut text = Prompt::render(role, &vars, &session.config_home.join("rexomp"));
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
