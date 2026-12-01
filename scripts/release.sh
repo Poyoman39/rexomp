@@ -51,7 +51,8 @@ body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 { cat "$notes"; echo; jq -r .announcement_github_body target/distrib/dist-manifest.json; } > "$body"
 
-git tag "$tag"
+# Annotated, so it also works with `tag.gpgsign = true`.
+git tag -m "rexomp $version" "$tag"
 git push -q origin "$tag"
 # A version with a `-` (1.0.0-rc.1) is a pre-release: never "latest", so 0.x users are not moved.
 case "$version" in
