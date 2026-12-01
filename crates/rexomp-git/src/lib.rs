@@ -1,4 +1,4 @@
-//! git port of rexomp-next (architecture §7, §8, §12.1): the domain's [`Git`] over the git CLI,
+//! git port of rexomp (architecture §7, §8, §12.1): the domain's [`Git`] over the git CLI,
 //! every call under a deadline.
 
 pub mod parse;

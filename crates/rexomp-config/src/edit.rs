@@ -14,7 +14,7 @@ use crate::schema::{self, Kind, Severity};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
-    #[error("unknown key `{0}` (see `rexomp-next config show` for the keys)")]
+    #[error("unknown key `{0}` (see `rexomp config show` for the keys)")]
     UnknownKey(String),
     #[error("`{key}`: {reason}")]
     BadValue { key: String, reason: String },

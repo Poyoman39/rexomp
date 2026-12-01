@@ -12,7 +12,7 @@ export interface PingSink {
 	hold(text: string): void;
 }
 
-/** The file `rexomp-next dashboard deliver-inbox` drops to hand held pings over now. */
+/** The file `rexomp dashboard deliver-inbox` drops to hand held pings over now. */
 export const DELIVER = ".deliver";
 
 export class MasterInbox {

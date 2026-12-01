@@ -1,4 +1,4 @@
-//! Wire types of rexomp-next (architecture §12.7, §16.3).
+//! Wire types of rexomp (architecture §12.7, §16.3).
 //!
 //! Serde types only; this crate does no IO.
 

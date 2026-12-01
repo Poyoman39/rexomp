@@ -1,4 +1,4 @@
-//! pty runner of rexomp-next (architecture §15.2), replacing `script -F`, the perl shim and the
+//! pty runner of rexomp (architecture §15.2), replacing `script -F`, the perl shim and the
 //! `stty` loop: the child leads its own session on a fresh pty, with SIGINT and SIGQUIT back at
 //! their defaults; keys, Ctrl-C and resizes pass through; output is teed to a log; the child is
 //! hung up when the pane closes, its owner dies or its state dir disappears.

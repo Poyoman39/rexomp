@@ -1,4 +1,4 @@
-//! gh port of rexomp-next (architecture §8.2): the domain's [`Gh`] over the gh CLI, 5 s deadline.
+//! gh port of rexomp (architecture §8.2): the domain's [`Gh`] over the gh CLI, 5 s deadline.
 
 use std::path::Path;
 use std::sync::Arc;

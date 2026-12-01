@@ -53,7 +53,7 @@ impl RespawnCommand {
             return Err(Failure::new(
                 1,
                 format!(
-                    "its worktree {} is gone; finish it from the main checkout with `rexomp-next wrap --slug {slug} --result cancelled`",
+                    "its worktree {} is gone; finish it from the main checkout with `rexomp wrap --slug {slug} --result cancelled`",
                     worker.worktree
                 ),
             ));

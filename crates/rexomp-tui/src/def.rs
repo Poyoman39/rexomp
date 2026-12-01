@@ -1201,7 +1201,7 @@ impl Definitions {
         match source.split_once(':') {
             Some(("builtin", id)) if BUILTINS.contains(&id) => Ok(()),
             Some(("builtin", id)) => Err(format!(
-                "unknown built-in source \"{id}\" (see `rexomp-next dashboard sources`)"
+                "unknown built-in source \"{id}\" (see `rexomp dashboard sources`)"
             )),
             Some(("command", id)) if def.sources.contains_key(id) => Ok(()),
             Some(("command", id)) => Err(format!("source command:{id} has no [sources.{id}]")),

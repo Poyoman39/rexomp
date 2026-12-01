@@ -47,7 +47,7 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub const FIX: &str = "rexomp-next config set editor.command <absolute path>";
+    pub const FIX: &str = "rexomp config set editor.command <absolute path>";
 
     /// The editor to run, or why there is none (with the fix).
     pub fn resolve(lookup: &Lookup<'_>, probe: &dyn Probe) -> Result<Editor, String> {

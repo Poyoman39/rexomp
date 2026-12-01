@@ -241,7 +241,7 @@ impl SpawnCommand {
             Err(error) => {
                 console.out(&summary);
                 console.warn(&format!(
-                    "rexomp: could not open the worker tab ({error}); run `rexomp-next respawn {}`",
+                    "rexomp: could not open the worker tab ({error}); run `rexomp respawn {}`",
                     plan.slug
                 ));
             }

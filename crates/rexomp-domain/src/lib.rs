@@ -1,4 +1,4 @@
-//! Pure core of rexomp-next (architecture §11).
+//! Pure core of rexomp (architecture §11).
 //!
 //! No IO: no `std::fs`, `std::process`, networking or tokio, and time only through [`clock::Clock`].
 //! The dependency-rule test and this crate's `clippy.toml` enforce it.
