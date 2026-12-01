@@ -68,6 +68,7 @@ pub struct Entry {
     pub diffstat: Option<String>,
     pub usage: Option<String>,
     pub behind: usize,
+    pub task: Option<String>,
 }
 
 pub enum Confirmed {

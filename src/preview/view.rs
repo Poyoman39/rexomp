@@ -19,47 +19,61 @@ fn to_state_span(entry: &Entry) -> Option<Span<'static>> {
     }
 }
 
-fn build_entry_item(entry: &Entry) -> ListItem<'static> {
+fn build_entry_item(entry: &Entry, width: usize) -> ListItem<'static> {
     let branch = if entry.worktree.is_some() {
         entry.branch.clone().light_green().bold()
     } else {
         entry.branch.clone().dark_gray()
     };
+    let head: Vec<Span<'static>> = iter::once(branch)
+        .chain(
+            to_state_span(entry)
+                .into_iter()
+                .flat_map(|state| [Span::from("  "), state]),
+        )
+        .collect();
+    let tail: Vec<Span<'static>> = entry
+        .diffstat
+        .iter()
+        .flat_map(|diffstat| {
+            iter::once(Span::from("  "))
+                .chain(diffstat.split_inclusive(' ').map(|part| {
+                    let text = part.to_owned();
+                    if part.starts_with('+') {
+                        text.green().dim()
+                    } else if part.starts_with('-') {
+                        text.red().dim()
+                    } else {
+                        text.dark_gray()
+                    }
+                }))
+                .collect::<Vec<_>>()
+        })
+        .chain(
+            entry
+                .usage
+                .clone()
+                .into_iter()
+                .flat_map(|usage| [Span::from("  "), usage.dark_gray()]),
+        )
+        .chain(
+            (entry.behind > 0)
+                .then(|| [Span::from("  "), format!("↓{}", entry.behind).yellow()])
+                .into_iter()
+                .flatten(),
+        )
+        .collect();
+    let separator = " · ";
+    let room = width.saturating_sub(
+        head.iter().chain(&tail).map(Span::width).sum::<usize>() + Span::raw(separator).width(),
+    );
+    let task = entry
+        .task
+        .as_ref()
+        .into_iter()
+        .flat_map(|task| [separator.dark_gray(), to_fitted(task, room).light_yellow()]);
     ListItem::new(Line::from(
-        iter::once(branch)
-            .chain(
-                to_state_span(entry)
-                    .into_iter()
-                    .flat_map(|state| [Span::from("  "), state]),
-            )
-            .chain(entry.diffstat.iter().flat_map(|diffstat| {
-                iter::once(Span::from("  "))
-                    .chain(diffstat.split_inclusive(' ').map(|part| {
-                        let text = part.to_owned();
-                        if part.starts_with('+') {
-                            text.green().dim()
-                        } else if part.starts_with('-') {
-                            text.red().dim()
-                        } else {
-                            text.dark_gray()
-                        }
-                    }))
-                    .collect::<Vec<_>>()
-            }))
-            .chain(
-                entry
-                    .usage
-                    .clone()
-                    .into_iter()
-                    .flat_map(|usage| [Span::from("  "), usage.dark_gray()]),
-            )
-            .chain(
-                (entry.behind > 0)
-                    .then(|| [Span::from("  "), format!("↓{}", entry.behind).yellow()])
-                    .into_iter()
-                    .flatten(),
-            )
-            .collect::<Vec<_>>(),
+        head.into_iter().chain(task).chain(tail).collect::<Vec<_>>(),
     ))
 }
 
@@ -276,7 +290,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .collect();
     let worktree_items = app.entries.as_ref().map_or_else(
         |error| vec![ListItem::new(Line::from(error.clone()).red())],
-        |entries| entries.iter().map(build_entry_item).collect(),
+        |entries| {
+            entries
+                .iter()
+                .map(|entry| {
+                    build_entry_item(entry, usize::from(worktrees.width.saturating_sub(2)))
+                })
+                .collect()
+        },
     );
     panel(frame, app, Panel::Issues, issues, issue_items);
     panel(frame, app, Panel::Worktrees, worktrees, worktree_items);
