@@ -876,7 +876,9 @@ impl DashHost {
                 } else {
                     "Open"
                 };
-                let activity = if status == "waiting" {
+                let activity = if removing {
+                    "removing…".to_owned()
+                } else if status == "waiting" {
                     "Waits for your answer".to_owned()
                 } else {
                     report["activity"].as_str().filter(|a| !a.is_empty()).unwrap_or(if agent == "idle" { "Idle" } else { "" }).to_owned()
