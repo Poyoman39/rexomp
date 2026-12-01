@@ -159,6 +159,15 @@ pub const ECLIPS: [Sprite; 2] = [
     ],
 ];
 
+pub const CRESCENT: [&str; 6] = [
+    "##......................##",
+    ".###..................###.",
+    "..#####............#####..",
+    "...####################...",
+    ".....################.....",
+    "........##########........",
+];
+
 pub fn pixel(rows: &[&str], flip: bool, column: i32, row: i32) -> Option<u8> {
     let width = rows.first().map_or(0, |first| first.len());
     let column = usize::try_from(if flip {

@@ -1,5 +1,5 @@
 use super::holiday::{self, Holiday};
-use super::sprite::{CHOMP, ECLIPS, Pose, SLEEP, WALK, WIDTH};
+use super::sprite::{CHOMP, CRESCENT, ECLIPS, Pose, SLEEP, WALK, WIDTH};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Style};
 
@@ -53,6 +53,22 @@ enum Look {
     Sleep,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scene {
+    Chase,
+    Duel,
+    Nap,
+    Moon,
+}
+
+struct Rival {
+    x: i32,
+    y: i32,
+    right: bool,
+    frame: usize,
+    speech: Option<&'static str>,
+}
+
 pub struct Saver {
     width: u16,
     height: u16,
@@ -73,6 +89,8 @@ pub struct Saver {
     speech: Option<(&'static str, u16)>,
     eclips: Option<i32>,
     holiday: Option<Holiday>,
+    scene: Option<Scene>,
+    rival: Option<Rival>,
 }
 
 const CREAM: Color = Color::Rgb(255, 246, 220);
@@ -126,15 +144,62 @@ fn is_word(character: char) -> bool {
     character.is_alphanumeric() || "()[]{}-+_.,:;'/#@!?=<>".contains(character)
 }
 
+fn is_staged(scene: Option<Scene>) -> bool {
+    matches!(scene, Some(Scene::Chase | Scene::Duel | Scene::Nap))
+}
+
+fn to_f32(value: i32) -> f32 {
+    f32::from(i16::try_from(value).unwrap_or(0))
+}
+
+fn eclips_pose(x: i32, y: i32, right: bool, frame: usize) -> Pose {
+    Pose {
+        rows: &ECLIPS[frame],
+        flip: !right,
+        x,
+        y,
+        hat: &[],
+        ground: &[],
+        body: Color::Rgb(176, 190, 214),
+    }
+}
+
+fn mound(width: u16) -> Vec<Vec<(String, Color)>> {
+    let center = i32::from(width) / 2;
+    let letters = "pistachejavamooncat".chars().collect::<Vec<_>>();
+    let colors = [
+        Color::Rgb(TEXT.0, TEXT.1, TEXT.2),
+        Color::Rgb(240, 198, 116),
+        Color::Rgb(138, 190, 183),
+    ];
+    (0..i32::from(width))
+        .map(|column| {
+            (0..4 - (column - center).abs() / 3)
+                .map(|level| {
+                    let index = usize::try_from(column * 7 + level * 3).unwrap_or(0);
+                    (
+                        letters[index % letters.len()].to_string(),
+                        colors[index % colors.len()],
+                    )
+                })
+                .collect()
+        })
+        .collect()
+}
+
 impl Saver {
-    pub fn new(width: u16, height: u16, seed: u32, force_eclips: bool) -> Saver {
+    pub fn new(width: u16, height: u16, seed: u32, scene: Option<Scene>) -> Saver {
         Saver {
             width,
             height,
             tick: 0,
             eaten: vec![false; usize::from(width) * usize::from(height)],
             particles: Vec::new(),
-            pile: vec![Vec::new(); usize::from(width)],
+            pile: if scene == Some(Scene::Nap) {
+                mound(width)
+            } else {
+                vec![Vec::new(); usize::from(width)]
+            },
             seed: seed | 1,
             x: -WIDTH,
             y: 2,
@@ -143,16 +208,34 @@ impl Saver {
             right: true,
             look: Look::Walk,
             phase: Phase::Dusk(40),
-            dim: 1.0,
+            dim: if is_staged(scene) { NIGHT } else { 1.0 },
             snores: 0,
             speech: None,
-            eclips: force_eclips.then_some(i32::from(width)),
+            eclips: None,
             holiday: holiday::get_today(),
+            scene,
+            rival: None,
         }
     }
 
     pub fn fits(&self, buffer: &Buffer) -> bool {
         (buffer.area.width, buffer.area.height) == (self.width, self.height)
+    }
+
+    fn staged(&self) -> bool {
+        is_staged(self.scene)
+    }
+
+    fn frame(&self) -> usize {
+        usize::try_from(self.tick / 2 % 2).unwrap_or(0)
+    }
+
+    fn moment(&self, period: i32) -> i32 {
+        i32::try_from(self.tick).map_or(0, |tick| tick % period.max(1))
+    }
+
+    fn bottom(&self) -> i32 {
+        (2 * i32::from(self.height) - 16).max(2)
     }
 
     fn random(&mut self, below: u32) -> u32 {
@@ -176,7 +259,7 @@ impl Saver {
     fn pose(&self) -> Pose {
         Pose {
             rows: match self.look {
-                Look::Walk => &WALK[usize::try_from(self.tick / 2 % 2).unwrap_or(0)],
+                Look::Walk => &WALK[self.frame()],
                 Look::Chomp => &CHOMP,
                 Look::Sleep => &SLEEP,
             },
@@ -318,13 +401,21 @@ impl Saver {
         self.eclips = self.eclips.map(|x| x - 1).filter(|&x| x > -WIDTH);
         self.settle_particles();
         self.sprinkle();
-        self.phase = match self.phase {
-            Phase::Dusk(left) => self.dusk(left),
-            Phase::Feast(left) => self.feast(screen, left),
-            Phase::Tired => self.tired(),
-            Phase::Asleep(left) => self.asleep(left),
-            Phase::Nibble(left) => self.nibble(left),
-        };
+        if !self.staged() {
+            self.phase = match self.phase {
+                Phase::Dusk(left) => self.dusk(left),
+                Phase::Feast(left) => self.feast(screen, left),
+                Phase::Tired => self.tired(),
+                Phase::Asleep(left) => self.asleep(left),
+                Phase::Nibble(left) => self.nibble(left),
+            };
+        }
+        self.rival = self.scene.map(|scene| match scene {
+            Scene::Chase => self.chase(),
+            Scene::Duel => self.duel(),
+            Scene::Nap => self.nap(),
+            Scene::Moon => self.moon(),
+        });
     }
 
     fn dusk(&mut self, left: u16) -> Phase {
@@ -332,7 +423,8 @@ impl Saver {
         if left == 0 {
             self.x = -WIDTH;
             self.speech = Some(("Pistaaache!", 40));
-            self.eclips = (self.random(10) == 0).then_some(i32::from(self.width));
+            self.eclips =
+                (self.random(10) == 0 && self.scene.is_none()).then_some(i32::from(self.width));
             Phase::Feast(360)
         } else {
             Phase::Dusk(left - 1)
@@ -435,6 +527,15 @@ impl Saver {
 
     fn asleep(&mut self, left: u16) -> Phase {
         self.look = Look::Sleep;
+        self.snore();
+        if left == 0 {
+            Phase::Nibble(8)
+        } else {
+            Phase::Asleep(left - 1)
+        }
+    }
+
+    fn snore(&mut self) {
         if self.tick.is_multiple_of(9) {
             self.snores += 1;
             let symbol = if self.snores.is_multiple_of(3) {
@@ -444,11 +545,6 @@ impl Saver {
             };
             let (x, y) = ((self.x + 15) as f32, (self.y / 2 + 4) as f32);
             self.float(x, y, symbol, Color::Rgb(170, 160, 235), 26);
-        }
-        if left == 0 {
-            Phase::Nibble(8)
-        } else {
-            Phase::Asleep(left - 1)
         }
     }
 
@@ -474,6 +570,126 @@ impl Saver {
         let rest = 60 + u16::try_from(self.random(60)).unwrap_or(0);
         self.right = true;
         Phase::Asleep(rest)
+    }
+
+    fn chase(&mut self) -> Rival {
+        let stop = i32::from(self.width) - WIDTH - 2;
+        let gap = WIDTH + 8;
+        let run = (stop + WIDTH) / 2;
+        let roar = run + 36;
+        let flee = roar + (stop - gap + WIDTH) / 3 + 1;
+        let moment = self.moment(flee + 12);
+        let roaring = (run..roar).contains(&moment);
+        self.x = (2 * moment - WIDTH).min(stop);
+        self.y = self.bottom();
+        self.right = moment < run;
+        self.look = if roaring { Look::Chomp } else { Look::Walk };
+        self.speech = roaring.then_some(("Piii-RAWR!", 0));
+        Rival {
+            x: if moment < roar {
+                self.x - gap
+            } else {
+                stop - gap - 3 * (moment - roar)
+            },
+            y: self.y,
+            right: moment < roar,
+            frame: if roaring { 0 } else { self.frame() },
+            speech: None,
+        }
+    }
+
+    fn duel(&mut self) -> Rival {
+        let center = i32::from(self.width) / 2;
+        let pistache_turn = self.tick / 30 % 2 == 1;
+        self.x = center - WIDTH - 3 + i32::from(pistache_turn);
+        self.y = self.bottom();
+        self.right = true;
+        self.look = if pistache_turn && (self.tick / 3).is_multiple_of(2) {
+            Look::Chomp
+        } else {
+            Look::Walk
+        };
+        self.speech = pistache_turn.then_some(("Grrr-ommit!", 0));
+        Rival {
+            x: center + 3 - i32::from(!pistache_turn),
+            y: self.y,
+            right: false,
+            frame: self.frame(),
+            speech: (!pistache_turn).then_some("Java is better!"),
+        }
+    }
+
+    fn nap(&mut self) -> Rival {
+        let width = i32::from(self.width);
+        let target = width / 2 + 11;
+        let steal = 2 * (width - target) + 8;
+        let flee = (width - target) / 2 + WIDTH / 2 + 2;
+        let moment = self.moment(steal + flee + 10);
+        if moment == 0 {
+            self.pile = mound(self.width);
+        }
+        (self.x, self.y) = self.bed();
+        self.right = true;
+        self.look = if moment < steal {
+            Look::Sleep
+        } else {
+            Look::Walk
+        };
+        if moment < steal {
+            self.snore();
+        }
+        if moment == steal {
+            self.steal(target, flee);
+        }
+        self.speech = (steal..steal + 40)
+            .contains(&moment)
+            .then_some(("Hey! My letter!", 0));
+        Rival {
+            x: if moment < steal {
+                (width - moment / 2).max(target)
+            } else {
+                target + 2 * (moment - steal)
+            },
+            y: self.bottom(),
+            right: moment >= steal,
+            frame: if moment < steal {
+                usize::try_from(self.tick / 4 % 2).unwrap_or(0)
+            } else {
+                self.frame()
+            },
+            speech: None,
+        }
+    }
+
+    fn steal(&mut self, target: i32, flee: i32) {
+        let column = usize::try_from(target - 1).unwrap_or(0);
+        if let Some((symbol, color)) = self.pile.get_mut(column).and_then(Vec::pop) {
+            self.particles.push(Particle {
+                x: to_f32(target + 16),
+                y: to_f32((self.bottom() + 6) / 2),
+                vx: 2.0,
+                vy: 0.0,
+                gravity: 0.0,
+                symbol,
+                color,
+                ttl: u16::try_from(flee).unwrap_or(0),
+                kind: Kind::Float,
+            });
+        }
+    }
+
+    fn moon(&self) -> Rival {
+        let lines = ["Java is better!", "Hmph. Show-off.", "Save me a letter!"];
+        Rival {
+            x: (i32::from(self.width) - WIDTH - 8).max(4),
+            y: 4,
+            right: false,
+            frame: 0,
+            speech: usize::try_from(self.tick / 100 % 3)
+                .ok()
+                .and_then(|index| lines.get(index).copied())
+                .filter(|_| self.tick / 50 % 2 == 1),
+        }
     }
 
     pub fn draw(&self, buffer: &mut Buffer) {
@@ -518,22 +734,31 @@ impl Saver {
                 cell.set_symbol(&particle.symbol).set_fg(particle.color);
             }
         });
-        if !matches!(self.phase, Phase::Dusk(_)) {
+        if self.staged() || !matches!(self.phase, Phase::Dusk(_)) {
             self.pose().draw(buffer);
         }
         if let Some(x) = self.eclips {
-            let bottom = (2 * i32::from(height) - 16).max(2);
-            Pose {
-                rows: &ECLIPS[usize::try_from(self.tick / 2 % 2).unwrap_or(0)],
-                flip: true,
-                x,
-                y: bottom,
-                hat: &[],
-                ground: &[],
-                body: Color::Rgb(176, 190, 214),
-            }
-            .draw(buffer);
+            let bottom = self.bottom();
+            eclips_pose(x, bottom, false, self.frame()).draw(buffer);
             draw_speech(buffer, "Java is better!", x, bottom);
+        }
+        if let Some(rival) = &self.rival {
+            if self.scene == Some(Scene::Moon) {
+                Pose {
+                    rows: &CRESCENT,
+                    flip: false,
+                    x: rival.x - 4,
+                    y: rival.y + 15,
+                    hat: &[],
+                    ground: &[],
+                    body: Color::Rgb(240, 198, 116),
+                }
+                .draw(buffer);
+            }
+            eclips_pose(rival.x, rival.y, rival.right, rival.frame).draw(buffer);
+            if let Some(text) = rival.speech {
+                draw_speech(buffer, text, rival.x, rival.y);
+            }
         }
         if let Some((text, _)) = self.speech {
             draw_speech(buffer, text, self.x, self.y);
