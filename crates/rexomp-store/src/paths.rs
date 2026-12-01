@@ -180,6 +180,26 @@ impl StateDir {
         self.path.join("memory")
     }
 
+    /// `core.sock`, or `/tmp/rexomp-<uid>/<id>.sock` when that path is too long for a Unix
+    /// socket (macOS allows 104 bytes, §12.4).
+    pub fn socket(&self) -> PathBuf {
+        let path = self.path.join("core.sock");
+        if path.as_os_str().len() <= 100 {
+            return path;
+        }
+        let uid = fs::metadata(&self.path).map_or(0, |meta| {
+            use std::os::unix::fs::MetadataExt;
+            meta.uid()
+        });
+        let name = self
+            .path
+            .file_name()
+            .map_or_else(|| "core".into(), |n| n.to_os_string());
+        PathBuf::from(format!("/tmp/rexomp-{uid}"))
+            .join(name)
+            .with_extension("sock")
+    }
+
     pub fn inbox_new(&self) -> PathBuf {
         self.path.join("inbox").join("new")
     }

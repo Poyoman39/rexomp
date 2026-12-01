@@ -8,6 +8,7 @@ pub mod clock;
 pub mod error;
 pub mod files;
 pub mod import;
+pub mod inbox;
 pub mod intents;
 pub mod journal;
 pub mod memory;

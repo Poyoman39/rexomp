@@ -46,6 +46,8 @@ pub struct Drained {
     pub unchanged: usize,
     pub rejected: usize,
     pub duplicates: usize,
+    /// State files that changed, for `state.changed` notifications.
+    pub docs: Vec<Doc>,
     /// Set when draining stopped at an intent this binary cannot read (written by a newer rexomp).
     pub blocked: Option<String>,
 }
@@ -118,6 +120,11 @@ impl<'c> Applier<'c> {
             MemoryFiles::derive(&applier.dir, &applier.state, kit)?;
         }
         Ok(applier)
+    }
+
+    /// The last applied sequence number.
+    pub fn seq(&self) -> u64 {
+        self.seq
     }
 
     pub fn state(&self) -> &State {
@@ -213,6 +220,9 @@ impl<'c> Applier<'c> {
         if effect == Effect::Changed {
             self.write(intent.op.doc(), &next, seq)?;
             drained.changed += 1;
+            if !drained.docs.contains(&intent.op.doc()) {
+                drained.docs.push(intent.op.doc());
+            }
         } else {
             drained.unchanged += 1;
         }
