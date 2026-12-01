@@ -160,6 +160,10 @@ fn text(result: crate::Result<String>) -> Result<String, String> {
     result.map_err(|error| error.to_string())
 }
 
+fn to_status(result: Result<String, String>) -> (String, bool) {
+    result.map_or_else(|error| (error, true), |message| (message, false))
+}
+
 impl App {
     pub fn new(
         notion: Option<Notion>,
@@ -209,7 +213,19 @@ impl App {
     }
 
     pub fn pending(&self) -> bool {
-        !self.loaded || self.busy.is_some() || self.extras_loading()
+        !self.loaded || self.busy.is_some() || !self.removing.is_empty() || self.extras_loading()
+    }
+
+    pub fn get_busy_label(&self) -> Option<String> {
+        self.busy.clone().or_else(|| {
+            (!self.removing.is_empty()).then(|| {
+                format!(
+                    "Removing {} worktree{}",
+                    self.removing.len(),
+                    if self.removing.len() == 1 { "" } else { "s" }
+                )
+            })
+        })
     }
 
     pub fn extras_loading(&self) -> bool {
@@ -310,18 +326,9 @@ impl App {
                             },
                         });
                     }
-                    result => {
-                        if let Err(error) = &result {
-                            self.status = Some((error.clone(), true));
-                        } else if let Ok(message) = &result {
-                            self.status = Some((message.clone(), false));
-                        }
-                    }
+                    result => self.status = Some(to_status(result)),
                 }
                 self.removing.remove(&branch);
-                if self.removing.is_empty() {
-                    self.busy = None;
-                }
                 self.refresh();
             }
             Message::Created { ticket, result } => {
@@ -493,7 +500,8 @@ impl App {
                 .unwrap_or_default(),
             Panel::Worktrees => {
                 let new = Button::new(KeyCode::Char('n'), "New worktree", Kind::New);
-                let standard = match self.entry() {
+                let entry = self.entry().filter(|_| !self.is_removing());
+                let standard = match entry {
                     Some(Entry {
                         worktree: Some(_), ..
                     }) => [
@@ -583,8 +591,16 @@ impl App {
             .get_entry()
     }
 
+    fn is_removing(&self) -> bool {
+        self.entry()
+            .is_some_and(|entry| self.removing.contains(&entry.branch))
+    }
+
     pub fn worktree(&self) -> Option<&Worktree> {
-        self.entry()?.worktree.as_ref()
+        self.entry()
+            .filter(|_| !self.is_removing())?
+            .worktree
+            .as_ref()
     }
 
     fn selectable(&self, panel: Panel) -> Vec<usize> {
@@ -631,7 +647,7 @@ impl App {
 
     fn report(&mut self, result: Result<String, String>) {
         self.busy = None;
-        self.status = Some(result.map_or_else(|error| (error, true), |message| (message, false)));
+        self.status = Some(to_status(result));
     }
 
     fn activate(&mut self) {
@@ -658,7 +674,10 @@ impl App {
     }
 
     fn close_tab(&mut self) {
-        let Some(entry) = self.entry().filter(|entry| entry.worktree.is_none()) else {
+        let Some(entry) = self
+            .entry()
+            .filter(|entry| entry.worktree.is_none() && !self.is_removing())
+        else {
             return;
         };
         let branch = entry.branch.clone();
@@ -689,7 +708,7 @@ impl App {
     pub(super) fn rebase(&mut self) {
         let Some(entry) = self
             .entry()
-            .filter(|entry| entry.worktree.is_some() && entry.behind > 0)
+            .filter(|entry| entry.worktree.is_some() && entry.behind > 0 && !self.is_removing())
         else {
             return;
         };
@@ -716,13 +735,6 @@ impl App {
                     .clone()
                     .unwrap_or_else(|| worktree.path.clone());
                 self.removing.insert(branch);
-                if self.busy.is_none() {
-                    self.busy = Some(format!(
-                        "Removing {} worktree{}",
-                        self.removing.len(),
-                        if self.removing.len() == 1 { "" } else { "s" }
-                    ));
-                }
                 worker::spawn(&self.sender, move || Message::Removed {
                     result: text(actions::remove(&worktree, force)),
                     worktree,
