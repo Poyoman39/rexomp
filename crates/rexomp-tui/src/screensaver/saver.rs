@@ -218,18 +218,14 @@ fn mound(width: u16) -> Vec<Vec<(String, Color)>> {
 }
 
 impl Saver {
-    pub fn new(width: u16, height: u16, seed: u32, lullaby: bool) -> Saver {
+    pub fn new(width: u16, height: u16, seed: u32) -> Saver {
         Saver {
             width,
             height,
             tick: 0,
             eaten: vec![false; usize::from(width) * usize::from(height)],
             particles: Vec::new(),
-            pile: if lullaby {
-                mound(width)
-            } else {
-                vec![Vec::new(); usize::from(width)]
-            },
+            pile: vec![Vec::new(); usize::from(width)],
             seed: seed | 1,
             x: -WIDTH,
             y: 2,
@@ -238,11 +234,11 @@ impl Saver {
             right: true,
             look: Look::Walk,
             phase: Phase::Dusk(40),
-            dim: if lullaby { NIGHT } else { 1.0 },
+            dim: 1.0,
             snores: 0,
             speech: None,
             holiday: holiday::get_today(),
-            lullaby: lullaby.then_some(0),
+            lullaby: None,
             rival: None,
             taunt: None,
             loot: None,
