@@ -60,6 +60,14 @@ enum DebugCommand {
         #[command(subcommand)]
         command: PaneAction,
     },
+    /// [debug] Open a scratch tab to try how screensavers coordinate across panes.
+    #[command(hide = true)]
+    ScreensaverDemo {
+        #[arg(long, hide = true)]
+        pane: Option<String>,
+        #[arg(long, hide = true)]
+        dir: Option<std::path::PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -102,6 +110,9 @@ pub fn run(args: Args) -> ExitCode {
         } => return with_ctx(|ctx| super::panes::layout(ctx, LayoutAction::Plan { anchor })),
         DebugCommand::Pane { command } => {
             return with_ctx(|ctx| super::panes::pane(ctx, command));
+        }
+        DebugCommand::ScreensaverDemo { pane, dir } => {
+            return super::screensaver_demo::run(pane, dir);
         }
     };
     let dir = match Shared::state_dir() {

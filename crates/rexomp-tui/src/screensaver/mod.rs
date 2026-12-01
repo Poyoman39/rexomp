@@ -1,4 +1,5 @@
 pub mod holiday;
+pub mod demo;
 mod saver;
 pub mod sprite;
 

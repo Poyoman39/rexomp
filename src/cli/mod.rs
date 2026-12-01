@@ -14,5 +14,6 @@ pub mod panes;
 pub mod plugin;
 mod probe;
 pub mod project;
+mod screensaver_demo;
 mod shared;
 pub mod update;
