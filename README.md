@@ -33,7 +33,7 @@ Installing from a checkout: [Development](docs/development.md).
 
 - **One master agent per project.** It spawns workers, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
 - **One tab and one worktree per worker.** Each worker gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits and pull request, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
-- **Start work from your tickets.** The Issues panel lists your Notion tickets and the pull requests awaiting your review; `Start work` asks the master for a worker.
+- **Start work from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Start work` asks the master for a worker.
 - **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
 - **Guided first run.** Onboarding walks you through settings and dashboard templates, and a what's new panel shows what a new version added.
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
