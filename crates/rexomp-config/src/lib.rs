@@ -11,6 +11,7 @@ mod load;
 mod render;
 mod schema;
 pub mod scripts;
+mod setup;
 mod tree;
 mod views;
 
@@ -18,7 +19,8 @@ pub use load::{
     Files, LayerState, LayerStatus, Loaded, Loader, Project, RealFiles, Sources, build,
 };
 pub use render::render;
-pub use schema::{Diagnostic, Severity};
+pub use schema::{Choice, Diagnostic, KeyInfo, Severity, keys};
+pub use setup::SetupProgress;
 pub use tree::{Layer, Node, Origin, Tree, Value, get};
 pub use views::{Config, Location, Models, Placement, Timeouts, User, Zed};
 

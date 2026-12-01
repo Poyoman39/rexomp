@@ -22,6 +22,7 @@ notify = "8.2.0"
 proptest = "1.11.0"
 ratatui = "0.30.2"
 rustix = { version = "1.1.6", features = ["event", "fs", "process", "pty", "termios"] }
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
@@ -75,6 +76,7 @@ rexomp-store = { path = "crates/rexomp-store" }
 rexomp-tui = { path = "crates/rexomp-tui" }
 serde_json.workspace = true
 signal-hook.workspace = true
+toml_edit.workspace = true
 tracing-subscriber.workspace = true
 tracing.workspace = true
 
