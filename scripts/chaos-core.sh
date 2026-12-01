@@ -25,7 +25,7 @@ printf '# Brief\n\nChaos.\n' > "$T/brief.md"
 SESSION=$(rex --timeout 5s new "rexomp-chaos-$$" -c "$T/repo" --json -- sh | sed -n 's/.*"session_id": *"\([^"]*\)".*/\1/p' | head -1)
 REX_BLOCK=$(rex --timeout 5s block ls -s "$SESSION" --json | sed -n 's/.*"block_id": *"\([^"]*\)".*/\1/p' | head -1)
 export REX_BLOCK
-cleanup() { kill $KILLER $M1 $M2 2>/dev/null; "$BIN" core stop >/dev/null 2>&1; rex --timeout 5s kill "$SESSION" >/dev/null 2>&1; }
+cleanup() { kill $KILLER $M1 $M2 ${CORE:-} 2>/dev/null; "$BIN" core stop >/dev/null 2>&1; rex --timeout 5s kill "$SESSION" >/dev/null 2>&1; }
 trap cleanup EXIT
 
 "$BIN" debug inbox deliver --master m1 --transcript "$T/m1.jsonl" --watch 2>>"$errors" & M1=$!
@@ -56,7 +56,7 @@ deadline=$(( $(date +%s) + 120 ))
 until [ "$(ls "$REXOMP_STATE/memory/summaries/archive" 2>/dev/null | wc -l)" -ge "$WORKERS" ] || [ "$(date +%s)" -ge $deadline ]; do sleep 1; done
 kill $KILLER; wait $KILLER 2>/dev/null
 # A foreground core: autostart may be throttled right after so many deaths.
-"$BIN" core run >/dev/null 2>&1 &
+"$BIN" core run >/dev/null 2>&1 & CORE=$!
 # The dead m2's claims are recovered on the core's 15 s sweep.
 sleep 20
 "$BIN" core status > "$T/status.txt" 2>&1
