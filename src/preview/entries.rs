@@ -42,6 +42,15 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
                 .as_deref()
                 .and_then(|main| git::behind(&worktree.path, main))
                 .unwrap_or(0);
+            let task = matches!(state, Some(session::State::Working))
+                .then(|| session::read_todo(Path::new(&worktree.path)))
+                .flatten()
+                .and_then(|items| {
+                    items
+                        .into_iter()
+                        .find(|item| item.status == "in_progress")
+                        .map(|item| item.content)
+                });
             Entry {
                 branch,
                 worktree: Some(worktree),
@@ -50,6 +59,7 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
                 diffstat,
                 usage,
                 behind,
+                task,
             }
         })
         .collect();
@@ -69,6 +79,7 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
             diffstat: None,
             usage: None,
             behind: 0,
+            task: None,
         })
         .collect();
     Ok(opened.into_iter().chain(removed).collect())
