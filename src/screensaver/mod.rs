@@ -4,7 +4,6 @@ pub mod sprite;
 
 use ratatui::buffer::Buffer;
 use saver::Saver;
-pub use saver::Scene;
 use std::time::{Duration, Instant};
 
 pub const FRAME: Duration = Duration::from_millis(83);
@@ -65,25 +64,25 @@ impl Idle {
                 .is_some_and(|after| self.last_input.elapsed() >= after)
     }
 
-    fn start_saver(&mut self, screen: Buffer, scene: Option<Scene>) {
+    fn start_saver(&mut self, screen: Buffer, lullaby: bool) {
         let seed =
             u32::try_from(self.last_input.elapsed().as_nanos() % u128::from(u32::MAX)).unwrap_or(1);
         self.saver = Some(Saver::new(
             screen.area.width,
             screen.area.height,
             seed,
-            scene,
+            lullaby,
         ));
         self.screen = Some(screen);
         self.next_frame = Instant::now();
     }
 
     pub fn start(&mut self, screen: Buffer) {
-        self.start_saver(screen, None);
+        self.start_saver(screen, false);
     }
 
-    pub fn start_scene(&mut self, screen: Buffer, scene: Scene) {
-        self.start_saver(screen, Some(scene));
+    pub fn start_lullaby(&mut self, screen: Buffer) {
+        self.start_saver(screen, true);
     }
 
     pub fn wait(&self, refresh: Instant) -> Duration {

@@ -53,20 +53,36 @@ enum Look {
     Sleep,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Scene {
-    Chase,
-    Duel,
-    Nap,
-    Moon,
-}
+const PISTACHE_LINES: [&str; 7] = [
+    "Hey! My letter!",
+    "Piii-RAWR!",
+    "Grrr-ommit!",
+    "Go back to your moon!",
+    "Java? Ew.",
+    "Thief! Merge conflict!",
+    "I saw that, moon cat!",
+];
+
+const ECLIPS_LINES: [&str; 5] = [
+    "Java is better!",
+    "Hmph. Show-off.",
+    "Save me a letter!",
+    "Mine now. Like a Java bean.",
+    "Shhh...",
+];
 
 struct Rival {
     x: i32,
     y: i32,
     right: bool,
     frame: usize,
-    speech: Option<&'static str>,
+}
+
+struct Trip {
+    reach: i32,
+    steal: i32,
+    arrive: i32,
+    end: i32,
 }
 
 pub struct Saver {
@@ -87,10 +103,13 @@ pub struct Saver {
     dim: f32,
     snores: u32,
     speech: Option<(&'static str, u16)>,
-    eclips: Option<i32>,
     holiday: Option<Holiday>,
-    scene: Option<Scene>,
+    lullaby: Option<u32>,
     rival: Option<Rival>,
+    taunt: Option<(&'static str, u16)>,
+    loot: Option<(String, Color)>,
+    pistache_line: usize,
+    eclips_line: usize,
 }
 
 const CREAM: Color = Color::Rgb(255, 246, 220);
@@ -144,8 +163,19 @@ fn is_word(character: char) -> bool {
     character.is_alphanumeric() || "()[]{}-+_.,:;'/#@!?=<>".contains(character)
 }
 
-fn is_staged(scene: Option<Scene>) -> bool {
-    matches!(scene, Some(Scene::Chase | Scene::Duel | Scene::Nap))
+fn travel(from: i32, to: i32, elapsed: i32) -> i32 {
+    from + (to - from).signum() * elapsed.clamp(0, (to - from).abs())
+}
+
+fn put(buffer: &mut Buffer, x: i32, y: i32, symbol: &str, color: Color) {
+    if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y))
+        && x < buffer.area.width
+        && y < buffer.area.height
+    {
+        let cell = &mut buffer[(x, y)];
+        cell.reset();
+        cell.set_symbol(symbol).set_fg(color);
+    }
 }
 
 fn to_f32(value: i32) -> f32 {
@@ -188,14 +218,14 @@ fn mound(width: u16) -> Vec<Vec<(String, Color)>> {
 }
 
 impl Saver {
-    pub fn new(width: u16, height: u16, seed: u32, scene: Option<Scene>) -> Saver {
+    pub fn new(width: u16, height: u16, seed: u32, lullaby: bool) -> Saver {
         Saver {
             width,
             height,
             tick: 0,
             eaten: vec![false; usize::from(width) * usize::from(height)],
             particles: Vec::new(),
-            pile: if scene == Some(Scene::Nap) {
+            pile: if lullaby {
                 mound(width)
             } else {
                 vec![Vec::new(); usize::from(width)]
@@ -208,13 +238,16 @@ impl Saver {
             right: true,
             look: Look::Walk,
             phase: Phase::Dusk(40),
-            dim: if is_staged(scene) { NIGHT } else { 1.0 },
+            dim: if lullaby { NIGHT } else { 1.0 },
             snores: 0,
             speech: None,
-            eclips: None,
             holiday: holiday::get_today(),
-            scene,
+            lullaby: lullaby.then_some(0),
             rival: None,
+            taunt: None,
+            loot: None,
+            pistache_line: 0,
+            eclips_line: 0,
         }
     }
 
@@ -222,20 +255,52 @@ impl Saver {
         (buffer.area.width, buffer.area.height) == (self.width, self.height)
     }
 
-    fn staged(&self) -> bool {
-        is_staged(self.scene)
-    }
-
     fn frame(&self) -> usize {
         usize::try_from(self.tick / 2 % 2).unwrap_or(0)
     }
 
-    fn moment(&self, period: i32) -> i32 {
-        i32::try_from(self.tick).map_or(0, |tick| tick % period.max(1))
+    fn moment(&self, start: u32, period: i32) -> i32 {
+        i32::try_from(self.tick - start).map_or(0, |elapsed| elapsed % period.max(1))
     }
 
     fn bottom(&self) -> i32 {
         (2 * i32::from(self.height) - 16).max(2)
+    }
+
+    fn home(&self) -> (i32, i32) {
+        (i32::from(self.width) / 2 + 10, 4)
+    }
+
+    fn prize(&self) -> i32 {
+        i32::from(self.width) / 2 + 9
+    }
+
+    fn home_rival(&self) -> Rival {
+        let (x, y) = self.home();
+        Rival {
+            x,
+            y,
+            right: false,
+            frame: 0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.pile = mound(self.width);
+        self.loot = None;
+    }
+
+    fn pistache_says(&mut self) {
+        self.speech = Some((
+            PISTACHE_LINES[self.pistache_line % PISTACHE_LINES.len()],
+            30,
+        ));
+        self.pistache_line += 1;
+    }
+
+    fn eclips_says(&mut self) {
+        self.taunt = Some((ECLIPS_LINES[self.eclips_line % ECLIPS_LINES.len()], 30));
+        self.eclips_line += 1;
     }
 
     fn random(&mut self, below: u32) -> u32 {
@@ -398,10 +463,12 @@ impl Saver {
         self.speech = self
             .speech
             .and_then(|(text, left)| left.checked_sub(1).map(|left| (text, left)));
-        self.eclips = self.eclips.map(|x| x - 1).filter(|&x| x > -WIDTH);
+        self.taunt = self
+            .taunt
+            .and_then(|(text, left)| left.checked_sub(1).map(|left| (text, left)));
         self.settle_particles();
         self.sprinkle();
-        if !self.staged() {
+        if self.lullaby.is_none() {
             self.phase = match self.phase {
                 Phase::Dusk(left) => self.dusk(left),
                 Phase::Feast(left) => self.feast(screen, left),
@@ -410,12 +477,7 @@ impl Saver {
                 Phase::Nibble(left) => self.nibble(left),
             };
         }
-        self.rival = self.scene.map(|scene| match scene {
-            Scene::Chase => self.chase(),
-            Scene::Duel => self.duel(),
-            Scene::Nap => self.nap(),
-            Scene::Moon => self.moon(),
-        });
+        self.rival = self.lullaby.map(|start| self.serenade(start));
     }
 
     fn dusk(&mut self, left: u16) -> Phase {
@@ -423,8 +485,10 @@ impl Saver {
         if left == 0 {
             self.x = -WIDTH;
             self.speech = Some(("Pistaaache!", 40));
-            self.eclips =
-                (self.random(10) == 0 && self.scene.is_none()).then_some(i32::from(self.width));
+            if self.random(10) == 0 {
+                self.lullaby = Some(self.tick);
+                self.pile = mound(self.width);
+            }
             Phase::Feast(360)
         } else {
             Phase::Dusk(left - 1)
@@ -572,124 +636,122 @@ impl Saver {
         Phase::Asleep(rest)
     }
 
-    fn chase(&mut self) -> Rival {
-        let stop = i32::from(self.width) - WIDTH - 2;
-        let gap = WIDTH + 8;
-        let run = (stop + WIDTH) / 2;
-        let roar = run + 36;
-        let flee = roar + (stop - gap + WIDTH) / 3 + 1;
-        let moment = self.moment(flee + 12);
-        let roaring = (run..roar).contains(&moment);
-        self.x = (2 * moment - WIDTH).min(stop);
-        self.y = self.bottom();
-        self.right = moment < run;
-        self.look = if roaring { Look::Chomp } else { Look::Walk };
-        self.speech = roaring.then_some(("Piii-RAWR!", 0));
-        Rival {
-            x: if moment < roar {
-                self.x - gap
-            } else {
-                stop - gap - 3 * (moment - roar)
-            },
-            y: self.y,
-            right: moment < roar,
-            frame: if roaring { 0 } else { self.frame() },
-            speech: None,
+    fn trip(&self, column: i32) -> Trip {
+        let (home_x, home_y) = self.home();
+        let reach = (column + 1 - home_x)
+            .abs()
+            .max((self.bottom() - home_y).abs());
+        let steal = 2 * reach + 8;
+        let arrive = steal + reach;
+        Trip {
+            reach,
+            steal,
+            arrive,
+            end: arrive + 70,
         }
     }
 
-    fn duel(&mut self) -> Rival {
-        let center = i32::from(self.width) / 2;
-        let pistache_turn = self.tick / 30 % 2 == 1;
-        self.x = center - WIDTH - 3 + i32::from(pistache_turn);
-        self.y = self.bottom();
-        self.right = true;
-        self.look = if pistache_turn && (self.tick / 3).is_multiple_of(2) {
-            Look::Chomp
-        } else {
-            Look::Walk
-        };
-        self.speech = pistache_turn.then_some(("Grrr-ommit!", 0));
-        Rival {
-            x: center + 3 - i32::from(!pistache_turn),
-            y: self.y,
-            right: false,
-            frame: self.frame(),
-            speech: (!pistache_turn).then_some("Java is better!"),
+    fn theft(&mut self, moment: i32, column: i32) -> Rival {
+        let trip = self.trip(column);
+        let (home_x, home_y) = self.home();
+        let bottom = self.bottom();
+        if moment == trip.steal {
+            self.loot = self
+                .pile
+                .get_mut(usize::try_from(column).unwrap_or(0))
+                .and_then(Vec::pop);
+            self.pistache_says();
         }
-    }
-
-    fn nap(&mut self) -> Rival {
-        let width = i32::from(self.width);
-        let target = width / 2 + 11;
-        let steal = 2 * (width - target) + 8;
-        let flee = (width - target) / 2 + WIDTH / 2 + 2;
-        let moment = self.moment(steal + flee + 10);
-        if moment == 0 {
-            self.pile = mound(self.width);
+        if moment == trip.arrive {
+            self.eclips_says();
         }
+        let awake = (trip.steal..trip.arrive + 30).contains(&moment);
         (self.x, self.y) = self.bed();
-        self.right = true;
-        self.look = if moment < steal {
-            Look::Sleep
-        } else {
-            Look::Walk
-        };
-        if moment < steal {
+        self.right = home_x >= self.x;
+        self.look = if awake { Look::Walk } else { Look::Sleep };
+        if !awake {
             self.snore();
         }
-        if moment == steal {
-            self.steal(target, flee);
-        }
-        self.speech = (steal..steal + 40)
-            .contains(&moment)
-            .then_some(("Hey! My letter!", 0));
+        let faces_left = column + 1 + WIDTH <= i32::from(self.width);
+        let ground = if faces_left {
+            column + 1
+        } else {
+            column - WIDTH
+        };
+        let climb = moment - trip.steal;
+        let (x, y) = if climb < 0 {
+            (
+                travel(home_x, ground, moment / 2),
+                travel(home_y, bottom, moment / 2),
+            )
+        } else {
+            (travel(ground, home_x, climb), travel(bottom, home_y, climb))
+        };
         Rival {
-            x: if moment < steal {
-                (width - moment / 2).max(target)
+            x,
+            y,
+            right: if climb < 0 {
+                !faces_left
             } else {
-                target + 2 * (moment - steal)
+                climb < trip.reach && home_x > ground
             },
-            y: self.bottom(),
-            right: moment >= steal,
-            frame: if moment < steal {
+            frame: if (0..2 * trip.reach).contains(&moment) {
                 usize::try_from(self.tick / 4 % 2).unwrap_or(0)
-            } else {
+            } else if (0..trip.reach).contains(&climb) {
                 self.frame()
+            } else {
+                0
             },
-            speech: None,
         }
     }
 
-    fn steal(&mut self, target: i32, flee: i32) {
-        let column = usize::try_from(target - 1).unwrap_or(0);
-        if let Some((symbol, color)) = self.pile.get_mut(column).and_then(Vec::pop) {
-            self.particles.push(Particle {
-                x: to_f32(target + 16),
-                y: to_f32((self.bottom() + 6) / 2),
-                vx: 2.0,
-                vy: 0.0,
-                gravity: 0.0,
-                symbol,
-                color,
-                ttl: u16::try_from(flee).unwrap_or(0),
-                kind: Kind::Float,
-            });
+    fn serenade(&mut self, start: u32) -> Rival {
+        let column = self.prize();
+        let moment = self.moment(start, 130 + self.trip(column).end);
+        if moment == 0 {
+            self.reset();
+        }
+        if moment < 130 {
+            self.lull(moment);
+            self.home_rival()
+        } else {
+            self.theft(moment - 130, column)
         }
     }
 
-    fn moon(&self) -> Rival {
-        let lines = ["Java is better!", "Hmph. Show-off.", "Save me a letter!"];
-        Rival {
-            x: (i32::from(self.width) - WIDTH - 8).max(4),
-            y: 4,
-            right: false,
-            frame: 0,
-            speech: lines
-                .get(usize::try_from(self.tick / 100 % 3).unwrap_or(0))
-                .copied()
-                .filter(|_| self.tick / 50 % 2 == 1),
+    fn lull(&mut self, moment: i32) {
+        (self.x, self.y) = self.bed();
+        self.right = true;
+        self.look = if moment < 90 { Look::Walk } else { Look::Sleep };
+        if moment >= 90 {
+            self.snore();
         }
+        if moment < 120 && moment % 30 == 0 {
+            self.taunt = Some(("Shhh...", 30));
+        }
+        if moment < 120 && moment % 6 == 0 {
+            self.note();
+        }
+    }
+
+    fn note(&mut self) {
+        let (x, y) = self.home();
+        let symbol = if self.tick.is_multiple_of(12) {
+            "♫"
+        } else {
+            "♪"
+        };
+        self.particles.push(Particle {
+            x: to_f32(x),
+            y: to_f32(y / 2 + 3),
+            vx: -0.35,
+            vy: 0.12,
+            gravity: 0.0,
+            symbol: symbol.to_owned(),
+            color: Color::Rgb(170, 160, 235),
+            ttl: 40,
+            kind: Kind::Float,
+        });
     }
 
     pub fn draw(&self, buffer: &mut Buffer) {
@@ -734,29 +796,27 @@ impl Saver {
                 cell.set_symbol(&particle.symbol).set_fg(particle.color);
             }
         });
-        if self.staged() || !matches!(self.phase, Phase::Dusk(_)) {
+        if self.lullaby.is_some() || !matches!(self.phase, Phase::Dusk(_)) {
             self.pose().draw(buffer);
         }
-        if let Some(x) = self.eclips {
-            let bottom = self.bottom();
-            eclips_pose(x, bottom, false, self.frame()).draw(buffer);
-            draw_speech(buffer, "Java is better!", x, bottom);
-        }
         if let Some(rival) = &self.rival {
-            if self.scene == Some(Scene::Moon) {
-                Pose {
-                    rows: &CRESCENT,
-                    flip: false,
-                    x: rival.x - 4,
-                    y: rival.y + 15,
-                    hat: &[],
-                    ground: &[],
-                    body: Color::Rgb(240, 198, 116),
-                }
-                .draw(buffer);
+            let (home_x, home_y) = self.home();
+            Pose {
+                rows: &CRESCENT,
+                flip: false,
+                x: home_x - 4,
+                y: home_y + 15,
+                hat: &[],
+                ground: &[],
+                body: Color::Rgb(240, 198, 116),
             }
+            .draw(buffer);
             eclips_pose(rival.x, rival.y, rival.right, rival.frame).draw(buffer);
-            if let Some(text) = rival.speech {
+            if let Some((symbol, color)) = &self.loot {
+                let x = rival.x + if rival.right { WIDTH } else { -1 };
+                put(buffer, x, (rival.y + 6) / 2, symbol, *color);
+            }
+            if let Some((text, _)) = self.taunt {
                 draw_speech(buffer, text, rival.x, rival.y);
             }
         }
