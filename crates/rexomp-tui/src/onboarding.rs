@@ -251,7 +251,11 @@ impl Wizard {
             .into_iter()
             .partition(|template| is_fresh(template.since));
         let wizard = Wizard {
-            picked: vec![false; new_templates.len() + other_templates.len()],
+            picked: new_templates
+                .iter()
+                .chain(&other_templates)
+                .map(|template| input.installed.iter().any(|name| name == template.name))
+                .collect(),
             new_setting_count: new_settings.len(),
             new_template_count: new_templates.len(),
             settings: new_settings.into_iter().chain(other_settings).collect(),

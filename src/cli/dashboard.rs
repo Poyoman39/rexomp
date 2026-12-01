@@ -624,13 +624,21 @@ pub(super) fn get_installed(session: &Session) -> Vec<String> {
 }
 
 fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, String> {
-    let text = std::iter::once(staged)
-        .chain(picked.iter().map(|template| template.toml))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut doc = text
-        .parse::<DocumentMut>()
-        .map_err(|e| format!("the staged dashboard.toml with the templates: {e}"))?;
+    let templates = picked
+        .iter()
+        .map(|template| {
+            template
+                .toml
+                .parse::<DocumentMut>()
+                .map_err(|e| format!("the {} template: {e}", template.name))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut doc = templates.iter().flat_map(get_entries).try_fold(
+        staged
+            .parse::<DocumentMut>()
+            .map_err(|e| format!("the staged dashboard.toml: {e}"))?,
+        add_missing,
+    )?;
     let ids = picked
         .iter()
         .flat_map(|template| template.panels.iter().copied())
@@ -654,6 +662,37 @@ fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, St
         add_panels(root, &ids);
     });
     Ok(doc.to_string())
+}
+
+fn get_entries(doc: &DocumentMut) -> impl Iterator<Item = (&str, &str, &Item)> {
+    doc.iter()
+        .filter_map(|(group, item)| Some((group, item.as_table()?)))
+        .flat_map(|(group, table)| table.iter().map(move |(key, item)| (group, key, item)))
+}
+
+fn add_missing(
+    mut doc: DocumentMut,
+    (group, key, item): (&str, &str, &Item),
+) -> Result<DocumentMut, String> {
+    doc.entry(group)
+        .or_insert_with(get_implicit_table)
+        .as_table_mut()
+        .ok_or_else(|| format!("`{group}` is not a table in the staged dashboard.toml"))?
+        .entry(key)
+        .or_insert_with(|| to_appended(item));
+    Ok(doc)
+}
+
+fn to_appended(item: &Item) -> Item {
+    item.as_table().map_or_else(
+        || item.clone(),
+        |table| {
+            let mut copy = table.clone();
+            copy.set_position(None);
+            copy.decor_mut().clear();
+            Item::Table(copy)
+        },
+    )
 }
 
 fn get_implicit_table() -> Item {
@@ -2609,6 +2648,20 @@ mod tests {
         assert_eq!(
             get_layout_ids(&staged),
             [vec!["done", "worktrees", "usage"]]
+        );
+    }
+
+    #[test]
+    fn an_installed_panel_keeps_its_staged_table_and_gets_the_missing_ones() {
+        let issues = get_template("issues").unwrap();
+        let staged =
+            stage_templates("[panels.issues]\ntitle = \"Mine\"\n", &[issues, issues]).unwrap();
+        let doc = staged.parse::<DocumentMut>().unwrap();
+        assert_eq!(doc["panels"]["issues"]["title"].as_str(), Some("Mine"));
+        assert!(doc["panels"]["issues"].get("widget").is_none());
+        assert_eq!(
+            doc["panels"]["issues_stories"]["source"].as_str(),
+            Some("plugin:issues/notion.stories")
         );
     }
 
