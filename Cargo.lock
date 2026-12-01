@@ -2459,6 +2459,7 @@ dependencies = [
  "jiff",
  "notify",
  "ratatui",
+ "rexomp-config",
  "rexomp-domain",
  "semver",
  "serde",

@@ -1894,7 +1894,7 @@ These come from eclips (Spec §7.4, lesson 8) and are enforced in the shell's `L
 - no emoji in data; Nerd Font icons only for chrome, with ASCII fallbacks when `ui.icons = false`;
 - ratatui's diff renderer replaces eclips' one-`printf`-per-frame rule.
 
-Theme: btop look, with rounded borders, dim chrome, five button designs with key caps (`[ui] button_style`: `top-icon`, `outline`, `pill`, `notch`, `two-tone`; `ui.icons = false` puts the key letter in place of the icon), and a spinner.
+Theme: btop look, with rounded borders, dim chrome, five button designs with key caps (`[ui] button_style`: `top-icon`, `outline`, `pill`, `notch`, `two-tone`; `ui.icons = false` puts the key letter in place of the icon), a color preset (`ui.color_theme`, default `btop`), one border color or a color per panel (`ui.panel_colors`), and a spinner.
 
 ### 17.5 Screensaver
 
@@ -2247,7 +2247,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
 3. **Steps**, in order (step names are these exact strings):
    - `settings`: the scalar config keys (kinds Str, Bool, Enum; Int, lists, tables and plugins are left to `/rx-config`). Bool toggles, Enum cycles its values, Str is typed inline. Each change is written at once through the `rexomp config set` path (global scope, validated, with history). A dim line under the list shows the selected key's schema description, and its values for an Enum.
    - `templates`: the built-in dashboard templates, with an instant live preview of the highlighted one by the real renderer. The picked fragments are written through the dashboard staging, `check` and `apply` path with history (§18.6). A template whose command sources fail their dry run is left staged and handed to the dashboard agent to fill the user values.
-   - `theme`: a slot for dashboard themes, designed separately. It renders the placeholder "Dashboard themes: coming in a later version" and is skipped automatically.
+   - `theme`: `ui.color_theme` (one of the ten color presets, default `btop`) and `ui.panel_colors` (`single` or `rainbow`, default `single`). Moving the cursor over a color theme applies it live to the whole onboarding, beside a dashboard preview on sample data; Space on the panel colors row toggles it live. Enter or Continue saves both; `q` or `s` restores the saved values. The settings step leaves these two keys to this step.
 4. **Progress** in `$XDG_CONFIG_HOME/rexomp/setup.toml`:
 
    ```toml

@@ -39,6 +39,7 @@ use rexomp_tui::def::{self, BUILTINS, Definitions};
 use rexomp_tui::screensaver::tab::{Place, TabLink};
 use rexomp_tui::shell::{self, CommandRunner, Host, ShellConfig};
 use rexomp_tui::templates::{self, PanelTemplate};
+use rexomp_tui::theme::Theme;
 use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
 
@@ -2445,6 +2446,12 @@ impl Host for DashHost {
             Some(rexomp_config::Value::Boolean(icons)) => Some(*icons),
             _ => None,
         };
+        let get_string = |key: &str| match rexomp_config::get(tree, &["ui", key]).map(|n| &n.value)
+        {
+            Some(rexomp_config::Value::String(text)) => Some(text.as_str()),
+            _ => None,
+        };
+        Theme::apply_config(get_string("color_theme"), get_string("panel_colors"));
         let (look, warning) = Look::from_config(style, icons);
         // The loader drops a value its schema refuses: say so rather than silently use the default.
         let refused = loaded

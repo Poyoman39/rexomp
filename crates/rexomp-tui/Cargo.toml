@@ -20,6 +20,7 @@ screensaver = []
 jiff.workspace = true
 notify.workspace = true
 ratatui.workspace = true
+rexomp-config = { path = "../rexomp-config" }
 rexomp-domain = { path = "../rexomp-domain" }
 semver.workspace = true
 serde.workspace = true

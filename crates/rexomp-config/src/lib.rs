@@ -19,7 +19,7 @@ pub use load::{
     Files, LayerState, LayerStatus, Loaded, Loader, Project, RealFiles, Sources, build,
 };
 pub use render::render;
-pub use schema::{Choice, Diagnostic, KeyInfo, Severity, keys};
+pub use schema::{COLOR_THEMES, Choice, Diagnostic, KeyInfo, PANEL_COLORS, Severity, keys};
 pub use setup::SetupProgress;
 pub use tree::{Layer, Node, Origin, Tree, Value, get};
 pub use views::{Config, Location, Models, Placement, Timeouts, User, Zed};

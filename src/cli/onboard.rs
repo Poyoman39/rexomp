@@ -11,6 +11,7 @@ use rexomp_tui::onboarding::{
     self, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice,
 };
 use rexomp_tui::templates::{self, TEMPLATES};
+use rexomp_tui::theme::Theme;
 
 use super::lifecycle::Session;
 use super::master::MasterCli;
@@ -170,6 +171,10 @@ fn to_setting_choice(choice: Choice) -> Option<SettingChoice> {
 fn get_look(session: &Session) -> Look {
     let style = get_current(session, "ui.button_style");
     let icons = get_current(session, "ui.icons").and_then(|raw| raw.parse().ok());
+    Theme::apply_config(
+        get_current(session, "ui.color_theme").as_deref(),
+        get_current(session, "ui.panel_colors").as_deref(),
+    );
     Look::from_config(style.as_deref(), icons).0
 }
 
