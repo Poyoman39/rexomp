@@ -64,30 +64,25 @@ impl Idle {
                 .is_some_and(|after| self.last_input.elapsed() >= after)
     }
 
-    pub fn start(&mut self, screen: Buffer) {
+    fn start_saver(&mut self, screen: Buffer, force_eclips: bool) {
         let seed =
             u32::try_from(self.last_input.elapsed().as_nanos() % u128::from(u32::MAX)).unwrap_or(1);
         self.saver = Some(Saver::new(
             screen.area.width,
             screen.area.height,
             seed,
-            false,
+            force_eclips,
         ));
         self.screen = Some(screen);
         self.next_frame = Instant::now();
     }
 
+    pub fn start(&mut self, screen: Buffer) {
+        self.start_saver(screen, false);
+    }
+
     pub fn start_with_forced_eclips(&mut self, screen: Buffer) {
-        let seed =
-            u32::try_from(self.last_input.elapsed().as_nanos() % u128::from(u32::MAX)).unwrap_or(1);
-        self.saver = Some(Saver::new(
-            screen.area.width,
-            screen.area.height,
-            seed,
-            true,
-        ));
-        self.screen = Some(screen);
-        self.next_frame = Instant::now();
+        self.start_saver(screen, true);
     }
 
     pub fn wait(&self, refresh: Instant) -> Duration {
