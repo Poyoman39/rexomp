@@ -135,14 +135,22 @@ struct Process {
 #[derive(Deserialize)]
 struct Foreground {
     pid: u32,
+    name: String,
+}
+
+fn foreground(block: &str) -> Result<Foreground> {
+    Ok(
+        serde_json::from_str::<Process>(&run("rex", &["block", "call", "-b", block, "process"])?)?
+            .foreground,
+    )
 }
 
 pub fn foreground_pid(block: &str) -> Result<u32> {
-    Ok(
-        serde_json::from_str::<Process>(&run("rex", &["block", "call", "-b", block, "process"])?)?
-            .foreground
-            .pid,
-    )
+    Ok(foreground(block)?.pid)
+}
+
+pub fn foreground_name(block: &str) -> Result<String> {
+    Ok(foreground(block)?.name)
 }
 
 pub fn send(block: &str, text: &str) -> Result<()> {

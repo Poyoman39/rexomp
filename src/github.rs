@@ -48,6 +48,38 @@ pub fn pr(selector: &str) -> Option<Pr> {
     .ok()
 }
 
+#[derive(Deserialize, Clone)]
+pub struct Thread {
+    pub path: String,
+    pub line: Option<u64>,
+    pub comments: Vec<String>,
+}
+
+const REVIEW_THREADS: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved path line comments(first: 100) { nodes { body } } } } } } }";
+
+pub fn get_unresolved_threads(number: u64) -> Vec<Thread> {
+    run(
+        "gh",
+        &[
+            "api",
+            "graphql",
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &format!("number={number}"),
+            "-f",
+            &format!("query={REVIEW_THREADS}"),
+            "--jq",
+            "[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | {path, line, comments: [.comments.nodes[].body]}]",
+        ],
+    )
+    .ok()
+    .and_then(|output| serde_json::from_str(&output).ok())
+    .unwrap_or_default()
+}
+
 #[derive(Deserialize)]
 struct Linked {
     url: String,

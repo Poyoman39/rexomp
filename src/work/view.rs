@@ -278,7 +278,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .map(|row| {
             ListItem::new(match row {
                 Row::File(line, path) => ui::clip_path(line, path, width),
-                Row::Text(line) | Row::Task(line, _) => ui::clip_end(line, width),
+                Row::Text(line) | Row::Task(line, _) | Row::Screenshot(line, _) => {
+                    ui::clip_end(line, width)
+                }
             })
         })
         .collect();

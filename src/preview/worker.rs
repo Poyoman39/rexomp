@@ -1,6 +1,6 @@
 use super::app::{Entry, Row};
 use crate::git::Worktree;
-use crate::github::Pr;
+use crate::github::{Pr, Thread};
 use crate::notion::Ticket;
 use crate::ticket::Plan;
 
@@ -16,6 +16,7 @@ pub enum Message {
         path: String,
         ticket: Option<String>,
         pr: Option<Pr>,
+        threads: Vec<Thread>,
     },
     Done(Result<String, String>),
     RemoveQuestion {
