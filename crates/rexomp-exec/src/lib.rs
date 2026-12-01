@@ -35,6 +35,68 @@ impl Process {
             Err(io::Error::last_os_error())
         }
     }
+
+    /// Whether any process of group `pgid` is alive.
+    pub fn group_alive(pgid: u32) -> bool {
+        let Ok(pgid) = libc::pid_t::try_from(pgid) else {
+            return false;
+        };
+        // SAFETY: signal 0 to a process group only checks it exists.
+        let result = unsafe { libc::kill(-pgid, 0) };
+        result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+
+    /// Sends `signal` (`libc::SIGINT`, …) to every process of group `pgid`.
+    pub fn signal_group(pgid: u32, signal: i32) -> io::Result<()> {
+        let pgid = libc::pid_t::try_from(pgid).map_err(io::Error::other)?;
+        // SAFETY: plain kill(2) on a process group we were given; no memory is shared.
+        if unsafe { libc::kill(-pgid, signal) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+/// A child that owns the terminal while it runs, as a shell's foreground job: Ctrl-C reaches it
+/// and not its parent, and its whole process group can be signalled.
+pub struct Foreground;
+
+impl Foreground {
+    /// Spawns `command` in a new process group, given the terminal when stdin is one, with SIGINT
+    /// and SIGQUIT back at their defaults (a parent may have ignored them).
+    pub fn spawn(command: &mut Command) -> io::Result<std::process::Child> {
+        // SAFETY: only async-signal-safe calls (setpgid, isatty, signal, tcsetpgrp, getpid) run
+        // between fork and exec, and they touch no memory of the parent.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setpgid(0, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::isatty(0) == 1 {
+                    libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+                    libc::tcsetpgrp(0, libc::getpid());
+                    libc::signal(libc::SIGTTOU, libc::SIG_DFL);
+                }
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                libc::signal(libc::SIGQUIT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        command.spawn()
+    }
+
+    /// Takes the terminal back for this process's group once the child is done.
+    pub fn reclaim() {
+        // SAFETY: plain libc calls on this process's own terminal and signal disposition.
+        unsafe {
+            if libc::isatty(0) == 1 {
+                let previous = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+                libc::tcsetpgrp(0, libc::getpgrp());
+                libc::signal(libc::SIGTTOU, previous);
+            }
+        }
+    }
 }
 
 pub struct Detached;
