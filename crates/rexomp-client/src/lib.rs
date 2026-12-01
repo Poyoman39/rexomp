@@ -11,7 +11,10 @@ pub mod lifecycle;
 pub mod memory;
 
 /// Connection, handshake, kick and subscriptions.
-pub mod rpc {}
+pub mod rpc;
+
+/// The core as seen from a client: live over the socket, or from disk.
+pub mod health;
 
 /// Layout fast path and its in-client fallback (§13.5).
 pub mod layout {}

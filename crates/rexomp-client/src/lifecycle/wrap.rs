@@ -14,7 +14,7 @@ use rexomp_domain::state::{Worker, WorkerStatus};
 use rexomp_domain::wrap::{Wrap, WrapRefusal, WrapResult, WrapStep};
 use rexomp_exec::Detached;
 use rexomp_memory::format::Summary;
-use rexomp_store::atomic::Atomic;
+use rexomp_store::inbox::Inbox;
 
 use super::init::InitFiles;
 use super::{Console, Ctx, Failure, exists};
@@ -393,18 +393,8 @@ impl WrapCommand {
                 (hash ^ u128::from(byte)).wrapping_mul(0x0100_0000_01b3)
             });
         let id = OpId::next(committed_at, random, None).to_string();
-        let name = format!("{id}.json");
-        let inbox = ctx.dir.path().join("inbox");
-        let claimed = fs::read_dir(inbox.join("claimed"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|master| master.path().join(&name).exists());
-        if claimed || inbox.join("done").join(&name).exists() {
-            return Ok(());
-        }
         let message = InboxMessage {
-            id: id.clone(),
+            id,
             kind: MessageKind::Wrap,
             from: worker.slug.clone(),
             text: format!(
@@ -413,16 +403,7 @@ impl WrapCommand {
             ),
             reference: Some(format!("summaries/{}.md", worker.slug)),
         };
-        let new = ctx.dir.inbox_new();
-        fs::create_dir_all(&new).map_err(|e| Failure::new(1, format!("{}: {e}", new.display())))?;
-        let file = new.join(&name);
-        let bytes =
-            serde_json::to_vec_pretty(&message).map_err(|e| Failure::new(1, e.to_string()))?;
-        match Atomic::create_new(&ctx.dir.tmp(), &file, &bytes) {
-            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-                Err(Failure::new(1, format!("{}: {error}", file.display())))
-            }
-            _ => Ok(()),
-        }
+        Inbox::post(ctx.dir, &message)?;
+        Ok(())
     }
 }
