@@ -25,6 +25,10 @@ Nothing is read from the repository. Project scripts (`init.sh`, `init-cleanup.s
 
 Rexomp updates itself in the background at launch. `update.auto = false`, or `REXOMP_NO_UPDATE=1` in the environment, turns that off; see [Updates](updates.md).
 
+## Ask pane
+
+`ask.enabled = true` lets the master open ask panes (`/rx-ask`, `rexomp ask`) and shows the Ask button of the `actions` template. Off by default: the master answers questions itself through a read-only subagent.
+
 ## Dashboard
 
 `/rx-dashboard` edits `~/.config/rexomp/dashboard/dashboard.toml` (or `projects/<project>.toml`) over the built-in default; `rexomp dashboard schema` lists what a definition may hold.

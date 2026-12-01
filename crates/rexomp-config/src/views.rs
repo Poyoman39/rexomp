@@ -140,6 +140,16 @@ impl Config {
         )
     }
 
+    pub fn ask_enabled(&self) -> bool {
+        matches!(
+            get(&self.tree, &["ask", "enabled"]),
+            Some(Node {
+                value: Value::Boolean(true),
+                ..
+            })
+        )
+    }
+
     pub fn timeouts(&self) -> Timeouts {
         let millis = |key| match get(&self.tree, &["timeouts", key]) {
             Some(Node {

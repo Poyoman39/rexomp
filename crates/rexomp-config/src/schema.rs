@@ -29,6 +29,7 @@ pub(crate) type Fields = &'static [(&'static str, Kind, &'static str, &'static s
 const RC1: &str = "1.0.0-rc.1";
 const RC2: &str = "1.0.0-rc.2";
 const V1_0_0: &str = "1.0.0";
+const V1_1_0: &str = "1.1.0";
 
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
@@ -320,6 +321,17 @@ pub(crate) const ROOT: Fields = &[
         Kind::Plugins,
         RC1,
         "Enabled plugins and each plugin's own settings.",
+    ),
+    (
+        "ask",
+        Kind::Table(&[(
+            "enabled",
+            Kind::Bool,
+            V1_1_0,
+            "Lets the master open ask panes (/rx-ask) for questions; false makes it answer them through a subagent; defaults to false.",
+        )]),
+        V1_1_0,
+        "The ask pane beside the master.",
     ),
     (
         "update",

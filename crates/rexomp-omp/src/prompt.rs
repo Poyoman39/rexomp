@@ -45,6 +45,7 @@ pub struct PromptVars<'a> {
     /// The command agents run, by name (its directory is first on their PATH).
     pub bin: &'a str,
     pub slug: &'a str,
+    pub ask: bool,
 }
 
 pub struct Prompt;
@@ -64,6 +65,19 @@ impl Prompt {
     }
 
     fn fill(template: &str, vars: &PromptVars<'_>) -> String {
+        let [route_subagents, ask_route, ask_command] = if vars.ask {
+            [
+                "; never use a `task` subagent",
+                "`/rx-ask <text>`",
+                " `/rx-ask <text>`: an agent pane on the main checkout that changes no code.",
+            ]
+        } else {
+            [
+                "",
+                "answer it yourself, delegating any investigation of code or external sources to a `task` subagent (read-only, it changes nothing)",
+                "",
+            ]
+        };
         [
             ("{{user_name}}", vars.user_name),
             ("{{language}}", vars.language),
@@ -72,6 +86,9 @@ impl Prompt {
             ("{{memory}}", vars.memory),
             ("{{bin}}", vars.bin),
             ("{{slug}}", vars.slug),
+            ("{{route_subagents}}", route_subagents),
+            ("{{ask_route}}", ask_route),
+            ("{{ask_command}}", ask_command),
         ]
         .into_iter()
         .fold(template.to_owned(), |text, (key, value)| {
@@ -92,6 +109,7 @@ mod tests {
         memory: "/s/memory",
         bin: "rexomp",
         slug: "fix-x",
+        ask: true,
     };
 
     #[test]
@@ -111,5 +129,16 @@ mod tests {
             Prompt::render(Role::Master, &VARS, tmp.path()),
             "Mine, Jonas."
         );
+    }
+
+    #[test]
+    fn a_master_without_ask_answers_through_a_subagent_and_never_mentions_rx_ask() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vars = PromptVars { ask: false, ..VARS };
+        let master = Prompt::render(Role::Master, &vars, tmp.path());
+        assert!(!master.contains("/rx-ask"));
+        assert!(!master.contains("never use a `task` subagent"));
+        assert!(master.contains("answer it yourself"));
+        assert!(Prompt::render(Role::Master, &VARS, tmp.path()).contains("`/rx-ask <text>`."));
     }
 }
