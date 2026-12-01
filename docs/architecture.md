@@ -1010,7 +1010,7 @@ There is no config file in the repo: settings are the user's, never the team's. 
 
 **Coexistence with rexomp 0.x** until the cutover: the global file is the one rexomp 0.x reads too.
 
-- Its 0.x settings (`notion`, `persona`, `assistant`, `screensaver`, `work`, `preview`, `worktree.init`, `worktree.tasks`, `worktree.init_pane_percent`, `ui.icons`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command` and `ui.button_style` mean the same in both.
+- Its 0.x settings (`notion`, `assistant`, `screensaver`, `work`, `preview`, `worktree.init`, `worktree.tasks`, `worktree.init_pane_percent`, `ui.icons`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command`, `ui.button_style` and `persona.name` mean the same in both.
 - 0.x per-project tables (`[projects."<root>"]`) replace whole tables; rexomp-next deep-merges them, so an empty table no longer turns a 0.x feature off there.
 
 ```toml
@@ -1426,6 +1426,18 @@ flowchart LR
 - Built-in modules and external plugins implement the **same traits**. `ExternalPlugin` is a generic adapter that maps each trait method to a JSON-RPC call.
 - Only `[plugins] enabled` entries are instantiated (P7). Discovery reads manifests only for `rexomp plugin list`.
 
+**As built (phase 7)** — choices made where the sketch below did not hold:
+
+- One `Plugin` trait whose methods are the JSON-RPC calls (`call(method, params, deadline)`, `command`, `notify`): built-ins and external processes are routed the same way, and the manifest's `contributes` says which calls apply. Calls are synchronous with a deadline each (the workspace has no async runtime; P1 holds through threads and deadlines).
+- No `LayoutPolicy` and no `layout` contribution: the layout gives every pane an equal share (§13.2), so there is no ratio to override.
+- Plugins come only from `$XDG_CONFIG_HOME/rexomp/plugins/<name>/`: there is no repo config (§12.3), so no repo search path either.
+- The built-ins `personas`, `scripts`, `usage` and `zed` are on by default (`plugins.enabled` default); `rexomp-next plugin enable|disable` rewrites the list through the config history.
+- The core hosts the external plugins, one process per plugin per project, for every dashboard and CLI; it caches each `data/fetch` 5 s and fans `data/invalidate` out to subscribed dashboards (`plugin.invalidate`). A client whose core is unreachable runs the plugin itself, and stops it once the core answers again. Built-ins run in-process where they are used.
+- `/rx-<plugin>-<name>`: the omp extension registers them at load from `$STATE/plugins/omp-commands.json`, then refreshes that cache with `rexomp-next plugin omp-commands` in the background.
+- `hook/deploy` fires when the deploy source sees `prod.sha` change; `hook/masterStart` when a master registers with the core.
+- `WorkSource` has its RPC mapping but no consumer yet: the assistant policy is deferred with the Notion and Slack plugins (§16.8).
+- Built-ins keep their own deadlines (`deploy.sh` 60 s as in eclips, `omp usage` 20 s) on background threads; external plugins are capped at 30 s.
+
 ### 16.2 Manifest `plugin.toml`
 
 ```toml
@@ -1589,10 +1601,7 @@ Hooks run in manifest-name order, sequentially, so their outcome is deterministi
 
 ### 16.5 Discovery, enabling, versioning
 
-- Search paths:
-  - `$XDG_CONFIG_HOME/rexomp/plugins/<name>/plugin.toml` (user);
-  - `<root>/.rexomp/plugins/<name>/plugin.toml` (repo).
-- A **repo plugin runs only if the user's own config enables it**, globally or per project; there is no repo config (§12.3). This prevents a cloned repo from executing code.
+- Search path: `$XDG_CONFIG_HOME/rexomp/plugins/<name>/plugin.toml`. Nothing is read from the repository, so a cloned repo cannot make rexomp run code.
 - Built-ins:
   - `scripts` (deploy, init, init-cleanup);
   - `zed` (worktree location detection, `tasks.json` init source and task runner);
