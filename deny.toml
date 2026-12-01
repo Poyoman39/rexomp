@@ -12,8 +12,12 @@ confidence-threshold = 0.9
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
+    # subtle and aws-lc-sys, under axoupdater's TLS stack (self-update, §20.3).
+    "BSD-3-Clause",
     # notify (file watching); a public-domain dedication, compatible with LGPL-3.0.
     "CC0-1.0",
+    # webpki-root-certs: the Mozilla CA bundle as data, under axoupdater's TLS stack.
+    "CDLA-Permissive-2.0",
     "ISC",
     "LGPL-3.0-only",
     "MIT",
