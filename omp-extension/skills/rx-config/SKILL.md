@@ -9,7 +9,7 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 ## Rules
 - Change only what the user asked. Show the change first when it is more than one value (for a script, the full text or a `diff -u`), and apply it when they agree; a request that names the value is that agreement.
 - Global by default (`~/.config/rexomp/config.toml`, shared with rexomp 0.x, whose tables are kept); `--project` for this project only (`~/.config/rexomp/projects/<project>/config.toml`). rexomp reads no config from the repo: never create a `.rexomp.toml` there (rexomp 0.x's file is ignored).
-- Never write secrets: reference environment variables or files.
+- Never write secrets: reference environment variables or files. The one exception is `plugins.issues.notion_token`, when the user prefers it to an env var (see Issues plugin).
 - Tell the user which file changed. New settings apply to agents and panes started afterwards; a running master keeps its prompt until it restarts.
 - omp's own config (`~/.omp`, model roles) is never edited: print the exact YAML lines for the user to add under `modelRoles:` (roles `rexomp`, `rexomp-worker`, `rexomp-ask`, `rexomp-setup`, `rexomp-dashboard`), or set `models.<role>` to a model omp knows.
 
@@ -25,13 +25,31 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 - `rexomp project script set <name> [--from <file>]` (or the script on stdin), `project script rm|history|undo <name>`. Scripts get +x.
 
 ## Plugins
-Plugins live in `~/.config/rexomp/plugins/<name>/` (a `plugin.toml` beside its files), never in the repository. The built-ins `personas`, `scripts`, `usage` and `zed` are plugins too; only enabled ones run, and a disabled one has no process, panel, command or hook.
+Plugins live in `~/.config/rexomp/plugins/<name>/` (a `plugin.toml` beside its files), never in the repository. The built-ins `issues`, `personas`, `scripts`, `usage` and `zed` are plugins too; only enabled ones run, and a disabled one has no process, panel, command or hook.
 - `rexomp plugin list [--json]`: every plugin, enabled or not, running in the core or not, and why one cannot load.
 - `rexomp plugin info <name>`: its manifest, state and log file; `rexomp plugin logs <name> [--lines N]`.
 - `rexomp plugin enable|disable <name>`: rewrites `plugins.enabled` in the global config, with history (`config undo` reverts it), and the core reloads its plugins.
 - `rexomp plugin setup <name> <step>`: runs a step `setup detect` lists under `plugins.steps`.
 - A plugin's own settings are `plugins.<name>.<key>` (`config set plugins.deploy-panel.script ~/bin/deploy-status`); its commands are `rexomp <name> <command>`, its omp commands `/rx-<name>-<command>`.
 - `persona.name` picks a persona of the `personas` plugin (poirot, pistache, or `~/.config/rexomp/personas/<name>.md`): it changes the tone of chats only.
+
+## Issues plugin
+The built-in `issues` plugin feeds the dashboard's `issues` template: Notion sources, the repo's GitHub issues assigned to the user, and review requests.
+- `plugins.issues.github` (`true|false`, default false): show the repo's open GitHub issues assigned to the user (`gh` in the project root). Review requests show whenever the root has a GitHub repo.
+- `plugins.issues.notion.<id>.database` and `plugins.issues.notion.<id>.filter`, one `<id>` (`[a-z0-9_-]+`) per Notion source; `filter` is the `filter` of `POST /v1/databases/<id>/query` (`Notion-Version: 2022-06-28`) as an inline TOML table with property names: `config set plugins.issues.notion.stories.filter '{ and = [{ property = "Dev", people = { contains = "<user id>" } }, { property = "Status", status = { does_not_equal = "Done" } }] }'`.
+- Token: env `NOTION_TOKEN`, then env `REXOMP_NOTION_TOKEN`, then `plugins.issues.notion_token`. Never print it; show at most its last 4 characters. When writing the key, send the output away: `rexomp config set plugins.issues.notion_token "$token" >/dev/null`.
+- An old `~/.rexomp` (`.env`, `REXOMP_NOTION_*`) or a rexomp 0.x `[notion]` table in `config.toml` may hold the token, database ids and filters: offer to reuse them.
+
+Notion setup, when the user asks. Show this plan first, announce each step, ask before anything written in Notion, and ask instead of guessing. Use the user's signed-in browser (skill://ardia, your own tab, read only):
+1. Ask where in Notion they see their issues (a page or view link).
+2. Read it through Notion's internal API from the page: `fetch('/api/v3/syncRecordValuesMain', {method:'POST', credentials:'include', headers:{'content-type':'application/json'}, body: JSON.stringify({requests:[{pointer:{table, id}, version:-1}]})})`, record at `recordMap.<table>[id].value.value` (or `.value`). `block`: `content`, and `collection_view` blocks give `collection_id` and `view_ids`; `collection_view`: filter in `query2.filter` plus the pills in `format.property_filters`; `collection`: `schema` (property names and types), `parent_id` = source database.
+3. Show view → source database → filter in plain words; ask which views are "my open issues".
+4. Find the user's id (in the view filters, or `GET /v1/users` with the token) and confirm it.
+5. Translate each picked view's filter to a public API filter (property names, right type, the user's id); ask when one cannot be translated.
+6. At https://www.notion.so/profile/integrations, create or reuse an internal integration `Rexomp` (Read content, Read user information) and get its secret; the user picks env var or the key.
+7. Connect it to each source database (`...` → Connections → Rexomp, on the source itself).
+8. Set the keys, then add one `issues_<id>` sub-panel per source to the `issues` template in the dashboard (copy `issues_stories`, source `plugin:issues/notion.<id>`).
+9. Query each source and compare its count with what its view shows.
 
 ## Try (only when the user asks)
 - `rexomp project script test init [--keep] [--timeout <s>]`: runs init.sh in a throwaway worktree of HEAD, streaming its output; removed afterwards unless `--keep`.

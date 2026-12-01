@@ -97,7 +97,8 @@ fn build_wizard(done: &[&str]) -> Wizard {
 }
 
 static UPGRADE_TEMPLATES: LazyLock<[PanelTemplate; 2]> = LazyLock::new(|| {
-    let [issues, mut worktrees, ..] = TEMPLATES;
+    let [mut issues, mut worktrees, ..] = TEMPLATES;
+    issues.since = "1.0.0-rc.1";
     worktrees.since = "1.1.0";
     [issues, worktrees]
 });
@@ -461,7 +462,6 @@ fn new_features_are_those_after_seen_up_to_current() {
         [
             "setting ui.icons About ui.icons.",
             "setting worktree.editor About worktree.editor.",
-            "template issues Your Notion tickets (Stories, Feature feedback) and the GitHub PRs awaiting your review",
             "template worktrees Workers grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
         ]
     );

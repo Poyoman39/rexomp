@@ -1,0 +1,468 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use rexomp_exec::{Cmd, Runner, System};
+use serde_json::{Map, Value, json};
+
+use crate::api::{Context, Plugin, PluginError, method};
+use crate::manifest::Manifest;
+
+pub const MANIFEST: &str = r#"
+name = "issues"
+version = "1"
+api = 1
+description = "Your issues: Notion tickets, the repo's GitHub issues and the PRs awaiting your review"
+contributes = ["data"]
+[[settings]]
+key = "github"
+kind = "bool"
+since = "1.0.0-rc.3"
+description = "Shows the repo's open GitHub issues assigned to you in the issues panel; defaults to false."
+"#;
+
+const NOTION_QUERY: &str = r#"curl -sS --max-time 15 -H @<(printf 'Authorization: Bearer %s\n' "$NOTION_TOKEN") -H 'Notion-Version: 2022-06-28' -H 'Content-Type: application/json' -X POST -d "$1" "https://api.notion.com/v1/databases/$0/query""#;
+
+const NOTION_DEADLINE: Duration = Duration::from_secs(20);
+const GH_DEADLINE: Duration = Duration::from_secs(15);
+
+struct NotionSource {
+    database: String,
+    filter: Value,
+}
+
+pub struct Issues {
+    manifest: Manifest,
+    root: PathBuf,
+    github: bool,
+    notion_token: Option<String>,
+    notion: BTreeMap<String, NotionSource>,
+}
+
+impl Issues {
+    pub fn new(manifest: Manifest, ctx: &Context, config: &Value) -> Issues {
+        let notion = config["notion"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(id, _)| is_source_id(id))
+            .filter_map(|(id, table)| {
+                Some((
+                    id.clone(),
+                    NotionSource {
+                        database: table["database"].as_str()?.to_owned(),
+                        filter: table["filter"].clone(),
+                    },
+                ))
+            })
+            .collect();
+        Issues {
+            manifest,
+            root: ctx.root.clone(),
+            github: config["github"].as_bool().unwrap_or(false),
+            notion_token: config["notion_token"].as_str().map(str::to_owned),
+            notion,
+        }
+    }
+
+    fn get_sources(&self) -> Value {
+        let notion = self.notion.keys().map(
+            |id| json!({ "id": format!("notion.{id}"), "shape": "records", "refresh_every": "5m" }),
+        );
+        let github = ["github", "reviews"]
+            .into_iter()
+            .map(|id| json!({ "id": id, "shape": "records", "refresh_every": "2m" }));
+        json!({ "sources": notion.chain(github).collect::<Vec<_>>() })
+    }
+
+    fn get_token(&self) -> Option<String> {
+        ["NOTION_TOKEN", "REXOMP_NOTION_TOKEN"]
+            .into_iter()
+            .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
+            .or_else(|| self.notion_token.clone())
+    }
+
+    fn fetch(&self, runner: &dyn Runner, source: &str) -> Result<Value, String> {
+        match source {
+            "github" => self.fetch_github(runner),
+            "reviews" => self.fetch_reviews(runner),
+            other => match other.strip_prefix("notion.") {
+                Some(id) => self.fetch_notion(runner, id, self.get_token().as_deref()),
+                None => Err(format!("no source {other}")),
+            },
+        }
+    }
+
+    fn fetch_notion(
+        &self,
+        runner: &dyn Runner,
+        id: &str,
+        token: Option<&str>,
+    ) -> Result<Value, String> {
+        let Some(source) = self.notion.get(id) else {
+            return Ok(to_off());
+        };
+        let token =
+            token.ok_or("notion: no token (NOTION_TOKEN or plugins.issues.notion_token)")?;
+        let body = json!({ "filter": source.filter }).to_string();
+        let cmd = Cmd::new("bash", NOTION_DEADLINE)
+            .args(["-c", NOTION_QUERY, &source.database, &body])
+            .env("NOTION_TOKEN", token);
+        let out = runner.run(&cmd).map_err(|e| format!("notion: {e}"))?;
+        if !out.success() {
+            return Err(format!("notion: {}", out.stderr.trim()));
+        }
+        let response: Value =
+            serde_json::from_str(&out.stdout).map_err(|e| format!("notion: {e}"))?;
+        if response["object"] == "error" {
+            return Err(format!(
+                "notion: {}",
+                response["message"].as_str().unwrap_or("request failed")
+            ));
+        }
+        let items: Vec<Value> = response["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(to_notion_record)
+            .collect();
+        Ok(json!({ "shape": "records", "items": items }))
+    }
+
+    fn fetch_github(&self, runner: &dyn Runner) -> Result<Value, String> {
+        if !self.github {
+            return Ok(to_off());
+        }
+        let repo = self.get_repo(runner).ok_or("gh: no GitHub repo here")?;
+        let issues = self.run_gh(
+            runner,
+            &[
+                "issue",
+                "list",
+                "--assignee",
+                "@me",
+                "--state",
+                "open",
+                "--json",
+                "number,title,url",
+            ],
+        )?;
+        let items: Vec<Value> = issues
+            .iter()
+            .map(|issue| {
+                let number = issue["number"].as_u64().unwrap_or_default();
+                json!({
+                    "id": number.to_string(),
+                    "ref": format!("#{number}"),
+                    "title": issue["title"],
+                    "url": issue["url"],
+                })
+            })
+            .collect();
+        Ok(json!({ "shape": "records", "items": items, "meta": { "repo": repo } }))
+    }
+
+    fn fetch_reviews(&self, runner: &dyn Runner) -> Result<Value, String> {
+        let Some(repo) = self.get_repo(runner) else {
+            return Ok(to_off());
+        };
+        let pulls = self.run_gh(
+            runner,
+            &[
+                "pr",
+                "list",
+                "--search",
+                "review-requested:@me",
+                "--state",
+                "open",
+                "--json",
+                "number,title,url,author",
+            ],
+        )?;
+        let items: Vec<Value> = pulls
+            .iter()
+            .map(|pull| {
+                json!({
+                    "pr": pull["number"],
+                    "title": pull["title"],
+                    "url": pull["url"],
+                    "author": pull["author"]["login"],
+                })
+            })
+            .collect();
+        Ok(json!({ "shape": "records", "items": items, "meta": { "repo": repo } }))
+    }
+
+    fn run_gh(&self, runner: &dyn Runner, args: &[&str]) -> Result<Vec<Value>, String> {
+        let out = runner
+            .run(&Cmd::new("gh", GH_DEADLINE).args(args).cwd(&self.root))
+            .map_err(|e| format!("gh: {e}"))?;
+        if !out.success() {
+            return Err(format!("gh: {}", out.stderr.trim()));
+        }
+        serde_json::from_str(&out.stdout).map_err(|e| format!("gh: {e}"))
+    }
+
+    fn get_repo(&self, runner: &dyn Runner) -> Option<String> {
+        let viewed = runner
+            .run(
+                &Cmd::new("gh", GH_DEADLINE)
+                    .args([
+                        "repo",
+                        "view",
+                        "--json",
+                        "nameWithOwner",
+                        "-q",
+                        ".nameWithOwner",
+                    ])
+                    .cwd(&self.root),
+            )
+            .ok()
+            .filter(|out| out.success())
+            .map(|out| out.stdout.trim().to_owned())
+            .filter(|name| !name.is_empty());
+        viewed.or_else(|| {
+            runner
+                .run(
+                    &Cmd::new("git", GH_DEADLINE)
+                        .args(["remote", "get-url", "origin"])
+                        .cwd(&self.root),
+                )
+                .ok()
+                .filter(|out| out.success())
+                .and_then(|out| parse_github_remote(&out.stdout))
+        })
+    }
+}
+
+impl Plugin for Issues {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn call(&self, method: &str, params: Value, _: Duration) -> Result<Value, PluginError> {
+        match (method, params["source"].as_str()) {
+            (method::DATA_LIST, _) => Ok(self.get_sources()),
+            (method::DATA_FETCH, Some(source)) => self
+                .fetch(&System, source)
+                .map_err(|e| PluginError::failed("issues", e)),
+            (other, _) => Err(PluginError::unsupported("issues", other)),
+        }
+    }
+}
+
+fn is_source_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn to_off() -> Value {
+    json!({ "shape": "records", "items": [], "meta": { "off": true } })
+}
+
+fn to_notion_record(page: &Value) -> Value {
+    let properties: Vec<&Value> = page["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(_, property)| property)
+        .collect();
+    let title: String = properties
+        .iter()
+        .find(|property| property["type"] == "title")
+        .and_then(|property| property["title"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["plain_text"].as_str())
+        .collect();
+    let reference = properties
+        .iter()
+        .find(|property| property["type"] == "unique_id")
+        .and_then(|property| {
+            let number = property["unique_id"]["number"].as_u64()?;
+            Some(match property["unique_id"]["prefix"].as_str() {
+                Some(prefix) if !prefix.is_empty() => format!("{prefix}-{number}"),
+                _ => number.to_string(),
+            })
+        });
+    let fields = [
+        (
+            "title",
+            json!(if title.trim().is_empty() {
+                "Untitled"
+            } else {
+                title.trim()
+            }),
+        ),
+        ("url", page["url"].clone()),
+        ("id", json!(reference.as_deref().map(str::to_lowercase))),
+        ("ref", json!(reference)),
+    ];
+    Value::Object(
+        fields
+            .into_iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect::<Map<String, Value>>(),
+    )
+}
+
+fn parse_github_remote(url: &str) -> Option<String> {
+    let url = url.trim();
+    let path = url
+        .split_once("github.com:")
+        .or_else(|| url.split_once("github.com/"))
+        .map(|(_, path)| path)?;
+    let name = path.trim_end_matches('/').trim_end_matches(".git");
+    name.contains('/').then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use rexomp_exec::{ExecError, Output};
+
+    use super::*;
+
+    struct Scripted {
+        answer: fn(&Cmd) -> String,
+        seen: Mutex<Vec<Cmd>>,
+    }
+
+    impl Runner for Scripted {
+        fn run(&self, cmd: &Cmd) -> Result<Output, ExecError> {
+            self.seen.lock().unwrap().push(cmd.clone());
+            Ok(Output {
+                code: 0,
+                stdout: (self.answer)(cmd),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    fn scripted(answer: fn(&Cmd) -> String) -> Scripted {
+        Scripted {
+            answer,
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn build_issues(config: Value) -> Issues {
+        let ctx = Context {
+            project: "p".to_owned(),
+            root: PathBuf::from("/repo"),
+            state: PathBuf::from("/state"),
+            config: PathBuf::from("/config"),
+            worktrees: None,
+        };
+        Issues::new(Manifest::parse(MANIFEST).unwrap(), &ctx, &config)
+    }
+
+    fn to_args(cmd: &Cmd) -> Vec<String> {
+        cmd.argv()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_notion_response_becomes_records_and_the_token_stays_out_of_argv() {
+        let issues = build_issues(json!({ "notion": {
+            "stories": { "database": "db1", "filter": { "property": "Status", "status": { "equals": "Open" } } },
+            "Bad Id": { "database": "db2" },
+        } }));
+        let runner = scripted(|_| {
+            json!({ "object": "list", "results": [
+                { "url": "https://notion.so/a", "properties": {
+                    "Name": { "type": "title", "title": [{ "plain_text": "Fix " }, { "plain_text": "login" }] },
+                    "ID": { "type": "unique_id", "unique_id": { "prefix": "ST", "number": 42 } },
+                } },
+                { "url": "https://notion.so/b", "properties": {
+                    "Name": { "type": "title", "title": [] },
+                } },
+            ] })
+            .to_string()
+        });
+        let value = issues
+            .fetch_notion(&runner, "stories", Some("secret-token"))
+            .unwrap();
+        assert_eq!(
+            value["items"],
+            json!([
+                { "title": "Fix login", "url": "https://notion.so/a", "id": "st-42", "ref": "ST-42" },
+                { "title": "Untitled", "url": "https://notion.so/b" },
+            ])
+        );
+        let seen = runner.seen.lock().unwrap();
+        let args = to_args(&seen[0]);
+        assert!(args.iter().all(|arg| !arg.contains("secret-token")));
+        assert_eq!(args[2], "db1");
+        assert!(args[3].contains("\"Status\""));
+        let listed = issues.get_sources();
+        let ids: Vec<&str> = listed["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|source| source["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["notion.stories", "github", "reviews"]);
+    }
+
+    #[test]
+    fn a_notion_error_object_becomes_its_message() {
+        let issues = build_issues(json!({ "notion": { "stories": { "database": "db1" } } }));
+        let runner = scripted(|_| {
+            json!({ "object": "error", "message": "API token is invalid." }).to_string()
+        });
+        assert_eq!(
+            issues.fetch_notion(&runner, "stories", Some("t")),
+            Err("notion: API token is invalid.".to_owned())
+        );
+    }
+
+    #[test]
+    fn unconfigured_sources_are_off() {
+        let issues = build_issues(Value::Null);
+        let runner = scripted(|_| String::new());
+        assert_eq!(
+            issues.fetch_notion(&runner, "stories", Some("t")).unwrap()["meta"]["off"],
+            true
+        );
+        assert_eq!(issues.fetch_github(&runner).unwrap()["meta"]["off"], true);
+        assert!(runner.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn gh_issues_become_hash_refs_with_the_repo() {
+        let issues = build_issues(json!({ "github": true }));
+        let runner = scripted(|cmd| {
+            match to_args(cmd)[0].as_str() {
+            "repo" => "acme/app\n".to_owned(),
+            _ => json!([{ "number": 7, "title": "Crash", "url": "https://github.com/acme/app/issues/7" }])
+                .to_string(),
+        }
+        });
+        let value = issues.fetch_github(&runner).unwrap();
+        assert_eq!(
+            value["items"],
+            json!([{ "id": "7", "ref": "#7", "title": "Crash", "url": "https://github.com/acme/app/issues/7" }])
+        );
+        assert_eq!(value["meta"], json!({ "repo": "acme/app" }));
+    }
+
+    #[test]
+    fn github_remotes_give_the_repo() {
+        assert_eq!(
+            parse_github_remote("git@github.com:acme/app.git\n").as_deref(),
+            Some("acme/app")
+        );
+        assert_eq!(
+            parse_github_remote("https://github.com/acme/app").as_deref(),
+            Some("acme/app")
+        );
+        assert_eq!(parse_github_remote("https://gitlab.com/acme/app"), None);
+    }
+}

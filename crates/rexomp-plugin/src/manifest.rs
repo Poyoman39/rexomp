@@ -35,6 +35,8 @@ pub struct Manifest {
     pub commands: Vec<CommandSpec>,
     #[serde(default)]
     pub omp_commands: Vec<OmpCommand>,
+    #[serde(default)]
+    pub settings: Vec<SettingSpec>,
     /// Where `plugin.toml` was found; `None` for built-ins.
     #[serde(skip)]
     pub dir: Option<PathBuf>,
@@ -199,6 +201,23 @@ pub struct OmpCommand {
     #[serde(default)]
     pub description: String,
     pub template: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingSpec {
+    pub key: String,
+    pub kind: SettingKind,
+    pub since: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingKind {
+    Bool,
+    Str,
 }
 
 impl OmpCommand {

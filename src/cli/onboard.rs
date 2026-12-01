@@ -4,6 +4,8 @@ use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::Detected;
 use rexomp_config::edit::{ConfigEdit, Scope};
 use rexomp_config::{Choice, SetupProgress, Sources, Value};
+use rexomp_plugin::builtin;
+use rexomp_plugin::manifest::SettingKind;
 use rexomp_tui::onboarding::{
     self, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice,
 };
@@ -38,20 +40,18 @@ impl OnboardCli {
         let found = MasterCli::get_detected(session, ctx, &sources)
             .map(get_found)
             .unwrap_or_default();
-        let settings = rexomp_config::keys()
+        let settings = get_entries()
             .into_iter()
-            .filter_map(|key| {
-                Some(Setting {
-                    choice: to_setting_choice(key.choice)?,
-                    current: get_current(session, &key.path),
-                    detected: found
-                        .iter()
-                        .find(|(path, _)| *path == key.path)
-                        .and_then(|(_, value)| value.clone()),
-                    since: key.since.to_owned(),
-                    description: key.description.to_owned(),
-                    path: key.path,
-                })
+            .map(|(path, choice, since, description)| Setting {
+                choice,
+                current: get_current(session, &path),
+                detected: found
+                    .iter()
+                    .find(|(found_path, _)| *found_path == path)
+                    .and_then(|(_, value)| value.clone()),
+                since,
+                description,
+                path,
             })
             .collect();
         let input = OnboardingInput {
@@ -104,11 +104,39 @@ impl OnboardCli {
 }
 
 pub(super) fn get_key_pairs() -> Vec<(String, String, String)> {
-    rexomp_config::keys()
+    get_entries()
         .into_iter()
-        .filter(|key| to_setting_choice(key.choice).is_some())
-        .map(|key| (key.path, key.since.to_owned(), key.description.to_owned()))
+        .map(|(path, _, since, description)| (path, since, description))
         .collect()
+}
+
+fn get_entries() -> Vec<(String, SettingChoice, String, String)> {
+    let config_keys = rexomp_config::keys().into_iter().filter_map(|key| {
+        Some((
+            key.path,
+            to_setting_choice(key.choice)?,
+            key.since.to_owned(),
+            key.description.to_owned(),
+        ))
+    });
+    let plugin_keys = builtin::NAMES
+        .into_iter()
+        .filter_map(builtin::manifest)
+        .flat_map(|manifest| {
+            let name = manifest.name;
+            manifest.settings.into_iter().map(move |setting| {
+                (
+                    format!("plugins.{name}.{}", setting.key),
+                    match setting.kind {
+                        SettingKind::Bool => SettingChoice::Bool,
+                        SettingKind::Str => SettingChoice::Text,
+                    },
+                    setting.since,
+                    setting.description,
+                )
+            })
+        });
+    config_keys.chain(plugin_keys).collect()
 }
 
 fn get_found(detected: Detected) -> [(&'static str, Option<String>); 4] {

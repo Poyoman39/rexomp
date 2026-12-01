@@ -20,10 +20,10 @@ pub struct PanelTemplate {
 pub const TEMPLATES: [PanelTemplate; 3] = [
     PanelTemplate {
         name: "issues",
-        description: "Your Notion tickets (Stories, Feature feedback) and the GitHub PRs awaiting your review",
+        description: "Your issues from the built-in issues plugin: a section per Notion source, the repo's GitHub issues and the PRs awaiting your review",
         toml: include_str!("templates/issues.toml"),
         panels: &["issues"],
-        since: "1.0.0-rc.1",
+        since: "1.0.0-rc.3",
         sample: include_str!("templates/issues.json"),
     },
     PanelTemplate {
@@ -177,16 +177,78 @@ mod tests {
                 .render_preview(100, 60, NOW)
                 .unwrap(),
         );
-        ["│Stories", "│Feature feedback", "│Review requests"]
-            .iter()
-            .for_each(|heading| assert!(text.contains(heading), "{text}"));
         [
-            "│  intercom#4821 Sequence stuck",
+            "│Stories",
+            "│Feature feedback",
+            "│GitHub · lempire/app",
+            "│Review requests",
+        ]
+        .iter()
+        .for_each(|heading| assert!(text.contains(heading), "{text}"));
+        [
+            "│  STORY-128 intercom#4821 Sequence stuck",
+            "│  V2 resources: page mode for campaigns",
             "│  Export to CRM drops the custom fields",
+            "│  #4312 Campaign stats double count replies",
             "│  #20198 V2 framework · @camille-ingouf",
         ]
         .iter()
         .for_each(|row| assert!(text.contains(row), "{text}"));
+    }
+
+    #[test]
+    fn an_issues_source_turned_off_hides_its_section() {
+        let mut dash = build_preview("issues");
+        dash.set_data(
+            "plugin:issues/github",
+            serde_json::from_str(r#"{ "items": [], "meta": { "off": true } }"#).unwrap(),
+        );
+        let screen = render_screen(&mut dash);
+        assert!(!screen.contains("GitHub"), "{screen}");
+        assert!(screen.contains("Review requests"), "{screen}");
+    }
+
+    #[test]
+    fn start_work_spawns_a_ticket_worker_for_notion_and_github_rows_and_a_review_for_prs() {
+        let mut dash = build_preview("issues");
+        render_screen(&mut dash);
+        dash.key("Tab");
+        let mut requests = (0..10).map(|_| {
+            render_screen(&mut dash);
+            let request = dash.key("w");
+            dash.key("Down");
+            request
+        });
+        let spawn = |title: &str, branch: &str, url: &str| {
+            Some(Request::SendToMaster(format!(
+                "Spawn a worker for \"{title}\" on the branch <type>/{branch}<slug>, picking the type and a short slug from the title, with the link {url} in its brief"
+            )))
+        };
+        assert_eq!(
+            requests.next().unwrap(),
+            spawn(
+                "intercom#4821 Sequence stuck in pending after CSV import",
+                "story-128-",
+                "https://www.notion.so/lempire/4821"
+            )
+        );
+        assert_eq!(
+            requests.next().unwrap(),
+            spawn(
+                "V2 resources: page mode for campaigns",
+                "",
+                "https://www.notion.so/lempire/v2-page-mode"
+            )
+        );
+        let rest: Vec<Option<Request>> = requests.collect();
+        assert!(rest.contains(&spawn(
+            "Campaign stats double count replies",
+            "4312-",
+            "https://github.com/lempire/app/issues/4312"
+        )));
+        assert!(rest.contains(&Some(Request::SendToMaster(
+            "Start a worker on the review of PR #20198: V2 framework (https://github.com/lempire/app/pull/20198)".to_owned()
+        ))));
     }
 
     #[test]
