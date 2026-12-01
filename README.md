@@ -24,7 +24,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releas
 Release candidate, from its tag:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/download/v1.0.0-rc.1/rexomp-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/download/v1.0.0-rc.2/rexomp-installer.sh | sh
 ```
 
 The installer puts `rexomp` in `~/.cargo/bin`, and also installs omp if it is missing, and Rex on Linux. From 1.0.0-rc.2 on, every launch checks for a new release in the background, never making you wait, and the new version runs from the next launch: a release candidate follows later candidates, a stable install stays on stable releases. 1.0.0-rc.1 itself does not update: install the next candidate with its own line. See [Updates](docs/updates.md), including how to turn it off (`update.auto = false` or `REXOMP_NO_UPDATE=1`).
