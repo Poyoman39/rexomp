@@ -97,7 +97,7 @@ impl PluginCli {
     }
 
     /// The core's view of its plugins, or `None` when it is down.
-    fn core(dir: &StateDir, call: &str) -> Option<Value> {
+    pub(super) fn core(dir: &StateDir, call: &str) -> Option<Value> {
         use std::io::{BufRead, BufReader, Write};
         let stream = std::os::unix::net::UnixStream::connect(dir.socket()).ok()?;
         stream.set_read_timeout(Some(CORE_DEADLINE)).ok()?;

@@ -2,6 +2,7 @@ pub mod config;
 pub mod core;
 pub mod dashboard;
 pub mod debug;
+pub mod doctor;
 pub mod import;
 pub mod inbox;
 pub mod legacy;

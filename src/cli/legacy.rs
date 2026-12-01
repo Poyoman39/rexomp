@@ -43,13 +43,6 @@ impl Legacy {
             (Some("loading-demo" | "eclips-demo"), _) => {
                 "This rexomp 0.x demo is gone in rexomp 1.0."
             }
-            (Some("doctor"), _) => {
-                return Self::rename(
-                    &argv,
-                    &["core", "status"],
-                    "`rexomp doctor` is now `rexomp core status`.",
-                );
-            }
             (Some("repair"), _) => {
                 return Self::rename(
                     &argv,
@@ -137,12 +130,12 @@ mod tests {
     }
 
     #[test]
-    fn doctor_is_core_status() {
-        assert!(matches!(parsed("doctor").command, Some(Command::Core(_))));
-        let Legacy::Run(args, Some(_)) = Legacy::translate(argv("doctor")) else {
-            panic!("no hint");
-        };
-        assert_eq!(args, argv("core status"));
+    fn doctor_runs() {
+        assert!(matches!(parsed("doctor").command, Some(Command::Doctor(_))));
+        assert_eq!(
+            Legacy::translate(argv("doctor --json")),
+            Legacy::Run(argv("doctor --json"), None)
+        );
     }
 
     #[test]
