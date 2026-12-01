@@ -764,3 +764,20 @@ fn the_pointer_changes_only_when_the_mouse_enters_or_leaves_a_target() {
         "the help covers the rows"
     );
 }
+
+#[test]
+fn the_work_pane_buttons_grow_to_the_pane_width_and_hit_where_they_are_drawn() {
+    let mut dash = work_pane();
+    let screen = render(&mut dash, 80, 30);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(
+        lines[1].starts_with('▗') && lines[1].ends_with('▖') && text::width(lines[1]) == 80,
+        "{screen}"
+    );
+    dash.press(79, 2);
+    assert_eq!(dash.release(79, 2, NOW), None);
+    assert_eq!(
+        dash.confirm.as_ref().unwrap().question,
+        "Wrap this worker? (/rx-wrap)"
+    );
+}

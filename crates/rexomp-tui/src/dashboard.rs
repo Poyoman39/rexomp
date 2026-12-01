@@ -2020,8 +2020,12 @@ impl Dashboard {
         self.confirm.is_some() || self.help
     }
 
+    pub fn has_pointer_target(&self) -> bool {
+        !self.covered() && self.hits.iter().any(|zone| covers(zone.area, self.hover))
+    }
+
     pub fn track_pointer(&mut self) -> Option<bool> {
-        let over = !self.covered() && self.hits.iter().any(|zone| covers(zone.area, self.hover));
+        let over = self.has_pointer_target();
         if over == self.pointing {
             return None;
         }

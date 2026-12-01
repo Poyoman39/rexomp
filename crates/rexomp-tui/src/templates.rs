@@ -82,12 +82,12 @@ impl PanelTemplate {
         serde_json::from_str(self.sample).unwrap_or_default()
     }
 
-    pub fn render_preview(
+    pub fn build_preview(
         &self,
         width: u16,
         height: u16,
         now: u64,
-    ) -> Result<Buffer, Vec<DefError>> {
+    ) -> Result<Dashboard, Vec<DefError>> {
         let mut dash = Dashboard::new(self.load()?, PREVIEW_VIEW, "preview");
         let samples = self.get_samples();
         dash.sources(width, height).iter().for_each(|id| {
@@ -100,10 +100,21 @@ impl PanelTemplate {
             )
         });
         let area = Rect::new(0, 0, width, height);
-        let mut buf = Buffer::empty(area);
-        dash.render(area, &mut buf, now);
+        dash.render(area, &mut Buffer::empty(area), now);
         dash.key("Tab");
-        dash.render(area, &mut buf, now);
+        Ok(dash)
+    }
+
+    pub fn render_preview(
+        &self,
+        width: u16,
+        height: u16,
+        now: u64,
+    ) -> Result<Buffer, Vec<DefError>> {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        self.build_preview(width, height, now)?
+            .render(area, &mut buf, now);
         let used = (0..height)
             .rev()
             .find(|y| (0..width).any(|x| buf.cell((x, *y)).is_some_and(|c| c.symbol() != " ")))
@@ -120,6 +131,7 @@ impl PanelTemplate {
 mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
+    use ratatui::style::Color;
 
     use super::{PREVIEW_VIEW, TEMPLATES, get_template};
     use crate::dashboard::{Dashboard, Request};
@@ -158,20 +170,23 @@ mod tests {
     }
 
     #[test]
-    fn the_issues_preview_shows_every_section_and_a_review_row() {
+    fn the_issues_preview_shows_every_section_and_indented_rows() {
         let text = plain(
             &get_template("issues")
                 .unwrap()
                 .render_preview(100, 60, NOW)
                 .unwrap(),
         );
-        ["Stories", "Feature feedback", "Review requests"]
+        ["│Stories", "│Feature feedback", "│Review requests"]
             .iter()
             .for_each(|heading| assert!(text.contains(heading), "{text}"));
-        assert!(
-            text.contains("#20198 V2 framework · @camille-ingouf"),
-            "{text}"
-        );
+        [
+            "│  intercom#4821 Sequence stuck",
+            "│  Export to CRM drops the custom fields",
+            "│  #20198 V2 framework · @camille-ingouf",
+        ]
+        .iter()
+        .for_each(|row| assert!(text.contains(row), "{text}"));
     }
 
     #[test]
@@ -266,5 +281,24 @@ mod tests {
             dash.key("t"),
             Some(Request::Run { argv, pane: false, .. }) if argv == ["rexomp", "respawn", "v2-page-mode"]
         ));
+    }
+
+    #[test]
+    fn every_preview_redrawn_over_itself_draws_button_edges_over_the_default_background() {
+        TEMPLATES.iter().for_each(|template| {
+            let area = Rect::new(0, 0, 77, 60);
+            let mut preview = Buffer::empty(area);
+            let mut dash = template.build_preview(77, 60, NOW).unwrap();
+            dash.render(area, &mut preview, NOW);
+            dash.render(area, &mut preview, NOW);
+            let stray: Vec<(u16, u16)> = preview
+                .content
+                .iter()
+                .enumerate()
+                .filter(|(_, cell)| cell.symbol() == "█" && cell.bg != Color::Reset)
+                .map(|(index, _)| preview.pos_of(index))
+                .collect();
+            assert!(stray.is_empty(), "{}: {stray:?}", template.name);
+        });
     }
 }

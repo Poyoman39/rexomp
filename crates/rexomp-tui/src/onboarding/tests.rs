@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier};
 
 use super::{
     Feature, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice, Wizard,
@@ -10,6 +11,7 @@ use super::{
 };
 use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::plain;
+use crate::theme::Theme;
 
 const NOW: u64 = 1_764_590_400_000;
 
@@ -117,11 +119,34 @@ fn press_all(wizard: &mut Wizard, host: &mut Recorder, keys: &[KeyCode]) -> Opti
     })
 }
 
-fn render(wizard: &mut Wizard, columns: u16) -> String {
+fn render_buffer(wizard: &mut Wizard, columns: u16) -> Buffer {
     let area = Rect::new(0, 0, columns, 40);
     let mut buf = Buffer::empty(area);
     wizard.render(area, &mut buf, NOW);
-    plain(&buf)
+    buf
+}
+
+fn render(wizard: &mut Wizard, columns: u16) -> String {
+    plain(&render_buffer(wizard, columns))
+}
+
+fn find_text(buf: &Buffer, text: &str) -> (u16, u16) {
+    let symbols: Vec<String> = text.chars().map(String::from).collect();
+    (0..buf.content.len())
+        .map(|index| buf.pos_of(index))
+        .find(|&(x, y)| {
+            symbols.iter().zip(x..).all(|(symbol, column)| {
+                buf.cell((column, y))
+                    .is_some_and(|cell| cell.symbol() == symbol)
+            })
+        })
+        .unwrap_or_else(|| panic!("{text:?} not in\n{}", plain(buf)))
+}
+
+fn build_worktrees_preview() -> Wizard {
+    let mut wizard = build_wizard(&["settings"]);
+    wizard.press(KeyCode::Down, &mut Recorder::default());
+    wizard
 }
 
 #[test]
@@ -293,6 +318,56 @@ fn the_templates_step_previews_the_highlighted_template() {
         second.contains("template worktrees · sample data"),
         "{second}"
     );
+}
+
+#[test]
+fn the_worktrees_preview_in_a_split_pane_shows_indented_rows_with_diffstat_and_usage() {
+    let mut wizard = build_worktrees_preview();
+    let buf = render_buffer(&mut wizard, 120);
+    let (_, y) = find_text(&buf, "│  fix/login-redirect · Run");
+    [
+        ("fix/login-redirect", "light-green"),
+        ("4 files", "dark-gray"),
+        ("+120", "green dim"),
+        ("-18", "red dim"),
+        ("22.8M tokens · $10.30", "gray"),
+        ("↓25", "yellow"),
+    ]
+    .iter()
+    .for_each(|(text, spec)| {
+        let (x, row) = find_text(&buf, text);
+        let expected = Theme::get(spec);
+        assert_eq!(
+            (
+                row,
+                buf[(x, row)].fg,
+                buf[(x, row)].modifier.contains(Modifier::DIM)
+            ),
+            (
+                y,
+                expected.fg.unwrap_or_default(),
+                expected.add_modifier.contains(Modifier::DIM)
+            ),
+            "{text}:\n{}",
+            plain(&buf)
+        );
+    });
+}
+
+#[test]
+fn a_mouse_move_over_a_preview_row_hovers_it_and_the_keyboard_row_keeps_its_tint() {
+    let mut wizard = build_worktrees_preview();
+    let before = render_buffer(&mut wizard, 120);
+    let (x, y) = find_text(&before, "feat/csv-import");
+    assert_eq!(before[(x, y)].bg, Color::Reset);
+    wizard.move_pointer(x, y);
+    let after = render_buffer(&mut wizard, 120);
+    let (selected_x, selected_y) = find_text(&after, "fix/login-redirect");
+    assert_eq!(
+        (after[(x, y)].bg, after[(selected_x, selected_y)].bg),
+        (Color::Rgb(0x22, 0x25, 0x2e), Color::Rgb(0x28, 0x2c, 0x38))
+    );
+    assert_eq!(wizard.track_pointer(), Some(true));
 }
 
 #[test]

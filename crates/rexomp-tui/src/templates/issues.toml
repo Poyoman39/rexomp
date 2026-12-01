@@ -18,7 +18,7 @@ source = "command:issues_stories"
 empty = "No open tickets"
 row_action = { action = "open_url", target = "{url}" }
 columns = [
-  { field = "title", flex = 1 },
+  { field = "title", parts = [{ text = "  {title}" }], flex = 1 },
 ]
 
 [panels.issues_feedback]
@@ -29,7 +29,7 @@ source = "command:issues_feedback"
 empty = "No open tickets"
 row_action = { action = "open_url", target = "{url}" }
 columns = [
-  { field = "title", flex = 1 },
+  { field = "title", parts = [{ text = "  {title}" }], flex = 1 },
 ]
 
 [panels.issues_reviews]
@@ -40,7 +40,7 @@ source = "command:issues_reviews"
 empty = "No review requests"
 row_action = { action = "open_url", target = "{url}" }
 columns = [
-  { field = "title", parts = [{ text = "#{number} {title}" }, { text = "{author| · @{author}}", style = "dark-gray" }], flex = 1 },
+  { field = "title", parts = [{ text = "  #{number} {title}" }, { text = "{author| · @{author}}", style = "dark-gray" }], flex = 1 },
 ]
 
 [sources.issues_stories]

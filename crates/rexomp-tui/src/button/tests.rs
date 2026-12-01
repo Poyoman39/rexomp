@@ -2,7 +2,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
-use super::{ButtonStyle, Face, Look, State, demo, draw};
+use super::{ButtonStyle, Face, Look, State, demo, draw, place};
 use crate::text::plain;
 use crate::theme::Theme;
 
@@ -128,6 +128,61 @@ fn no_design_paints_a_background_in_its_first_or_last_column() {
             });
         });
     });
+}
+
+#[test]
+fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
+    ButtonStyle::ALL.iter().for_each(|&style| {
+        State::NAMES.iter().for_each(|name| {
+            let state = State::named(name);
+            let mut redrawn = button(style, true, state);
+            let kind = Theme::button_kind("pr").unwrap();
+            let face = Face {
+                key: "p",
+                label: "Open PR",
+                kind,
+            };
+            let area = redrawn.area;
+            draw(
+                &mut redrawn,
+                area,
+                &face,
+                Look { style, icons: true },
+                state,
+            );
+            assert_eq!(
+                redrawn,
+                button(style, true, state),
+                "{} {name}",
+                style.name()
+            );
+        });
+    });
+}
+
+#[test]
+fn a_bar_fills_each_line_and_its_last_line_grows_no_wider_than_the_line_above() {
+    assert_eq!(
+        place(Rect::new(2, 5, 80, 6), &[18; 6]),
+        [
+            Rect::new(2, 5, 20, 3),
+            Rect::new(23, 5, 19, 3),
+            Rect::new(43, 5, 19, 3),
+            Rect::new(63, 5, 19, 3),
+            Rect::new(2, 8, 20, 3),
+            Rect::new(23, 8, 20, 3),
+        ]
+        .map(Some)
+    );
+}
+
+#[test]
+fn a_button_grows_to_twice_its_width_at_most_and_one_wider_than_the_bar_is_left_out() {
+    assert_eq!(
+        place(Rect::new(0, 0, 100, 3), &[18, 20]),
+        [Some(Rect::new(0, 0, 36, 3)), Some(Rect::new(37, 0, 40, 3))]
+    );
+    assert_eq!(place(Rect::new(0, 0, 16, 3), &[18]), [None]);
 }
 
 #[test]
