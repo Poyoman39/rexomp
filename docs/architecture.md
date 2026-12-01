@@ -1800,12 +1800,14 @@ The **default definition** (§18.5) reproduces Spec §7.2 exactly. Everything be
 
 Kept from rexomp (Study §5). It is the `views.worker` part of the same definition (§18), so it is customizable too, with event-driven data:
 
-- task (brief title), agent todo (§14.3), commits since fork, git status, PR badge, links (plugin items);
-- tasks runner (Zed format, pinned 1–9, `/` filter; tasks start as service panes through the layout engine);
-- buttons to open in the editor, a file, the PR or a link.
-- **Refresh**:
-  - fs notify on `.git/HEAD`, `.git/index` and refs under the worktree's gitdir, debounced 300 ms;
-  - PR from the core cache (≤60 s, plus on push detected by a ref change).
+- It reproduces rexomp 0.x's Work pane:
+  - header `<branch> → <upstream> ↑a ↓b · ↓<behind base> · <PR summary with CI checks>`;
+  - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Finish, Delete, then the pinned tasks 1–9;
+  - one `Work` box of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
+  - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
+- Every part is a built-in source (`worker.task`, `worker.upstream`, `agent.todo`, `git.commits`, `git.status`, `worker.tasks`, `worker.pr`, `worker.screenshots`) and a panel of the default definition; the box is the generic `sections` widget.
+- Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it keeps `[views.worker] band.pct` (60) of the height.
+- **Refresh**: git sources every 3 s, the todo every 2 s, the PR every 60 s; transcripts are read incrementally.
 
 ### 17.4 Rendering rules
 
