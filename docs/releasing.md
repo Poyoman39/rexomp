@@ -10,9 +10,10 @@ Releases are built on a maintainer's Mac, not on CI. On a fresh Mac you need:
 
 The tag is annotated (`git tag -m`), so a `tag.gpgsign = true` git config signs it instead of failing.
 
-1. Bump `version` in `Cargo.toml`, run `cargo build`, commit `Release X.Y.Z` and push to `main`.
-2. Write the release notes to a file, starting with `## What's new in X.Y.Z`.
-3. Run `scripts/release.sh X.Y.Z --notes-file <file>` (the version is `[workspace.package]`'s; a version with a `-`, such as `1.0.0-rc.1`, is published as a GitHub pre-release, never "latest", and checked at its own installer URL). It checks the tree, runs clippy, builds the four targets, the installer and the manifest, tags `vX.Y.Z`, creates the GitHub release with every artifact and checks the installer URL.
+1. Add `crates/rexomp-client/src/updates/notes/<version>.md` and its `NOTES` entry (see [Updates](updates.md)).
+2. Bump `version` in `Cargo.toml`, run `cargo build`, commit `Release X.Y.Z` (with the notes) and push to `main`.
+3. Write the GitHub release notes to a file, starting with `## What's new in X.Y.Z`.
+4. Run `scripts/release.sh X.Y.Z --notes-file <file>` (the version is `[workspace.package]`'s; a version with a `-`, such as `1.0.0-rc.1`, is published as a GitHub pre-release, never "latest", and checked at its own installer URL). It checks the tree, runs clippy, builds the four targets, the installer and the manifest, tags `vX.Y.Z`, creates the GitHub release with every artifact and checks the installer URL.
 
 ## Testing
 
