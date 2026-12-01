@@ -2,7 +2,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
-use super::{ButtonStyle, Face, Look, State, demo, draw};
+use super::{ButtonStyle, Face, Look, State, demo, draw, place};
 use crate::text::plain;
 use crate::theme::Theme;
 
@@ -158,6 +158,31 @@ fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
             );
         });
     });
+}
+
+#[test]
+fn a_bar_fills_each_line_and_its_last_line_grows_no_wider_than_the_line_above() {
+    assert_eq!(
+        place(Rect::new(2, 5, 80, 6), &[18; 6]),
+        [
+            Rect::new(2, 5, 20, 3),
+            Rect::new(23, 5, 19, 3),
+            Rect::new(43, 5, 19, 3),
+            Rect::new(63, 5, 19, 3),
+            Rect::new(2, 8, 20, 3),
+            Rect::new(23, 8, 20, 3),
+        ]
+        .map(Some)
+    );
+}
+
+#[test]
+fn a_button_grows_to_twice_its_width_at_most_and_one_wider_than_the_bar_is_left_out() {
+    assert_eq!(
+        place(Rect::new(0, 0, 100, 3), &[18, 20]),
+        [Some(Rect::new(0, 0, 36, 3)), Some(Rect::new(37, 0, 40, 3))]
+    );
+    assert_eq!(place(Rect::new(0, 0, 16, 3), &[18]), [None]);
 }
 
 #[test]

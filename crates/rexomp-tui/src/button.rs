@@ -2,6 +2,8 @@
 //! `outline` draw as Johan's rexomp 0.x buttons (`src/button.rs`); the other three come from his
 //! design sheet. Every design is 3 rows tall, and the whole drawn box is the mouse hit-box.
 
+use std::iter;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -170,16 +172,83 @@ pub fn width(label: &str) -> u16 {
 /// Buttons flow left to right with one blank column between them, wrapping to new rows;
 /// `None` for one that does not fit in `area`.
 pub fn place(area: Rect, widths: &[u16]) -> Vec<Option<Rect>> {
-    let (mut x, mut y) = (area.x, area.y);
+    let lines = get_lines(area.width, widths);
+    let grown = get_grown_widths(area.width, widths, &lines);
+    lines
+        .iter()
+        .zip(&grown)
+        .scan((0u16, 0u16), |(current, x), (&line, &w)| {
+            let left = if line == *current { *x } else { 0 };
+            (*current, *x) = (line, left.saturating_add(w).saturating_add(1));
+            Some(Rect::new(
+                area.x.saturating_add(left),
+                area.y.saturating_add(line.saturating_mul(HEIGHT)),
+                w,
+                HEIGHT,
+            ))
+        })
+        .map(|rect| {
+            (rect.right() <= area.right() && rect.bottom() <= area.bottom()).then_some(rect)
+        })
+        .collect()
+}
+
+fn get_lines(width: u16, widths: &[u16]) -> Vec<u16> {
     widths
         .iter()
-        .map(|&w| {
-            if x > area.x && x + w > area.right() {
-                (x, y) = (area.x, y + HEIGHT);
-            }
-            let rect = Rect::new(x, y, w, HEIGHT);
-            x += w + 1;
-            (rect.right() <= area.right() && rect.bottom() <= area.bottom()).then_some(rect)
+        .scan((0u16, 0u16), |(line, used), &w| {
+            let full_line = *used > 0 && used.saturating_add(w) > width;
+            (*line, *used) = if full_line {
+                (line.saturating_add(1), w.saturating_add(1))
+            } else {
+                (*line, used.saturating_add(w).saturating_add(1))
+            };
+            Some(*line)
+        })
+        .collect()
+}
+
+fn get_grown_widths(width: u16, widths: &[u16], lines: &[u16]) -> Vec<u16> {
+    let last = lines.last().copied().unwrap_or(0);
+    let full: Vec<Vec<u16>> = (0..last)
+        .map(|line| grow_line(width, widths, lines, line, None))
+        .collect();
+    let widest = full.last().and_then(|above| above.iter().max().copied());
+    full.into_iter()
+        .chain(iter::once(grow_line(width, widths, lines, last, widest)))
+        .flatten()
+        .collect()
+}
+
+fn grow_line(
+    width: u16,
+    widths: &[u16],
+    lines: &[u16],
+    line: u16,
+    widest: Option<u16>,
+) -> Vec<u16> {
+    let naturals: Vec<u16> = widths
+        .iter()
+        .zip(lines)
+        .filter(|(_, at)| **at == line)
+        .map(|(w, _)| *w)
+        .collect();
+    let count = u16::try_from(naturals.len()).unwrap_or(u16::MAX);
+    let taken = naturals
+        .iter()
+        .fold(count.saturating_sub(1), |sum, w| sum.saturating_add(*w));
+    let free = width.saturating_sub(taken);
+    naturals
+        .iter()
+        .zip(0u16..)
+        .map(|(&natural, index)| {
+            let extra = free / count + u16::from(index < free % count);
+            let max = widest
+                .map_or(natural.saturating_mul(2), |above| {
+                    above.min(natural.saturating_mul(2))
+                })
+                .max(natural);
+            natural.saturating_add(extra).min(max)
         })
         .collect()
 }
