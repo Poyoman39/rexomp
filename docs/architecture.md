@@ -1040,7 +1040,14 @@ screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
 
 [editor]
-command = "zed"
+# command = "/Applications/Zed.app/Contents/MacOS/cli"   # run directly (no shell, so no aliases);
+# name = "Zed"                    # unset: zed on PATH, else Zed.app's cli; the label follows the real program
+
+[inbox]
+on_open = "hold"                # pings waiting when a master opens join its context, no turn; "deliver" starts one
+
+[worker]
+respawn_note = "silent"         # a reopened worker resumes with no first message; "message" sends the note
 
 [plugins]
 enabled = ["scripts"]           # built-ins and external names
