@@ -11,6 +11,11 @@ pub enum State {
     Finished,
 }
 
+pub enum Entry {
+    Text(String),
+    Tool(String),
+}
+
 #[derive(Deserialize)]
 struct Line {
     message: Option<Message>,
@@ -51,12 +56,14 @@ struct Content {
     kind: Option<String>,
     name: Option<String>,
     arguments: Option<Arguments>,
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Arguments {
     command: Option<String>,
     path: Option<String>,
+    i: Option<String>,
 }
 
 fn get_dir(worktree: &Path) -> Option<PathBuf> {
@@ -95,6 +102,34 @@ fn parse_messages(text: &str) -> impl Iterator<Item = Message> + '_ {
     text.lines()
         .rev()
         .filter_map(|line| serde_json::from_str::<Line>(line).ok()?.message)
+}
+
+pub fn parse_entries(line: &str) -> Vec<Entry> {
+    serde_json::from_str::<Line>(line)
+        .ok()
+        .and_then(|line| line.message)
+        .filter(|message| message.role.as_deref() == Some("assistant"))
+        .map(|message| {
+            message
+                .content
+                .into_iter()
+                .filter_map(|content| match content.kind.as_deref() {
+                    Some("text") => content.text.map(Entry::Text),
+                    Some("toolCall") => Some(Entry::Tool(
+                        [
+                            content.name,
+                            content.arguments.and_then(|arguments| arguments.i),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn has_report(message: &Message, report: &str) -> bool {

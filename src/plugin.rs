@@ -26,11 +26,19 @@ const FILES: [(&str, &str); 5] = [
     ),
 ];
 
-fn install(exe: &str) -> Result<PathBuf> {
+const EXTENSION_FILES: [(&str, &str); 2] = [
+    (
+        "package.json",
+        include_str!("../plugin/extension/package.json"),
+    ),
+    ("rexomp.ts", include_str!("../plugin/extension/rexomp.ts")),
+];
+
+fn install(name: &str, files: &[(&str, &str)], exe: &str) -> Result<PathBuf> {
     let root = config::get_xdg_dir("XDG_DATA_HOME", ".local/share")?
         .join("omp-plugin")
-        .join("rexomp");
-    FILES.iter().try_for_each(|(name, text)| -> Result<()> {
+        .join(name);
+    files.iter().try_for_each(|(name, text)| -> Result<()> {
         let path = root.join(name);
         fs::create_dir_all(path.parent().ok_or("no plugin directory")?)?;
         let prompt = name
@@ -50,7 +58,13 @@ pub fn omp(system: &str, prompt: Option<&str>) -> Result<Vec<String>> {
     Ok([
         "omp".to_owned(),
         "--plugin-dir".to_owned(),
-        install(&exe)?.to_string_lossy().into_owned(),
+        install("rexomp", &FILES, &exe)?
+            .to_string_lossy()
+            .into_owned(),
+        "-e".to_owned(),
+        install("rexomp-extension", &EXTENSION_FILES, &exe)?
+            .to_string_lossy()
+            .into_owned(),
         "--append-system-prompt".to_owned(),
         persona::text().map_or_else(
             || system.to_owned(),
