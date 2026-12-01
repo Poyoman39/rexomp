@@ -30,6 +30,7 @@ use rexomp_store::paths::StateDir;
 use rexomp_store::status::SpawnStamp;
 use serde_json::json;
 
+use crate::plugins::{Hosting, MakePlugins};
 use crate::server::{Hub, Server, SocketFile};
 
 /// Backstop for a missed fs event (P5).
@@ -122,11 +123,12 @@ struct Follower {
 impl Core {
     /// Runs in the foreground until stopped (SIGTERM, SIGINT, SIGHUP) or idle. A loser of the
     /// election returns [`Exit::Lost`] at once, before touching anything else; the winner calls
-    /// `on_leader` first.
+    /// `on_leader` first. `plugins` builds the project's plugins, which the core hosts.
     pub fn run(
         dir: &StateDir,
         clock: &dyn Clock,
         on_leader: impl FnOnce(),
+        plugins: Option<Box<MakePlugins>>,
     ) -> Result<Exit, CoreError> {
         let Some(_leader) = Leader::try_acquire(dir)? else {
             return Ok(Exit::Lost);
@@ -137,6 +139,8 @@ impl Core {
 
         let watcher = Self::watch(dir, &events);
         let hub = Arc::new(Hub::default());
+        let hosting = Hosting::new(Arc::clone(&hub), dir.clone(), plugins);
+        hosting.reload();
         let rex: Arc<dyn Rex + Send + Sync> = Arc::new(RexCli::new(RexCli::DEADLINE));
         let server = Arc::new(Server {
             dir: dir.clone(),
@@ -150,6 +154,7 @@ impl Core {
                         .map(|place| (place.session_id, place.block.window_id))
                 })
             },
+            plugins: Arc::clone(&hosting),
         });
         let _socket = match Arc::clone(&server).start() {
             Ok(path) => Some(SocketFile(path)),
@@ -192,6 +197,7 @@ impl Core {
             let _ = follower.child.wait();
         }
         drop(watcher);
+        hosting.shutdown();
         tracing::info!(?exit, "core exiting");
         Ok(exit)
     }
@@ -258,7 +264,7 @@ impl Loop<'_> {
                 self.dir,
                 self.clock,
                 &mut applier,
-                self.hub.listens(topic::MEMORY),
+                self.hub.listens(topic::MEMORY) || self.server.plugins.wants_memory(),
             ) {
                 Ok((drained, before)) => {
                     backoff = Duration::ZERO;
@@ -377,6 +383,7 @@ impl Loop<'_> {
             let now = after.memory.get(path);
             if before.get(path) != now {
                 let rev = now.map_or_else(|| "none".to_owned(), |content| Kit.rev(content));
+                self.server.plugins.memory_changed(path, &rev);
                 self.hub.broadcast(
                     topic::MEMORY,
                     notification::MEMORY_CHANGED,

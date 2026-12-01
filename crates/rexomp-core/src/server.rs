@@ -121,6 +121,7 @@ pub struct Server {
     pub events: Sender<Event>,
     /// A block's Rex session and window, when Rex knows it.
     pub locate: Box<Locate>,
+    pub plugins: Arc<crate::plugins::Hosting>,
 }
 
 impl Server {
@@ -210,6 +211,9 @@ impl Server {
     }
 
     fn handle(&self, message: &Message, stream: &UnixStream) -> Option<Message> {
+        if let Some(answer) = self.plugins.handle(message) {
+            return answer;
+        }
         let method = message.method.as_deref()?;
         let id = message.id;
         let reply = |result: Value| id.map(|id| Message::reply(id, result));
@@ -313,6 +317,8 @@ impl Server {
             last_active_at: now,
             dashboard_block: None,
         };
+        self.plugins
+            .master_started(&serde_json::to_value(&master).unwrap_or_default());
         self.queue(Op::MasterStarted { master });
     }
 
@@ -421,6 +427,7 @@ mod tests {
             hub: Arc::clone(&hub),
             events,
             locate: Box::new(|_| Some(("session:s".to_owned(), "window:w".to_owned()))),
+            plugins: crate::plugins::Hosting::new(Arc::clone(&hub), dir.clone(), None),
         });
         let path = Arc::clone(&server).start().unwrap();
         let stream = UnixStream::connect(&path).unwrap();

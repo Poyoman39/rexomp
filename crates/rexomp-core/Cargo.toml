@@ -16,7 +16,9 @@ libc.workspace = true
 notify.workspace = true
 rexomp-domain = { path = "../rexomp-domain" }
 rexomp-exec = { path = "../rexomp-exec" }
+rexomp-client = { path = "../rexomp-client" }
 rexomp-memory = { path = "../rexomp-memory" }
+rexomp-plugin = { path = "../rexomp-plugin" }
 rexomp-proto = { path = "../rexomp-proto" }
 rexomp-rex = { path = "../rexomp-rex" }
 rexomp-store = { path = "../rexomp-store" }
