@@ -319,7 +319,7 @@ fn children_stack_below_the_band_which_counts_as_one_pane() {
         }
     );
     world.check();
-    world.open(PaneKind::Ask, None);
+    world.open(PaneKind::Init, None);
     world.check();
     assert!((world.rect(&world.panes[0].block).h - 1.0 / 3.0).abs() < EPS);
 }
@@ -345,7 +345,7 @@ fn a_kind_goes_below_the_last_pane_of_its_column() {
     world.open(PaneKind::Service, None);
     let last = world.panes[1].block.clone();
     assert_eq!(
-        world.open(PaneKind::Ask, None),
+        world.open(PaneKind::Init, None),
         LayoutOp::Split {
             target: last,
             side: Side::Below,
@@ -404,6 +404,60 @@ fn an_r_pane_opened_after_agents_goes_right_of_the_agent_column() {
     let service = world.rect(&world.panes[2].block);
     assert!((service.x - 0.625).abs() < EPS && (service.w - 0.375).abs() < EPS);
     assert!((service.h - 1.0).abs() < EPS);
+}
+
+#[test]
+fn an_ask_alone_opens_the_quarter_wide_column_next_to_the_agent() {
+    let mut world = World::new();
+    assert_eq!(
+        world.open(PaneKind::Ask, None),
+        LayoutOp::Split {
+            target: ANCHOR.to_owned(),
+            side: Side::Right,
+            ratio: Layout::AGENT_COLUMN_PERCENT,
+        }
+    );
+    world.check();
+    let ask = world.rect(&world.panes[0].block);
+    assert!((ask.x - 0.75).abs() < EPS && (ask.w - 0.25).abs() < EPS);
+}
+
+#[test]
+fn asks_and_subagents_share_the_column_and_services_stay_under_the_band() {
+    let mut world = World::new();
+    world.band();
+    world.open(PaneKind::Agent, None);
+    world.open(PaneKind::Ask, None);
+    world.open(PaneKind::Agent, None);
+    world.open(PaneKind::Service, None);
+    world.open(PaneKind::Init, None);
+    world.check();
+    let l = world.column(Column::L);
+    assert_eq!(l.len(), 3);
+    assert!(l.iter().all(|rect| (rect.x - 0.375).abs() < EPS
+        && (rect.w - 0.25).abs() < EPS
+        && (rect.h - 1.0 / 3.0).abs() < 0.01));
+    let r = world.column(Column::R);
+    assert_eq!(r.len(), 2);
+    assert!(r.iter().all(|rect| (rect.x - 0.625).abs() < EPS));
+}
+
+#[test]
+fn a_done_ask_pane_is_never_handed_to_a_subagent_nor_the_reverse() {
+    let mut world = World::new();
+    world.open(PaneKind::Ask, None);
+    world.done(0);
+    world.tick(1_000);
+    assert!(matches!(
+        world.open(PaneKind::Agent, Some("a")),
+        LayoutOp::Split { .. }
+    ));
+    world.done(0);
+    world.tick(1_000);
+    assert!(matches!(
+        world.open(PaneKind::Ask, None),
+        LayoutOp::Split { .. }
+    ));
 }
 
 #[test]
