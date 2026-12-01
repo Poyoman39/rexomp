@@ -58,6 +58,15 @@ pub fn add_existing_worktree(path: &str, branch: &str) -> Result<()> {
     run("git", &["fetch", "origin", branch])?;
     run("git", &["worktree", "add", path, branch]).map(drop)
 }
+pub fn branch_exists(branch: &str) -> bool {
+    run(
+        "git",
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+    )
+    .is_ok()
+        || run("git", &["ls-remote", "--heads", "origin", branch])
+            .is_ok_and(|output| !output.trim().is_empty())
+}
 
 pub fn uncommitted(path: &str) -> Result<usize> {
     Ok(run("git", &["-C", path, "status", "--porcelain"])?

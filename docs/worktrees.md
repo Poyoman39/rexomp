@@ -2,7 +2,7 @@
 
 ## Creating one
 
-`rexomp worktree new <branch> [--task "<text>"] [--ticket <url>] [--prepare]`, the preview's `New worktree` button, or `/rexomp:new-worktree <task>` in an omp agent creates a git worktree on a new branch and opens it in a new Rex tab running omp. `--task` becomes that omp's first message, and the task and ticket are stored on the branch. `--prepare` is for the [assistant](assistant.md).
+`rexomp worktree new <branch> [--task "<text>"] [--ticket <url>] [--prepare]`, the preview's `New worktree` button, or `/rexomp:new-worktree <task>` in an omp agent creates a git worktree on the branch (new from main if it doesn't exist locally or on origin) and opens it in a new Rex tab running omp. `--task` becomes that omp's first message, and the task and ticket are stored on the branch. `--prepare` is for the [assistant](assistant.md).
 
 The worktree goes where Zed would put it: `../worktrees/<project>/<branch>/<project>` next to the main repository, or Zed's `git.worktree_directory` setting (from `.zed/settings.json`, then `~/.config/zed/settings.json`).
 

@@ -125,7 +125,9 @@ enum TicketAction {
 
 #[derive(Subcommand)]
 enum WorktreeAction {
-    #[command(about = "Create a worktree on a new branch and open it in a new tab")]
+    #[command(
+        about = "Create a worktree on the branch (new from main if it doesn't exist) and open it in a new tab"
+    )]
     New {
         branch: String,
         #[arg(long, help = "First message for the new tab's omp")]
@@ -198,7 +200,7 @@ fn execute(action: Option<Action>) -> Result<()> {
                     task: task.as_deref(),
                     ticket: ticket.as_deref(),
                     prepare,
-                    existing: false,
+                    existing: git::branch_exists(&branch),
                 },
                 active,
                 yes,
