@@ -4,6 +4,8 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
+const AGENT: &str = "Agent";
+
 fn script(main: &Path, worktree: &str, tasks: &[zed::Task]) -> String {
     let steps = tasks
         .iter()
@@ -122,6 +124,18 @@ pub fn forget_tab(branch: &str) -> Result<()> {
     git::unset_branch_config(branch, git::TAB)
 }
 
+pub fn ask_rebase(blocks: &[rex::Block], window: Option<&str>, main: &str) -> Result<String> {
+    let agent = window
+        .and_then(|window| {
+            blocks
+                .iter()
+                .find(|block| block.window_id == window && block.label == AGENT)
+        })
+        .ok_or("No agent pane in this tab")?;
+    rex::send(&agent.block_id, &prompts::build_rebase_prompt(main))?;
+    Ok(format!("Asked the agent to rebase on {main}"))
+}
+
 pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
     let exe = env::current_exe()?.to_string_lossy().into_owned();
     let check = crate::config::tuning()
@@ -146,6 +160,7 @@ pub fn open(branch: &str, path: &str, prompt: Option<&str>) -> Result<String> {
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )?;
+    rex::rename_block(&omp, AGENT)?;
     if let Some(block) = rex::blocks()?
         .into_iter()
         .find(|block| block.block_id == omp)

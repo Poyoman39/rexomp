@@ -94,6 +94,17 @@ pub fn diffstat(path: &str, main: &str) -> Option<String> {
     ))
 }
 
+pub fn behind(path: &str, main: &str) -> Option<usize> {
+    run(
+        "git",
+        &["-C", path, "rev-list", "--count", &format!("HEAD..{main}")],
+    )
+    .ok()?
+    .trim()
+    .parse()
+    .ok()
+}
+
 pub fn remove_worktree(path: &str, force: bool) -> Result<()> {
     let flags: &[&str] = if force { &["--force"] } else { &[] };
     run("git", &[&["worktree", "remove"], flags, &[path]].concat()).map(drop)

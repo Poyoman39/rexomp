@@ -12,6 +12,8 @@ pub struct Summary {
     pub commits: Result<Vec<String>, String>,
     pub stat: String,
     pub prepared: bool,
+    pub main: Option<String>,
+    pub behind: usize,
 }
 
 pub fn load() -> Result<Summary> {
@@ -27,6 +29,14 @@ pub fn load() -> Result<Summary> {
         },
     );
     let session_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+    let main = git::worktrees()
+        .ok()
+        .and_then(|worktrees| worktrees.into_iter().next())
+        .and_then(|worktree| worktree.branch);
+    let behind = main
+        .as_deref()
+        .and_then(|main| git::behind(&root.to_string_lossy(), main))
+        .unwrap_or(0);
     Ok(Summary {
         prepared: worktree::is_prepared(&status.branch),
         task: git::branch_config(&status.branch, git::DESCRIPTION),
@@ -38,5 +48,7 @@ pub fn load() -> Result<Summary> {
         status,
         commits,
         stat,
+        main,
+        behind,
     })
 }

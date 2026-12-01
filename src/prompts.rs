@@ -84,6 +84,10 @@ pub fn build_issue_task(title: &str) -> String {
     format!("Work on this issue: {title}")
 }
 
+pub fn build_rebase_prompt(main: &str) -> String {
+    format!("Rebase this branch on {main} and resolve any conflicts.")
+}
+
 pub fn build_review_task(number: u64, title: &str, url: &str) -> String {
     format!("Review pull request #{number} {title}: {url}")
 }

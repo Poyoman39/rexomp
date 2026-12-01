@@ -6,12 +6,13 @@ use crate::config::Tasks;
 use crate::github::{self, Pr};
 use crate::ui::{Focus, Nav, Screen, Zone};
 use crate::zed::Task;
-use crate::{Result, config, git, tasks, ui};
+use crate::{Result, config, git, rex, tasks, ui, worktree};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::ListState;
+use std::env;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -153,6 +154,22 @@ impl App {
         });
     }
 
+    fn rebase(&mut self) {
+        let Some(main) = self
+            .summary
+            .as_ref()
+            .ok()
+            .filter(|summary| summary.behind > 0)
+            .and_then(|summary| summary.main.clone())
+        else {
+            return;
+        };
+        self.busy = Some("Asking the agent to rebase".to_owned());
+        ui::spawn(&self.sender, move || {
+            Message::Done(ask_rebase(&main).map_err(|error| error.to_string()))
+        });
+    }
+
     fn pinned_index(&self, digit: char) -> Option<usize> {
         let name = self
             .pinned
@@ -180,6 +197,9 @@ impl App {
         if let Some(index) = task {
             self.run_task(index, &root.to_string_lossy());
             return;
+        }
+        if code == KeyCode::Char('b') {
+            return self.rebase();
         }
         let Ok(summary) = &self.summary else {
             return;
@@ -391,6 +411,17 @@ impl Screen for App {
             self.hover = None;
         }
     }
+}
+
+fn ask_rebase(main: &str) -> Result<String> {
+    let blocks = rex::blocks()?;
+    let window = env::var("REX_BLOCK").ok().and_then(|here| {
+        blocks
+            .iter()
+            .find(|block| block.block_id == here)
+            .map(|block| block.window_id.clone())
+    });
+    worktree::ask_rebase(&blocks, window.as_deref(), main)
 }
 
 pub fn run(
