@@ -36,6 +36,7 @@ use rexomp_tui::dashboard::Request;
 use rexomp_tui::data::SourceData;
 use rexomp_tui::def::{self, BUILTINS, Definitions};
 use rexomp_tui::shell::{self, CommandRunner, Host, ShellConfig};
+use rexomp_tui::templates;
 use serde_json::{Value, json};
 
 use super::lifecycle::Session;
@@ -108,6 +109,18 @@ pub enum DashboardCommand {
         /// No colors, for pasting.
         #[arg(long)]
         plain: bool,
+    },
+    #[command(
+        about = "The built-in panel templates; with a name, its TOML fragment to copy into the staged dashboard.toml."
+    )]
+    Templates { name: Option<String> },
+    #[command(about = "Render a built-in panel template on its sample data.")]
+    Preview {
+        name: String,
+        #[arg(long, default_value_t = 100)]
+        width: u16,
+        #[arg(long, default_value_t = 40)]
+        height: u16,
     },
     /// Hand the pings the masters hold over now: each master starts a turn with them.
     #[command(name = "deliver-inbox", hide = true)]
@@ -469,6 +482,33 @@ pub(super) fn run(
             }
             Ok(ExitCode::SUCCESS)
         }
+        DashboardCommand::Templates { name: None } => {
+            templates::TEMPLATES.iter().for_each(|template| {
+                console.out(&format!("{}  {}", template.name, template.description))
+            });
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Templates { name: Some(name) } => {
+            print!("{}", Self_::get_template(&name)?.toml);
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Preview {
+            name,
+            width,
+            height,
+        } => {
+            use std::io::IsTerminal;
+            let buf = Self_::get_template(&name)?
+                .render_preview(width, height, shell::now_ms())
+                .map_err(|errors| Self_::errors(&errors))?;
+            let text = if std::io::stdout().is_terminal() {
+                rexomp_tui::text::ansi(&buf)
+            } else {
+                rexomp_tui::text::plain(&buf)
+            };
+            print!("{text}");
+            Ok(ExitCode::SUCCESS)
+        }
         DashboardCommand::DeliverInbox => {
             let held = session.dir.path().join("inbox").join("held");
             let mut masters = 0;
@@ -523,6 +563,22 @@ impl Self_ {
         )
     }
 
+    fn get_template(name: &str) -> Result<&'static templates::PanelTemplate, Failure> {
+        templates::get_template(name).ok_or_else(|| {
+            Failure::new(
+                1,
+                format!(
+                    "no template {name} (one of {})",
+                    templates::TEMPLATES
+                        .iter()
+                        .map(|template| template.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })
+    }
+
     fn sample(data: &SourceData) -> String {
         data.items
             .first()
@@ -544,13 +600,15 @@ root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \
 number_rows, row_keys = digits|d|none, row_action, keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
 overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
-filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled }}] \
-(label, kind, when and enabled are templates over the panel's source; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
+filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \
+(label, kind, when and enabled are templates over the panel's source; row = true: the button acts on the focused row, its templates and \
+when see that row's fields, and it is inactive while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
 start, rebase, finish, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
-Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|\"content\", min, width, protect, drop, hide_below, align = left|right, icons }}]\n  \
+Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|\"content\", min, width, protect, drop, hide_below, align = left|right, icons, \
+parts = [{{ text = \"<template over the row>\", style }}] (one cell of differently styled parts, e.g. \"{{task|· }}\" then \"{{task}}\") }}]\n  \
 list: line = \"<template per item>\", style\n  kv: items {{key, value, format?}} or meta\n  meter: items {{label, pct, resets_at?, text?}}\n  \
 sparkline: field, window\n  text: source text (markdown: # headings, - lists, `code`)\n  log: items {{line}}, window, highlight\n  badges: items {{label}}, style\n  buttons: buttons only (ui.button_style draws them)\n  \
-sections: sections = [panel ids] drawn one under the other inside this panel, each under its icon and title (the Work pane)\n\n\
+sections: sections = [panel ids] drawn one under the other inside this panel, each under its icon and title, styled by that panel's title_style (the Work pane)\n\n\
 Templates: {{path}}, {{path|format}}, {{flag|text if set}}, {{flag|then|else}}, {{meta.x}}, {{source:<id>|count}}, {{source:<id>/meta.x}}, {{project}}, {{now|time}}, \
 {{fetched_at|ago}}, {{stale| · stale}}, {{refreshing|…}}.\nFormats: {formats}, trunc:N, join:SEP, \"#{{}}\" patterns.\nStyles: {styles}; \
 style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}; \
@@ -1015,6 +1073,89 @@ impl DashHost {
             })
             .collect();
         Ok(Self::records(items))
+    }
+
+    fn workers_worktrees(&self) -> Result<SourceData, String> {
+        let state = self.state()?;
+        let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
+        let items = self
+            .workers_active()?
+            .items
+            .into_iter()
+            .map(|row| {
+                let extra = row
+                    .get("slug")
+                    .and_then(Value::as_str)
+                    .and_then(|slug| state.workers.iter().find(|w| w.slug == slug))
+                    .map_or(Value::Null, |w| {
+                        let report = &status["reports"][w.block.as_deref().unwrap_or_default()];
+                        self.worktree_stats(w, report, &row)
+                    });
+                Value::Object(
+                    row.into_iter()
+                        .chain(extra.as_object().cloned().unwrap_or_default())
+                        .collect(),
+                )
+            })
+            .collect();
+        Ok(Self::records(items))
+    }
+
+    fn worktree_stats(
+        &self,
+        worker: &Worker,
+        report: &Value,
+        row: &rexomp_tui::data::Record,
+    ) -> Value {
+        let cwd = Path::new(&worker.worktree);
+        let stat = self
+            .git(cwd, &["merge-base", "HEAD", &worker.base])
+            .ok()
+            .and_then(|fork| self.git(cwd, &["diff", "--shortstat", fork.trim()]).ok())
+            .unwrap_or_default();
+        let behind = self
+            .git(
+                cwd,
+                &["rev-list", "--count", &format!("HEAD..{}", worker.base)],
+            )
+            .ok()
+            .and_then(|n| n.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let usage = report["transcript"]
+            .as_str()
+            .or(worker.omp_session_file.as_deref())
+            .and_then(|path| self.usage_of(Path::new(path)))
+            .map(|(tokens, cost)| Self::usage_text(tokens, cost));
+        let task = (row.get("status").and_then(Value::as_str) == Some("working"))
+            .then(|| {
+                let mut todo = Vec::new();
+                Self::tasks(&report["todo"], None, &mut todo);
+                todo.into_iter()
+                    .find(|item| matches!(item["status"].as_str(), Some("in_progress" | "current")))
+                    .and_then(|item| item["content"].as_str().map(str::to_owned))
+            })
+            .flatten();
+        let parts: Vec<(&str, &str)> = stat
+            .trim()
+            .split(", ")
+            .filter_map(|part| part.split_once(' '))
+            .collect();
+        let count = |kind: &str| {
+            parts
+                .iter()
+                .find(|(_, label)| label.starts_with(kind))
+                .and_then(|(n, _)| n.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let files = parts
+            .first()
+            .map(|(n, label)| format!("{n} {}", label.split(' ').next().unwrap_or("files")));
+        json!({
+            "task": task, "usage": usage, "behind": behind,
+            "files": files, "added": files.as_ref().map(|_| count("insertion")),
+            "deleted": files.as_ref().map(|_| count("deletion")),
+            "worktree": worker.worktree, "base": worker.base,
+        })
     }
 
     fn workers_done(&self) -> Result<SourceData, String> {
@@ -1670,6 +1811,7 @@ impl Host for DashHost {
         }
         match id {
             "workers.active" => self.workers_active(),
+            "workers.worktrees" => self.workers_worktrees(),
             "workers.done_week" => self.workers_done(),
             "prs" => {
                 let prs = self.prs();
@@ -1770,7 +1912,9 @@ impl Host for DashHost {
             "workers.active" | "workers.done_week" | "agent.todo" | "core.health" => {
                 Duration::from_secs(2)
             }
-            "git.status" | "git.commits" | "worker.upstream" => Duration::from_secs(3),
+            "git.status" | "git.commits" | "worker.upstream" | "workers.worktrees" => {
+                Duration::from_secs(3)
+            }
             _ => Duration::from_secs(10),
         }
     }

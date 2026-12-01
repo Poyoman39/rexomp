@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::button::{self, Face, Look, State};
 use crate::data::{Record, SourceData, lookup};
 use crate::def::{
-    ActionSpec, Column, Definition, Definitions, Node, Panel, Segments, Size, StyleRule,
+    ActionSpec, Button, Column, Definition, Definitions, Node, Panel, Segments, Size, StyleRule,
 };
 use crate::format::{Format, Template, Vars};
 use crate::text::{self, Line, fit};
@@ -75,6 +75,7 @@ struct Row {
     /// Takes a number (digits) or a `dN` key.
     keyed: bool,
     heading: bool,
+    record: Option<Record>,
 }
 
 #[derive(Clone, Debug)]
@@ -84,6 +85,7 @@ struct BuiltButton {
     kind: ButtonKind,
     bound: Bound,
     enabled: bool,
+    row: Option<Button>,
 }
 
 #[derive(Clone, Debug)]
@@ -357,7 +359,7 @@ impl Dashboard {
         let mut number = 0usize;
         let mut d_number = 0usize;
         for (built, rect) in &placed {
-            self.draw_panel(built, *rect, buf, &mut number, &mut d_number);
+            self.draw_panel(built, *rect, buf, &mut number, &mut d_number, now);
         }
         if let Some(confirm) = &self.confirm {
             Self::modal(&[confirm.question.as_str(), "[y]es / [n]o"], area, buf);
@@ -780,9 +782,10 @@ impl Dashboard {
         let mut buttons = panel
             .buttons
             .iter()
-            .filter(|button| button.when.as_deref().is_none_or(|w| holds(w, &vars)))
+            .filter(|button| button.row || button.when.as_deref().is_none_or(|w| holds(w, &vars)))
             .filter_map(|button| {
-                let enabled = button.enabled.as_deref().is_none_or(|e| holds(e, &vars));
+                let enabled =
+                    !button.row && button.enabled.as_deref().is_none_or(|e| holds(e, &vars));
                 let spec = ActionSpec {
                     when: None,
                     ..button.spec()
@@ -794,6 +797,7 @@ impl Dashboard {
                         kind: kind(button.kind.as_ref().map(|k| Template::render(k, &vars))),
                         bound,
                         enabled,
+                        row: button.row.then(|| button.clone()),
                     })
             })
             .collect::<Vec<_>>();
@@ -816,6 +820,7 @@ impl Dashboard {
                         kind: kind(items.kind.as_ref().map(|k| Template::render(k, &vars))),
                         bound,
                         enabled: true,
+                        row: None,
                     });
                 }
             }
@@ -962,6 +967,7 @@ impl Dashboard {
             bound: None,
             keyed: false,
             heading: true,
+            record: None,
         };
         let mut rows = Vec::new();
         for id in &panel.sections {
@@ -972,7 +978,13 @@ impl Dashboard {
                 rows.push(text_row(Line::new()));
             }
             let mut heading = Line::new();
-            heading.push(sub.title_text.clone(), Theme::get("bold light-magenta"));
+            let heading_style = self
+                .def
+                .panels
+                .get(id)
+                .and_then(|p| p.title_style.as_deref())
+                .map_or_else(|| Theme::get("bold light-magenta"), Theme::get);
+            heading.push(sub.title_text.clone(), heading_style);
             rows.push(text_row(heading));
             for line in sub.header.iter().chain(sub.labels.iter()) {
                 rows.push(text_row(line.clone()));
@@ -1003,24 +1015,19 @@ impl Dashboard {
         width: u16,
         now: u64,
     ) -> (Vec<Row>, Line, u16) {
-        let cells: Vec<Vec<String>> = records
+        let data = self.panel_data(panel);
+        let cells: Vec<Vec<Line>> = records
             .iter()
             .map(|row| {
                 panel
                     .columns
                     .iter()
-                    .map(|c| Self::cell(c, row, now))
+                    .map(|c| self.cell_line(c, row, data, now))
                     .collect()
             })
             .collect();
         let natural: Vec<usize> = (0..panel.columns.len())
-            .map(|i| {
-                cells
-                    .iter()
-                    .map(|row| text::width(&row[i]))
-                    .max()
-                    .unwrap_or(0)
-            })
+            .map(|i| cells.iter().map(|row| row[i].width()).max().unwrap_or(0))
             .collect();
         let mut shown: Vec<bool> = vec![true; panel.columns.len()];
         let widths = loop {
@@ -1094,6 +1101,7 @@ impl Dashboard {
                         bound: None,
                         keyed: false,
                         heading: true,
+                        record: None,
                     });
                     group = Some(value);
                 }
@@ -1109,9 +1117,14 @@ impl Dashboard {
                 }
                 first = false;
                 let right = column.align.as_deref() == Some("right");
-                line.push(
-                    fit(&cells[i][c], widths[c], right),
-                    Self::cell_style(column.style.as_ref(), row),
+                line.spans.extend(
+                    cells[i][c]
+                        .fit(
+                            widths[c],
+                            right,
+                            Self::cell_style(column.style.as_ref(), row),
+                        )
+                        .spans,
                 );
             }
             let data = self.panel_data(panel).cloned().unwrap_or_default();
@@ -1123,9 +1136,41 @@ impl Dashboard {
                     .and_then(|spec| self.bind(spec, Some(row), &data, now)),
                 keyed: true,
                 heading: false,
+                record: Some((*row).clone()),
             });
         }
         (rows, labels, u16::try_from(need).unwrap_or(u16::MAX))
+    }
+
+    fn cell_line(
+        &self,
+        column: &Column,
+        row: &Record,
+        data: Option<&SourceData>,
+        now: u64,
+    ) -> Line {
+        let base = Self::cell_style(column.style.as_ref(), row);
+        if column.parts.is_empty() {
+            let mut line = Line::new();
+            line.push(Self::cell(column, row, now), base);
+            return line;
+        }
+        let vars = self.vars(data, Some(row), now, 0);
+        Line {
+            spans: column
+                .parts
+                .iter()
+                .map(|part| {
+                    (
+                        Template::render(&part.text, &vars),
+                        part.style
+                            .as_deref()
+                            .map_or(base, |style| base.patch(Theme::get(style))),
+                    )
+                })
+                .filter(|(text, _)| !text.is_empty())
+                .collect(),
+        }
     }
 
     fn column_widths(
@@ -1201,6 +1246,7 @@ impl Dashboard {
                     line,
                     bound,
                     heading: false,
+                    record: Some((*row).clone()),
                 }
             })
             .collect()
@@ -1246,6 +1292,7 @@ impl Dashboard {
                     bound: None,
                     keyed: false,
                     heading: false,
+                    record: None,
                 }
             })
             .collect()
@@ -1304,6 +1351,7 @@ impl Dashboard {
                     bound: None,
                     keyed: false,
                     heading: false,
+                    record: None,
                 }
             })
             .collect()
@@ -1342,6 +1390,7 @@ impl Dashboard {
             bound: None,
             keyed: false,
             heading: false,
+            record: None,
         }]
     }
 
@@ -1381,6 +1430,7 @@ impl Dashboard {
                     bound: None,
                     keyed: false,
                     heading: false,
+                    record: None,
                 });
             }
         }
@@ -1408,6 +1458,7 @@ impl Dashboard {
                     bound: None,
                     keyed: false,
                     heading: false,
+                    record: None,
                 }
             })
             .collect()
@@ -1427,6 +1478,7 @@ impl Dashboard {
                     bound: None,
                     keyed: false,
                     heading: false,
+                    record: None,
                 });
             }
             if line.width() > 0 {
@@ -1440,6 +1492,7 @@ impl Dashboard {
                 bound: None,
                 keyed: false,
                 heading: false,
+                record: None,
             });
         }
         rows
@@ -1452,6 +1505,7 @@ impl Dashboard {
         buf: &mut Buffer,
         number: &mut usize,
         d_number: &mut usize,
+        now: u64,
     ) {
         let (mut x, mut w) = (rect.x, rect.width);
         let mut y = rect.y;
@@ -1493,6 +1547,17 @@ impl Dashboard {
         } else {
             usize::from(room.saturating_sub(1))
         };
+        let first = self.selectable.len();
+        let focused = self
+            .row_focus
+            .and_then(|focus| focus.checked_sub(first))
+            .and_then(|n| {
+                rows.iter()
+                    .take(show)
+                    .filter(|row| row.bound.is_some())
+                    .nth(n)
+            })
+            .and_then(|row| row.record.as_ref());
         for row in rows.iter().take(show) {
             let mut line = Line::new();
             if built.number || built.row_keys == "d" {
@@ -1562,19 +1627,30 @@ impl Dashboard {
             footer.draw(buf, x, y, w, Style::default());
             y += 1;
         }
-        if !built.buttons.is_empty() && y < bottom {
+        let data = self
+            .def
+            .panels
+            .get(&built.id)
+            .and_then(|panel| self.panel_data(panel))
+            .cloned()
+            .unwrap_or_default();
+        let buttons: Vec<BuiltButton> = built
+            .buttons
+            .iter()
+            .map(|b| match &b.row {
+                Some(button) => self.bind_row_button(b, button, focused, &data, now),
+                None => b.clone(),
+            })
+            .collect();
+        if !buttons.is_empty() && y < bottom {
             let area = Rect::new(x, y, w, bottom - y);
-            let widths: Vec<u16> = built
-                .buttons
-                .iter()
-                .map(|b| button::width(&b.label))
-                .collect();
+            let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
             let inside = |rect: Rect, at: Option<(u16, u16)>| {
                 at.is_some_and(|(px, py)| {
                     px >= rect.x && px < rect.right() && py >= rect.y && py < rect.bottom()
                 })
             };
-            for (b, rect) in built.buttons.iter().zip(button::place(area, &widths)) {
+            for (b, rect) in buttons.iter().zip(button::place(area, &widths)) {
                 let Some(rect) = rect else { continue };
                 let index = self.focusable.len();
                 let state = State {
@@ -1619,6 +1695,47 @@ impl Dashboard {
             };
             self.bindings.insert(key.clone(), bound);
         }
+    }
+
+    fn bind_row_button(
+        &self,
+        built: &BuiltButton,
+        button: &Button,
+        row: Option<&Record>,
+        data: &SourceData,
+        now: u64,
+    ) -> BuiltButton {
+        let inactive = || BuiltButton {
+            enabled: false,
+            ..built.clone()
+        };
+        let Some(row) = row else {
+            return inactive();
+        };
+        let vars = self.vars(Some(data), Some(row), now, 0);
+        let holds = |expr: Option<&str>| {
+            expr.is_none_or(|e| {
+                Expr::parse(&Template::render(e, &vars)).is_ok_and(|parsed| {
+                    parsed
+                        .eval(&Either {
+                            row: Some(row),
+                            data,
+                        })
+                        .truthy()
+                })
+            })
+        };
+        let spec = ActionSpec {
+            when: None,
+            ..button.spec()
+        };
+        self.bind(&spec, Some(row), data, now)
+            .map_or_else(inactive, |bound| BuiltButton {
+                label: Template::render(&button.label, &vars),
+                bound,
+                enabled: holds(button.when.as_deref()) && holds(button.enabled.as_deref()),
+                ..built.clone()
+            })
     }
 
     /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯` (eclips).
@@ -1936,6 +2053,12 @@ fn panel_texts(panel: &Panel) -> Vec<&str> {
     texts.extend(panel.footer.as_deref());
     texts.extend(panel.hint.as_deref());
     texts.extend(panel.line.as_deref());
+    texts.extend(
+        panel
+            .columns
+            .iter()
+            .flat_map(|c| c.parts.iter().map(|p| p.text.as_str())),
+    );
     for button in &panel.buttons {
         texts.extend([button.label.as_str(), button.key.as_str()]);
         texts.extend(button.kind.as_deref());
