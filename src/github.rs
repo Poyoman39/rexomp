@@ -160,17 +160,16 @@ impl Pr {
             Some("CHANGES_REQUESTED") => " · review ✗",
             _ => "",
         };
-        format!("#{} {}{review}", self.number, self.state.to_lowercase())
+        let checks = self
+            .to_checks()
+            .map(|checks| format!(" · {checks}"))
+            .unwrap_or_default();
+        format!("#{} {}{review}{checks}", self.number, self.state.to_lowercase())
     }
 
-    pub fn summary(&self) -> String {
-        let review = self
-            .review_decision
-            .as_deref()
-            .filter(|decision| !decision.is_empty())
-            .map(|decision| format!("review: {}", decision.to_lowercase().replace('_', " ")));
+    fn to_checks(&self) -> Option<&'static str> {
         let results: Vec<&str> = self.status_check_rollup.iter().map(Check::result).collect();
-        let checks = (!results.is_empty()).then(|| {
+        (!results.is_empty()).then(|| {
             if results.iter().any(|result| {
                 matches!(
                     *result,
@@ -186,7 +185,16 @@ impl Pr {
             } else {
                 "checks …"
             }
-        });
+        })
+    }
+
+    pub fn summary(&self) -> String {
+        let review = self
+            .review_decision
+            .as_deref()
+            .filter(|decision| !decision.is_empty())
+            .map(|decision| format!("review: {}", decision.to_lowercase().replace('_', " ")));
+        let checks = self.to_checks();
         [
             Some(format!("PR #{} {}", self.number, self.state.to_lowercase())),
             self.is_draft.then(|| "draft".to_owned()),
