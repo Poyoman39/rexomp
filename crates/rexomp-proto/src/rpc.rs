@@ -9,9 +9,13 @@ use serde_json::Value;
 use crate::PROTOCOL_MAJOR;
 
 /// Additive changes only; unknown methods answer `-32601` and clients fall back.
-pub const PROTOCOL_MINOR: u32 = 0;
+pub const PROTOCOL_MINOR: u32 = 1;
 pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
+/// The core does not host this plugin (not enabled when it started): the client runs it.
+pub const PLUGIN_NOT_HOSTED: i64 = -32001;
+/// The plugin's own failure, relayed.
+pub const PLUGIN_FAILED: i64 = -32002;
 
 pub mod method {
     pub const HELLO: &str = "hello";
@@ -26,12 +30,22 @@ pub mod method {
     pub const AGENT_REPORT: &str = "agent.report";
     /// The last reports and Rex program states, by block.
     pub const AGENT_STATUS: &str = "agent.status";
+    /// One call to a plugin the core hosts (§16.6).
+    pub const PLUGIN_CALL: &str = "plugin.call";
+    /// `command/run` of a plugin the core hosts; answers with the exit code and the output.
+    pub const PLUGIN_COMMAND: &str = "plugin.command";
+    /// The core's plugins: running, crashes, broken.
+    pub const PLUGIN_STATUS: &str = "plugin.status";
+    /// The config changed (`plugin enable|disable`): the core rebuilds its plugins.
+    pub const PLUGIN_RELOAD: &str = "plugin.reload";
 }
 
 pub mod notification {
     pub const STATE_CHANGED: &str = "state.changed";
     pub const INBOX_AVAILABLE: &str = "inbox.available";
     pub const MEMORY_CHANGED: &str = "memory.changed";
+    /// A plugin's `data/invalidate`: dashboards showing `plugin:<plugin>/<source>` refetch.
+    pub const PLUGIN_INVALIDATE: &str = "plugin.invalidate";
 }
 
 pub mod topic {
@@ -39,6 +53,7 @@ pub mod topic {
     pub const INBOX: &str = "inbox";
     pub const MEMORY: &str = "memory";
     pub const AGENTS: &str = "agents";
+    pub const PLUGINS: &str = "plugins";
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -250,4 +265,36 @@ mod tests {
         let failure = Message::failure(4, super::METHOD_NOT_FOUND, "no such method");
         assert!(failure.line().contains("-32601"));
     }
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct PluginCall {
+    pub plugin: String,
+    pub method: String,
+    #[serde(default)]
+    pub params: Value,
+    pub deadline_ms: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PluginCommand {
+    pub plugin: String,
+    pub name: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub tty: bool,
+    pub deadline_ms: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PluginCommandResult {
+    pub code: i32,
+    pub output: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PluginInvalidate {
+    pub plugin: String,
+    pub source: String,
 }
