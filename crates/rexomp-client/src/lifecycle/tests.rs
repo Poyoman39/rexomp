@@ -387,6 +387,34 @@ fn assert_wrapped(scratch: &Scratch) {
 }
 
 #[test]
+fn two_workers_wrap_at_the_same_time() {
+    let scratch = Scratch::new();
+    for slug in ["a", "b"] {
+        spawn(&scratch, slug).unwrap();
+        commit_and_push(&scratch, slug);
+        put_summary(&scratch.master(), slug, SUMMARY);
+    }
+    scratch.gh.set(super::fakes::FakeGh::timeout());
+    // No lock serializes wraps (rexomp 0.16 parallel removals): both run at once.
+    let outcomes: Vec<WrapOutcome> = std::thread::scope(|threads| {
+        let runs: Vec<_> = ["a", "b"]
+            .map(|slug| threads.spawn(|| wrap(&scratch, slug, WrapResult::Success).unwrap()))
+            .into_iter()
+            .collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect()
+    });
+    assert_eq!(outcomes, [WrapOutcome::Wrapped, WrapOutcome::Wrapped]);
+    let state = state(&scratch);
+    assert!(
+        state
+            .workers
+            .iter()
+            .all(|w| w.status == WorkerStatus::Wrapped)
+    );
+    assert_eq!(pings(&scratch), 2);
+}
+
+#[test]
 fn spawn_and_wrap_work_with_the_core_down_and_apply_in_order() {
     let scratch = Scratch::new().with_init("true\n");
     assert_eq!(spawn_push_wrap(&scratch), WrapOutcome::Wrapped);
