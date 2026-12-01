@@ -61,6 +61,18 @@ pub fn start_review(request: &ReviewRequest, zed_tasks: Option<&Path>) -> Result
     .map(to_report)
 }
 
+pub fn start_template(template: &config::Template, zed_tasks: Option<&Path>) -> Result<String> {
+    worktree::create(&worktree::Request {
+        branch: &slug(&template.label),
+        zed_tasks,
+        task: Some(&template.task),
+        ticket: None,
+        prepare: false,
+        existing: false,
+    })
+    .map(to_report)
+}
+
 pub fn remove_question(worktree: &Worktree) -> String {
     let uncommitted = git::uncommitted(&worktree.path).map_or_else(
         |error| error.to_string(),

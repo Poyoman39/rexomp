@@ -1,7 +1,7 @@
 use super::actions;
 use super::worker::{self, Message};
 use crate::button::{Button, Kind, Theme};
-use crate::config::{self, Github, Notion};
+use crate::config::{self, Github, Notion, Template};
 use crate::git::{self, Worktree};
 use crate::github::{self, Pr, ReviewRequest};
 use crate::issue::{Issue, Origin};
@@ -112,6 +112,7 @@ pub struct App {
     linked: Arc<LinkedPrs>,
     zed_tasks: Option<PathBuf>,
     editor: String,
+    templates: Vec<Template>,
     pub theme: Theme,
     pub hover: Option<Position>,
     pointer: bool,
@@ -145,6 +146,7 @@ impl App {
         github: Option<Github>,
         zed_tasks: Option<PathBuf>,
         editor: String,
+        templates: Vec<Template>,
         theme: Theme,
     ) -> App {
         let (sender, receiver) = mpsc::channel();
@@ -155,6 +157,7 @@ impl App {
             github,
             zed_tasks,
             editor,
+            templates,
             theme,
             hover: None,
             pointer: false,
@@ -443,7 +446,7 @@ impl App {
                 .unwrap_or_default(),
             Panel::Worktrees => {
                 let new = Button::new(KeyCode::Char('n'), "New worktree", Kind::New);
-                match self.entry() {
+                let standard = match self.entry() {
                     Some(Entry {
                         worktree: Some(_), ..
                     }) => [
@@ -466,7 +469,13 @@ impl App {
                         new,
                     ],
                     None => vec![new],
-                }
+                };
+                standard
+                    .into_iter()
+                    .chain(('1'..='9').zip(&self.templates).map(|(key, template)| {
+                        Button::new(KeyCode::Char(key), &template.label, Kind::Task)
+                    }))
+                    .collect()
             }
         }
     }
@@ -645,6 +654,21 @@ impl App {
         let zed_tasks = self.zed_tasks.clone();
         self.start("Creating the worktree", move || Message::Created {
             result: text(actions::start_review(&request, zed_tasks.as_deref())),
+            ticket: None,
+        });
+    }
+
+    pub(super) fn start_template(&mut self, digit: char) {
+        let Some(template) = ('1'..='9')
+            .zip(&self.templates)
+            .find(|(key, _)| *key == digit)
+            .map(|(_, template)| template.clone())
+        else {
+            return;
+        };
+        let zed_tasks = self.zed_tasks.clone();
+        self.start("Creating the worktree", move || Message::Created {
+            result: text(actions::start_template(&template, zed_tasks.as_deref())),
             ticket: None,
         });
     }

@@ -43,9 +43,19 @@ Before reporting, run the project's tests and fix any failure.
 '''
 ```
 
+## Quick task templates
+
+`[[templates]]` adds a button to the preview's Worktrees panel, with keys `1` to `9` for the first nine. Pressing it creates a worktree named after the `label` and gives its agent the `task`:
+
+```toml
+[[templates]]
+label = "Bump deps"
+task = "Update all dependencies and fix the build"
+```
+
 ## Per-project settings
 
-A `[projects."<folder>"]` entry applies to the repository whose main worktree is that folder, and to all its worktrees. Each table in it (`notion`, `worktree`, `editor`, `persona`, `assistant`, `ui`, `screensaver`, `preview`, `work`, `prompts`) replaces the top-level table of the same name, and an empty table turns it off:
+A `[projects."<folder>"]` entry applies to the repository whose main worktree is that folder, and to all its worktrees. Each table in it (`notion`, `worktree`, `editor`, `persona`, `assistant`, `ui`, `screensaver`, `preview`, `work`, `prompts`, `templates`) replaces the top-level table of the same name, and an empty table (or `templates = []`) turns it off:
 
 ```toml
 [projects."~/code/my-app"]

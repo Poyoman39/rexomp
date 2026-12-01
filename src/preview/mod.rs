@@ -93,6 +93,7 @@ pub fn run(
     github: Option<Github>,
     zed_tasks: Option<PathBuf>,
     editor: String,
+    templates: Vec<config::Template>,
     (theme, warning): (Theme, Option<String>),
     assistant: Option<config::Assistant>,
     idle_minutes: u64,
@@ -101,7 +102,7 @@ pub fn run(
         .as_ref()
         .map(|assistant| assistant::new(assistant, notion.as_ref()))
         .transpose();
-    let mut app = App::new(notion, github, zed_tasks, editor, theme);
+    let mut app = App::new(notion, github, zed_tasks, editor, templates, theme);
     app.status = warning.map(|warning| (warning, true));
     match watching.map(Option::flatten) {
         Ok(Some(watching)) => {

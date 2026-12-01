@@ -82,6 +82,7 @@ impl App {
             (KeyCode::Char('d'), Panel::Worktrees) => self.ask_remove(),
             (KeyCode::Char('c'), Panel::Worktrees) => self.close_tab(),
             (KeyCode::Char('e' | 't' | 'p'), Panel::Worktrees) => self.open_extra(code),
+            (KeyCode::Char(digit @ '1'..='9'), Panel::Worktrees) => self.start_template(digit),
             (KeyCode::Char('w'), Panel::Issues) => {
                 if let Some(request) = self.get_review_request().cloned() {
                     self.start_review(request);
