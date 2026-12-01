@@ -197,13 +197,17 @@ impl SpawnCommand {
         })?;
 
         let opened = Self::open_tab(ctx, &worker, &session, false);
+        let from = match &start {
+            WorktreeStart::New { base } => format!("from {base}"),
+            WorktreeStart::Existing => "(existing local branch)".to_owned(),
+            WorktreeStart::Tracking => format!("tracking origin/{}", plan.branch),
+        };
         let summary = format!(
-            "spawned {}: [{}] {}, branch {} from {}, worktree {}",
+            "spawned {}: [{}] {}, branch {} {from}, worktree {}",
             plan.slug,
             plan.kind,
             plan.title,
             plan.branch,
-            base,
             worktree.display()
         );
         match opened {
