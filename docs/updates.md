@@ -6,7 +6,7 @@ rexomp updates itself when it was installed with the official installer. It neve
 
 - When you launch `rexomp` (or `rexomp master`) yourself, it checks for a new release in the background, every time, like 0.x; while a check still runs, the next launch does not start another. Commands run by agents never check.
 - A release candidate (`1.0.0-rc.N`) follows the next candidates, then the final release. A release follows releases only. rexomp never installs an older version.
-- After an update that brings something new, the dashboard's what's new panel lists the new settings, dashboard templates and notes: `o` goes through them, `r` reads the notes over the dashboard (↑↓, PgUp/PgDn scroll; `q` or Esc closes), `x` dismisses. The master shows a dim line while the panel is there. `rexomp whats-new` prints the same in a terminal.
+- After an update that brings something new, the dashboard's what's new panel lists the new settings and dashboard templates: `o` goes through them, `x` dismisses. The master shows a dim line while the panel is there. `rexomp whats-new` prints the same in a terminal.
 - The background check writes to `~/.local/state/rexomp/updates/update.log` (`$XDG_STATE_HOME`).
 
 ## Commands
@@ -42,4 +42,4 @@ rexomp 0.16 installs 1.0 like any other update. Afterwards:
 
 ## For maintainers
 
-What's new comes from the `since` version of each config key and built-in template (architecture §19); a note that is neither goes in `NOTES` (`crates/rexomp-tui/src/onboarding.rs`, text in `crates/rexomp-tui/src/notes/`). The policy is described in [architecture §20.3](architecture.md#203-release-and-self-update).
+What's new comes from the `since` version of each config key and built-in template (architecture §19). The policy is described in [architecture §20.3](architecture.md#203-release-and-self-update).

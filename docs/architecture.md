@@ -2026,7 +2026,6 @@ shape = "records"                             # records | meters | text | lines 
 | `jump` | select a worker or master tab (`session.select`) |
 | `open_url` | `open` / `xdg-open` a templated URL |
 | `run` | run a command; output as a toast, or in a service pane with `pane = true` |
-| `read` | run a command and show its markdown output in a scrollable reader over the dashboard (`q`/Esc closes) |
 | `send_to_master` | inbox message `kind: "plugin"` with templated text |
 | `copy` | OSC 52 clipboard |
 | `plugin:<name>/<action>` | invoke a plugin action (§16.3) |
@@ -2318,7 +2317,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   | `preview`, `worktree …`, `report`, `status`, `clean`, `ticket …`, `setup slack`, `project start\|open`, `loading-demo`, `eclips-demo` | one line on stderr naming what replaces it, exit 1 |
 
   0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.
-- **What's new** is §19's: the `whats_new` panel lists what is new since `seen` (settings, templates, and release notes: kind `note`, embedded in `rexomp-tui`, listed only when `seen` is older than their `since`; the 0.x→1.0 note needs a 0.x `seen`, and a migrated 0.x user goes through the first-run onboarding instead, as decided), `o` goes through it, `x` dismisses. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn); the panel's `r` reads `rexomp whats-new` in the dashboard's reader (the `read` action: markdown over the whole dashboard, ↑↓/PgUp/PgDn scroll, `q`/Esc close); `rexomp whats-new` prints it, notes in full, and marks nothing.
+- **What's new** is §19's: the `whats_new` panel lists the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user goes through the first-run onboarding, as a fresh install does. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), and `rexomp whats-new` prints the list in a terminal and marks nothing.
 - axoupdater costs +5.4 MB and about +14 s of build (OQ-8, closed: kept; a curl adapter behind the `Updater` port is the fallback).
 
 ### 20.4 Platforms
@@ -2422,7 +2421,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 |---|---|---|---|
 | R-I1 | One-command install | 8 | ✅ |
 | R-I2 | Self-update | 8 | ✅ off the hot path |
-| R-I3 | What's new | 8 | ✅ new settings, templates and notes in the `whats_new` panel (§19), a dim line in the master, `rexomp whats-new` (§20.3) |
+| R-I3 | What's new | 8 | ✅ new settings and templates in the `whats_new` panel (§19), a dim line in the master, `rexomp whats-new` (§20.3) |
 | R-D1 | Session takeover + rename | 5 | ✅ cosmetic label |
 | R-D2 | Relaunch guard | 5 | **replaced** by focus-existing plus several masters |
 | R-D3 | Director agent | 5 | ✅ = master |
