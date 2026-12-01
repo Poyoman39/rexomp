@@ -2046,7 +2046,7 @@ shape = "records"                             # records | meters | text | lines 
 - `rex.panes`;
 - worker view: `worker.task` (meta `init_failed`: the worktree's init script exited non-zero), `agent.todo`, `git.status`, `git.commits`, `worker.links`, `tasks.zed`;
 - `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin);
-- `setup.new` (config keys and built-in templates new since the last version the user went through, §19; records `kind` = `setting`|`template`, `name`, `since`, `description`; meta `count`, `seen`).
+- `setup.new` (config keys and built-in templates new since the last version the user went through, §19; records `group` = `Settings`|`Templates`, `name`, `since`, `description` (the schema description for a setting); meta `seen`, `settings`, `templates` (the two counts)).
 
 **Command source protocol**: the executable prints one JSON document on stdout. stderr is logged. Exit ≠ 0 or invalid JSON → `stale`.
 
@@ -2242,12 +2242,12 @@ This diff assumes the global file already overrides the layouts. If it does not,
 2. **Detect before asking** (`rexomp setup detect --json`):
    - omp model roles (`omp config get modelRoles`);
    - the editor (`$VISUAL`/`$EDITOR`, `zed` on PATH);
-   - Zed `.zed/tasks.json` and the worktree directory;
+   - Zed `.zed/tasks.json`, Zed's user `tasks.json` (`$XDG_CONFIG_HOME/zed/tasks.json`, suggested for `worktree.tasks.zed_tasks`) and the worktree directory;
    - the default branch;
    - `gh auth status`;
    - eclips or rexomp 0.x state to import.
 3. **Steps**, in order (step names are these exact strings):
-   - `settings`: the scalar config keys (kinds Str, Bool, Enum; Int, lists, tables and plugins are left to `/rx-config`). Bool toggles, Enum cycles its values, Str is typed inline. Each change is written at once through the `rexomp config set` path (global scope, validated, with history).
+   - `settings`: the scalar config keys (kinds Str, Bool, Enum; Int, lists, tables and plugins are left to `/rx-config`). Bool toggles, Enum cycles its values, Str is typed inline. Each change is written at once through the `rexomp config set` path (global scope, validated, with history). A dim line under the list shows the selected key's schema description, and its values for an Enum.
    - `templates`: the built-in dashboard templates, with an instant live preview of the highlighted one by the real renderer. The picked fragments are written through the dashboard staging, `check` and `apply` path with history (§18.6). A template whose command sources fail their dry run is left staged and handed to the dashboard agent to fill the user values.
    - `theme`: a slot for dashboard themes, designed separately. It renders the placeholder "Dashboard themes: coming in a later version" and is skipped automatically.
 4. **Progress** in `$XDG_CONFIG_HOME/rexomp/setup.toml`:
@@ -2257,8 +2257,8 @@ This diff assumes the global file already overrides the layouts. If it does not,
    done = ["settings"]      # steps finished in the run in progress; cleared when seen is written
    ```
 
-5. **After an update**, onboarding never blocks. Every config key and built-in template carries a `since` version; the new features are those with `since` > `seen` and <= the running version (semver), so skipping several versions shows all of them. The master dashboard shows the `whats_new` panel (source `builtin:setup.new`, `hide_when = "empty"`) right under `active`, listing them. `o` opens the same onboarding limited to those features in an ask-kind pane beside the master (like `/rx-config`); `x` dismisses. The panel stays until done or dismissed.
-6. **CLI**: `rexomp onboard` (TUI in the current pane, full run, resumes), `rexomp onboard --new` (only the features new since `seen`), `rexomp onboard --dismiss` (writes `seen` = current version, prints one line), `rexomp onboard --pane [--new]` (opens the TUI in an ask-kind pane beside the master and returns at once).
+5. **After an update**, onboarding never blocks. Every config key and built-in template carries a `since` version; the new features are those with `since` > `seen` and <= the running version (semver), so skipping several versions shows all of them. The master dashboard shows the `whats_new` panel (source `builtin:setup.new`, `hide_when = "empty"`) right under `active`, listing them under two headings, Settings and Templates. `o` opens the onboarding in an ask-kind pane beside the master (like `/rx-config`) with every setting and template, the new ones first with a `new` tag; `x` dismisses. The panel stays until done or dismissed.
+6. **CLI**: `rexomp onboard` (TUI in the current pane, full run, resumes), `rexomp onboard --new` (every step again, the features new since `seen` first and tagged `new`, without recording progress), `rexomp onboard --dismiss` (writes `seen` = current version, prints one line), `rexomp onboard --pane [--new]` (opens the TUI in an ask-kind pane beside the master and returns at once).
 7. **Agent-driven changes** stay available after onboarding:
    - `/rx-config [request]` opens the setup agent, which detects first, proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
    - Any role may also read and change settings on the user's request with the `rx-config` skill, through the same CLI (file tools cannot write rexomp's config dir). It supersedes rexomp 0.x's `rexomp-config` skill, which 0.x keeps until the cutover.

@@ -24,7 +24,7 @@ pub(crate) enum Kind {
     Plugins,
 }
 
-type Fields = &'static [(&'static str, Kind, &'static str)];
+type Fields = &'static [(&'static str, Kind, &'static str, &'static str)];
 
 const RC1: &str = "1.0.0-rc.1";
 
@@ -36,81 +36,232 @@ const TIMEOUT: Kind = Kind::Int {
 pub(crate) const ROOT: Fields = &[
     (
         "user",
-        Kind::Table(&[("name", Kind::Str, RC1), ("language", Kind::Str, RC1)]),
+        Kind::Table(&[
+            (
+                "name",
+                Kind::Str,
+                RC1,
+                "Your name as the agents address you; defaults to \"the user\".",
+            ),
+            (
+                "language",
+                Kind::Str,
+                RC1,
+                "Language the agents answer in; defaults to English.",
+            ),
+        ]),
         RC1,
+        "Who you are, for the agents' prompts.",
     ),
     (
         "models",
         Kind::Table(&[
-            ("master", Kind::Str, RC1),
-            ("worker", Kind::Str, RC1),
-            ("ask", Kind::Str, RC1),
-            ("setup", Kind::Str, RC1),
-            ("dashboard", Kind::Str, RC1),
+            (
+                "master",
+                Kind::Str,
+                RC1,
+                "omp model role of the master agent; defaults to @rexomp.",
+            ),
+            (
+                "worker",
+                Kind::Str,
+                RC1,
+                "omp model role of the workers; defaults to @rexomp-worker.",
+            ),
+            (
+                "ask",
+                Kind::Str,
+                RC1,
+                "omp model role of the ask agents; defaults to @rexomp-ask.",
+            ),
+            (
+                "setup",
+                Kind::Str,
+                RC1,
+                "omp model role of the setup agent; defaults to @rexomp-setup, else the ask model.",
+            ),
+            (
+                "dashboard",
+                Kind::Str,
+                RC1,
+                "omp model role of the dashboard agent; defaults to @rexomp-dashboard, else the ask model.",
+            ),
         ]),
         RC1,
+        "omp model roles rexomp uses, each only when the role exists in omp.",
     ),
     (
         "spawn",
-        Kind::Table(&[("branch_template", Kind::Str, RC1)]),
+        Kind::Table(&[(
+            "branch_template",
+            Kind::Str,
+            RC1,
+            "Template of a new worker's branch name; defaults to {slug}.",
+        )]),
         RC1,
+        "How new workers are spawned.",
     ),
     // Shared with rexomp 0.x, same meaning: the personas plugin's name of a persona.
-    ("persona", Kind::Table(&[("name", Kind::Str, RC1)]), RC1),
+    (
+        "persona",
+        Kind::Table(&[(
+            "name",
+            Kind::Str,
+            RC1,
+            "Persona of the personas plugin the agents take on; empty for none.",
+        )]),
+        RC1,
+        "The persona the agents take on.",
+    ),
     (
         "worker",
-        Kind::Table(&[("respawn_note", Kind::Enum(&["silent", "message"]), RC1)]),
+        Kind::Table(&[(
+            "respawn_note",
+            Kind::Enum(&["silent", "message"]),
+            RC1,
+            "How a reopened worker gets its note: silent joins the context, message starts a turn; defaults to silent.",
+        )]),
         RC1,
+        "How workers behave.",
     ),
     (
         "inbox",
-        Kind::Table(&[("on_open", Kind::Enum(&["hold", "deliver"]), RC1)]),
+        Kind::Table(&[(
+            "on_open",
+            Kind::Enum(&["hold", "deliver"]),
+            RC1,
+            "Pings waiting when a master opens: hold adds them without a turn, deliver starts one; defaults to hold.",
+        )]),
         RC1,
+        "How pings reach a master.",
     ),
     (
         "worktree",
         Kind::Table(&[
-            ("location", Kind::Enum(&["auto", "sibling", "zed"]), RC1),
-            ("dir", Kind::Str, RC1),
+            (
+                "location",
+                Kind::Enum(&["auto", "sibling", "zed"]),
+                RC1,
+                "Where new worktrees go: auto follows the project's Zed settings, sibling next to the root, zed in Zed's layout; defaults to auto.",
+            ),
+            (
+                "dir",
+                Kind::Str,
+                RC1,
+                "Base directory of either layout, with ~ or relative to the root.",
+            ),
             (
                 "tasks",
                 Kind::Table(&[
-                    ("zed_tasks", Kind::Str, RC1),
-                    ("pinned", Kind::StrList, RC1),
+                    (
+                        "zed_tasks",
+                        Kind::Str,
+                        RC1,
+                        "Path to Zed's tasks.json whose tasks show in the Work pane; defaults to the worktree's .zed/tasks.json.",
+                    ),
+                    (
+                        "pinned",
+                        Kind::StrList,
+                        RC1,
+                        "Labels of the tasks bound to keys 1–9 in the Work pane.",
+                    ),
                     (
                         "list",
                         Kind::TableList(&[
-                            ("label", Kind::Str, RC1),
-                            ("command", Kind::Str, RC1),
-                            ("args", Kind::StrList, RC1),
-                            ("cwd", Kind::Str, RC1),
+                            ("label", Kind::Str, RC1, "Name of the task."),
+                            ("command", Kind::Str, RC1, "Program the task runs."),
+                            ("args", Kind::StrList, RC1, "Arguments of the command."),
+                            (
+                                "cwd",
+                                Kind::Str,
+                                RC1,
+                                "Directory the task runs in, relative to the worktree.",
+                            ),
                         ]),
                         RC1,
+                        "Your own tasks, shown in the Work pane with Zed's.",
                     ),
                 ]),
                 RC1,
+                "Tasks shown in the Work pane.",
             ),
         ]),
         RC1,
+        "Where worktrees go and the tasks they run.",
     ),
     (
         "editor",
-        Kind::Table(&[("command", Kind::Str, RC1), ("name", Kind::Str, RC1)]),
+        Kind::Table(&[
+            (
+                "command",
+                Kind::Str,
+                RC1,
+                "Command that opens the editor, run without a shell; unset: zed on PATH, else Zed.app's cli.",
+            ),
+            (
+                "name",
+                Kind::Str,
+                RC1,
+                "Label of the editor; unset: derived from the program.",
+            ),
+        ]),
         RC1,
+        "The editor the Work pane opens.",
     ),
     (
         "timeouts",
         Kind::Table(&[
-            ("rex_ms", TIMEOUT, RC1),
-            ("git_ms", TIMEOUT, RC1),
-            ("git_worktree_ms", TIMEOUT, RC1),
-            ("fetch_interactive_ms", TIMEOUT, RC1),
-            ("fetch_background_ms", TIMEOUT, RC1),
-            ("gh_ms", TIMEOUT, RC1),
-            ("omp_config_ms", TIMEOUT, RC1),
-            ("omp_usage_ms", TIMEOUT, RC1),
+            (
+                "rex_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of Rex calls, in ms; defaults to 3000.",
+            ),
+            (
+                "git_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of git commands, in ms; defaults to 5000.",
+            ),
+            (
+                "git_worktree_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of git worktree commands, in ms; defaults to 60000.",
+            ),
+            (
+                "fetch_interactive_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of a fetch you wait for, in ms; defaults to 3000.",
+            ),
+            (
+                "fetch_background_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of a background fetch, in ms; defaults to 30000.",
+            ),
+            (
+                "gh_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of gh calls, in ms; defaults to 5000.",
+            ),
+            (
+                "omp_config_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of reading omp's config, in ms; defaults to 5000.",
+            ),
+            (
+                "omp_usage_ms",
+                TIMEOUT,
+                RC1,
+                "Deadline of omp usage queries, in ms; defaults to 20000.",
+            ),
         ]),
         RC1,
+        "Deadlines of external calls, in milliseconds.",
     ),
     (
         "ui",
@@ -119,21 +270,49 @@ pub(crate) const ROOT: Fields = &[
                 "button_style",
                 Kind::Enum(&["top-icon", "outline", "pill", "notch", "two-tone"]),
                 RC1,
+                "Design of the dashboard buttons; defaults to two-tone.",
             ),
-            ("icons", Kind::Bool, RC1),
+            (
+                "icons",
+                Kind::Bool,
+                RC1,
+                "Nerd Font icons in the chrome; false shows the key letter instead; defaults to true.",
+            ),
             (
                 "screensaver",
                 Kind::Table(&[
-                    ("enabled", Kind::Bool, RC1),
-                    ("idle_minutes", Kind::Int { min: 1, max: 1440 }, RC1),
+                    (
+                        "enabled",
+                        Kind::Bool,
+                        RC1,
+                        "Shows the screensaver when idle; defaults to true.",
+                    ),
+                    (
+                        "idle_minutes",
+                        Kind::Int { min: 1, max: 1440 },
+                        RC1,
+                        "Idle minutes before the screensaver starts; defaults to 10.",
+                    ),
                 ]),
                 RC1,
+                "The screensaver shown when idle.",
             ),
-            ("work_band", Kind::Bool, RC1),
+            (
+                "work_band",
+                Kind::Bool,
+                RC1,
+                "Adds the Work pane band to a worker's tab; defaults to true.",
+            ),
         ]),
         RC1,
+        "Look of the dashboard and panes.",
     ),
-    ("plugins", Kind::Plugins, RC1),
+    (
+        "plugins",
+        Kind::Plugins,
+        RC1,
+        "Enabled plugins and each plugin's own settings.",
+    ),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +320,7 @@ pub struct KeyInfo {
     pub path: String,
     pub since: &'static str,
     pub choice: Choice,
+    pub description: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,12 +338,13 @@ pub fn keys() -> Vec<KeyInfo> {
 fn collect_keys(fields: Fields, prefix: &str) -> Vec<KeyInfo> {
     fields
         .iter()
-        .flat_map(|(name, kind, since)| match kind {
+        .flat_map(|(name, kind, since, description)| match kind {
             Kind::Table(nested) => collect_keys(nested, &join(prefix, name)),
             _ => vec![KeyInfo {
                 path: join(prefix, name),
                 since,
                 choice: to_choice(kind),
+                description,
             }],
         })
         .collect()
@@ -207,8 +388,8 @@ pub(crate) fn kind_at(path: &[String]) -> Option<&'static Kind> {
 fn field(fields: Fields, name: &str) -> Option<&'static Kind> {
     fields
         .iter()
-        .find(|(key, _, _)| *key == name)
-        .map(|(_, kind, _)| kind)
+        .find(|(key, _, _, _)| *key == name)
+        .map(|(_, kind, _, _)| kind)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -279,8 +460,8 @@ impl Check<'_> {
             }
             let full = join(path, name);
             let at = self.offset(key);
-            match fields.iter().find(|(field, _, _)| *field == name) {
-                Some((_, kind, _)) => {
+            match fields.iter().find(|(field, _, _, _)| *field == name) {
+                Some((_, kind, _, _)) => {
                     if let Some(node) = self.value(value, kind, &full) {
                         tree.insert(name.to_owned(), node);
                     }
@@ -515,6 +696,7 @@ mod tests {
                 path: "user.name".to_owned(),
                 since: "1.0.0-rc.1",
                 choice: Choice::Text,
+                description: "Your name as the agents address you; defaults to \"the user\".",
             })
         );
         assert_eq!(
@@ -528,5 +710,10 @@ mod tests {
         assert_eq!(entry("plugins").map(|key| key.choice), Some(Choice::Other));
         assert!(entry("ui.screensaver.enabled").is_some());
         assert!(entry("ui.screensaver").is_none());
+        assert!(
+            entry("worktree.tasks.zed_tasks")
+                .is_some_and(|key| key.description.contains("Zed's tasks.json"))
+        );
+        assert!(all.iter().all(|key| !key.description.is_empty()));
     }
 }

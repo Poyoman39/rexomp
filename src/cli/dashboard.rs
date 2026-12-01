@@ -1175,23 +1175,35 @@ impl DashHost {
 
     fn setup_new(seen: Option<&str>) -> SourceData {
         seen.map_or_else(SourceData::default, |seen| {
-            let items = rexomp_tui::onboarding::get_new_features(
+            let features = rexomp_tui::onboarding::get_new_features(
                 seen,
                 env!("CARGO_PKG_VERSION"),
                 &super::onboard::get_key_pairs(),
-            )
-            .into_iter()
-            .map(|feature| {
-                json!({
-                    "kind": feature.kind,
-                    "name": feature.name,
-                    "since": feature.since,
-                    "description": feature.description,
+            );
+            let count = |kind: &str| {
+                features
+                    .iter()
+                    .filter(|feature| feature.kind == kind)
+                    .count()
+            };
+            let meta = json!({
+                "seen": seen,
+                "settings": count("setting"),
+                "templates": count("template"),
+            });
+            let items = features
+                .into_iter()
+                .map(|feature| {
+                    json!({
+                        "group": if feature.kind == "setting" { "Settings" } else { "Templates" },
+                        "name": feature.name,
+                        "since": feature.since,
+                        "description": feature.description,
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>();
             SourceData {
-                meta: Self::meta(json!({"count": items.len(), "seen": seen})).meta,
+                meta: Self::meta(meta).meta,
                 ..Self::records(items)
             }
         })
@@ -2570,21 +2582,31 @@ mod tests {
     }
 
     #[test]
-    fn whats_new_lists_the_features_since_the_seen_version_and_nothing_on_a_first_run() {
+    fn whats_new_groups_settings_and_templates_since_the_seen_version_and_nothing_on_a_first_run() {
         assert!(DashHost::setup_new(None).items.is_empty());
         let data = DashHost::setup_new(Some("0.9.0"));
-        assert_eq!(data.meta["count"], data.items.len());
+        let count = |group: &str| {
+            data.items
+                .iter()
+                .filter(|item| item["group"] == group)
+                .count()
+        };
+        assert_eq!(data.meta["settings"], count("Settings"));
+        assert_eq!(data.meta["templates"], count("Templates"));
+        assert_eq!(count("Settings") + count("Templates"), data.items.len());
         assert_eq!(data.meta["seen"], "0.9.0");
         assert!(
             data.items
                 .iter()
-                .any(|item| item["kind"] == "template" && item["name"] == "worktrees")
+                .any(|item| item["group"] == "Templates" && item["name"] == "worktrees")
         );
-        assert!(
-            data.items
-                .iter()
-                .any(|item| item["kind"] == "setting" && item["name"] == "user.name")
-        );
+        assert!(data.items.iter().any(|item| {
+            item["group"] == "Settings"
+                && item["name"] == "user.name"
+                && item["description"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("Your name"))
+        }));
         let other = rexomp_config::keys()
             .into_iter()
             .filter(|key| key.choice == rexomp_config::Choice::Other)
@@ -2592,7 +2614,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(!other.is_empty());
         assert!(data.items.iter().all(|item| {
-            item["kind"] != "setting" || !other.iter().any(|path| item["name"] == path.as_str())
+            item["group"] != "Settings" || !other.iter().any(|path| item["name"] == path.as_str())
         }));
         assert!(
             DashHost::setup_new(Some(env!("CARGO_PKG_VERSION")))

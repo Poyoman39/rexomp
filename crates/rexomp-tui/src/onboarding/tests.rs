@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
@@ -6,7 +8,7 @@ use super::{
     Feature, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice, Wizard,
     get_new_features,
 };
-use crate::templates::TEMPLATES;
+use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::plain;
 
 const NOW: u64 = 1_764_590_400_000;
@@ -57,14 +59,16 @@ fn build_setting(
         choice,
         current: current.map(str::to_owned),
         detected: detected.map(str::to_owned),
+        description: format!("About {path}."),
     }
 }
 
-fn build_wizard(done: &[&str]) -> Wizard {
-    Wizard::new(OnboardingInput {
-        settings: vec![
-            build_setting("ui.icons", SettingChoice::Bool, Some("true"), None),
-            build_setting(
+fn build_settings(buttons_since: &str) -> Vec<Setting> {
+    vec![
+        build_setting("ui.icons", SettingChoice::Bool, Some("true"), None),
+        Setting {
+            since: buttons_since.to_owned(),
+            ..build_setting(
                 "ui.buttons",
                 SettingChoice::Enum(vec![
                     "flat".to_owned(),
@@ -73,12 +77,37 @@ fn build_wizard(done: &[&str]) -> Wizard {
                 ]),
                 Some("boxed"),
                 None,
-            ),
-            build_setting("worktree.editor", SettingChoice::Text, None, Some("zed")),
-        ],
+            )
+        },
+        build_setting("worktree.editor", SettingChoice::Text, None, Some("zed")),
+    ]
+}
+
+fn build_wizard(done: &[&str]) -> Wizard {
+    Wizard::new(OnboardingInput {
+        settings: build_settings("1.0.0-rc.1"),
         templates: TEMPLATES.iter().collect(),
         done: done.iter().map(|step| (*step).to_owned()).collect(),
         installed: vec!["issues".to_owned()],
+        seen: None,
+        current: "1.0.0-rc.1".to_owned(),
+    })
+}
+
+static UPGRADE_TEMPLATES: LazyLock<[PanelTemplate; 2]> = LazyLock::new(|| {
+    let [issues, mut worktrees, ..] = TEMPLATES;
+    worktrees.since = "1.1.0";
+    [issues, worktrees]
+});
+
+fn build_upgrade_wizard(done: &[&str]) -> Wizard {
+    Wizard::new(OnboardingInput {
+        settings: build_settings("1.1.0"),
+        templates: UPGRADE_TEMPLATES.iter().collect(),
+        done: done.iter().map(|step| (*step).to_owned()).collect(),
+        installed: vec!["issues".to_owned()],
+        seen: Some("1.0.0-rc.1".to_owned()),
+        current: "1.1.0".to_owned(),
     })
 }
 
@@ -224,6 +253,8 @@ fn finished_and_empty_steps_are_skipped_and_theme_is_never_reached() {
         templates: TEMPLATES.iter().collect(),
         done: Vec::new(),
         installed: Vec::new(),
+        seen: None,
+        current: "1.0.0-rc.1".to_owned(),
     });
     assert_eq!(super::STEPS[empty.step].name, "templates");
 }
@@ -274,12 +305,66 @@ fn the_settings_step_shows_current_values_and_detected_suggestions() {
         "{text}"
     );
     assert!(text.contains("theme"), "{text}");
+    assert!(!text.contains("new "), "{text}");
 }
 
-fn to_keys(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+#[test]
+fn the_settings_step_describes_the_selected_key_and_lists_enum_values() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder::default();
+    let first = render(&mut wizard, 100);
+    assert!(first.contains("About ui.icons."), "{first}");
+    assert!(!first.contains("values:"), "{first}");
+    wizard.press(KeyCode::Down, &mut host);
+    let second = render(&mut wizard, 100);
+    assert!(second.contains("About ui.buttons."), "{second}");
+    assert!(second.contains("values: flat · boxed · none"), "{second}");
+    assert!(!second.contains("About ui.icons."), "{second}");
+    press_all(&mut wizard, &mut host, &[KeyCode::Down, KeyCode::Down]);
+    let last = render(&mut wizard, 100);
+    assert!(!last.contains("About "), "{last}");
+}
+
+#[test]
+fn an_upgrade_lists_new_settings_first_with_a_tag() {
+    let mut wizard = build_upgrade_wizard(&[]);
+    let paths: Vec<&str> = wizard
+        .settings
+        .iter()
+        .map(|setting| setting.path.as_str())
+        .collect();
+    assert_eq!(paths, ["ui.buttons", "ui.icons", "worktree.editor"]);
+    let text = render(&mut wizard, 100);
+    assert!(text.contains(" › new ui.buttons "), "{text}");
+    assert!(text.contains("       ui.icons "), "{text}");
+    assert!(text.contains("About ui.buttons."), "{text}");
+}
+
+#[test]
+fn an_upgrade_lists_new_templates_first_with_a_tag() {
+    let mut wizard = build_upgrade_wizard(&["settings"]);
+    let mut host = Recorder::default();
+    let text = render(&mut wizard, 140);
+    assert!(text.contains(" › new [ ] worktrees"), "{text}");
+    assert!(text.contains("       [ ] issues  installed"), "{text}");
+    press_all(
+        &mut wizard,
+        &mut host,
+        &[KeyCode::Down, KeyCode::Char(' '), KeyCode::Enter],
+    );
+    assert_eq!(host.calls, ["apply issues", "done templates", "finish"]);
+}
+
+fn to_keys(pairs: &[(&str, &str)]) -> Vec<(String, String, String)> {
     pairs
         .iter()
-        .map(|(path, since)| ((*path).to_owned(), (*since).to_owned()))
+        .map(|(path, since)| {
+            (
+                (*path).to_owned(),
+                (*since).to_owned(),
+                format!("About {path}."),
+            )
+        })
         .collect()
 }
 
@@ -299,8 +384,8 @@ fn new_features_are_those_after_seen_up_to_current() {
     assert_eq!(
         to_names(&get_new_features("0.16.0", "1.0.0-rc.1", &keys)),
         [
-            "setting ui.icons ui",
-            "setting worktree.editor worktree",
+            "setting ui.icons About ui.icons.",
+            "setting worktree.editor About worktree.editor.",
             "template issues Your Notion tickets (Stories, Feature feedback) and the GitHub PRs awaiting your review",
             "template worktrees Workers grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
         ]
@@ -320,7 +405,10 @@ fn skipping_versions_shows_every_one_in_between_and_ignores_bad_versions() {
     ]);
     assert_eq!(
         to_names(&get_new_features("1.0.0", "1.2.0", &keys)),
-        ["setting ui.theme ui", "setting inbox.on_open inbox"]
+        [
+            "setting ui.theme About ui.theme.",
+            "setting inbox.on_open About inbox.on_open."
+        ]
     );
     assert!(get_new_features("unknown", "1.2.0", &keys).is_empty());
 }

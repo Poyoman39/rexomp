@@ -35,24 +35,11 @@ impl OnboardCli {
     pub(super) fn show(session: &Session, ctx: &Ctx<'_>, new: bool) -> Result<Outcome, Failure> {
         let sources = MasterCli::get_sources(ctx)?;
         let progress = SetupProgress::load(&session.config_home);
-        let features = progress
-            .seen
-            .as_deref()
-            .filter(|_| new)
-            .map(|seen| onboarding::get_new_features(seen, VERSION, &get_key_pairs()));
-        let is_wanted = |kind: &str, name: &str| {
-            features.as_ref().is_none_or(|features| {
-                features
-                    .iter()
-                    .any(|feature| feature.kind == kind && feature.name == name)
-            })
-        };
         let found = MasterCli::get_detected(session, ctx, &sources)
             .map(get_found)
             .unwrap_or_default();
         let settings = rexomp_config::keys()
             .into_iter()
-            .filter(|key| is_wanted("setting", &key.path))
             .filter_map(|key| {
                 Some(Setting {
                     choice: to_setting_choice(key.choice)?,
@@ -62,28 +49,24 @@ impl OnboardCli {
                         .find(|(path, _)| *path == key.path)
                         .and_then(|(_, value)| value.clone()),
                     since: key.since.to_owned(),
+                    description: key.description.to_owned(),
                     path: key.path,
                 })
             })
             .collect();
         let input = OnboardingInput {
             settings,
-            templates: TEMPLATES
-                .iter()
-                .filter(|template| is_wanted("template", template.name))
-                .collect(),
-            done: if features.is_some() {
-                Vec::new()
-            } else {
-                progress.done
-            },
+            templates: TEMPLATES.iter().collect(),
+            done: if new { Vec::new() } else { progress.done },
             installed: super::dashboard::get_installed(session),
+            seen: progress.seen,
+            current: VERSION.to_owned(),
         };
         let mut host = Host {
             session,
             ctx,
             sources,
-            record: features.is_none(),
+            record: !new,
         };
         onboarding::run(input, &mut host).map_err(|e| Failure::new(1, format!("onboarding: {e}")))
     }
@@ -120,21 +103,25 @@ impl OnboardCli {
     }
 }
 
-pub(super) fn get_key_pairs() -> Vec<(String, String)> {
+pub(super) fn get_key_pairs() -> Vec<(String, String, String)> {
     rexomp_config::keys()
         .into_iter()
         .filter(|key| to_setting_choice(key.choice).is_some())
-        .map(|key| (key.path, key.since.to_owned()))
+        .map(|key| (key.path, key.since.to_owned(), key.description.to_owned()))
         .collect()
 }
 
-fn get_found(detected: Detected) -> [(&'static str, Option<String>); 3] {
+fn get_found(detected: Detected) -> [(&'static str, Option<String>); 4] {
     [
         ("user.name", Some(detected.rexomp.user_name)),
         ("user.language", Some(detected.rexomp.language)),
         (
             "editor.command",
             detected.editor.resolved.map(|editor| editor.argv.join(" ")),
+        ),
+        (
+            "worktree.tasks.zed_tasks",
+            detected.zed_tasks.map(|file| file.display().to_string()),
         ),
     ]
 }
