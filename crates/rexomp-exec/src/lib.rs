@@ -56,6 +56,17 @@ impl Process {
             Err(io::Error::last_os_error())
         }
     }
+
+    /// Sends `signal` to the process `pid`.
+    pub fn signal(pid: u32, signal: i32) -> io::Result<()> {
+        let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+        // SAFETY: plain kill(2) on a pid we were given; no memory is shared.
+        if unsafe { libc::kill(pid, signal) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
 }
 
 /// A child that owns the terminal while it runs, as a shell's foreground job: Ctrl-C reaches it
