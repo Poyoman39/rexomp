@@ -1,0 +1,178 @@
+// Pure helpers of the rexomp extension: no IO beyond resolving paths, so `bun test` covers them.
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+// `FixLoginRedirect` -> `Fix login redirect`, `APIClient` -> `API client`: all-caps runs stay whole.
+export function sentenceCase(id: string): string {
+	const words = id.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g);
+	if (!words) return id;
+	return words
+		.map((word, i) => {
+			if (word.length > 1 && word === word.toUpperCase()) return word;
+			return i === 0 ? word[0].toUpperCase() + word.slice(1).toLowerCase() : word.toLowerCase();
+		})
+		.join(" ");
+}
+
+// The path with its longest existing prefix resolved through symlinks (`/tmp` is `/private/tmp` on macOS).
+export function realPath(path: string): string {
+	let head = path;
+	const tail: string[] = [];
+	while (!existsSync(head) && dirname(head) !== head) {
+		tail.unshift(head.slice(dirname(head).length + 1));
+		head = dirname(head);
+	}
+	try {
+		head = realpathSync(head);
+	} catch {}
+	return join(head, ...tail);
+}
+
+// omp internal URLs that never name a file of the working tree.
+const INTERNAL_SCHEMES: Record<string, true> = {
+	local: true,
+	agent: true,
+	history: true,
+	proc: true,
+	skill: true,
+	omp: true,
+	mcp: true,
+	help: true,
+	issue: true,
+	pr: true,
+	ssh: true,
+};
+
+/** Whether `path` (relative to `cwd`) names `root` or something under it. */
+export function insideRoot(path: string, root: string, cwd = root): boolean {
+	let p = path.trim();
+	const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(p)?.[1]?.toLowerCase();
+	if (scheme === "file") {
+		try {
+			p = fileURLToPath(p);
+		} catch {
+			return true;
+		}
+	} else if (scheme && Object.hasOwn(INTERNAL_SCHEMES, scheme)) {
+		return false;
+	}
+	p = p.replace(/^~(?=$|\/)/, homedir());
+	// A glob names the files under its static prefix.
+	const glob = p.search(/[*?[{]/);
+	if (glob >= 0) p = p.slice(0, glob);
+	const abs = realPath(resolve(cwd, p || "."));
+	const r = realPath(root);
+	return abs === r || abs.startsWith(r + sep);
+}
+
+/** Files a file-writing tool call targets; undefined for tools that do not write files. */
+export function writeTargets(tool: string, input: Record<string, unknown>): string[] | undefined {
+	const str = (v: unknown) => (typeof v === "string" && v.trim() ? [v] : []);
+	switch (tool) {
+		case "write":
+			return str(input.path);
+		case "edit": {
+			const text = typeof input.input === "string" ? input.input : "";
+			const headers = [...text.matchAll(/^\[(.+)#[0-9A-Za-z]{4}\]\s*$/gm)].map(m => m[1]);
+			const moves = [...text.matchAll(/^MV\s+(.+?)\s*$/gm)].map(m => m[1].replace(/^(["'])(.*)\1$/, "$2"));
+			return [...str(input.path), ...headers, ...moves];
+		}
+		case "ast_edit": {
+			const paths = Array.isArray(input.paths) ? input.paths : [input.paths ?? input.path];
+			return paths
+				.flatMap(p => (typeof p === "string" ? p.split(";") : []))
+				.filter(p => p.trim() && !p.trim().startsWith("!"));
+		}
+		case "generate_image":
+			return [...str(input.path), ...str(input.output), ...str(input.outputPath)];
+		case "lsp": {
+			// A rename or an applied code action rewrites files across the file's workspace (the cwd if none).
+			const action = String(input.action ?? "");
+			const query = String(input.query ?? "");
+			const writes =
+				((action === "rename" || action === "rename_file") && input.apply !== false) ||
+				(action === "code_actions" && input.apply === true) ||
+				(action === "request" && /applyEdit|executeCommand|rename/i.test(query));
+			if (!writes) return undefined;
+			const file = str(input.file).filter(f => f !== "*");
+			return file.length ? file : ["."];
+		}
+		default:
+			return undefined;
+	}
+}
+
+export interface GuardScope {
+	role: string;
+	/** The main checkout: masters and asks never write there (§14.4, P10). */
+	root?: string;
+	/** `$REXOMP_STATE/memory`: written only through `rexomp memory`. */
+	memory: string;
+	cwd: string;
+	slug?: string;
+}
+
+/** Why a write tool call is refused, or undefined when it may run. */
+export function guard(tool: string, input: Record<string, unknown>, scope: GuardScope): string | undefined {
+	const targets = writeTargets(tool, input);
+	if (!targets) return undefined;
+	const repoGuarded = (scope.role === "master" || scope.role === "ask") && scope.root;
+	if (!targets.length && tool !== "generate_image" && repoGuarded) {
+		return `rexomp ${scope.role}: cannot tell which files this ${tool} writes; refused.`;
+	}
+	const own = scope.role === "worker" && scope.slug ? join(scope.memory, "summaries", `${scope.slug}.md`) : undefined;
+	const memory = targets.filter(t => insideRoot(t, scope.memory, scope.cwd) && !(own && insideRoot(t, own, scope.cwd)));
+	if (memory.length) {
+		return `rexomp: memory is written with rexomp memory put (keeps concurrent masters consistent): ${memory.join(", ")}`;
+	}
+	if (!repoGuarded) return undefined;
+	const inside = targets.filter(t => insideRoot(t, scope.root!, scope.cwd));
+	if (!inside.length) return undefined;
+	return scope.role === "master"
+		? `rexomp master: no changes in the main checkout (${inside.join(", ")}); code changes go to a worker (/spawn).`
+		: `rexomp ask: no code changes in the main checkout (${inside.join(", ")}). Write scratch files under /tmp; a code change needs a worker (/spawn).`;
+}
+
+/** Variables a service pane needs: omp's launch broker does not pass this process's environment. */
+export function forwarded(env: Record<string, string | undefined>): string[] {
+	return Object.keys(env)
+		.filter(k => (k === "PATH" || k === "REX_BLOCK" || k.startsWith("REXOMP_")) && env[k])
+		.sort();
+}
+
+/** A named bash call becomes a service pane: `term` runs the command under the pty runner (§14.3). */
+export function termRewrite(
+	input: Record<string, unknown>,
+	bin: string,
+	env: Record<string, string | undefined>,
+): string | undefined {
+	if (typeof input.name !== "string" || !input.name) return undefined;
+	if (typeof input.command !== "string" || input.command.includes(`${quote(bin)} term `)) return undefined;
+	const assignments = forwarded(env).map(k => `${k}=${quote(env[k]!)}`);
+	return `env ${assignments.join(" ")} ${quote(bin)} term --label ${quote(input.name)} -- ${quote(input.command)}`;
+}
+
+export interface InboxMessage {
+	id: string;
+	kind: string;
+	from: string;
+	text: string;
+	ref?: string;
+}
+
+/** The text a master receives; recovery finds `REXOMP-PING <id>` in its transcript (§6.4). */
+export function pingText(message: InboxMessage, memory: string): string {
+	const ref = message.ref ? ` (${join(memory, message.ref)})` : "";
+	return `REXOMP-PING ${message.id} ${message.kind}: ${message.text}${ref}`;
+}
+
+/** The memory index for the master's context, capped (§6.3, OQ-6). */
+export function capIndex(index: string, max = 2048): string {
+	if (index.length <= max) return index;
+	const cut = index.lastIndexOf("\n", max);
+	return `${index.slice(0, cut > 0 ? cut : max)}\n… (index truncated; read README.md in the memory dir)`;
+}

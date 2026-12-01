@@ -1,0 +1,96 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { capIndex, guard, insideRoot, pingText, quote, sentenceCase, termRewrite, writeTargets } from "./lib.ts";
+
+const base = mkdtempSync(join(tmpdir(), "rexomp-ext-"));
+const root = join(base, "repo");
+const memory = join(base, "state", "memory");
+mkdirSync(root, { recursive: true });
+mkdirSync(join(memory, "summaries"), { recursive: true });
+
+describe("sentenceCase", () => {
+	test("keeps all-caps runs and lowers the rest", () => {
+		expect(sentenceCase("FixLoginRedirect")).toBe("Fix login redirect");
+		expect(sentenceCase("APIClient")).toBe("API client");
+		expect(sentenceCase("explore")).toBe("Explore");
+	});
+});
+
+describe("writeTargets", () => {
+	test("finds the files each writing tool names", () => {
+		expect(writeTargets("write", { path: "a.ts" })).toEqual(["a.ts"]);
+		expect(writeTargets("edit", { input: "[src/a.ts#1A2B]\nPUT 1.=1:\n+x\n[b.ts#3C4D]\nMV 'c d.ts'" })).toEqual([
+			"src/a.ts",
+			"b.ts",
+			"c d.ts",
+		]);
+		expect(writeTargets("ast_edit", { paths: "src;!src/gen" })).toEqual(["src"]);
+		expect(writeTargets("lsp", { action: "rename", file: "a.ts" })).toEqual(["a.ts"]);
+		expect(writeTargets("lsp", { action: "hover", file: "a.ts" })).toBeUndefined();
+		expect(writeTargets("read", { path: "a.ts" })).toBeUndefined();
+	});
+});
+
+describe("insideRoot", () => {
+	test("resolves relative, glob, file and internal paths", () => {
+		expect(insideRoot("src/new.ts", root)).toBe(true);
+		expect(insideRoot("src/**/*.ts", root)).toBe(true);
+		expect(insideRoot(`file://${root}/x`, root)).toBe(true);
+		expect(insideRoot("/tmp/scratch.md", root)).toBe(false);
+		expect(insideRoot("local://notes.md", root)).toBe(false);
+		expect(insideRoot("../repo-other/x", root)).toBe(false);
+	});
+});
+
+describe("guard", () => {
+	const scope = { root, memory, cwd: root };
+	test("masters and asks never write the main checkout", () => {
+		expect(guard("write", { path: "a.ts" }, { ...scope, role: "master" })).toContain(
+			"rexomp master: no changes in the main checkout",
+		);
+		expect(guard("write", { path: "a.ts" }, { ...scope, role: "ask" })).toContain("rexomp ask: no code changes");
+		expect(guard("write", { path: "/tmp/x.md" }, { ...scope, role: "ask" })).toBeUndefined();
+		expect(guard("write", { path: "a.ts" }, { ...scope, role: "worker" })).toBeUndefined();
+		expect(guard("ast_edit", {}, { ...scope, role: "ask" })).toContain("cannot tell which files");
+	});
+	test("memory is written through rexomp memory, but a worker may write its own summary", () => {
+		const summary = join(memory, "summaries", "w1.md");
+		const worker = { ...scope, role: "worker", slug: "w1" };
+		expect(guard("write", { path: join(memory, "knowledge", "x.md") }, worker)).toContain("rexomp memory put");
+		expect(guard("write", { path: summary }, worker)).toBeUndefined();
+		expect(guard("write", { path: summary }, { ...worker, slug: "w2" })).toContain("rexomp memory put");
+		expect(guard("edit", { input: `[${join(memory, "README.md")}#ABCD]` }, { ...scope, role: "master" })).toContain(
+			"rexomp memory put",
+		);
+	});
+});
+
+describe("termRewrite", () => {
+	const env = { PATH: "/bin", REXOMP_STATE: "/s", REX_BLOCK: "block:1", HOME: "/h", REXOMP_ROLE: "master" };
+	test("runs a named bash call in a service pane with the forwarded env", () => {
+		expect(termRewrite({ name: "dev server", command: "npm run dev -- --port '3000'" }, "/bin/rx", env)).toBe(
+			"env PATH='/bin' REXOMP_ROLE='master' REXOMP_STATE='/s' REX_BLOCK='block:1' '/bin/rx' term --label 'dev server' -- 'npm run dev -- --port '\\''3000'\\'''",
+		);
+	});
+	test("leaves unnamed and already rewritten calls alone", () => {
+		expect(termRewrite({ command: "ls" }, "/bin/rx", env)).toBeUndefined();
+		const done = `env A=1 ${quote("/bin/rx")} term --label 'x' -- 'ls'`;
+		expect(termRewrite({ name: "x", command: done }, "/bin/rx", env)).toBeUndefined();
+	});
+});
+
+describe("pings and index", () => {
+	test("a ping starts with the marker recovery searches for", () => {
+		const text = pingText({ id: "01ABC", kind: "wrap", from: "w", text: "w wrapped", ref: "summaries/w.md" }, "/m");
+		expect(text).toBe("REXOMP-PING 01ABC wrap: w wrapped (/m/summaries/w.md)");
+	});
+	test("the index is capped on a line boundary", () => {
+		const index = Array.from({ length: 100 }, (_, i) => `- line ${i} ${"x".repeat(30)}`).join("\n");
+		const capped = capIndex(index, 200);
+		expect(capped.length).toBeLessThan(300);
+		expect(capped).toContain("index truncated");
+		expect(capIndex("short")).toBe("short");
+	});
+});
