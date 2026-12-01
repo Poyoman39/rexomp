@@ -27,6 +27,7 @@ pub(crate) enum Kind {
 type Fields = &'static [(&'static str, Kind, &'static str, &'static str)];
 
 const RC1: &str = "1.0.0-rc.1";
+const RC2: &str = "1.0.0-rc.2";
 
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
@@ -312,6 +313,17 @@ pub(crate) const ROOT: Fields = &[
         Kind::Plugins,
         RC1,
         "Enabled plugins and each plugin's own settings.",
+    ),
+    (
+        "update",
+        Kind::Table(&[(
+            "auto",
+            Kind::Bool,
+            RC2,
+            "Checks for a new release in the background at every launch; defaults to true. REXOMP_NO_UPDATE=1 also turns it off.",
+        )]),
+        RC2,
+        "Self-update of an installed rexomp.",
     ),
 ];
 

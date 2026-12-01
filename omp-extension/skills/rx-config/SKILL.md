@@ -19,7 +19,7 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 - `rexomp setup detect --json`: current values and scripts; eclips' `user_name`, `language` and scripts (`same_as_rexomp`); Zed `create_worktree` tasks; package manager files with their install command; untracked `.env*` files a new worktree lacks; omp model roles present or missing; the editor the Work pane opens (`editor.resolved`, or `editor.problem`).
 
 ## Change (each keeps the previous version)
-- `rexomp config set <key> <value> [--project]`, `config unset <key> [--project]`. Keys: `user.name`, `user.language`, `models.master|worker|ask|setup`, `spawn.branch_template`, `worktree.location` (`auto|sibling|zed`), `worktree.dir`, `editor.command`, `editor.name`, `inbox.on_open` (`hold|deliver`), `worker.respawn_note` (`silent|message`), `worktree.tasks.zed_tasks|pinned`, `timeouts.<name>_ms`, `ui.*`, `plugins.*`. An invalid change is refused and nothing is written.
+- `rexomp config set <key> <value> [--project]`, `config unset <key> [--project]`. Keys: `user.name`, `user.language`, `models.master|worker|ask|setup`, `spawn.branch_template`, `worktree.location` (`auto|sibling|zed`), `worktree.dir`, `editor.command`, `editor.name`, `inbox.on_open` (`hold|deliver`), `worker.respawn_note` (`silent|message`), `update.auto` (`true|false`: background self-update at launch), `worktree.tasks.zed_tasks|pinned`, `timeouts.<name>_ms`, `ui.*`, `plugins.*`. An invalid change is refused and nothing is written.
 - `rexomp config edit-history [--project]`, `config undo [--project]`.
 - `rexomp project script set <name> [--from <file>]` (or the script on stdin), `project script rm|history|undo <name>`. Scripts get +x.
 

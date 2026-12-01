@@ -43,6 +43,11 @@ button_style = "two-tone"
 icons = true
 work_band = true
 
+[update]
+# Every interactive launch checks for a new release in the background; the new
+# version runs from the next launch. REXOMP_NO_UPDATE=1 turns it off too.
+auto = true
+
 [plugins]
 # The built-ins are plugins too (§16.5); an external one is added to this list to run.
 enabled = ["personas", "scripts", "usage", "zed"]
