@@ -114,7 +114,9 @@ pub struct Detached;
 
 impl Detached {
     /// Starts `program` in its own session with stdin closed and stdout and stderr appended to
-    /// `log`, and returns its pid without waiting for it.
+    /// `log`, and returns its pid without waiting for it. It is forked twice, so init adopts it:
+    /// a caller that then execs (the master becomes omp) would never reap it, and a zombie
+    /// still answers `kill -0`.
     pub fn spawn<I, S>(
         program: &Path,
         args: I,
@@ -137,17 +139,52 @@ impl Detached {
         for (key, value) in envs {
             command.env(key, value);
         }
-        // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
+        let mut fds = [0; 2];
+        // SAFETY: pipe(2) writes two fds into the array we own.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        let [read, write] = fds;
+        // Both ends close on exec: the grandchild keeps neither.
+        for fd in fds {
+            // SAFETY: fcntl on fds we just created.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        // SAFETY: only async-signal-safe calls between fork and exec: fork, write, _exit, setsid.
         unsafe {
-            command.pre_exec(|| {
+            command.pre_exec(move || {
+                match libc::fork() {
+                    -1 => return Err(io::Error::last_os_error()),
+                    0 => {}
+                    pid => {
+                        let bytes = pid.to_ne_bytes();
+                        libc::write(write, bytes.as_ptr().cast(), bytes.len());
+                        libc::_exit(0);
+                    }
+                }
                 if libc::setsid() == -1 {
                     return Err(io::Error::last_os_error());
                 }
                 Ok(())
             });
         }
-        // The child is reparented to init when this short-lived client exits; never waited on.
-        Ok(command.spawn()?.id())
+        let spawned = command.spawn();
+        // SAFETY: closing our copy of the write end; the read end is read below, then closed.
+        unsafe { libc::close(write) };
+        let result = spawned.and_then(|mut middle| {
+            // The middle process exits as soon as it has forked.
+            middle.wait()?;
+            let mut bytes = [0u8; std::mem::size_of::<libc::pid_t>()];
+            // SAFETY: reading into a buffer we own, from the pipe's read end.
+            let n = unsafe { libc::read(read, bytes.as_mut_ptr().cast(), bytes.len()) };
+            if n != bytes.len() as isize {
+                return Err(io::Error::other("the detached process did not start"));
+            }
+            u32::try_from(libc::pid_t::from_ne_bytes(bytes)).map_err(io::Error::other)
+        });
+        // SAFETY: closing the read end we own.
+        unsafe { libc::close(read) };
+        result
     }
 
     fn log(path: &Path) -> io::Result<File> {
@@ -162,6 +199,24 @@ impl Detached {
 #[cfg(test)]
 mod tests {
     use super::Process;
+
+    #[test]
+    fn a_detached_process_is_not_our_child() {
+        let tmp = std::env::temp_dir().join(format!("rexomp-detached-{}", std::process::id()));
+        let pid = super::Detached::spawn(
+            std::path::Path::new("/bin/sleep"),
+            ["0"],
+            &[],
+            std::path::Path::new("/"),
+            &tmp,
+        )
+        .unwrap();
+        // SAFETY: waitpid on a pid that is not our child fails with ECHILD.
+        let status =
+            unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+        assert_eq!(status, -1, "the grandchild belongs to init, not to us");
+        let _ = std::fs::remove_file(tmp);
+    }
 
     #[test]
     fn this_process_is_alive_and_a_huge_pid_is_not() {
