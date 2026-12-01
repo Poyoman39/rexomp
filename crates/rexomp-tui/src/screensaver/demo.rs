@@ -94,7 +94,7 @@ struct Pane {
     title: String,
     screen: Buffer,
     located: Option<layout::Rect>,
-    beat: Option<Instant>,
+    beat: Option<(Instant, Rect)>,
     scene: Option<(Key, Scene)>,
     screens: HashMap<String, (SystemTime, Buffer)>,
 }
@@ -162,6 +162,7 @@ impl Pane {
                     self.press(key.code);
                 }
                 Ok(Msg::Located(rect)) => self.located = rect.or(self.located),
+                Ok(Msg::Input(Event::Resize(..))) => next_frame = Instant::now(),
                 Ok(Msg::Input(_))
                 | Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
             }
@@ -211,7 +212,9 @@ impl Pane {
             .located
             .and_then(|norm| to_tab_rect(norm, size.width, size.height));
         if let Some(rect) = own
-            && self.beat.is_none_or(|beat| beat.elapsed() >= HEARTBEAT)
+            && self
+                .beat
+                .is_none_or(|(at, sent)| sent != rect || at.elapsed() >= HEARTBEAT)
         {
             write_atomic(
                 &self.dir,
@@ -225,7 +228,7 @@ impl Pane {
                     now_ms()
                 ),
             );
-            self.beat = Some(Instant::now());
+            self.beat = Some((Instant::now(), rect));
         }
         let Control::Play(play) = read_control(&self.dir) else {
             return Ok(false);
