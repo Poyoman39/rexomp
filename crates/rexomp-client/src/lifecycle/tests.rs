@@ -738,12 +738,11 @@ fn init_wait_reports_the_exit_and_reinit_refuses_what_it_cannot_restart() {
 }
 
 mod master {
-    use rexomp_domain::ports::AppClient;
     use rexomp_domain::state::Master;
     use rexomp_store::apply::Applier;
 
-    use super::super::fakes::{CLOCK, Lines, MASTER, Scratch};
-    use super::super::master::{Focused, MasterCommand};
+    use super::super::fakes::{CLOCK, MASTER, Scratch};
+    use super::super::master::MasterCommand;
     use super::Kit;
 
     const DEAD: u32 = 0x7fff_fff0;
@@ -760,49 +759,6 @@ mod master {
             last_active_at: active,
             dashboard_block: None,
         }
-    }
-
-    #[test]
-    fn focuses_the_most_recently_active_live_master_or_says_where_it_runs() {
-        let s = Scratch::new();
-        let ctx = s.master();
-        let me = std::process::id();
-        let state = rexomp_domain::state::State {
-            masters: vec![
-                master("m1", me, 10, None),
-                master("m2", me, 30, None),
-                master("m3", DEAD, 99, None),
-            ],
-            ..Default::default()
-        };
-        let live = MasterCommand::live(&state, Some("m1"));
-        assert_eq!(
-            live.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            ["m2"]
-        );
-        let live = MasterCommand::live(&state, None);
-        assert_eq!(live[0].id, "m2");
-
-        let mut console = Lines::default();
-        let focused = MasterCommand::focus(&ctx, live[0].clone(), &mut console).unwrap();
-        assert!(matches!(focused, Focused::Reported(_)));
-        assert!(console.out[0].contains("no Rex app is connected"));
-        assert!(s.rex.selected.lock().unwrap().is_empty());
-
-        s.rex.apps.lock().unwrap().push(AppClient {
-            client_id: "client:app".to_owned(),
-            label: "Rex".to_owned(),
-        });
-        let focused = MasterCommand::focus(&ctx, live[0].clone(), &mut console).unwrap();
-        assert!(matches!(focused, Focused::Selected(_)));
-        assert_eq!(
-            s.rex.selected.lock().unwrap()[0],
-            (
-                "client:app".to_owned(),
-                "session:s".to_owned(),
-                "window:m2".to_owned()
-            )
-        );
     }
 
     #[test]

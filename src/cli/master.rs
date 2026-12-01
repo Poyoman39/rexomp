@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use rexomp_client::lifecycle::master::{Focused, MasterCommand};
+use rexomp_client::lifecycle::master::MasterCommand;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::{Detect, DetectInput, Detected};
 use rexomp_config::SetupProgress;
@@ -226,38 +226,17 @@ impl Launch {
 pub(super) struct MasterCli;
 
 impl MasterCli {
-    /// `rexomp` with no arguments: "take me to my project" (§5.4).
+    /// `rexomp` with no arguments: always starts a master (§5.4).
     pub(super) fn launch(
         session: &Session,
         ctx: &Ctx<'_>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         Self::first_launch(session, ctx, console);
-        let state = ctx.state()?;
-        if let Some(master) = MasterCommand::live(&state, ctx.env.rex_block.as_deref())
-            .into_iter()
-            .next()
-        {
-            if let Some(warning) = UpdateCli::at_launch(&session.config) {
-                console.warn(&warning);
-            }
-            Self::focus(ctx, master, console)?;
-            return Ok(ExitCode::SUCCESS);
-        }
         if ctx.env.rex_block.is_some() {
             return Self::master(session, ctx, false, None, console);
         }
         Self::open_session(ctx, console)
-    }
-
-    fn focus(ctx: &Ctx<'_>, master: Master, console: &mut dyn Console) -> Result<(), Failure> {
-        if let Focused::Selected(master) = MasterCommand::focus(ctx, master, console)? {
-            console.out(&format!(
-                "rexomp: showing the master of {} ({})",
-                ctx.project, master.window
-            ));
-        }
-        Ok(())
     }
 
     /// Outside Rex: a new session for the project whose pane runs `master`, then shown in the app.

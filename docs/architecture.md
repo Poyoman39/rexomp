@@ -160,7 +160,7 @@ Every section and sequence diagram is checked against these.
 ### 3.3 Dropped, with reasons
 
 - **Autosync of config or code, LaunchAgent**: personal-project hack, per Jonas. It does not appear in the design, the phases or the parity checklist (except as a "dropped" row).
-- **Single-master lock and relaunch refusal**: replaced by "focus the existing one", with several masters allowed (§5.4).
+- **Single-master lock and relaunch refusal**: replaced by several masters per project; `rexomp` always starts one (§5.4).
 - **Notion and Slack in the core**: P6. They return later as plugins (§16.8).
 
 ---
@@ -319,18 +319,16 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 | Plugin slow or crashed | Its panel shows `stale` or `plugin crashed`; non-required hooks are skipped with a warning | Supervisor (§16.6) |
 | omp extension not connected to the core | Pings by sweep; status falls back to Rex `program_status` (§14.3) | |
 
-### 5.4 Several masters, focus instead of refusal
+### 5.4 Several masters, always start one
 
 - A project may have several live masters: tabs in one session, or masters in several sessions.
   - Each master registers in `masters.json` as `{id, block, rex_session, window, pid, omp_session_file, started_at, last_active_at}`.
   - There is no exclusive ownership of the master role and no "already running" refusal.
-- **`rexomp` with no arguments means "take me to my project".**
-  1. If a live master exists, select the most recently active one: `rex -C <app client> do session.select session_id=S window_id=W`. Exit 0.
-     - If no Rex app is connected, print one line saying where it runs. Exit 0.
-  2. Else, inside a Rex pane: turn this pane into a master.
-     - It resumes the most recent master omp session whose file exists and is not leased by a live process.
+- **`rexomp` with no arguments always starts a master.** It never refuses and never focuses an existing one.
+  1. Inside a Rex pane: turn this pane into a master.
+     - It resumes the most recent master omp session whose file exists and is not leased by a live process, else starts a fresh one.
      - omp's session lease moves a second writer to a sibling file anyway (`session.md`).
-  3. Else, outside Rex: run `rex new <project> -c <root> --json -- rexomp master`, then select it in the app.
+  2. Outside Rex: run `rex new <project> -c <root> --json -- rexomp master`, then select it in the app.
 - **`rexomp master [--new] [--model m]`** always starts a master in the current pane. This is how to open a second master on purpose. `--new` starts a fresh omp session.
 - Each master tab gets its own dashboard band (§13.3).
 - Subagent, ask and service panes anchor at the master that opened them.
@@ -647,7 +645,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 
 Each diagram is checked against P1: user-visible steps never wait on the core, a plugin or the network beyond a stated deadline.
 
-### 10.1 Launch master (with focus-existing and lazy core)
+### 10.1 Launch master (with lazy core)
 
 ```mermaid
 sequenceDiagram
@@ -660,25 +658,19 @@ sequenceDiagram
   U->>CLI: rexomp
   CLI->>CLI: resolve project (git rev-parse, 2 s deadline)
   CLI->>FS: read masters.json (no lock)
-  alt live master exists elsewhere
-    CLI->>Rex: session inspect S --json (3 s)
-    CLI->>Rex: -C app do session.select S W
-    CLI-->>U: exit 0 (≤100 ms)
-  else no live master
-    CLI->>FS: read overlay (state + pending intents)
-    CLI->>FS: append intent MasterStarted (≤5 ms)
-    CLI->>Core: connect core.sock (50 ms)
-    alt core down
-      CLI--)Core: spawn detached `rexomp core` (never awaited)
-      CLI--)CLI: spawn detached helper `rexomp _layout ensure-band` (effect, then queues the pane row)
-    else core up
-      CLI--)Core: intents.kick + ensure_band (fire and forget)
-    end
-    CLI->>FS: ensure launch package (version-hashed dir exists?)
-    CLI->>Omp: exec omp -e <pkg> --append-system-prompt <master.md> [--resume f]
-    Note over Omp: silent start, ext session_start → master.attach, sweep inbox
-    Core->>Rex: rename session/window, split dashboard band (async)
+  CLI->>FS: read overlay (state + pending intents)
+  CLI->>FS: append intent MasterStarted (≤5 ms)
+  CLI->>Core: connect core.sock (50 ms)
+  alt core down
+    CLI--)Core: spawn detached `rexomp core` (never awaited)
+    CLI--)CLI: spawn detached helper `rexomp _layout ensure-band` (effect, then queues the pane row)
+  else core up
+    CLI--)Core: intents.kick + ensure_band (fire and forget)
   end
+  CLI->>FS: ensure launch package (version-hashed dir exists?)
+  CLI->>Omp: exec omp -e <pkg> --append-system-prompt <master.md> [--resume f]
+  Note over Omp: silent start, ext session_start → master.attach, sweep inbox
+  Core->>Rex: rename session/window, split dashboard band (async)
 ```
 
 ### 10.2 /rx-spawn worker with init
@@ -2349,7 +2341,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 - Memory decisions in `.agents/memory/` are updated in the PR that changes them (AGENTS.md):
   - `language` (workspace);
   - `director-reports` (inbox);
-  - `relaunch-guard` and `one-session-per-project` (focus, several masters);
+  - `relaunch-guard` and `one-session-per-project` (several masters);
   - `omp-plugin` (`-e`);
   - `config-file` and `per-project-settings` (layering);
   - `auto-update` (policy);
@@ -2366,7 +2358,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | **2. Spawn + wrap (+ init, sync-main, respawn, reinit, init-wait, rename, ls)** | 2a exec + git + gh + minimal rex (window, split, block close, inspect), 2b spawn + init, 2c wrap, 2d the rest | §7–§9, hooks surface (Rust only), ping written to `inbox/new/` | Every refusal of Spec §1.1 and §2.4 reproduced by tests; interrupted wrap resumable at each step (fault injection); wrap never hangs with gh blackholed; spawn returns ≤500 ms + git; **with the core killed**: spawn, `ls` and wrap still work through intents and the overlay, and apply in order on restart | E-W1…E-W10, R-W1, R-W2 |
 | **3. Layout, pty, panes** | 3a full rex port + events + fixtures, 3b layout planner, 3c pane host + runner + term + view | §13, §15; confirm the `program_status` event name | Property tests green; in a scratch session: open L/R/band, reuse within 12 s, close at 15 s, equalize; service Ctrl-C exits 130; resize propagates; `kill -9` of term → pane HUP 129 | E-L1…E-L5, E-S1…E-S3 |
 | **4. Full core + IPC + inbox** | 4a core actor + socket + `intents.kick`, 4b subscriptions + `core status`, 4c inbox exactly-once + recovery, 4d `rex events` | §5, §6.4, §12.7, §10.8 | Kill -9 the core at random under a scripted spawn/wrap load: zero lost pings, zero duplicates, zero lost intents, zero user-visible errors; `core offline · N pending` shown; two cores racing converge; budgets of §5.2 hold in a benchmark run | E-I1…E-I3 |
-| **5. omp integration: master, ask, subagents** | 5a launch package + `-e`, 5b extension hooks, 5c launch/focus/multi-master, 5d ask + guards | §14, §5.4 | `rexomp` focuses an existing session; two masters receive disjoint pings; subagent panes open and close; named bash → service pane; ask guard blocks repo and memory writes; transcript and status pushed | E-R1…E-R6, R-D1, R-D2 |
+| **5. omp integration: master, ask, subagents** | 5a launch package + `-e`, 5b extension hooks, 5c launch/multi-master, 5d ask + guards | §14, §5.4 | `rexomp` starts a master even when another one is live; two masters receive disjoint pings; subagent panes open and close; named bash → service pane; ask guard blocks repo and memory writes; transcript and status pushed | E-R1…E-R6, R-D1, R-D2 |
 | **6. TUI** | 6a shell + generic widgets, 6b definition engine + default definition (dashboard + Work pane), 6c tasks runner, 6d `/rx-dashboard` agent role + `dashboard check/apply/undo/gap`, 6e screensaver + buttons | §17, §18 | Snapshot suite; key→frame ≤16 ms; no redraw while idle; offline header; the default definition reproduces eclips' dashboard exactly; the §18.7 request works end to end without rebuilding; an invalid edit never breaks a live dashboard | E-D1…E-D7, R-U1…R-U6 |
 | **7. Plugins** | 7a host + manifest + supervision, 7b scripts/zed/usage/personas built-ins as plugins, 7c CLI/omp command contribution, setup steps, assistant policy | §16, §19 | The deploy-panel example works end to end; crash/timeout tests; disabled plugin = no process; deploy JSON contract parity | E-P1, E-D4, R-X1…R-X4 |
 | **8. Cutover + release** | 8a remove `src/`, rename bin (**done**: 1.0.0-rc.1, a pre-release without self-update), 8b self-update policy + what's new (**done**: §20.3), 8c docs (**done**) | §20.3 | Parity checklist all ✅ or "dropped/deferred"; 1.0.0 released (**done**); next: Jonas runs on rexomp for a week; **then eclips is archived** | all |
@@ -2430,7 +2422,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-I2 | Self-update | 8 | ✅ off the hot path |
 | R-I3 | What's new | 8 | ✅ new settings and templates in the `whats_new` panel (§19), a dim line in the master, `rexomp whats-new` (§20.3) |
 | R-D1 | Session takeover + rename | 5 | ✅ cosmetic label |
-| R-D2 | Relaunch guard | 5 | **replaced** by focus-existing plus several masters |
+| R-D2 | Relaunch guard | 5 | **replaced** by several masters; `rexomp` always starts one |
 | R-D3 | Director agent | 5 | ✅ = master |
 | R-U1 | Preview pane (Notion + worktrees) | 6 | **replaced** by the dashboard; the Notion part is the `issues` template over the `issues` plugin |
 | R-W1 | Create worktree (Zed location) | 2 | ✅ location policy |
