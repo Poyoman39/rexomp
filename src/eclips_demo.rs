@@ -2,7 +2,7 @@ use crate::Result;
 use crate::screensaver::Idle;
 use ratatui::crossterm::event::{
     self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event,
-    KeyCode, KeyEvent, KeyModifiers,
+    KeyCode, KeyModifiers,
 };
 use ratatui::crossterm::execute;
 use ratatui::style::{Color, Stylize};
