@@ -186,6 +186,35 @@ export function termRewrite(
 	return `env ${assignments.join(" ")} ${quote(bin)} term --label ${quote(input.name)} -- ${quote(input.command)}`;
 }
 
+/** A plugin's omp command (`[[omp_commands]]`), as `rexomp-next plugin omp-commands` lists it. */
+export interface PluginCommand {
+	plugin: string;
+	name: string;
+	description: string;
+	template: string;
+}
+
+/** The plugin commands in `text` (JSON); only `rx-` names, since every rexomp command has it. */
+export function pluginCommands(text: string): PluginCommand[] {
+	let list: unknown;
+	try {
+		list = JSON.parse(text);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(list)) return [];
+	return list.filter(
+		(c): c is PluginCommand =>
+			typeof c?.name === "string" && /^rx-[a-z0-9-]+$/.test(c.name) && typeof c.template === "string",
+	);
+}
+
+/** What a plugin command sends: its template, then what the user typed after it. */
+export function commandPrompt(template: string, args: string): string {
+	const extra = args.trim();
+	return extra ? `${template}\n\n${extra}` : template;
+}
+
 export interface InboxMessage {
 	id: string;
 	kind: string;

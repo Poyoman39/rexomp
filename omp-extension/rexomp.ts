@@ -15,7 +15,7 @@ import {
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { DELIVER, MasterInbox, type PingSink } from "./inbox.ts";
-import { capIndex, guard, sentenceCase, termRewrite } from "./lib.ts";
+import { capIndex, commandPrompt, guard, pluginCommands, sentenceCase, termRewrite } from "./lib.ts";
 
 interface AgentInfo {
 	kind: "main" | "sub";
@@ -43,6 +43,7 @@ type Handler = (event: Event, ctx: Ctx) => unknown;
 
 interface Api {
 	on(event: string, handler: Handler): void;
+	registerCommand?(name: string, command: { description?: string; handler: (args: string) => unknown }): void;
 	sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp"; attribution?: "user" | "agent" }): void;
 	sendMessage(
 		message: {
@@ -313,6 +314,42 @@ function diffWarning(pi: Api, root: string) {
 	});
 }
 
+// --- plugin commands ------------------------------------------------------------------------
+
+/** `/rx-<plugin>-<name>` (§16.3): from the cache at once, so omp never waits; the cache is then
+ * refreshed in the background, and new commands register live. */
+function pluginSlashCommands(pi: Api) {
+	const register = pi.registerCommand?.bind(pi);
+	if (!register) return;
+	const cache = join(STATE, "plugins", "omp-commands.json");
+	const seen = new Set<string>();
+	const add = (text: string) => {
+		for (const command of pluginCommands(text)) {
+			if (seen.has(command.name)) continue;
+			seen.add(command.name);
+			try {
+				register(command.name, {
+					description: command.description || `${command.plugin} plugin`,
+					handler: async args => pi.sendUserMessage(commandPrompt(command.template, args ?? "")),
+				});
+			} catch {}
+		}
+	};
+	try {
+		add(readFileSync(cache, "utf8"));
+	} catch {}
+	try {
+		const child = spawn(BIN, ["plugin", "omp-commands"], { stdio: ["ignore", "pipe", "ignore"] });
+		let out = "";
+		child.stdout?.on("data", chunk => {
+			out += chunk;
+		});
+		child.on("error", () => {});
+		child.on("close", () => add(out));
+		setTimeout(() => child.kill(), 10_000).unref?.();
+	} catch {}
+}
+
 // --- subagent view panes --------------------------------------------------------------------
 
 const viewers = new Set<string>();
@@ -346,6 +383,7 @@ export default function rexomp(pi: Api) {
 		return command ? { input: { ...input, command } } : undefined;
 	});
 	if ((ROLE === "ask" || ROLE === "setup" || ROLE === "dashboard") && root) diffWarning(pi, root);
+	pluginSlashCommands(pi);
 
 	let respawnNote = env.REXOMP_RESPAWN_NOTE;
 	pi.on("session_start", (_event, ctx) => {

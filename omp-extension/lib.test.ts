@@ -2,7 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { capIndex, guard, insideRoot, pingText, quote, sentenceCase, termRewrite, writeTargets } from "./lib.ts";
+import {
+	capIndex,
+	commandPrompt,
+	guard,
+	insideRoot,
+	pingText,
+	pluginCommands,
+	quote,
+	sentenceCase,
+	termRewrite,
+	writeTargets,
+} from "./lib.ts";
 
 const base = mkdtempSync(join(tmpdir(), "rexomp-ext-"));
 const root = join(base, "repo");
@@ -126,5 +137,21 @@ describe("pings and index", () => {
 		expect(capped.length).toBeLessThan(300);
 		expect(capped).toContain("index truncated");
 		expect(capIndex("short")).toBe("short");
+	});
+});
+
+describe("plugin commands", () => {
+	test("only rx- names with a template register; bad JSON registers none", () => {
+		const text = JSON.stringify([
+			{ plugin: "deploy-panel", name: "rx-deploy-panel-deploy-status", description: "d", template: "Run it." },
+			{ plugin: "evil", name: "help", description: "", template: "x" },
+			{ plugin: "x", name: "rx-x-y" },
+		]);
+		expect(pluginCommands(text).map(c => c.name)).toEqual(["rx-deploy-panel-deploy-status"]);
+		expect(pluginCommands("not json")).toEqual([]);
+	});
+	test("what the user typed follows the template", () => {
+		expect(commandPrompt("Run it.", "  in 3 lines ")).toBe("Run it.\n\nin 3 lines");
+		expect(commandPrompt("Run it.", "")).toBe("Run it.");
 	});
 });
