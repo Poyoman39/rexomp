@@ -2,6 +2,7 @@
 //! Every call passes `--timeout` and has its own 3 s deadline, and is retried once after 200 ms when
 //! Rex is replacing itself (`cannot execute`, Spec lesson 20).
 
+pub mod events;
 pub mod parse;
 
 use std::sync::Arc;
