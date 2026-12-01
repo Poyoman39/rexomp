@@ -34,6 +34,8 @@ pub struct Models {
     pub ask: String,
     /// The setup agent; falls back to the ask model when omp lacks this role.
     pub setup: String,
+    /// The dashboard agent; falls back to the ask model too.
+    pub dashboard: String,
 }
 
 /// Deadlines of §12.1.
@@ -109,6 +111,7 @@ impl Config {
             worker: self.string(&["models", "worker"]),
             ask: self.string(&["models", "ask"]),
             setup: self.string(&["models", "setup"]),
+            dashboard: self.string(&["models", "dashboard"]),
         }
     }
 

@@ -7,6 +7,7 @@ master = "@rexomp"
 worker = "@rexomp-worker"
 ask = "@rexomp-ask"
 setup = "@rexomp-setup"
+dashboard = "@rexomp-dashboard"
 
 [spawn]
 branch_template = "{slug}"
