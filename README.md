@@ -27,7 +27,7 @@ Release candidate, from its tag:
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/download/v1.0.0-rc.1/rexomp-installer.sh | sh
 ```
 
-The installer puts `rexomp` in `~/.cargo/bin`, and also installs omp if it is missing, and Rex on Linux. Rexomp then updates itself in the background: a release candidate follows later candidates, a stable install stays on stable releases (1.0.0-rc.1 itself does not update; install the next candidate with its own line). See [Updates](docs/updates.md), including how to turn it off.
+The installer puts `rexomp` in `~/.cargo/bin`, and also installs omp if it is missing, and Rex on Linux. From 1.0.0-rc.2 on, every launch checks for a new release in the background, never making you wait, and the new version runs from the next launch: a release candidate follows later candidates, a stable install stays on stable releases. 1.0.0-rc.1 itself does not update: install the next candidate with its own line. See [Updates](docs/updates.md), including how to turn it off (`update.auto = false` or `REXOMP_NO_UPDATE=1`).
 
 ### Dev install
 
@@ -61,7 +61,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 ## Coming from 0.x
 
-- 0.x installs move to 1.0.0 by themselves once it is released, with a note on what's new ([Updates](docs/updates.md)).
+- 0.x installs move to 1.0.0 by themselves once it is released. The first 1.0 launch goes through onboarding (settings and dashboard templates), as a fresh install does, and 0.x commands run their 1.0 equivalent or say what replaces them ([Updates](docs/updates.md)).
 - `~/.config/rexomp/config.toml` is shared: settings 0.x alone used are kept and ignored. The repository's `.rexomp.toml` is no longer read; ask `/rx-config` to set those values.
 - `rexomp import rexomp09` turns the worktrees 0.x tagged into workers; `rexomp import eclips` brings over an eclips project.
 
