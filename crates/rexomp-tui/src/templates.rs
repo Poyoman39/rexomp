@@ -23,7 +23,7 @@ pub const TEMPLATES: [PanelTemplate; 3] = [
         description: "Your issues from the built-in issues plugin: a section per Notion source, the repo's GitHub issues and the PRs awaiting your review",
         toml: include_str!("templates/issues.toml"),
         panels: &["issues"],
-        since: "1.0.0-rc.3",
+        since: "1.0.0",
         sample: include_str!("templates/issues.json"),
     },
     PanelTemplate {

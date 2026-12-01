@@ -28,7 +28,7 @@ pub(crate) type Fields = &'static [(&'static str, Kind, &'static str, &'static s
 
 const RC1: &str = "1.0.0-rc.1";
 const RC2: &str = "1.0.0-rc.2";
-const RC3: &str = "1.0.0-rc.3";
+const V1_0_0: &str = "1.0.0";
 
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
@@ -308,7 +308,7 @@ pub(crate) const ROOT: Fields = &[
             (
                 "subagent_pane_percent",
                 Kind::Int { min: 10, max: 50 },
-                RC3,
+                V1_0_0,
                 "Width of the subagent column beside an agent pane, in percent of the tab; never under 30 columns; defaults to 18.",
             ),
         ]),
