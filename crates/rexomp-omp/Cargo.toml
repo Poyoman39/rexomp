@@ -10,3 +10,7 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rexomp-exec = { path = "../rexomp-exec" }
+serde_json.workspace = true
