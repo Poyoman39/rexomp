@@ -86,7 +86,7 @@ fn defaults_alone_are_valid_and_feed_every_view() {
     assert_eq!(config.user().language, "English");
     assert_eq!(config.models().worker, "@rexomp-worker");
     assert_eq!(config.branch_template(), "{slug}");
-    assert_eq!(config.editor(), "zed");
+    assert_eq!(config.editor(), "");
     assert_eq!(config.location(), Location::Auto);
     assert_eq!(config.timeouts().rex, Duration::from_secs(3));
     assert_eq!(config.timeouts().git_worktree, Duration::from_secs(60));

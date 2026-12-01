@@ -24,7 +24,9 @@ on_open = "hold"
 location = "auto"
 
 [editor]
-command = "zed"
+# Unset: zed on PATH, else Zed.app's cli (macOS). Run directly: shell aliases are not seen.
+# command = "/Applications/Zed.app/Contents/MacOS/cli"
+# name = "Zed"
 
 [timeouts]
 rex_ms = 3000

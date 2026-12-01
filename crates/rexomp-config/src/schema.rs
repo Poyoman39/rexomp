@@ -76,7 +76,10 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
             ),
         ]),
     ),
-    ("editor", Kind::Table(&[("command", Kind::Str)])),
+    (
+        "editor",
+        Kind::Table(&[("command", Kind::Str), ("name", Kind::Str)]),
+    ),
     (
         "timeouts",
         Kind::Table(&[

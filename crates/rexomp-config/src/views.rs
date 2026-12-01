@@ -119,8 +119,14 @@ impl Config {
         self.string(&["spawn", "branch_template"])
     }
 
+    /// `editor.command`; empty when unset (`rexomp_client::editor` finds one).
     pub fn editor(&self) -> String {
         self.string(&["editor", "command"])
+    }
+
+    /// `editor.name`: the label shown; empty to derive it from the program.
+    pub fn editor_name(&self) -> String {
+        self.string(&["editor", "name"])
     }
 
     pub fn timeouts(&self) -> Timeouts {
