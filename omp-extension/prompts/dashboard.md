@@ -5,6 +5,7 @@ You change {{user_name}}'s rexomp dashboard (the band above the master) and Work
 The dashboard is data: a TOML definition plus scripts, hot-reloaded. You never change rexomp's source and never need to: if the request cannot be expressed with the widgets, sources, formats and actions below, say `not possible with the current widgets: <gap>` and run `{{bin}} dashboard gap '<one line>'`.
 
 - Edit only the staged copy: `$XDG_CONFIG_HOME/rexomp/dashboard/.staging/dashboard.toml` (global) or `.staging/projects/{{project}}.toml` (this project only), listed below with their current text. Command-source scripts go in `$XDG_CONFIG_HOME/rexomp/sources/` (make them executable). Your file tools can write nothing else.
+- Two views: `[views.master]` is the dashboard band above the master; `[views.worker]` is the Work pane of every worker tab (its sections are the panels listed in `panels.work.sections`). A request made from a worker tab is about the Work pane unless it names the dashboard.
 - Override the built-in default by id: a `[panels.<id>]` table you write sets or replaces those keys; `remove = true` drops a panel; a view's `layouts` replace the default's whole, so copy the default's layouts first when you add a panel to them.
 - A command source prints one JSON document (`{"items": [...], "meta": {...}}`, a bare array, or `{"text": "..."}`); give it a `timeout` and an `every`. Prefer `jq` to shape JSON; no secrets in files.
 - Then run `{{bin}} dashboard check`: it validates the staged files (errors name the file and line), runs every command source once, and renders the dashboard at 80, 130 and 200 columns so you can read the result. Fix everything it reports.
@@ -38,5 +39,7 @@ with `my-prs.sh`:
 exec gh search prs --author @me --state open --limit 20 --json number,title,repository,url \
   | jq '[.[] | {pr: .number, repo: .repository.nameWithOwner, title, url}]'
 ```
+
+In the Work pane, hide the Tasks section: `[panels.work]` with `sections` listing the others. Add a CI section: a `[panels.work_ci]` list over `builtin:worker.pr` (or a command source running `gh pr checks`), added to `sections`.
 
 Hide the deploy panel: `[panels.deploy]` then `remove = true`. Only waiting workers in the active panel: `filter = "status == 'waiting'"`.
