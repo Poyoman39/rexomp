@@ -17,40 +17,40 @@ const FILES: &[(&str, &str)] = &[
     ("lib.ts", include_str!("../../../omp-extension/lib.ts")),
     ("ask.yml", include_str!("../../../omp-extension/ask.yml")),
     (
-        "commands/spawn.md",
-        include_str!("../../../omp-extension/commands/spawn.md"),
+        "commands/rx-spawn.md",
+        include_str!("../../../omp-extension/commands/rx-spawn.md"),
     ),
     (
-        "commands/wrap.md",
-        include_str!("../../../omp-extension/commands/wrap.md"),
+        "commands/rx-wrap.md",
+        include_str!("../../../omp-extension/commands/rx-wrap.md"),
     ),
     (
-        "commands/ask.md",
-        include_str!("../../../omp-extension/commands/ask.md"),
+        "commands/rx-ask.md",
+        include_str!("../../../omp-extension/commands/rx-ask.md"),
     ),
     (
-        "commands/respawn.md",
-        include_str!("../../../omp-extension/commands/respawn.md"),
+        "commands/rx-respawn.md",
+        include_str!("../../../omp-extension/commands/rx-respawn.md"),
     ),
     (
-        "commands/reinit.md",
-        include_str!("../../../omp-extension/commands/reinit.md"),
+        "commands/rx-reinit.md",
+        include_str!("../../../omp-extension/commands/rx-reinit.md"),
     ),
     (
-        "commands/dashboard.md",
-        include_str!("../../../omp-extension/commands/dashboard.md"),
+        "commands/rx-dashboard.md",
+        include_str!("../../../omp-extension/commands/rx-dashboard.md"),
     ),
     (
-        "commands/rexomp-setup.md",
-        include_str!("../../../omp-extension/commands/rexomp-setup.md"),
+        "commands/rx-setup.md",
+        include_str!("../../../omp-extension/commands/rx-setup.md"),
     ),
     (
-        "skills/rexomp/SKILL.md",
-        include_str!("../../../omp-extension/skills/rexomp/SKILL.md"),
+        "skills/rx-cli/SKILL.md",
+        include_str!("../../../omp-extension/skills/rx-cli/SKILL.md"),
     ),
     (
-        "skills/rexomp-setup/SKILL.md",
-        include_str!("../../../omp-extension/skills/rexomp-setup/SKILL.md"),
+        "skills/rx-setup/SKILL.md",
+        include_str!("../../../omp-extension/skills/rx-setup/SKILL.md"),
     ),
 ];
 
@@ -109,7 +109,7 @@ mod tests {
         let dir = LaunchPackage::ensure(tmp.path()).unwrap();
         assert!(dir.ends_with(LaunchPackage::name()));
         assert!(dir.join("rexomp.ts").is_file());
-        assert!(dir.join("commands/spawn.md").is_file());
+        assert!(dir.join("commands/rx-spawn.md").is_file());
         std::fs::write(dir.join("marker"), "").unwrap();
         assert_eq!(LaunchPackage::ensure(tmp.path()).unwrap(), dir);
         assert!(dir.join("marker").exists());
