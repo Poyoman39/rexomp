@@ -18,6 +18,8 @@ pub(crate) enum Kind {
     Enum(&'static [&'static str]),
     StrList,
     Table(&'static [(&'static str, Kind)]),
+    /// An array of tables with these fields (`[[worktree.tasks.list]]`).
+    TableList(&'static [(&'static str, Kind)]),
     /// `plugins`: the `enabled` list, then one free-form table per plugin, owned by that plugin.
     Plugins,
 }
@@ -48,6 +50,22 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
         Kind::Table(&[
             ("location", Kind::Enum(&["auto", "sibling", "zed"])),
             ("dir", Kind::Str),
+            (
+                "tasks",
+                Kind::Table(&[
+                    ("zed_tasks", Kind::Str),
+                    ("pinned", Kind::StrList),
+                    (
+                        "list",
+                        Kind::TableList(&[
+                            ("label", Kind::Str),
+                            ("command", Kind::Str),
+                            ("args", Kind::StrList),
+                            ("cwd", Kind::Str),
+                        ]),
+                    ),
+                ]),
+            ),
         ]),
     ),
     ("editor", Kind::Table(&[("command", Kind::Str)])),
@@ -94,7 +112,6 @@ const LEGACY: &[&str] = &[
     "work",
     "preview",
     "worktree.init",
-    "worktree.tasks",
     "worktree.init_pane_percent",
     "ui.main_tab_prefix",
 ];
@@ -236,6 +253,15 @@ impl Check<'_> {
                 Ok(Value::Table(self.table(table, fields, path)))
             }
             (Kind::Plugins, DeValue::Table(table)) => Ok(Value::Table(self.plugins(table))),
+            (Kind::TableList(fields), DeValue::Array(items)) => items
+                .iter()
+                .map(|item| match item.get_ref() {
+                    DeValue::Table(table) => Ok(Value::Table(self.table(table, fields, path))),
+                    _ => Err("expected an array of tables".to_owned()),
+                })
+                .collect::<Result<_, _>>()
+                .map(Value::Array),
+            (Kind::TableList(_), _) => Err("expected an array of tables".to_owned()),
             (Kind::Str, _) => Err("expected a string".to_owned()),
             (Kind::Bool, _) => Err("expected a boolean".to_owned()),
             (Kind::Int { .. }, _) => Err("expected an integer".to_owned()),

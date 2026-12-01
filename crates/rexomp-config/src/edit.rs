@@ -236,6 +236,7 @@ impl<'a> ConfigEdit<'a> {
             Kind::Table(_) | Kind::Plugins => {
                 Err(bad("is a table; set one of its keys".to_owned()))
             }
+            Kind::TableList(_) => Err(bad("is a list of tables; edit it in the file".to_owned())),
         }
     }
 }
