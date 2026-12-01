@@ -6,7 +6,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
-    MouseEventKind,
+    MouseButton, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
@@ -16,11 +16,12 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use semver::Version;
 
+use crate::button::{self, Face, Look, State};
 use crate::dashboard::Dashboard;
 use crate::shell::{now_ms, show_pointer};
 use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::{Line, clean, fit, width};
-use crate::theme::Theme;
+use crate::theme::{BUTTON_KINDS, Theme};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting {
@@ -61,6 +62,7 @@ pub struct OnboardingInput {
     pub installed: Vec<String>,
     pub seen: Option<String>,
     pub current: String,
+    pub look: Look,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +135,7 @@ struct Step {
     footer: &'static str,
     rows: fn(&Wizard) -> usize,
     press: fn(&mut Wizard, KeyCode, &mut dyn OnboardingHost) -> Option<Outcome>,
+    next: fn(&mut Wizard, &mut dyn OnboardingHost) -> Option<Outcome>,
     draw: fn(&mut Wizard, Rect, &mut Buffer, u64),
 }
 
@@ -140,17 +143,19 @@ const STEPS: [Step; 3] = [
     Step {
         name: "settings",
         title: "Settings",
-        footer: "↑↓ move · ⏎ change/next · s skip all · q later",
+        footer: "↑↓ move · ⏎ change · ←→ step · s skip all · q later",
         rows: |wizard| wizard.settings.len() + usize::from(!wizard.settings.is_empty()),
         press: Wizard::press_settings,
+        next: Wizard::advance,
         draw: Wizard::draw_settings,
     },
     Step {
         name: "templates",
         title: "Dashboard templates",
-        footer: "↑↓ move · ␣ pick · ⏎ apply/next · s skip all · q later",
+        footer: "↑↓ move · ␣ pick · ⏎ apply · ←→ step · s skip all · q later",
         rows: |wizard| wizard.templates.len(),
         press: Wizard::press_templates,
+        next: Wizard::apply_templates,
         draw: Wizard::draw_templates,
     },
     Step {
@@ -159,11 +164,14 @@ const STEPS: [Step; 3] = [
         footer: "s skip all · q later",
         rows: |_| 0,
         press: |_, _, _| None,
+        next: Wizard::advance,
         draw: |_, _, _, _| {},
     },
 ];
 
 const INPUT_FOOTER: &str = "⏎ confirm · esc cancel";
+
+const CONTINUE: &str = "Continue";
 
 struct Preview {
     cursor: usize,
@@ -186,6 +194,12 @@ struct Wizard {
     preview: Option<Preview>,
     pointer: Option<(u16, u16)>,
     pointing: bool,
+    look: Look,
+    continue_area: Option<Rect>,
+}
+
+fn has_point(area: Rect, at: Option<(u16, u16)>) -> bool {
+    at.is_some_and(|(x, y)| x >= area.x && x < area.right() && y >= area.y && y < area.bottom())
 }
 
 fn get_effective(setting: &Setting) -> Option<&str> {
@@ -269,6 +283,8 @@ impl Wizard {
             preview: None,
             pointer: None,
             pointing: false,
+            look: input.look,
+            continue_area: None,
         };
         let step = wizard.get_next_step(0);
         Wizard { step, ..wizard }
@@ -311,7 +327,24 @@ impl Wizard {
                 self.cursor = (self.cursor + 1).min((step.rows)(self).saturating_sub(1));
                 None
             }
+            KeyCode::Right | KeyCode::Tab => (step.next)(self, host),
+            KeyCode::Left | KeyCode::BackTab => {
+                self.show_previous();
+                None
+            }
             key => (step.press)(self, key, host),
+        }
+    }
+
+    fn show_previous(&mut self) {
+        if let Some(previous) = STEPS
+            .iter()
+            .take(self.step)
+            .rposition(|step| (step.rows)(self) > 0)
+        {
+            self.step = previous;
+            self.cursor = 0;
+            self.preview = None;
         }
     }
 
@@ -395,7 +428,9 @@ impl Wizard {
     fn advance(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
         let name = STEPS.get(self.step)?.name;
         host.mark_done(name);
-        self.done.push(name.to_owned());
+        if !self.has_done(name) {
+            self.done.push(name.to_owned());
+        }
         self.step = self.get_next_step(self.step + 1);
         self.cursor = 0;
         self.preview = None;
@@ -429,6 +464,11 @@ impl Wizard {
                 Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved => {
                     self.move_pointer(mouse.column, mouse.row);
                 }
+                Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(outcome) = self.click(mouse.column, mouse.row, host) {
+                        return Ok(outcome);
+                    }
+                }
                 _ => {}
             }
         }
@@ -438,12 +478,26 @@ impl Wizard {
         self.pointer = Some((x, y));
     }
 
+    fn click(&mut self, x: u16, y: u16, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        self.move_pointer(x, y);
+        let hit = self.input.is_none()
+            && self
+                .continue_area
+                .is_some_and(|area| has_point(area, self.pointer));
+        hit.then(|| STEPS.get(self.step))
+            .flatten()
+            .and_then(|step| (step.next)(self, host))
+    }
+
     fn track_pointer(&mut self) -> Option<bool> {
         let over = self
             .preview
             .as_ref()
             .and_then(|preview| preview.dashboard.as_ref().ok())
-            .is_some_and(Dashboard::has_pointer_target);
+            .is_some_and(Dashboard::has_pointer_target)
+            || self
+                .continue_area
+                .is_some_and(|area| has_point(area, self.pointer));
         (over != self.pointing).then(|| {
             self.pointing = over;
             over
@@ -513,7 +567,27 @@ impl Wizard {
             area.width.saturating_sub(2),
             area.height.saturating_sub(7),
         );
+        self.continue_area = None;
         (step.draw)(self, body, buf, now);
+    }
+
+    fn draw_continue(&mut self, area: Rect, y: u16, selected: bool, buf: &mut Buffer) {
+        let rect = Rect::new(area.x, y, button::width(CONTINUE), button::HEIGHT);
+        if rect.right() > area.right() || rect.bottom() > area.bottom() {
+            return;
+        }
+        let face = Face {
+            key: "Enter",
+            label: CONTINUE,
+            kind: Theme::button_kind("start").unwrap_or(BUTTON_KINDS[0].1),
+        };
+        let state = State {
+            hover: has_point(rect, self.pointer),
+            selected,
+            ..State::default()
+        };
+        button::draw(buf, rect, &face, self.look, state);
+        self.continue_area = Some(rect);
     }
 
     fn get_setting_line(&self, index: usize, setting: &Setting, column: usize) -> Line {
@@ -562,29 +636,33 @@ impl Wizard {
             .settings
             .iter()
             .enumerate()
-            .map(|(index, setting)| self.get_setting_line(index, setting, column))
-            .chain(iter::once(Line {
-                spans: vec![
-                    to_marker(self.cursor == next),
-                    ("Continue".to_owned(), Theme::title()),
-                ],
-            }));
+            .map(|(index, setting)| self.get_setting_line(index, setting, column));
         let list = Rect {
-            height: area.height.saturating_sub(HELP_ROWS),
+            height: area
+                .height
+                .saturating_sub(HELP_ROWS)
+                .saturating_sub(button::HEIGHT),
             ..area
         };
-        draw_rows(lines, get_offset(self.cursor, list.height), list, buf);
+        draw_rows(
+            lines,
+            get_offset(self.cursor.min(next.saturating_sub(1)), list.height),
+            list,
+            buf,
+        );
+        let shown = u16::try_from(next).map_or(list.height, |rows| rows.min(list.height));
+        let button_y = list.y + shown + HELP_ROWS;
+        self.draw_continue(area, button_y, self.cursor == next, buf);
         let Some(setting) = self.settings.get(self.cursor) else {
             return;
         };
-        let shown = u16::try_from(next + 1).map_or(list.height, |rows| rows.min(list.height));
         let values = match &setting.choice {
             SettingChoice::Enum(values) => Some(format!("values: {}", values.join(" · "))),
             SettingChoice::Text | SettingChoice::Bool => None,
         };
         iter::once(setting.description.as_str())
             .chain(values.as_deref())
-            .zip(list.y + shown + 1..area.y + area.height)
+            .zip(list.y + shown + 1..button_y)
             .for_each(|(text, y)| {
                 Line {
                     spans: vec![(format!("  {text}"), Theme::dim())],
@@ -619,15 +697,19 @@ impl Wizard {
             .unwrap_or(u16::MAX)
             .clamp(24, 40)
             .min(area.width);
+        let list = Rect {
+            width: left,
+            height: area.height.saturating_sub(button::HEIGHT + 1),
+            ..area
+        };
+        let shown = u16::try_from(lines.len()).map_or(list.height, |rows| rows.min(list.height));
         draw_rows(
             lines.into_iter(),
-            get_offset(self.cursor, area.height),
-            Rect {
-                width: left,
-                ..area
-            },
+            get_offset(self.cursor, list.height),
+            list,
             buf,
         );
+        self.draw_continue(area, list.y + shown + 1, false, buf);
         let right = Rect::new(
             area.x + left + 2,
             area.y,

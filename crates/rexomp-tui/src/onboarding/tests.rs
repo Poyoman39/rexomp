@@ -9,6 +9,7 @@ use super::{
     Feature, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice, Wizard,
     get_new_features,
 };
+use crate::button::Look;
 use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::plain;
 use crate::theme::Theme;
@@ -92,6 +93,7 @@ fn build_wizard(done: &[&str]) -> Wizard {
         done: done.iter().map(|step| (*step).to_owned()).collect(),
         installed: vec!["issues".to_owned()],
         seen: None,
+        look: Look::default(),
         current: "1.0.0-rc.1".to_owned(),
     })
 }
@@ -108,6 +110,7 @@ fn build_upgrade_wizard(done: &[&str]) -> Wizard {
         settings: build_settings("1.1.0"),
         templates: UPGRADE_TEMPLATES.iter().collect(),
         done: done.iter().map(|step| (*step).to_owned()).collect(),
+        look: Look::default(),
         installed: vec!["issues".to_owned()],
         seen: Some("1.0.0-rc.1".to_owned()),
         current: "1.1.0".to_owned(),
@@ -278,6 +281,7 @@ fn finished_and_empty_steps_are_skipped_and_theme_is_never_reached() {
         installed: Vec::new(),
         seen: None,
         current: "1.0.0-rc.1".to_owned(),
+        look: Look::default(),
     });
     assert_eq!(super::STEPS[empty.step].name, "templates");
 }
@@ -374,7 +378,7 @@ fn the_settings_step_shows_current_values_and_detected_suggestions() {
     assert!(text.contains("ui.icons         true"), "{text}");
     assert!(text.contains("zed (detected)"), "{text}");
     assert!(
-        text.contains("↑↓ move · ⏎ change/next · s skip all · q later"),
+        text.contains("↑↓ move · ⏎ change · ←→ step · s skip all · q later"),
         "{text}"
     );
     assert!(text.contains("theme"), "{text}");
@@ -429,6 +433,44 @@ fn an_upgrade_lists_new_templates_first_with_a_tag() {
         host.calls,
         ["apply worktrees,issues", "done templates", "finish"]
     );
+}
+
+#[test]
+fn right_and_tab_continue_from_settings() {
+    [KeyCode::Right, KeyCode::Tab].into_iter().for_each(|key| {
+        let mut wizard = build_wizard(&[]);
+        let mut host = Recorder::default();
+        assert_eq!(wizard.press(key, &mut host), None);
+        assert_eq!(host.calls, ["done settings"]);
+        assert_eq!(super::STEPS[wizard.step].name, "templates");
+    });
+}
+
+#[test]
+fn left_and_back_tab_show_settings_again_without_duplicating_done() {
+    [KeyCode::Left, KeyCode::BackTab]
+        .into_iter()
+        .for_each(|key| {
+            let mut wizard = build_wizard(&["settings"]);
+            let mut host = Recorder::default();
+            assert_eq!(wizard.press(key, &mut host), None);
+            assert_eq!(super::STEPS[wizard.step].name, "settings");
+            assert_eq!(wizard.press(KeyCode::Right, &mut host), None);
+            assert_eq!(super::STEPS[wizard.step].name, "templates");
+            assert_eq!(wizard.done, ["settings"]);
+            assert_eq!(host.calls, ["done settings"]);
+        });
+}
+
+#[test]
+fn clicking_the_continue_button_continues() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder::default();
+    let buf = render_buffer(&mut wizard, 100);
+    let (x, y) = find_text(&buf, "Continue");
+    assert_eq!(wizard.click(x, y, &mut host), None);
+    assert_eq!(host.calls, ["done settings"]);
+    assert_eq!(super::STEPS[wizard.step].name, "templates");
 }
 
 fn to_keys(pairs: &[(&str, &str)]) -> Vec<(String, String, String)> {
