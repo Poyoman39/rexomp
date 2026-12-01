@@ -1186,23 +1186,24 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
 The model is built from `rex api call -s S session.view`, which returns windows → layers → layout tree, with each node either a leaf `{block_id, rect}` or a split `{split_id, direction, before, after}` **[verified schema]**. The core keeps it fresh by refetching on `session_view_changed` (the event carries a monotonically increasing `revision`) **[verified]**.
 
 ```rust
-pub struct RexView { pub session_id: SessionId, pub revision: u64, pub windows: Vec<Window> }
-pub enum Node { Leaf { block: BlockId, rect: Rect }, Split { id: SplitId, dir: Dir, before: Box<Node>, after: Box<Node> } }
-pub struct PaneRow { pub pane: PaneId, pub block: BlockId, pub anchor: BlockId, pub col: Col, pub kind: PaneKind, pub key: Option<String>, pub state: PaneState, pub done_at: Option<Instant> }
-pub enum Col { L, R }                          // agent|ask → L ; service|init → R ; band → B (top of R area)
-pub struct OpenReq { pub anchor: BlockId, pub kind: PaneKind, pub label: String, pub key: Option<String>, pub argv: Vec<String>, pub cwd: PathBuf }
-pub enum LayoutOp {
-    Split { target: BlockId, side: Side, ratio: Option<u8>, label: String, argv: Vec<String> },
-    NewSplit { anchor: SplitId, direction: Dir, side: Before|After, ratio: Option<f32>, label: String, argv: Vec<String> },
-    Handoff { pane: PaneId, argv: Vec<String>, label: String },
-    Resize { before: BlockId, after: BlockId, direction: Dir, ratio: f32 },
-    Noop { pane: PaneId },
+pub struct RexView { pub session_id: String, pub revision: u64, pub windows: Vec<ViewWindow> } // ViewWindow: every block + the tiled layout
+pub enum Node { Leaf { block: String, rect: Rect }, Split { id: String, dir: Dir, ratio: f64, before: Box<Node>, after: Box<Node> } }
+// Pane rows are `state::Pane` (§12.5); the column follows the kind: agent|ask → L, service|init → R, band → none (top of the right area).
+pub struct OpenReq { pub anchor: String, pub kind: PaneKind, pub key: Option<String> }
+pub enum LayoutOp {                            // geometry only: the executor adds the label and the host command
+    Split { target: String, side: Side, ratio: u8 },
+    NewSplit { anchor: String, dir: Dir, side: Place, ratio: Option<f64> },
+    Handoff { pane: String },
+    Resize { before: String, after: String, dir: Dir, ratio: f64 },
+    Noop { pane: String },
 }
-pub fn plan_open(v: &RexView, panes: &[PaneRow], req: &OpenReq, now: Instant) -> Vec<LayoutOp>;
-pub fn plan_equalize(v: &RexView, panes: &[PaneRow], anchor: BlockId) -> Vec<LayoutOp>;
-pub fn plan_band(v: &RexView, panes: &[PaneRow], anchor: BlockId, band_argv: &[String]) -> Vec<LayoutOp>;
-pub fn plan_prune(v: &RexView, panes: &[PaneRow]) -> Vec<PaneId>;   // rows whose block is gone
-pub fn reusable(panes: &[PaneRow], req: &OpenReq, now: Instant) -> Option<PaneId>;
+impl Layout {                                  // times are Unix ms from the `Clock`
+    pub fn plan_open(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64) -> Result<Vec<LayoutOp>, PlanError>; // band kind → plan_band
+    pub fn plan_equalize(v: &RexView, panes: &[Pane], anchor: &str) -> Vec<LayoutOp>;
+    pub fn plan_band(v: &RexView, panes: &[Pane], anchor: &str) -> Result<Vec<LayoutOp>, PlanError>;
+    pub fn prune(v: &RexView, panes: &[Pane]) -> Vec<String>; // rows of this session (anchor alive) whose block is gone
+    pub fn reusable(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64) -> Option<LayoutOp>;
+}
 ```
 
 ### 13.2 Rules (Spec §4.2, kept exactly)
@@ -1245,8 +1246,9 @@ Where bands go:
 
 - Runs ops one at a time per session.
 - Each `Split` returns `.block_ids[0]` (`rex split … --json`) **[verified]**. `NewSplit` returns the created block ids.
-- Waits for the next `session_view_changed` (or refetches after 300 ms) before planning the equalize. Plans are always made against a fresh view.
-- Panes start as `rexomp _pane <pane_id>`. The real argv lives in the pane row and is handed over through the host. This makes every pane reusable and handoff uniform.
+- Refetches the view right after a placement (once more after 300 ms if the new block is not in it yet) and plans the equalize on it. Plans are always made against a fresh view. A placement Rex refuses (a block or split that just went away) is planned once more on a fresh view.
+- Each pane's command waits in `handoff/<pane_id>.json` (written tmp + rename) before the split, so the host's first start and a handoff are the same read.
+- Panes start as `rexomp _pane <pane_id>`. The real argv lives in the pane's spec file and is handed over through the host. This makes every pane reusable and handoff uniform.
 - Rex calls go through `rex split`, `rex api call -s S session.new_split|session.resize_pane` and `rex block close` (all used by eclips, Spec §4.1).
 
 ### 13.5 Concurrency
@@ -1314,7 +1316,7 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 
 - **Fallback status**: omp already reports `idle`, `working`, `blocked` and so on with OSC 7501, and Rex exposes it through `com.superlogical.terminal.program_status` **[verified: an omp pane returns `{"state":"blocked","kind":"question","app":"omp",…}`]**.
   - The core reads it for blocks with no connected extension.
-  - It is refreshed on block events from `rex events -s S` **[INFERENCE: the exact event name, `program_status_changed` per Rex's Lua `terminal.program_status_changed`, to confirm in phase 3]**.
+  - It is refreshed on block events from `rex events -s S`: `block_event` with `name: "program_status_changed"` (payload `record.state`), and `program_status_removed` when the child exits **[verified, preview.25]**.
   - This retires the transcript-tail activity heuristics (Spec §7.2), which stay only as a last fallback in `domain`.
 - **Slash commands contributed by plugins**: at load time the factory reads `$REXOMP_STATE/omp/commands.json`, written by the launcher from enabled plugin manifests (static, so no plugin process is involved). It calls `pi.registerCommand(name, {description, handler})`.
   - The handler either sends the rendered template with `pi.sendUserMessage`, or runs `rexomp <plugin> <cmd> <args>` through `pi.exec` and shows the result with `ctx.ui.notify`.
@@ -1347,7 +1349,7 @@ The host never lists processes and never prints from background loops (Spec less
 
 ### 15.2 pty runner (`rexomp-pty`), replacing `script -F` + perl + `stty` loop
 
-- **Crates**: `rustix` (or `nix`) for `openpty`, `ioctl`, `setsid` and signals; `signal-hook` for SIGWINCH, TERM, INT, HUP and USR1; tokio for the IO loop.
+- **Crates**: `rustix` for `openpt`, termios, window size, `kqueue` and `pidfd`; `libc` for the pre-exec `setsid`/`TIOCSCTTY`/signal defaults; `signal-hook` for SIGWINCH, HUP, TERM, INT, QUIT and USR2. Plain threads and a channel carry the IO and the events; no tokio.
 - **Outer side**: the pane's tty.
   - Put it in raw mode, save its termios and restore them on every exit path (drop guard plus signal handler).
   - stdin is forwarded byte for byte to the pty master. Ctrl-C reaches the child's line discipline as `0x03`, so the runner itself never gets SIGINT from the keyboard.
@@ -1366,17 +1368,17 @@ The host never lists processes and never prints from background loops (Spec less
   - When the owner exits, send SIGHUP to the child's process group, wait 2 s, then KILL; exit code 129 (Spec lesson 13).
 - **Signals to the runner**:
   - `SIGHUP`, `SIGTERM` (pane closed) → HUP the child group → exit code 129.
-  - `SIGUSR1` = graceful stop for reinit: INT 10 s → TERM 5 s → KILL 3 s on the child pgid; report `killed: bool`.
-  - `term.stop` from the core uses the same escalation with 3 s / 2 s and exit code 143.
+  - Reinit keeps its own escalation (INT 10 s → TERM 5 s → KILL 3 s on the recorded child pgid, then `init-cleanup.sh` after a KILL), so the runner needs no USR1.
+  - `SIGUSR2` = `term.stop`: INT, 3 s, TERM, 2 s, KILL on the child pgid, exit code 143. SIGTERM keeps meaning "pane closed" (129).
 - **Exit codes** written to `exit`: the child's code; or 128+signal if a signal ended it; 129 if the pane was closed or the owner died; 143 if stopped. Written atomically.
-- **State-dir watch**: if the term dir disappears (wrap cleaned it), the runner and the `term` waiter exit with 129 (Spec lesson 10).
+- **State-dir watch**: if the term dir disappears (wrap cleaned it), the runner and the `term` waiter exit with 129 (Spec lesson 10). The runner checks it once a second (a `stat`, no process listing).
 
 ### 15.3 `rexomp term` (the omp job side)
 
 1. Create `terms/<sanitized-label>-<ts>-<pid>/` with `meta.json`, owner = own pid, and an empty `log`.
 2. `term.start` (core), or the client's own layout when the core is down → service pane (column R) → host → runner.
-3. Follow `log` to stdout from offset 0 (tokio, notify plus 200 ms fallback) until `exit` exists or the dir is gone; flush the remaining output.
-4. On SIGTERM, INT or HUP: `term.stop` (or SIGTERM to `runner_pid`), wait at most 5 s for `exit`, exit 143.
+3. Follow `log` to stdout from offset 0 (a 100 ms poll) until `exit` exists or the dir is gone; flush the remaining output.
+4. On SIGTERM, INT or HUP: `term.stop` (or SIGUSR2 to `runner_pid`; a pane not started yet is closed), wait at most 5 s for `exit`, exit 143. Without a pane (no Rex block, Rex down) the command runs inline instead (P1).
 5. Exit with the child's code.
 
 After the child exits, the service pane shows `── exited (N) ──` and closes after 15 s or on any key, so a crash stays readable. This differs from eclips, whose pane closed at once (OQ-12, decided).
