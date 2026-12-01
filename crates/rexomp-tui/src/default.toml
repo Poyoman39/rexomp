@@ -1,0 +1,146 @@
+# rexomp's built-in dashboard (§18.5): eclips' panels, rexomp 0.15's grouping by state, and the
+# Work pane. Every line here can be overridden, removed or extended in
+# ~/.config/rexomp/dashboard/dashboard.toml (or projects/<project>.toml): `/rx-dashboard` does it.
+version = 1
+
+[views.master]
+header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:sync_main/meta.line}{source:sync_main/meta.line|  }{now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done · {source:prs/meta.open} PR open " }
+
+[[views.master.layouts]]
+when = "width >= 130"
+root = { row = [ { col = ["active", "done", "deploy"], size = "fill" },
+                 { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["active", "done", "deploy", "usage"] }
+
+[panels.active]
+title = "¹ active"
+widget = "table"
+source = "builtin:workers.active"
+sort = [{ field = "created_at", order = "asc" }]
+group_by = "group"
+groups = ["Working", "Waiting", "Finished", "Open", "No tab", "Removing"]
+number_rows = true
+row_keys = "digits"
+row_action = { action = "jump", target = "{worker}" }
+height = { min = 2, max = "rows", priority = 3 }
+columns = [
+  { field = "dot", format = "icon", style = { by = "status", map = { working = "green", idle = "blue", waiting = "yellow", init = "magenta", init_failed = "red", removing = "dim" }, default = "blue" } },
+  { field = "name", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
+  { field = "pr_state", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
+  { field = "tab", width = 6, style = { by = "tab", map = { closed = "dim" } }, drop = 2 },
+  { field = "age", format = "age", width = 5, align = "right" },
+  { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
+  { field = "activity", flex = 1, max = 40, hide_below = 12 },
+]
+
+[panels.done]
+title = "² done · this week"
+widget = "table"
+source = "builtin:workers.done_week"
+sort = [{ field = "wrapped_at", order = "desc" }]
+number_rows = true
+row_keys = "digits"
+row_action = { action = "jump", target = "{worker}" }
+height = { min = 1, max = "rows", priority = 2 }
+columns = [
+  { field = "dot", format = "icon", style = "dim" },
+  { field = "name", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
+  { field = "pr_state", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
+  { field = "result", min = 6, style = { by = "result", map = { success = "green", cancelled = "yellow", error = "red" } } },
+  { field = "age", format = "age", width = 5, align = "right" },
+  { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
+]
+
+[panels.deploy]
+title = "⁴ next deploy"
+widget = "list"
+source = "builtin:scripts.deploy"
+hide_when = "source_missing"
+header = "prod {meta.prod.sha} · deployed {meta.deployed_ago} ago · {meta.base} +{meta.ahead}"
+line = "{prefix}{text}"
+style = { by = "kind", map = { section = "dim", empty = "dim", ok = "green", running = "yellow", failed = "red", todo = "yellow", done_key = "cyan" } }
+row_keys = "d"
+row_action = { action = "run", command = ["rexomp-next", "dashboard", "deploy-done", "{todo_id}"], when = "todo_id != null" }
+height = { min = 4, max = "rows+2", priority = 1 }
+keys = { p = { action = "refresh" } }
+footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 done"
+
+[panels.usage]
+title = "³ claude"
+widget = "meter"
+source = "builtin:usage.claude"
+hide_when = "source_missing"
+header = "{meta.account}"
+height = { min = 2, max = "rows+2", priority = 0 }
+keys = { c = { action = "refresh" } }
+footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"
+
+# The Work pane: the band of a worker tab (§17.3).
+[views.worker]
+header = { left = " {source:worker.task/meta.kind} {source:worker.task/meta.title}", right = "{source:worker.task/meta.branch}  {source:worker.pr/meta.badge}  {now|hm} " }
+
+[[views.worker.layouts]]
+when = "width >= 110"
+root = { row = [ { col = ["task", "todo"], size = { pct = 50 } }, { col = ["commits", "status", "tasks", "actions"], size = "fill" } ] }
+
+[[views.worker.layouts]]
+when = "true"
+root = { col = ["task", "todo", "commits", "status", "tasks", "actions"] }
+
+[panels.task]
+title = "task"
+widget = "text"
+source = "builtin:worker.task"
+height = { min = 2, max = 6, priority = 2 }
+
+[panels.todo]
+title = "todo"
+widget = "list"
+source = "builtin:agent.todo"
+line = "{mark} {content}"
+style = { by = "status", map = { completed = "dim", in_progress = "yellow", abandoned = "dim" } }
+empty = "no todo yet"
+height = { min = 2, max = "rows", priority = 2 }
+
+[panels.commits]
+title = "commits"
+widget = "list"
+source = "builtin:git.commits"
+line = "{sha} {subject}"
+empty = "no commits since the fork"
+height = { min = 2, max = 8, priority = 1 }
+
+[panels.status]
+title = "changes"
+widget = "list"
+source = "builtin:git.status"
+line = "{code} {path}"
+style = { by = "code", map = { "??" = "dim", M = "yellow", A = "green", D = "red" } }
+empty = "clean"
+height = { min = 2, max = 8, priority = 1 }
+
+# The worktree's Zed tasks (`.zed/tasks.json`), run in a service pane with 1–9.
+[panels.tasks]
+title = "tasks"
+widget = "list"
+source = "builtin:worker.tasks"
+line = "{label}"
+row_keys = "digits"
+row_action = { action = "run", command = ["sh", "-c", "{command}"], pane = true }
+hide_when = "empty"
+height = { min = 2, max = 10, priority = 1 }
+
+[panels.actions]
+title = "actions"
+widget = "buttons"
+source = "builtin:worker.pr"
+height = { min = 2, max = 2, priority = 4 }
+buttons = [
+  { key = "f", label = "Finish", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap" },
+  { key = "o", label = "Open PR", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
+  { key = "p", label = "Create PR", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
+  { key = "d", label = "Delete", action = "run", command = ["rexomp-next", "wrap", "--slug", "{source:worker.task/meta.slug}", "--result", "cancelled"], confirm = "Delete this worker? Its worktree and local branch go (the remote branch stays).", pane = true },
+]

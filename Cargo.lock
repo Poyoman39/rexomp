@@ -2384,7 +2384,9 @@ name = "rexomp-next"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "diffy",
  "fastrand",
+ "jiff",
  "rexomp-client",
  "rexomp-config",
  "rexomp-core",
@@ -2398,6 +2400,7 @@ dependencies = [
  "rexomp-pty",
  "rexomp-rex",
  "rexomp-store",
+ "rexomp-tui",
  "serde_json",
  "signal-hook",
  "tracing",
@@ -2464,6 +2467,18 @@ dependencies = [
 [[package]]
 name = "rexomp-tui"
 version = "0.0.0"
+dependencies = [
+ "jiff",
+ "notify",
+ "ratatui",
+ "rexomp-domain",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "unicode-width 0.2.3",
+]
 
 [[package]]
 name = "ring"

@@ -10,3 +10,22 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+default = ["screensaver"]
+# Pistache, from rexomp 0.x (§17.5).
+screensaver = []
+
+[dependencies]
+jiff.workspace = true
+notify.workspace = true
+ratatui.workspace = true
+rexomp-domain = { path = "../rexomp-domain" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
