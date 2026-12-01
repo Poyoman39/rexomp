@@ -1122,7 +1122,7 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
   - `workers/<slug>.session` → `workers[].omp_session_file`;
   - memory as in §6.6;
   - `~/.config/eclips/config` `user_name` and `language` → printed as a TOML snippet to paste. Nothing is written into the user's config.
-  - `~/.config/eclips/projects/<p>/*.sh` → copied to `~/.config/rexomp/projects/<p>/scripts/`, with one line printed.
+  - `~/.config/eclips/projects/<p>/*.sh` → copied to `~/.config/rexomp/projects/<p>/` (`init.sh`, `init-cleanup.sh`, `deploy.sh`), with one line printed.
 - `rexomp import rexomp09`: for each worktree with `git config branch.<b>.rexomp-*`, create an `active` worker:
   - the description becomes the brief;
   - `rexomp-ticket` becomes a `links[]` entry with source `url`;
