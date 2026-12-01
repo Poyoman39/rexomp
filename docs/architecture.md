@@ -1868,7 +1868,7 @@ The **default definition** (§18.5) reproduces Spec §7.2 exactly. Everything be
   - `c` usage refresh, `p` deploy refresh, `d`+digit marks a todo done;
   - `?` help; `e` opens the `/rx-dashboard` editor (§18.6);
   - **no quit key** (the band is permanent; closing it is a Rex action, matching eclips).
-  - Mouse: click a row to jump, buttons replay keys, wheel scrolls, hover sets the pointer with OSC 22 (rexomp).
+  - Mouse: click a row to select it, double-click it (400 ms) to jump, buttons replay keys, wheel moves the row selection, hover sets the pointer with OSC 22 (rexomp).
 
 ### 17.3 Work pane (worker band)
 
@@ -1985,7 +1985,7 @@ columns = [                                   # table/list only
   { field = "activity", flex = 1, max = 40, hide_below = 12 },
 ]
 keys = { c = { action = "refresh" } }         # panel-local keys
-row_action = { action = "jump", target = "{row.worker}" }     # Enter / click on a row / its number key
+row_action = { action = "jump", target = "{row.worker}" }     # Enter / double-click on a row / its number key
 row_keys = "digits"                           # digits | "d" (d1–d9) | none
 
 # Command source: any executable printing JSON (§18.4).

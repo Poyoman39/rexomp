@@ -334,7 +334,17 @@ impl Loop {
                     self.dash.press(mouse.column, mouse.row);
                     None
                 }
-                MouseEventKind::Up(MouseButton::Left) => self.dash.release(mouse.column, mouse.row),
+                MouseEventKind::Up(MouseButton::Left) => {
+                    self.dash.release(mouse.column, mouse.row, now_ms())
+                }
+                MouseEventKind::ScrollUp => {
+                    self.dash.scroll(-1);
+                    None
+                }
+                MouseEventKind::ScrollDown => {
+                    self.dash.scroll(1);
+                    None
+                }
                 MouseEventKind::Moved | MouseEventKind::Drag(MouseButton::Left) => {
                     self.dash.hover = Some((mouse.column, mouse.row));
                     None

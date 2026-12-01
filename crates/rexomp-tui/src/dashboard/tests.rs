@@ -152,8 +152,9 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
         Some(Request::Jump("session:s|window:3".to_owned()))
     );
     assert_eq!(dash.key("9"), None);
+    assert_eq!(dash.click(10, 6, NOW), None);
     assert_eq!(
-        dash.click(10, 6),
+        dash.click(10, 6, NOW + 100),
         Some(Request::Jump("session:s|window:2".to_owned()))
     );
     assert_eq!(
@@ -163,6 +164,33 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     assert_eq!(dash.key("e"), Some(Request::EditDashboard));
     assert_eq!(dash.key("?"), None);
     assert!(dash.help);
+}
+
+#[test]
+fn a_click_selects_a_row_and_a_double_click_on_it_runs_its_action() {
+    let mut dash = master();
+    render(&mut dash, 80, 22);
+    let second = Some(Request::Jump("session:s|window:2".to_owned()));
+    dash.press(10, 6);
+    assert_eq!(dash.release(10, 6, NOW), None, "one click only selects");
+    render(&mut dash, 80, 22);
+    assert_eq!(dash.key("Enter"), second);
+    dash.press(10, 6);
+    assert_eq!(dash.release(10, 6, NOW + super::DOUBLE_CLICK_MS), None);
+    dash.press(10, 4);
+    assert_eq!(
+        dash.release(10, 4, NOW + super::DOUBLE_CLICK_MS + 100),
+        None
+    );
+    dash.press(10, 6);
+    assert_eq!(dash.release(10, 6, NOW + 2000), None);
+    dash.press(10, 6);
+    assert_eq!(dash.release(10, 6, NOW + 2100), second);
+    dash.scroll(-1);
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::Jump("session:s|window:1".to_owned()))
+    );
 }
 
 #[test]
@@ -379,7 +407,7 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
         .unwrap() as u16;
     // The top edge of the pill is part of the button; Finish asks first.
     dash.press(x, row - 1);
-    assert_eq!(dash.release(x, row - 1), None);
+    assert_eq!(dash.release(x, row - 1, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
         "Finish this worker? (/rx-wrap)"
@@ -387,7 +415,7 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
     assert_eq!(dash.key("y"), Some(finish.clone()));
     dash.press(x, row);
     assert_eq!(
-        dash.release(0, row),
+        dash.release(0, row, NOW),
         None,
         "down on one button, up on another"
     );
@@ -535,5 +563,5 @@ fn a_worker_being_removed_says_so_and_ignores_actions() {
     let screen = render(&mut dash, 80, 22);
     assert!(screen.contains("removing…"), "{screen}");
     assert_eq!(dash.key("1"), None);
-    assert_eq!(dash.click(10, 4), None);
+    assert_eq!(dash.click(10, 4, NOW), None);
 }

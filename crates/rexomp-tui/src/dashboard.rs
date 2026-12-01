@@ -19,6 +19,8 @@ use crate::format::{Format, Template, Vars};
 use crate::text::{self, Line, fit};
 use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
 
+pub const DOUBLE_CLICK_MS: u64 = 400;
+
 /// What an action asks the host to do (§18.3), resolved from the row it was taken on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -63,6 +65,7 @@ pub struct Bound {
 struct Hit {
     area: Rect,
     bound: Bound,
+    row: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +176,7 @@ pub struct Dashboard {
     /// Tab moves the keyboard between the buttons and the rows with an action.
     in_rows: bool,
     row_focus: Option<usize>,
+    last_click: Option<(u64, usize)>,
     /// The rows with an action of the last frame, in drawing order.
     selectable: Vec<Bound>,
     /// The `/` filter of the filterable panels, and whether keys type into it.
@@ -204,6 +208,7 @@ impl Dashboard {
             focusable: Vec::new(),
             in_rows: false,
             row_focus: None,
+            last_click: None,
             selectable: Vec::new(),
             filter: String::new(),
             typing: false,
@@ -1531,11 +1536,12 @@ impl Dashboard {
                     };
                     buf.set_style(Rect::new(x, y, w, 1), self.named_style(name));
                 }
-                self.selectable.push(bound.clone());
                 self.hits.push(Hit {
                     area: Rect::new(x, y, w, 1),
                     bound: bound.clone(),
+                    row: Some(self.selectable.len()),
                 });
+                self.selectable.push(bound.clone());
             }
             y += 1;
         }
@@ -1591,6 +1597,7 @@ impl Dashboard {
                     self.hits.push(Hit {
                         area: rect,
                         bound: b.bound.clone(),
+                        row: None,
                     });
                     self.bindings.insert(b.key.clone(), b.bound.clone());
                 }
@@ -1828,7 +1835,7 @@ impl Dashboard {
     }
 
     /// The left button comes up: a click when it is still on what it went down on.
-    pub fn release(&mut self, x: u16, y: u16) -> Option<Request> {
+    pub fn release(&mut self, x: u16, y: u16, now: u64) -> Option<Request> {
         let down = self.pressed.take()?;
         let same = self.hits.iter().any(|hit| {
             let inside = |(px, py): (u16, u16)| {
@@ -1839,23 +1846,52 @@ impl Dashboard {
             };
             inside(down) && inside((x, y))
         });
-        if same { self.click(x, y) } else { None }
+        if same { self.click(x, y, now) } else { None }
     }
 
     /// A left click at a cell.
-    pub fn click(&mut self, x: u16, y: u16) -> Option<Request> {
+    pub fn click(&mut self, x: u16, y: u16, now: u64) -> Option<Request> {
         self.toast = None;
         if self.confirm.is_some() {
             return None;
         }
-        let hit = self.hits.iter().find(|hit| {
-            x >= hit.area.x
-                && x < hit.area.x + hit.area.width
-                && y >= hit.area.y
-                && y < hit.area.y + hit.area.height
-        })?;
-        let bound = hit.bound.clone();
-        self.fire(bound)
+        let zone = self
+            .hits
+            .iter()
+            .find(|hit| {
+                x >= hit.area.x
+                    && x < hit.area.x + hit.area.width
+                    && y >= hit.area.y
+                    && y < hit.area.y + hit.area.height
+            })?
+            .clone();
+        match zone.row {
+            Some(row) => self.select_row(row, zone.bound, now),
+            None => self.fire(zone.bound),
+        }
+    }
+
+    fn select_row(&mut self, row: usize, bound: Bound, now: u64) -> Option<Request> {
+        let twice = self.last_click.is_some_and(|(at, previous)| {
+            previous == row && now.saturating_sub(at) < DOUBLE_CLICK_MS
+        });
+        self.in_rows = true;
+        self.row_focus = Some(row);
+        self.last_click = (!twice).then_some((now, row));
+        twice.then(|| self.fire(bound)).flatten()
+    }
+
+    pub fn scroll(&mut self, step: isize) {
+        if self.confirm.is_some() || self.help || self.selectable.is_empty() {
+            return;
+        }
+        let current = self.row_focus.unwrap_or(0);
+        self.in_rows = true;
+        self.row_focus = Some(
+            current
+                .saturating_add_signed(step)
+                .min(self.selectable.len() - 1),
+        );
     }
 
     fn fire(&mut self, bound: Bound) -> Option<Request> {
