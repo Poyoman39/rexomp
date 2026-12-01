@@ -939,7 +939,7 @@ plugins/examples/         deploy-panel (python), hello (bash) — docs/tests onl
 **Async**:
 
 - The core, client and plugin host use tokio (current-thread runtime in the CLI, multi-thread in the core).
-- Domain traits are synchronous. Port traits use `async fn` behind `#[async_trait]` so they stay object-safe.
+- Domain traits are synchronous, port traits included (`domain::ports::{Git, Gh, Rex}`): every adapter call already has a deadline (§12.1) and only blocks its caller, the one-shot CLI has no runtime, and the domain stays free of async crates. The core runs port calls on blocking threads.
 
 ---
 
