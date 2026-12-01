@@ -30,6 +30,7 @@ omp_usage_ms = 20000
 
 [ui]
 button_style = "two-tone"
+icons = true
 work_band = true
 
 [ui.screensaver]

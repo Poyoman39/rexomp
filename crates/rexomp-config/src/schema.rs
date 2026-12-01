@@ -67,7 +67,11 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
     (
         "ui",
         Kind::Table(&[
-            ("button_style", Kind::Enum(&["two-tone", "outline"])),
+            (
+                "button_style",
+                Kind::Enum(&["top-icon", "outline", "pill", "notch", "two-tone"]),
+            ),
+            ("icons", Kind::Bool),
             (
                 "screensaver",
                 Kind::Table(&[
@@ -92,7 +96,6 @@ const LEGACY: &[&str] = &[
     "worktree.init",
     "worktree.tasks",
     "worktree.init_pane_percent",
-    "ui.icons",
     "ui.main_tab_prefix",
 ];
 

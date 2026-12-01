@@ -327,7 +327,7 @@ fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
     assert_eq!(loaded.warnings(), 0, "{:?}", loaded.diagnostics);
     assert_eq!(
         messages(&loaded, Severity::Note).len(),
-        12,
+        11,
         "{:?}",
         loaded.diagnostics
     );
