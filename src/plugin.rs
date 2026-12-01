@@ -37,10 +37,7 @@ fn install(exe: &str) -> Result<PathBuf> {
             .strip_prefix("commands/")
             .and_then(|file| file.strip_suffix(".md"))
             .and_then(|command| config::tuning().prompts.get(command));
-        let text = prompt.map_or_else(
-            || text.to_string(),
-            |prompt| format!("{text}\n\n{prompt}"),
-        );
+        let text = prompt.map_or_else(|| text.to_string(), |prompt| format!("{text}\n\n{prompt}"));
         fs::write(&path, text.replace("{{rexomp}}", exe))
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(())

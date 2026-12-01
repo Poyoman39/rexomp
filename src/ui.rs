@@ -67,9 +67,11 @@ fn run_event_loop(
                 terminal.draw(|frame| screen.draw_frame(frame))?;
                 screen.update_pointer();
             }
-            let wait = idle
-                .wait(deadline)
-                .min(if screen.is_pending() { SPINNER } else { MESSAGES });
+            let wait = idle.wait(deadline).min(if screen.is_pending() {
+                SPINNER
+            } else {
+                MESSAGES
+            });
             if event::poll(wait)? {
                 match event::read()? {
                     Event::Key(_) | Event::Mouse(_) if idle.input() => {}
