@@ -1,4 +1,5 @@
-//! `rexomp-next config`: inspect the layered config (§12.3). Read-only.
+//! `rexomp-next config`: inspect the layered config (§12.3), and change the user's own files
+//! (`set`, `unset`, `undo`) the way the setup agent does: validated first, with history.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,6 +7,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Subcommand;
+use rexomp_config::edit::{ConfigEdit, Scope};
 use rexomp_config::{
     Diagnostic, LayerState, Loaded, Loader, Placement, Project, Severity, Sources, render,
 };
@@ -13,7 +15,7 @@ use rexomp_config::{
 /// Past this, the config falls back to the defaults (P1).
 const DEADLINE: Duration = Duration::from_millis(500);
 
-/// Inspect the merged configuration; never writes any file.
+/// Inspect the merged configuration, or change your config file (never a repo file).
 #[derive(clap::Args)]
 pub struct Args {
     #[command(subcommand)]
@@ -41,11 +43,38 @@ enum Command {
         #[arg(long)]
         project: Option<PathBuf>,
     },
+    /// Set a key (dotted, e.g. `user.language`) in your config file; refused if invalid.
+    Set {
+        key: String,
+        value: String,
+        /// This project's file (`~/.config/rexomp/projects/<project>/config.toml`), not the global one.
+        #[arg(long)]
+        project: bool,
+    },
+    /// Remove a key from your config file.
+    Unset {
+        key: String,
+        #[arg(long)]
+        project: bool,
+    },
+    /// The previous versions kept by `set`, `unset` and `undo`.
+    EditHistory {
+        #[arg(long)]
+        project: bool,
+    },
+    /// Restore the previous version of your config file.
+    Undo {
+        #[arg(long)]
+        project: bool,
+    },
 }
 
 pub fn run(args: Args) -> ExitCode {
     let (Command::Show { project, .. } | Command::Check { project } | Command::Path { project }) =
-        &args.command;
+        &args.command
+    else {
+        return edit(args.command);
+    };
     let project = match project {
         Some(dir) => Some(discover(dir).unwrap_or_else(|| project_at(dir))),
         None => std::env::current_dir().ok().and_then(|dir| discover(&dir)),
@@ -59,7 +88,79 @@ pub fn run(args: Args) -> ExitCode {
         Command::Show { origin, .. } => show(&loaded, &sources, origin),
         Command::Check { .. } => check(&loaded),
         Command::Path { .. } => path(&loaded),
+        _ => ExitCode::FAILURE,
     }
+}
+
+fn edit(command: Command) -> ExitCode {
+    let (Command::Set { project, .. }
+    | Command::Unset { project, .. }
+    | Command::EditHistory { project }
+    | Command::Undo { project }) = &command
+    else {
+        return ExitCode::FAILURE;
+    };
+    let scope = if *project {
+        Scope::Project
+    } else {
+        Scope::Global
+    };
+    let here = std::env::current_dir().ok().and_then(|dir| discover(&dir));
+    let Some(sources) = Sources::from_process(here) else {
+        eprintln!("rexomp-next: no home directory");
+        return ExitCode::FAILURE;
+    };
+    let Some(edit) = ConfigEdit::new(&sources, scope) else {
+        eprintln!("rexomp-next: --project needs a project: run this inside its repository");
+        return ExitCode::FAILURE;
+    };
+    let file = edit.file().display().to_string();
+    let result = match command {
+        Command::Set { key, value, .. } => edit
+            .set(&key, &value)
+            .map(|_| format!("set {key} = {value} in {file}")),
+        Command::Unset { key, .. } => edit
+            .unset(&key)
+            .map(|_| format!("removed {key} from {file}")),
+        Command::Undo { .. } => edit
+            .undo()
+            .map(|version| format!("restored {file} as it was before {}", stamp(version.at))),
+        Command::EditHistory { .. } => edit.history().map(|versions| {
+            let mut out = format!(
+                "{file}: {} previous version(s), newest first",
+                versions.len()
+            );
+            for version in versions {
+                let what = if version.absent { "no file" } else { "file" };
+                out.push_str(&format!(
+                    "\n  {}  {what}  {}",
+                    stamp(version.at),
+                    version.path.display()
+                ));
+            }
+            out
+        }),
+        _ => return ExitCode::FAILURE,
+    };
+    match result {
+        Ok(message) => {
+            println!("{message}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("rexomp-next: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Unix milliseconds as `YYYY-MM-DD HH:MM:SS` UTC.
+fn stamp(ms: u64) -> String {
+    let utc = rexomp_domain::calendar::Utc::from_millis(ms);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        utc.year, utc.month, utc.day, utc.hour, utc.minute, utc.second
+    )
 }
 
 fn show(loaded: &Loaded, sources: &Sources, origin: bool) -> ExitCode {

@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use rexomp_client::lifecycle::master::{Focused, MasterCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
+use rexomp_client::setup::{Detect, DetectInput};
+use rexomp_config::scripts::ProjectScripts;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
@@ -91,9 +93,10 @@ impl Launch {
         let models = session.config.models();
         let configured = model.map_or_else(
             || match role {
-                Role::Master => models.master,
-                Role::Worker => models.worker,
-                Role::Ask => models.ask,
+                Role::Master => models.master.clone(),
+                Role::Worker => models.worker.clone(),
+                Role::Ask => models.ask.clone(),
+                Role::Setup => models.setup.clone(),
             },
             str::to_owned,
         );
@@ -104,15 +107,20 @@ impl Launch {
             "--append-system-prompt".to_owned(),
             prompt.display().to_string(),
         ];
-        if role == Role::Ask {
+        if matches!(role, Role::Ask | Role::Setup) {
             argv.extend([
                 "--config".to_owned(),
                 package.join("ask.yml").display().to_string(),
             ]);
         }
-        if let Some(model) =
-            ModelRoles::model(&System, session.config.timeouts().omp_config, &configured)
-        {
+        let deadline = session.config.timeouts().omp_config;
+        let chosen = ModelRoles::model(&System, deadline, &configured).or_else(|| {
+            // The setup agent falls back to the ask model, then to omp's default.
+            (role == Role::Setup && model.is_none())
+                .then(|| ModelRoles::model(&System, deadline, &models.ask))
+                .flatten()
+        });
+        if let Some(model) = chosen {
             argv.extend(["--model".to_owned(), model]);
         }
         Ok(argv)
@@ -143,7 +151,8 @@ impl Launch {
             .env("REXOMP_PROJECT", &ctx.project)
             .env("REXOMP_ROOT_PATH", &ctx.root)
             .env("REXOMP_BIN", &bin)
-            .env("REXOMP_SOCKET", ctx.dir.socket());
+            .env("REXOMP_SOCKET", ctx.dir.socket())
+            .env("REXOMP_CONFIG_DIR", &ctx.env.config_dir);
         for (key, value) in vars {
             command.env(key, value);
         }
@@ -327,17 +336,8 @@ impl MasterCli {
         if ctx.env.role.as_deref() != Some("master") {
             return Err(Failure::new(1, "ask is for the rexomp master"));
         }
-        let block = ctx
-            .env
-            .rex_block
-            .clone()
-            .ok_or_else(|| Failure::new(1, "ask runs in the master's pane"))?;
         let text = if text.is_empty() {
-            let mut stdin = String::new();
-            std::io::stdin()
-                .read_to_string(&mut stdin)
-                .map_err(|e| Failure::new(1, e.to_string()))?;
-            stdin
+            Self::stdin()?
         } else {
             text.join(" ")
         };
@@ -347,17 +347,71 @@ impl MasterCli {
                 "usage: rexomp-next ask [--model <model>] -- <text>   (or the text on stdin)",
             ));
         }
+        let label = Self::label("Ask", &text);
+        Self::agent_pane(ctx, Role::Ask, &label, &text, model)?;
+        console.out(&format!("ask opened in the master tab: {label}"));
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// `rexomp-next setup`: the setup agent in a pane beside this one; without a request it
+    /// inspects and proposes.
+    pub(super) fn setup(
+        ctx: &Ctx<'_>,
+        model: Option<&str>,
+        text: Vec<String>,
+        stdin: bool,
+        console: &mut dyn Console,
+    ) -> Result<ExitCode, Failure> {
+        let text = if stdin {
+            Self::stdin()?
+        } else {
+            text.join(" ")
+        };
+        let label = if text.trim().is_empty() {
+            "Setup".to_owned()
+        } else {
+            Self::label("Setup", &text)
+        };
+        Self::agent_pane(ctx, Role::Setup, &label, &text, model)?;
+        console.out(&format!("setup opened beside this pane: {label}"));
+        Ok(ExitCode::SUCCESS)
+    }
+
+    fn stdin() -> Result<String, Failure> {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| Failure::new(1, e.to_string()))?;
+        Ok(text)
+    }
+
+    fn label(prefix: &str, text: &str) -> String {
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        match flat.char_indices().nth(39) {
+            Some((at, _)) => format!("{prefix}: {}…", &flat[..at]),
+            None => format!("{prefix}: {flat}"),
+        }
+    }
+
+    /// Saves the request and opens an agents-column pane running `_run-agent <role> <file>`.
+    fn agent_pane(
+        ctx: &Ctx<'_>,
+        role: Role,
+        label: &str,
+        text: &str,
+        model: Option<&str>,
+    ) -> Result<(), Failure> {
+        let block = ctx
+            .env
+            .rex_block
+            .clone()
+            .ok_or_else(|| Failure::new(1, format!("{} runs in a Rex pane", role.name())))?;
         let id = OpId::next(ctx.now(), fastrand::u128(..), None).to_string();
         let dir = ctx.dir.path().join("asks");
         std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
         let file = dir.join(format!("{id}.md"));
         Atomic::create_new(&ctx.dir.tmp(), &file, text.as_bytes())
             .map_err(|e| Failure::new(1, e.to_string()))?;
-        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let label = match flat.char_indices().nth(39) {
-            Some((at, _)) => format!("Ask: {}…", &flat[..at]),
-            None => format!("Ask: {flat}"),
-        };
         let bin = ctx.env.bin.display().to_string();
         let mut args = vec![
             "pane".to_owned(),
@@ -365,9 +419,9 @@ impl MasterCli {
             "--kind".to_owned(),
             "ask".to_owned(),
             "--label".to_owned(),
-            label.clone(),
+            label.to_owned(),
             "--key".to_owned(),
-            format!("ask-{id}"),
+            format!("{}-{id}", role.name()),
             "--".to_owned(),
             "env".to_owned(),
         ];
@@ -382,7 +436,8 @@ impl MasterCli {
             format!("REXOMP_ROOT_PATH={}", ctx.root.display()),
             format!("REXOMP_MASTER_BLOCK={block}"),
             bin.clone(),
-            "_run-ask".to_owned(),
+            "_run-agent".to_owned(),
+            role.name().to_owned(),
             file.display().to_string(),
         ]);
         if let Some(model) = model {
@@ -394,23 +449,38 @@ impl MasterCli {
         if !output.success() {
             return Err(Failure::new(
                 1,
-                format!("could not open the ask pane: {}", output.stderr.trim()),
+                format!(
+                    "could not open the {} pane: {}",
+                    role.name(),
+                    output.stderr.trim()
+                ),
             ));
         }
-        console.out(&format!("ask opened in the master tab: {label}"));
-        Ok(ExitCode::SUCCESS)
+        Ok(())
     }
 
-    /// The ask pane's process: omp on the main checkout with the ask role and its guard.
-    pub(super) fn run_ask(
+    /// An ask or setup pane's process: omp on the main checkout with that role and its guard.
+    pub(super) fn run_agent(
         session: &Session,
         ctx: &Ctx<'_>,
+        role: &str,
         file: &Path,
         model: Option<&str>,
     ) -> Result<ExitCode, Failure> {
+        let role = match role {
+            "ask" => Role::Ask,
+            "setup" => Role::Setup,
+            other => return Err(Failure::new(1, format!("unknown agent role {other}"))),
+        };
         let text = std::fs::read_to_string(file)
             .map_err(|e| Failure::new(1, format!("{}: {e}", file.display())))?;
-        let mut omp = Launch::omp(session, ctx, Role::Ask, "", model, "")?;
+        let text = match (role, text.trim().is_empty()) {
+            (Role::Setup, true) => {
+                "No request: detect what can be set up and propose it.".to_owned()
+            }
+            _ => text,
+        };
+        let mut omp = Launch::omp(session, ctx, role, "", model, "")?;
         omp.extend(["--".to_owned(), text]);
         // Its own subagents and services open in the master's grid, not beside this pane.
         let anchor = std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default();
@@ -418,9 +488,40 @@ impl MasterCli {
             ctx,
             omp,
             &ctx.root,
-            Role::Ask,
+            role,
             &[("REXOMP_ANCHOR_BLOCK", anchor)],
         ))
+    }
+
+    /// `setup detect`: what the setup agent can offer, as JSON or a summary.
+    pub(super) fn detect(
+        session: &Session,
+        ctx: &Ctx<'_>,
+        json: bool,
+    ) -> Result<ExitCode, Failure> {
+        let sources = rexomp_config::Sources::from_process(Some(rexomp_config::Project {
+            root: ctx.root.clone(),
+            name: ctx.project.clone(),
+        }))
+        .ok_or_else(|| Failure::new(1, "no home directory"))?;
+        let scripts = ProjectScripts::new(&sources).ok_or_else(|| Failure::new(1, "no project"))?;
+        let detected = Detect::run(&DetectInput {
+            project: &ctx.project,
+            root: &ctx.root,
+            config: &session.config,
+            config_home: &session.config_home,
+            scripts: &scripts,
+            runner: &System,
+            deadline: session.config.timeouts().omp_config,
+        });
+        let text = if json {
+            serde_json::to_string_pretty(&detected)
+        } else {
+            serde_json::to_string(&detected)
+        }
+        .map_err(|e| Failure::new(1, e.to_string()))?;
+        println!("{text}");
+        Ok(ExitCode::SUCCESS)
     }
 
     /// The extension's fallback when no core answers: record what must not be lost.

@@ -97,8 +97,23 @@ pub enum LifecycleCommand {
         #[arg(last = true)]
         text: Vec<String>,
     },
-    #[command(name = "_run-ask", hide = true)]
-    RunAsk {
+    /// Set up rexomp with an agent (your name, language, models, init and deploy scripts);
+    /// `setup detect` prints what it can offer.
+    #[command(args_conflicts_with_subcommands = true)]
+    Setup {
+        #[command(subcommand)]
+        command: Option<SetupCommand>,
+        #[arg(long)]
+        model: Option<String>,
+        /// Read the request from stdin.
+        #[arg(long)]
+        stdin: bool,
+        #[arg(last = true)]
+        text: Vec<String>,
+    },
+    #[command(name = "_run-agent", hide = true)]
+    RunAgent {
+        role: String,
         file: PathBuf,
         #[arg(long)]
         model: Option<String>,
@@ -118,6 +133,16 @@ pub enum LifecycleCommand {
     InitRun { slug: String },
     #[command(name = "_pr-refresh", hide = true)]
     PrRefresh,
+}
+
+#[derive(Subcommand)]
+pub enum SetupCommand {
+    /// What can be set up: eclips settings and scripts, Zed tasks, package managers, `.env`
+    /// files, omp model roles, and what rexomp has now.
+    Detect {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// The CLI's console: stdout and stderr.
@@ -339,8 +364,18 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         LifecycleCommand::Ask { model, text } => {
             MasterCli::ask(&ctx, model.as_deref(), text, console)
         }
-        LifecycleCommand::RunAsk { file, model } => {
-            MasterCli::run_ask(&session, &ctx, &file, model.as_deref())
+        LifecycleCommand::Setup {
+            command: Some(SetupCommand::Detect { json }),
+            ..
+        } => MasterCli::detect(&session, &ctx, json),
+        LifecycleCommand::Setup {
+            command: None,
+            model,
+            stdin,
+            text,
+        } => MasterCli::setup(&ctx, model.as_deref(), text, stdin, console),
+        LifecycleCommand::RunAgent { role, file, model } => {
+            MasterCli::run_agent(&session, &ctx, &role, &file, model.as_deref())
         }
         LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),

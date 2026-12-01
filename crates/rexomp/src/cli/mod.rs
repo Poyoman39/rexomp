@@ -8,4 +8,5 @@ pub mod master;
 pub mod memory;
 pub mod panes;
 mod probe;
+pub mod project;
 mod shared;
