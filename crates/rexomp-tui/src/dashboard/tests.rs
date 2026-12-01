@@ -618,9 +618,7 @@ root = { col = ["tickets"] }
     assert_eq!(dash.key("o"), None);
 }
 
-#[test]
-fn a_clicked_table_row_is_tinted_and_bold_and_each_column_keeps_its_color() {
-    use ratatui::style::{Color, Modifier};
+fn build_colored_worktrees() -> Dashboard {
     let panel = r#"version = 1
 [[views.master.layouts]]
 when = "true"
@@ -659,14 +657,27 @@ columns = [
             {"branch": "feat/two", "usage": "3.4M tokens", "behind": 2, "url": "https://x/2"},
         ])),
     );
-    let screen = render(&mut dash, 60, 10);
-    let y = screen.lines().position(|l| l.contains("feat/two")).unwrap();
-    let line = screen.lines().nth(y).unwrap().to_owned();
-    let y = y as u16;
+    dash
+}
+
+fn find_row(screen: &str, text: &str) -> (u16, String) {
+    let y = screen.lines().position(|l| l.contains(text)).unwrap();
+    (y as u16, screen.lines().nth(y).unwrap().to_owned())
+}
+
+fn locate_column(line: &str, text: &str) -> u16 {
+    line[..line.find(text).unwrap()].chars().count() as u16
+}
+
+#[test]
+fn a_clicked_table_row_is_tinted_and_bold_and_each_column_keeps_its_color() {
+    use ratatui::style::{Color, Modifier};
+    let mut dash = build_colored_worktrees();
+    let (y, line) = find_row(&render(&mut dash, 60, 10), "feat/two");
     assert_eq!(dash.click(10, y, NOW), None);
     let mut buf = Buffer::empty(Rect::new(0, 0, 60, 10));
     dash.render(buf.area, &mut buf, NOW);
-    let column_of = |text: &str| line[..line.find(text).unwrap()].chars().count() as u16;
+    let column_of = |text: &str| locate_column(&line, text);
     let inner: Vec<_> = (1..59).map(|x| buf[(x, y)].clone()).collect();
     assert!(inner.iter().all(|cell| cell.bg == Color::Rgb(40, 44, 56)
         && cell.modifier.contains(Modifier::BOLD)
@@ -676,4 +687,58 @@ columns = [
     assert_eq!(buf[(column_of("↓2"), y)].fg, Color::Yellow);
     let other = y - 1;
     assert_eq!(buf[(column_of("feat/two"), other)].bg, Color::Reset);
+}
+
+#[test]
+fn the_row_under_the_mouse_is_hovered_keeping_its_colors_and_the_selection_wins() {
+    use ratatui::style::{Color, Modifier};
+    let mut dash = build_colored_worktrees();
+    let (y, line) = find_row(&render(&mut dash, 60, 10), "feat/two");
+    let x = locate_column(&line, "feat/two");
+    let cells = |dash: &mut Dashboard| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 10));
+        dash.render(buf.area, &mut buf, NOW);
+        buf
+    };
+    dash.hover = Some((40, y));
+    let hovered = cells(&mut dash);
+    assert_eq!(hovered[(x, y)].bg, Color::Rgb(0x22, 0x25, 0x2e));
+    assert_eq!(hovered[(x, y)].fg, Color::LightGreen);
+    assert_eq!(hovered[(locate_column(&line, "↓2"), y)].fg, Color::Yellow);
+    assert!(!hovered[(x, y)].modifier.contains(Modifier::REVERSED));
+    assert_eq!(hovered[(x, y - 1)].bg, Color::Reset);
+    assert_eq!(dash.click(40, y, NOW), None);
+    let selected = cells(&mut dash);
+    assert_eq!(selected[(x, y)].bg, Color::Rgb(40, 44, 56));
+    assert_eq!(selected[(x, y)].fg, Color::LightGreen);
+}
+
+#[test]
+fn the_pointer_changes_only_when_the_mouse_enters_or_leaves_a_target() {
+    let mut dash = build_colored_worktrees();
+    let (y, _) = find_row(&render(&mut dash, 60, 10), "feat/two");
+    assert_eq!(dash.track_pointer(), None);
+    let positions = [
+        ((10, y), Some(true)),
+        ((20, y - 1), None),
+        ((10, 0), Some(false)),
+        ((30, 0), None),
+        ((10, y), Some(true)),
+    ];
+    let shapes: Vec<Option<bool>> = positions
+        .iter()
+        .map(|(at, _)| {
+            dash.hover = Some(*at);
+            render(&mut dash, 60, 10);
+            dash.track_pointer()
+        })
+        .collect();
+    assert_eq!(shapes, positions.map(|(_, shape)| shape));
+    assert_eq!(dash.key("?"), None);
+    render(&mut dash, 60, 10);
+    assert_eq!(
+        dash.track_pointer(),
+        Some(false),
+        "the help covers the rows"
+    );
 }
