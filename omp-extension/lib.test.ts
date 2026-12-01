@@ -87,6 +87,20 @@ describe("setup guard", () => {
 	});
 });
 
+describe("dashboard guard", () => {
+	const config = join(base, "config", "rexomp");
+	const scope = { root, memory, cwd: root, config, role: "dashboard" };
+	test("the dashboard agent writes only its staged definition and source scripts", () => {
+		expect(guard("write", { path: join(config, "dashboard", ".staging", "dashboard.toml") }, scope)).toBeUndefined();
+		expect(guard("write", { path: join(config, "sources", "my-prs.sh") }, scope)).toBeUndefined();
+		expect(guard("write", { path: join(config, "dashboard", "dashboard.toml") }, scope)).toContain("only the staged definition");
+		expect(guard("write", { path: join(config, "config.toml") }, scope)).toContain("refused");
+		expect(guard("write", { path: "src/main.rs" }, scope)).toContain("refused");
+		expect(guard("write", { path: "/tmp/x" }, scope)).toContain("refused");
+		expect(guard("read", { path: "src/main.rs" }, scope)).toBeUndefined();
+	});
+});
+
 describe("termRewrite", () => {
 	const env = { PATH: "/bin", REXOMP_STATE: "/s", REX_BLOCK: "block:1", HOME: "/h", REXOMP_ROLE: "master" };
 	test("runs a named bash call in a service pane with the forwarded env", () => {

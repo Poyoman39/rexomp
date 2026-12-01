@@ -10,6 +10,7 @@ pub enum Role {
     Worker,
     Ask,
     Setup,
+    Dashboard,
 }
 
 impl Role {
@@ -19,6 +20,7 @@ impl Role {
             Role::Worker => "worker",
             Role::Ask => "ask",
             Role::Setup => "setup",
+            Role::Dashboard => "dashboard",
         }
     }
 
@@ -28,6 +30,7 @@ impl Role {
             Role::Worker => include_str!("../../../omp-extension/prompts/worker.md"),
             Role::Ask => include_str!("../../../omp-extension/prompts/ask.md"),
             Role::Setup => include_str!("../../../omp-extension/prompts/setup.md"),
+            Role::Dashboard => include_str!("../../../omp-extension/prompts/dashboard.md"),
         }
     }
 }

@@ -133,6 +133,17 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	if (memory.length) {
 		return `rexomp: memory is written with rexomp memory put (keeps concurrent masters consistent): ${memory.join(", ")}`;
 	}
+	if (scope.role === "dashboard") {
+		// The dashboard agent writes its staged definition and source scripts, and nothing else.
+		const allowed = scope.config ? [join(scope.config, "dashboard", ".staging"), join(scope.config, "sources")] : [];
+		const outside = targets.filter(t => !allowed.some(dir => insideRoot(t, dir, scope.cwd)));
+		if (!targets.length && tool !== "generate_image") {
+			return `rexomp dashboard: cannot tell which files this ${tool} writes; refused.`;
+		}
+		return outside.length
+			? `rexomp dashboard: only the staged definition (${allowed[0] ?? "dashboard/.staging"}) and source scripts (${allowed[1] ?? "sources/"}) may be written; refused: ${outside.join(", ")}. Run rexomp-next dashboard check, then apply.`
+			: undefined;
+	}
 	const config = scope.config ? targets.filter(t => insideRoot(t, scope.config!, scope.cwd)) : [];
 	if (config.length) {
 		return `rexomp: rexomp's config and project scripts change only through rexomp-next config set|unset and project script set|rm (validated, with history; /rx-config does it): ${config.join(", ")}`;
