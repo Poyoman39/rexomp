@@ -48,7 +48,7 @@ fn master() -> Dashboard {
     }))
     .unwrap();
     usage.stale = false;
-    dash.set_data("builtin:usage.claude", usage);
+    dash.set_data("plugin:usage/claude", usage);
     dash.set_data(
         "builtin:prs",
         serde_json::from_value(json!({"meta": {"open": 1}})).unwrap(),
@@ -158,7 +158,7 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     );
     assert_eq!(
         dash.key("c"),
-        Some(Request::Refresh(vec!["builtin:usage.claude".to_owned()]))
+        Some(Request::Refresh(vec!["plugin:usage/claude".to_owned()]))
     );
     assert_eq!(dash.key("e"), Some(Request::EditDashboard));
     assert_eq!(dash.key("?"), None);

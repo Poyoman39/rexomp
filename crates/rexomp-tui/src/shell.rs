@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -37,7 +37,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the shell needs from rexomp: built-in sources and the effects of actions.
 pub trait Host: Send + Sync + 'static {
-    /// A built-in source, computed on a background thread.
+    /// A built-in source (`<id>`) or a plugin's (`plugin:<plugin>/<source>`), fetched on a
+    /// background thread.
     fn builtin(&self, id: &str) -> Result<SourceData, String>;
     /// How often a built-in source refreshes.
     fn every(&self, id: &str) -> Duration;
@@ -50,6 +51,10 @@ pub trait Host: Send + Sync + 'static {
     /// The button design from the config, read again on every config change; a warning for a
     /// value it could not use.
     fn look(&self) -> (Look, Option<String>);
+    /// The enabled plugins, read again on every config change: other plugins' panels go.
+    fn plugins(&self) -> Vec<String>;
+    /// Called once: `refetch` gets each plugin source to fetch again now (`data/invalidate`).
+    fn watch(&self, refetch: Box<dyn Fn(String) + Send + Sync>);
 }
 
 pub struct ShellConfig {
@@ -70,6 +75,7 @@ enum Msg {
     Look(Look, Option<String>),
     Reload,
     Definition(Result<Definition, String>),
+    Refetch(String),
 }
 
 struct Schedule {
@@ -89,9 +95,12 @@ fn cache_file(dir: &Path, id: &str) -> PathBuf {
 }
 
 /// Loads the last good definition at start: an invalid file falls back to the default.
-pub fn load(files: &[PathBuf]) -> (Definition, Option<String>) {
+pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String>) {
     match Definitions::load(&Definitions::layers(files)) {
-        Ok(def) => (def, None),
+        Ok(mut def) => {
+            def.retain_plugins(plugins);
+            (def, None)
+        }
         Err(errors) => {
             let fallback =
                 Definitions::load(&Definitions::layers(&[])).unwrap_or_else(|_| Definition {
@@ -101,13 +110,15 @@ pub fn load(files: &[PathBuf]) -> (Definition, Option<String>) {
                     sources: Default::default(),
                     styles: Default::default(),
                 });
+            let mut fallback = fallback;
+            fallback.retain_plugins(plugins);
             (fallback, errors.first().map(ToString::to_string))
         }
     }
 }
 
 pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
-    let (def, badge) = load(&config.files);
+    let (def, badge) = load(&config.files, &host.plugins());
     let mut dash = Dashboard::new(def, &config.view, &config.project);
     dash.badge = badge;
     (dash.look, dash.warning) = host.look();
@@ -122,6 +133,12 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
     }
 
     let (tx, rx) = mpsc::channel();
+    let refetch = Mutex::new(tx.clone());
+    host.watch(Box::new(move |id| {
+        if let Ok(tx) = refetch.lock() {
+            let _ = tx.send(Msg::Refetch(id));
+        }
+    }));
     let input = tx.clone();
     thread::spawn(move || {
         while let Ok(event) = event::read() {
@@ -257,8 +274,13 @@ impl Loop {
                     thread::spawn(move || {
                         let (look, warning) = host.look();
                         let _ = tx.send(Msg::Look(look, warning));
-                        let result =
-                            Definitions::load(&Definitions::layers(&files)).map_err(|errors| {
+                        let plugins = host.plugins();
+                        let result = Definitions::load(&Definitions::layers(&files))
+                            .map(|mut def| {
+                                def.retain_plugins(&plugins);
+                                def
+                            })
+                            .map_err(|errors| {
                                 errors.first().map(ToString::to_string).unwrap_or_default()
                             });
                         let _ = tx.send(Msg::Definition(result));
@@ -275,6 +297,10 @@ impl Loop {
                 // Keep the last good definition, and say why the new one was not taken.
                 Msg::Definition(Err(error)) => {
                     self.dash.badge = Some(error);
+                    dirty = true;
+                }
+                Msg::Refetch(id) => {
+                    self.request(Request::Refresh(vec![id]));
                     dirty = true;
                 }
             }
@@ -437,18 +463,11 @@ impl Loop {
             running += 1;
             let tx = self.tx.clone();
             let host = Arc::clone(&self.host);
-            if id.starts_with("plugin:") {
-                // Plugin sources arrive with plugins (phase 7).
-                let _ = tx.send(Msg::Data(
-                    id,
-                    Err("plugin sources come with plugins".to_owned()),
-                ));
-                continue;
-            }
             thread::spawn(move || {
                 let result = match (&command, id.strip_prefix("builtin:")) {
                     (Some(source), _) => CommandRunner::run(source, host.as_ref()),
                     (None, Some(builtin)) => host.builtin(builtin),
+                    (None, None) if id.starts_with("plugin:") => host.builtin(&id),
                     (None, None) => Err(format!("unknown source {id}")),
                 };
                 let _ = tx.send(Msg::Data(id, result));
@@ -540,6 +559,8 @@ pub fn render_text(
     width: u16,
     height: u16,
 ) -> String {
+    let mut def = def;
+    def.retain_plugins(&host.plugins());
     let mut dash = Dashboard::new(def, view, project);
     (dash.look, dash.warning) = host.look();
     for id in dash.sources(width, height) {
@@ -550,7 +571,7 @@ pub fn render_text(
             },
             None => match id.strip_prefix("builtin:") {
                 Some(builtin) => host.builtin(builtin),
-                None => Err("plugin sources come with plugins".to_owned()),
+                None => host.builtin(&id),
             },
         };
         let data = match result {
@@ -633,6 +654,10 @@ mod tests {
         fn look(&self) -> (Look, Option<String>) {
             (Look::default(), None)
         }
+        fn plugins(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn watch(&self, _: Box<dyn Fn(String) + Send + Sync>) {}
     }
 
     fn source(script: &str) -> CommandSource {

@@ -43,7 +43,13 @@ pub enum Request {
     OpenEditor(String),
     /// Ends the band (`q` in the Work pane, as in rexomp 0.x).
     Quit,
-    Plugin(String),
+    /// `plugin:<plugin>/<action>`, on the row it was bound to.
+    Plugin {
+        action: String,
+        item: Option<Record>,
+        /// The user confirmed it in a modal.
+        confirmed: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -899,7 +905,11 @@ impl Dashboard {
             "open_editor" => Request::OpenEditor(fill(&spec.target)),
             "quit" => Request::Quit,
             "none" => return None,
-            other => Request::Plugin(other.to_owned()),
+            other => Request::Plugin {
+                action: other.to_owned(),
+                item: row.cloned(),
+                confirmed: spec.confirm.is_some(),
+            },
         };
         let confirm = match &spec.confirm {
             Some(toml::Value::Boolean(true)) => Some("Run it?".to_owned()),

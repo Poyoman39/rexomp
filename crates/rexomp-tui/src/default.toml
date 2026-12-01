@@ -72,13 +72,14 @@ columns = [
 [panels.deploy]
 title = "⁴ next deploy"
 widget = "list"
-source = "builtin:scripts.deploy"
+# The `scripts` plugin runs the project's deploy.sh (eclips' contract); d1-d9 mark a todo done.
+source = "plugin:scripts/deploy"
 hide_when = "source_missing"
-header = " prod {meta.prod.sha} · deployed {meta.deployed_ago} ago · {meta.base} +{meta.ahead}"
+header = " prod {meta.prod.sha} · deployed {meta.deployed_ms|ago} ago · {meta.base} +{meta.ahead}"
 line = "{prefix}{text}"
 style = { by = "kind", map = { section = "bold", empty = "dim", ok = "green", running = "yellow", failed = "red", todo = "yellow", done_key = "cyan" } }
 row_keys = "d"
-row_action = { action = "run", command = ["rexomp-next", "dashboard", "deploy-done", "{todo_id}"], when = "todo_id != null" }
+row_action = { action = "plugin:scripts/done", when = "todo_id != null" }
 height = { min = 4, max = "rows+2", priority = 1 }
 keys = { p = { action = "refresh" } }
 footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 done"
@@ -87,7 +88,7 @@ hint = "¹⁻⁹ jump"
 [panels.usage]
 title = "³ claude"
 widget = "meter"
-source = "builtin:usage.claude"
+source = "plugin:usage/claude"
 hide_when = "source_missing"
 header = " {meta.account}"
 # eclips gives the claude panel its full height first.

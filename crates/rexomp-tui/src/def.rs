@@ -17,11 +17,9 @@ use crate::theme::Theme;
 pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
-pub const BUILTINS: [&str; 20] = [
+pub const BUILTINS: [&str; 18] = [
     "workers.active",
     "workers.done_week",
-    "usage.claude",
-    "scripts.deploy",
     "prs",
     "memory.index",
     "memory.open_questions",
@@ -81,6 +79,69 @@ pub struct Definition {
     /// Named styles the renderer uses: `selected` (the focused row), `selected_inactive`.
     #[serde(default)]
     pub styles: BTreeMap<String, String>,
+}
+
+impl Definition {
+    /// The plugin a source belongs to, for `plugin:<plugin>/<source>`.
+    pub fn plugin_of(source: &str) -> Option<&str> {
+        source
+            .strip_prefix("plugin:")?
+            .split_once('/')
+            .map(|(p, _)| p)
+    }
+
+    /// Drops the panels of plugins that are not enabled, and every mention of them in layouts
+    /// and sections: a disabled plugin's panels disappear (§16.7).
+    pub fn retain_plugins(&mut self, enabled: &[String]) {
+        let off =
+            |source: &str| Self::plugin_of(source).is_some_and(|p| !enabled.iter().any(|e| e == p));
+        let gone: std::collections::BTreeSet<String> = self
+            .panels
+            .iter()
+            .filter(|(_, panel)| {
+                panel.source.as_deref().is_some_and(off)
+                    || panel.button_items.as_ref().is_some_and(|b| off(&b.source))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        self.panels.retain(|id, _| !gone.contains(id));
+        for panel in self.panels.values_mut() {
+            panel.sections.retain(|id| !gone.contains(id));
+        }
+        for view in self.views.values_mut() {
+            for layout in &mut view.layouts {
+                if let Some(root) = layout.root.without(&gone) {
+                    layout.root = root;
+                }
+            }
+        }
+    }
+}
+
+impl Node {
+    /// This node without the `gone` panels; `None` when nothing is left.
+    fn without(&self, gone: &std::collections::BTreeSet<String>) -> Option<Node> {
+        match self {
+            Node::Panel(id) => (!gone.contains(id)).then(|| self.clone()),
+            Node::Row { row, size } => {
+                let row: Vec<Node> = row.iter().filter_map(|n| n.without(gone)).collect();
+                (!row.is_empty()).then(|| Node::Row {
+                    row,
+                    size: size.clone(),
+                })
+            }
+            Node::Col { col, size } => {
+                let col: Vec<Node> = col.iter().filter_map(|n| n.without(gone)).collect();
+                (!col.is_empty()).then(|| Node::Col {
+                    col,
+                    size: size.clone(),
+                })
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -1144,8 +1205,13 @@ impl Definitions {
             )),
             Some(("command", id)) if def.sources.contains_key(id) => Ok(()),
             Some(("command", id)) => Err(format!("source command:{id} has no [sources.{id}]")),
-            // Plugins arrive in phase 7; their sources are accepted and stay empty until then.
-            Some(("plugin", _)) => Ok(()),
+            Some(("plugin", id))
+                if id
+                    .split_once('/')
+                    .is_some_and(|(p, s)| !p.is_empty() && !s.is_empty()) =>
+            {
+                Ok(())
+            }
             _ => Err(format!(
                 "source \"{source}\": builtin:<id>, command:<id> or plugin:<plugin>/<id>"
             )),
@@ -1170,6 +1236,12 @@ impl Definitions {
 
     fn action_ok(action: &ActionSpec) -> Result<(), String> {
         let name = action.action.split(':').next().unwrap_or_default();
+        if name == "plugin" && !action.action.contains('/') {
+            return Err(format!(
+                "action \"{}\": plugin:<plugin>/<action>",
+                action.action
+            ));
+        }
         if !ACTIONS.contains(&name) {
             return Err(format!(
                 "unknown action \"{}\" (one of {})",
@@ -1267,6 +1339,25 @@ mod tests {
         let def = Definitions::load(&[default()]).unwrap();
         assert!(def.panels.contains_key("active"));
         assert!(def.views.contains_key("master") && def.views.contains_key("worker"));
+    }
+
+    #[test]
+    fn a_disabled_plugin_takes_its_panels_out_of_layouts() {
+        let mut def = Definitions::load(&[default()]).unwrap();
+        def.retain_plugins(&["usage".to_owned()]);
+        assert!(!def.panels.contains_key("deploy") && def.panels.contains_key("usage"));
+        let mut ids = Vec::new();
+        for layout in &def.views["master"].layouts {
+            Definitions::panel_ids(&layout.root, &mut ids);
+        }
+        assert!(!ids.contains(&"deploy".to_owned()) && ids.contains(&"usage".to_owned()));
+        assert!(
+            Definitions::check(&def).is_empty(),
+            "{:?}",
+            Definitions::check(&def)
+        );
+        def.retain_plugins(&[]);
+        assert!(!def.panels.contains_key("usage"));
     }
 
     #[test]
