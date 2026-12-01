@@ -2405,6 +2405,7 @@ version = "0.0.0"
 dependencies = [
  "rexomp-exec",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,44 +1,109 @@
-//! The worker's prompt (§7.6). Minimal until phase 5 brings the full prompts and the extension:
-//! the role, the brief, init-wait first, and how to wrap.
+//! Role prompts (§14.2): embedded templates rendered at each launch with the user's name and
+//! language, replaced by `<config>/prompts/<role>.md` and extended by `<role>.append.md`.
 
-pub struct WorkerPrompt<'a> {
-    pub user: &'a str,
-    pub language: &'a str,
-    pub project: &'a str,
-    pub slug: &'a str,
-    /// The rexomp binary agents call.
-    pub bin: &'a str,
-    pub memory_dir: &'a str,
+use std::fs;
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Master,
+    Worker,
+    Ask,
 }
 
-impl WorkerPrompt<'_> {
-    pub fn render(&self) -> String {
-        let WorkerPrompt {
-            user,
-            language,
-            project,
-            slug,
-            bin,
-            memory_dir,
-        } = self;
-        format!(
-            "You are a rexomp worker on {project}, in your own git worktree and branch, working for {user}. \
-Answer in {language}.
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Master => "master",
+            Role::Worker => "worker",
+            Role::Ask => "ask",
+        }
+    }
 
-- Your brief is {memory_dir}/briefs/{slug}.md. Read it first.
-- Before running anything, run `{bin} init-wait`: it waits for the project's init and prints its result. \
-If it failed, tell {user}; never run reinit yourself.
-- Investigate and ask before large changes. Commit on your branch, push it and open a PR when {user} agrees.
-- Rename your tab once the scope is clear: `{bin} rename --type Fix|Feat|Chore|Refactor|Docs|Test|Perf --title \"…\"`.
-- Never suggest wrapping while your PR is open.
-- To wrap, when {user} says so:
-  1. Write the summary: first line `Result: success|cancelled|error`, at most 5 short paragraphs \
-(goal, done, decisions, PR link and state, what remains), last line `omp session: <session id>`. \
-Save it with `{bin} memory put summaries/{slug}.md --base none` (content on stdin; if it exists, \
-`{bin} memory get` it first and pass its rev).
-  2. Run `{bin} wrap --result <result>` and say nothing after it: it closes this tab.
-  3. If wrap refuses (exit 2), tell {user} why. Never discard, stash, reset or force-remove work.
-"
-        )
+    fn template(self) -> &'static str {
+        match self {
+            Role::Master => include_str!("../../../omp-extension/prompts/master.md"),
+            Role::Worker => include_str!("../../../omp-extension/prompts/worker.md"),
+            Role::Ask => include_str!("../../../omp-extension/prompts/ask.md"),
+        }
+    }
+}
+
+/// Values of the `{{…}}` placeholders.
+pub struct PromptVars<'a> {
+    pub user_name: &'a str,
+    pub language: &'a str,
+    pub project: &'a str,
+    pub root: &'a str,
+    pub memory: &'a str,
+    /// The command agents run, by name (its directory is first on their PATH).
+    pub bin: &'a str,
+    pub slug: &'a str,
+}
+
+pub struct Prompt;
+
+impl Prompt {
+    /// The prompt for `role`, with the user's overrides from `config_dir` when present.
+    pub fn render(role: Role, vars: &PromptVars<'_>, config_dir: &Path) -> String {
+        let dir = config_dir.join("prompts");
+        let base = fs::read_to_string(dir.join(format!("{}.md", role.name())))
+            .unwrap_or_else(|_| role.template().to_owned());
+        let mut text = Self::fill(&base, vars);
+        if let Ok(extra) = fs::read_to_string(dir.join(format!("{}.append.md", role.name()))) {
+            text.push('\n');
+            text.push_str(&Self::fill(&extra, vars));
+        }
+        text
+    }
+
+    fn fill(template: &str, vars: &PromptVars<'_>) -> String {
+        [
+            ("{{user_name}}", vars.user_name),
+            ("{{language}}", vars.language),
+            ("{{project}}", vars.project),
+            ("{{root}}", vars.root),
+            ("{{memory}}", vars.memory),
+            ("{{bin}}", vars.bin),
+            ("{{slug}}", vars.slug),
+        ]
+        .into_iter()
+        .fold(template.to_owned(), |text, (key, value)| {
+            text.replace(key, value)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Prompt, PromptVars, Role};
+
+    const VARS: PromptVars<'static> = PromptVars {
+        user_name: "Jonas",
+        language: "French",
+        project: "demo",
+        root: "/r",
+        memory: "/s/memory",
+        bin: "rexomp-next",
+        slug: "fix-x",
+    };
+
+    #[test]
+    fn renders_the_embedded_prompt_and_honors_overrides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let worker = Prompt::render(Role::Worker, &VARS, tmp.path());
+        assert!(worker.contains("slug `fix-x`"));
+        assert!(worker.contains("Talk to Jonas in French"));
+        assert!(worker.contains("/s/memory/briefs/fix-x.md"));
+        assert!(!worker.contains("{{"));
+        let prompts = tmp.path().join("prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        std::fs::write(prompts.join("ask.append.md"), "Always cite {{project}}.").unwrap();
+        assert!(Prompt::render(Role::Ask, &VARS, tmp.path()).ends_with("Always cite demo."));
+        std::fs::write(prompts.join("master.md"), "Mine, {{user_name}}.").unwrap();
+        assert_eq!(
+            Prompt::render(Role::Master, &VARS, tmp.path()),
+            "Mine, Jonas."
+        );
     }
 }

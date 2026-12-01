@@ -14,3 +14,6 @@ workspace = true
 [dependencies]
 rexomp-exec = { path = "../rexomp-exec" }
 serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
