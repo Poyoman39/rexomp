@@ -676,7 +676,8 @@ impl DashHost {
                 let report = &status["reports"][&block];
                 let rex = status["statuses"][&block]["record"]["state"].as_str().unwrap_or_default().to_owned();
                 let init = InitFiles::at(self.dir.path(), &w.slug);
-                let init_state = if !init.exists() {
+                // An init dir without a log is a project without an init script.
+                let init_state = if !init.log().exists() {
                     None
                 } else {
                     match init.exit() {
@@ -720,12 +721,14 @@ impl DashHost {
                     report["activity"].as_str().filter(|a| !a.is_empty()).unwrap_or(if agent == "idle" { "Idle" } else { "" }).to_owned()
                 };
                 json!({
-                    "slug": w.slug, "name": w.slug, "type": w.kind, "title": w.title, "branch": w.branch,
+                    "slug": w.slug, "name": Self::name(w), "type": w.kind, "title": w.title, "branch": w.branch,
                     "status": status, "group": group, "dot": "●",
                     "pr_state": Self::pr_state(&prs, &w.branch),
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
-                    "model": w.model.clone().or_else(|| report["model"].as_str().map(str::to_owned)),
+                    "model": w.model.clone().or_else(|| {
+                        report["transcript"].as_str().or(w.omp_session_file.as_deref()).and_then(Self::transcript_model)
+                    }),
                     "activity": activity,
                     "worker": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
                     "block": block,
@@ -747,16 +750,56 @@ impl DashHost {
             .map(|w| {
                 let wrapped = w.wrapped_at.unwrap_or(w.created_at);
                 json!({
-                    "slug": w.slug, "name": w.slug, "type": w.kind, "title": w.title, "branch": w.branch,
+                    "slug": w.slug, "name": Self::name(w), "type": w.kind, "title": w.title, "branch": w.branch,
                     "status": "wrapped", "dot": "●", "pr_state": Self::pr_state(&prs, &w.branch),
+                    // Wrap closes the tab.
+                    "tab": "closed",
                     "result": w.result.clone(),
                     "age": wrapped.saturating_sub(w.created_at) / 1000,
-                    "model": w.model, "wrapped_at": wrapped,
+                    "model": w.model.clone().or_else(|| w.omp_session_file.as_deref().and_then(Self::transcript_model)),
+                    "wrapped_at": wrapped,
                     "worker": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
                 })
             })
             .collect();
         Ok(Self::records(items))
+    }
+
+    /// The model of the last assistant message (else the last `model_change`) in the tail of the
+    /// agent's transcript, as eclips reads it.
+    fn transcript_model(path: &str) -> Option<String> {
+        use std::io::{Seek, SeekFrom};
+        const TAIL: u64 = 256 * 1024;
+        let mut file = fs::File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
+        let mut tail = Vec::new();
+        file.take(TAIL).read_to_end(&mut tail).ok()?;
+        let tail = String::from_utf8_lossy(&tail);
+        let mut change = None;
+        for line in tail.lines().rev() {
+            let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if entry["message"]["role"] == "assistant"
+                && let Some(model) = entry["message"]["model"].as_str()
+            {
+                return Some(model.to_owned());
+            }
+            if change.is_none() && entry["type"] == "model_change" {
+                change = entry["model"].as_str().map(str::to_owned);
+            }
+        }
+        change
+    }
+
+    /// eclips' row name: `[Type] Title`, else the slug.
+    fn name(worker: &Worker) -> String {
+        if worker.kind.is_empty() {
+            worker.slug.clone()
+        } else {
+            format!("[{}] {}", worker.kind, worker.title)
+        }
     }
 
     /// Monday 00:00 local, in Unix milliseconds.
@@ -880,10 +923,10 @@ impl DashHost {
             .unwrap_or_default();
         let mut items = Vec::new();
         let line = |kind: &str, prefix: &str, text: String, todo: Option<&str>| json!({"kind": kind, "prefix": prefix, "text": text, "todo_id": todo});
-        items.push(line("section", "", "ships next deploy".to_owned(), None));
+        items.push(line("section", " ", "ships next deploy".to_owned(), None));
         let pending = value["pending"].as_array().cloned().unwrap_or_default();
         if pending.is_empty() {
-            items.push(line("empty", "  ", "nothing pending".to_owned(), None));
+            items.push(line("empty", "   ", "nothing pending".to_owned(), None));
         }
         for pr in &pending {
             let ci = pr["ci"].as_str().unwrap_or("unknown");
@@ -908,7 +951,7 @@ impl DashHost {
                 ));
             }
         }
-        items.push(line("section", "", "after deploy".to_owned(), None));
+        items.push(line("section", " ", "after deploy".to_owned(), None));
         let mut any = false;
         for pr in value["deployed"].as_array().cloned().unwrap_or_default() {
             for todo in pr["todos"].as_array().cloned().unwrap_or_default() {
@@ -919,7 +962,7 @@ impl DashHost {
                 any = true;
                 items.push(line(
                     "done_key",
-                    " ",
+                    "",
                     format!(
                         "#{} {}",
                         pr["pr"],
@@ -930,7 +973,7 @@ impl DashHost {
             }
         }
         if !any {
-            items.push(line("empty", "  ", "nothing to do".to_owned(), None));
+            items.push(line("empty", "   ", "nothing to do".to_owned(), None));
         }
         let deployed_ms = value["prod"]["deployedAt"]
             .as_str()
