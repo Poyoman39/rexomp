@@ -41,8 +41,16 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../omp-extension/commands/dashboard.md"),
     ),
     (
+        "commands/rexomp-setup.md",
+        include_str!("../../../omp-extension/commands/rexomp-setup.md"),
+    ),
+    (
         "skills/rexomp/SKILL.md",
         include_str!("../../../omp-extension/skills/rexomp/SKILL.md"),
+    ),
+    (
+        "skills/rexomp-setup/SKILL.md",
+        include_str!("../../../omp-extension/skills/rexomp-setup/SKILL.md"),
     ),
 ];
 
