@@ -1578,6 +1578,7 @@ dependencies = [
  "rexomp-tui",
  "serde_json",
  "signal-hook",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
 ]
@@ -1757,6 +1758,7 @@ dependencies = [
  "notify",
  "ratatui",
  "rexomp-domain",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

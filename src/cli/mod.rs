@@ -7,6 +7,7 @@ pub mod inbox;
 pub mod lifecycle;
 pub mod master;
 pub mod memory;
+pub mod onboard;
 pub mod panes;
 pub mod plugin;
 mod probe;

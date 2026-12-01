@@ -21,6 +21,7 @@ jiff.workspace = true
 notify.workspace = true
 ratatui.workspace = true
 rexomp-domain = { path = "../rexomp-domain" }
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -1,0 +1,227 @@
+use std::process::ExitCode;
+
+use rexomp_client::lifecycle::{Console, Ctx, Failure};
+use rexomp_client::setup::Detected;
+use rexomp_config::edit::{ConfigEdit, Scope};
+use rexomp_config::{Choice, SetupProgress, Sources, Value};
+use rexomp_tui::onboarding::{
+    self, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice,
+};
+use rexomp_tui::templates::{self, TEMPLATES};
+
+use super::lifecycle::Session;
+use super::master::MasterCli;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub(super) struct OnboardCli;
+
+impl OnboardCli {
+    pub(super) fn run(
+        session: &Session,
+        ctx: &Ctx<'_>,
+        new: bool,
+        dismiss: bool,
+        pane: bool,
+        console: &mut dyn Console,
+    ) -> Result<ExitCode, Failure> {
+        match (dismiss, pane) {
+            (true, _) => Self::dismiss(session, console),
+            (false, true) => Self::open_pane(ctx, new, console),
+            (false, false) => Self::show(session, ctx, new).map(|_| ExitCode::SUCCESS),
+        }
+    }
+
+    pub(super) fn show(session: &Session, ctx: &Ctx<'_>, new: bool) -> Result<Outcome, Failure> {
+        let sources = MasterCli::get_sources(ctx)?;
+        let progress = SetupProgress::load(&session.config_home);
+        let features = progress
+            .seen
+            .as_deref()
+            .filter(|_| new)
+            .map(|seen| onboarding::get_new_features(seen, VERSION, &get_key_pairs()));
+        let is_wanted = |kind: &str, name: &str| {
+            features.as_ref().is_none_or(|features| {
+                features
+                    .iter()
+                    .any(|feature| feature.kind == kind && feature.name == name)
+            })
+        };
+        let found = MasterCli::get_detected(session, ctx, &sources)
+            .map(get_found)
+            .unwrap_or_default();
+        let settings = rexomp_config::keys()
+            .into_iter()
+            .filter(|key| is_wanted("setting", &key.path))
+            .filter_map(|key| {
+                Some(Setting {
+                    choice: to_setting_choice(key.choice)?,
+                    current: get_current(session, &key.path),
+                    detected: found
+                        .iter()
+                        .find(|(path, _)| *path == key.path)
+                        .and_then(|(_, value)| value.clone()),
+                    since: key.since.to_owned(),
+                    path: key.path,
+                })
+            })
+            .collect();
+        let input = OnboardingInput {
+            settings,
+            templates: TEMPLATES
+                .iter()
+                .filter(|template| is_wanted("template", template.name))
+                .collect(),
+            done: if features.is_some() {
+                Vec::new()
+            } else {
+                progress.done
+            },
+            installed: super::dashboard::get_installed(session),
+        };
+        let mut host = Host {
+            session,
+            ctx,
+            sources,
+            record: features.is_none(),
+        };
+        onboarding::run(input, &mut host).map_err(|e| Failure::new(1, format!("onboarding: {e}")))
+    }
+
+    fn dismiss(session: &Session, console: &mut dyn Console) -> Result<ExitCode, Failure> {
+        save_seen(session).map_err(|e| Failure::new(1, e.to_string()))?;
+        console.out(&format!(
+            "rexomp: what's new up to {VERSION} dismissed; `rexomp onboard` goes through everything"
+        ));
+        Ok(ExitCode::SUCCESS)
+    }
+
+    fn open_pane(ctx: &Ctx<'_>, new: bool, console: &mut dyn Console) -> Result<ExitCode, Failure> {
+        let block = std::env::var("REXOMP_ANCHOR_BLOCK")
+            .ok()
+            .filter(|block| !block.is_empty())
+            .or_else(|| ctx.env.rex_block.clone())
+            .ok_or_else(|| Failure::new(1, "run this inside a Rex pane (no REX_BLOCK)"))?;
+        let label = if new {
+            "Onboarding: what's new"
+        } else {
+            "Onboarding"
+        };
+        let argv = [
+            format!("REXOMP_ANCHOR_BLOCK={block}"),
+            ctx.env.bin.display().to_string(),
+            "onboard".to_owned(),
+        ]
+        .into_iter()
+        .chain(new.then(|| "--new".to_owned()));
+        MasterCli::open_pane(ctx, &block, "onboarding", "onboarding", label, argv)?;
+        console.out(&format!("{label} opened beside the master"));
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+pub(super) fn get_key_pairs() -> Vec<(String, String)> {
+    rexomp_config::keys()
+        .into_iter()
+        .filter(|key| to_setting_choice(key.choice).is_some())
+        .map(|key| (key.path, key.since.to_owned()))
+        .collect()
+}
+
+fn get_found(detected: Detected) -> [(&'static str, Option<String>); 3] {
+    [
+        ("user.name", Some(detected.rexomp.user_name)),
+        ("user.language", Some(detected.rexomp.language)),
+        (
+            "editor.command",
+            detected.editor.resolved.map(|editor| editor.argv.join(" ")),
+        ),
+    ]
+}
+
+fn to_setting_choice(choice: Choice) -> Option<SettingChoice> {
+    match choice {
+        Choice::Text => Some(SettingChoice::Text),
+        Choice::Bool => Some(SettingChoice::Bool),
+        Choice::Enum(values) => Some(SettingChoice::Enum(
+            values.iter().map(|value| (*value).to_owned()).collect(),
+        )),
+        Choice::Other => None,
+    }
+}
+
+fn get_current(session: &Session, path: &str) -> Option<String> {
+    rexomp_config::get(session.config.tree(), &path.split('.').collect::<Vec<_>>())
+        .and_then(|node| to_text(&node.value))
+}
+
+fn to_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) | Value::Datetime(text) => Some(text.clone()),
+        Value::Boolean(flag) => Some(flag.to_string()),
+        Value::Integer(number) => Some(number.to_string()),
+        Value::Float(number) => Some(number.to_string()),
+        Value::Array(_) | Value::Table(_) => None,
+    }
+}
+
+fn save_seen(session: &Session) -> std::io::Result<()> {
+    SetupProgress {
+        seen: Some(VERSION.to_owned()),
+        done: Vec::new(),
+    }
+    .save(&session.config_home)
+}
+
+struct Host<'s, 'c> {
+    session: &'s Session,
+    ctx: &'s Ctx<'c>,
+    sources: Sources,
+    record: bool,
+}
+
+impl OnboardingHost for Host<'_, '_> {
+    fn set(&mut self, path: &str, raw: &str) -> Result<String, String> {
+        let edit = ConfigEdit::new(&self.sources, Scope::Global)
+            .ok_or_else(|| "no global config file".to_owned())?;
+        edit.set(path, raw)
+            .map(|_| format!("set {path} = {raw} in {}", edit.file().display()))
+            .map_err(|e| e.to_string())
+    }
+
+    fn apply_templates(&mut self, names: &[&str]) -> Result<String, String> {
+        let picked = names
+            .iter()
+            .filter_map(|name| templates::get_template(name))
+            .collect::<Vec<_>>();
+        super::dashboard::apply_templates(self.session, self.ctx, &picked, &mut Silent)
+            .map_err(|e| e.message)
+    }
+
+    fn mark_done(&mut self, step: &str) {
+        if self.record {
+            let progress = SetupProgress::load(&self.session.config_home);
+            let _ = SetupProgress {
+                done: progress
+                    .done
+                    .into_iter()
+                    .filter(|done| done != step)
+                    .chain(std::iter::once(step.to_owned()))
+                    .collect(),
+                seen: progress.seen,
+            }
+            .save(&self.session.config_home);
+        }
+    }
+
+    fn finish(&mut self) {
+        let _ = save_seen(self.session);
+    }
+}
+
+struct Silent;
+
+impl Console for Silent {
+    fn out(&mut self, _: &str) {}
+    fn warn(&mut self, _: &str) {}
+}

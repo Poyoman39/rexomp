@@ -119,6 +119,24 @@ pub enum LifecycleCommand {
         #[command(subcommand)]
         command: super::dashboard::DashboardCommand,
     },
+    #[command(
+        about = "Go through rexomp's settings and dashboard templates, resuming where you left off; --new: only what is new since you last did."
+    )]
+    Onboard {
+        #[arg(
+            long,
+            help = "Only the settings and templates new since you last went through it."
+        )]
+        new: bool,
+        #[arg(
+            long,
+            conflicts_with_all = ["new", "pane"],
+            help = "Mark what is new as seen, without going through it."
+        )]
+        dismiss: bool,
+        #[arg(long, help = "Open it in a pane beside the master and return at once.")]
+        pane: bool,
+    },
     #[command(name = "_run-agent", hide = true)]
     RunAgent {
         role: String,
@@ -400,6 +418,9 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         } => MasterCli::setup(&ctx, model.as_deref(), text, stdin, console),
         LifecycleCommand::Dashboard { command } => {
             super::dashboard::run(&session, &ctx, command, console)
+        }
+        LifecycleCommand::Onboard { new, dismiss, pane } => {
+            super::onboard::OnboardCli::run(&session, &ctx, new, dismiss, pane, console)
         }
         LifecycleCommand::RunAgent { role, file, model } => {
             MasterCli::run_agent(&session, &ctx, &role, &file, model.as_deref())

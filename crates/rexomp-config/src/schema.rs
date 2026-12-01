@@ -17,83 +17,100 @@ pub(crate) enum Kind {
     },
     Enum(&'static [&'static str]),
     StrList,
-    Table(&'static [(&'static str, Kind)]),
+    Table(Fields),
     /// An array of tables with these fields (`[[worktree.tasks.list]]`).
-    TableList(&'static [(&'static str, Kind)]),
+    TableList(Fields),
     /// `plugins`: the `enabled` list, then one free-form table per plugin, owned by that plugin.
     Plugins,
 }
+
+type Fields = &'static [(&'static str, Kind, &'static str)];
+
+const RC1: &str = "1.0.0-rc.1";
 
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
     max: 600_000,
 };
 
-pub(crate) const ROOT: &[(&str, Kind)] = &[
+pub(crate) const ROOT: Fields = &[
     (
         "user",
-        Kind::Table(&[("name", Kind::Str), ("language", Kind::Str)]),
+        Kind::Table(&[("name", Kind::Str, RC1), ("language", Kind::Str, RC1)]),
+        RC1,
     ),
     (
         "models",
         Kind::Table(&[
-            ("master", Kind::Str),
-            ("worker", Kind::Str),
-            ("ask", Kind::Str),
-            ("setup", Kind::Str),
-            ("dashboard", Kind::Str),
+            ("master", Kind::Str, RC1),
+            ("worker", Kind::Str, RC1),
+            ("ask", Kind::Str, RC1),
+            ("setup", Kind::Str, RC1),
+            ("dashboard", Kind::Str, RC1),
         ]),
+        RC1,
     ),
-    ("spawn", Kind::Table(&[("branch_template", Kind::Str)])),
+    (
+        "spawn",
+        Kind::Table(&[("branch_template", Kind::Str, RC1)]),
+        RC1,
+    ),
     // Shared with rexomp 0.x, same meaning: the personas plugin's name of a persona.
-    ("persona", Kind::Table(&[("name", Kind::Str)])),
+    ("persona", Kind::Table(&[("name", Kind::Str, RC1)]), RC1),
     (
         "worker",
-        Kind::Table(&[("respawn_note", Kind::Enum(&["silent", "message"]))]),
+        Kind::Table(&[("respawn_note", Kind::Enum(&["silent", "message"]), RC1)]),
+        RC1,
     ),
     (
         "inbox",
-        Kind::Table(&[("on_open", Kind::Enum(&["hold", "deliver"]))]),
+        Kind::Table(&[("on_open", Kind::Enum(&["hold", "deliver"]), RC1)]),
+        RC1,
     ),
     (
         "worktree",
         Kind::Table(&[
-            ("location", Kind::Enum(&["auto", "sibling", "zed"])),
-            ("dir", Kind::Str),
+            ("location", Kind::Enum(&["auto", "sibling", "zed"]), RC1),
+            ("dir", Kind::Str, RC1),
             (
                 "tasks",
                 Kind::Table(&[
-                    ("zed_tasks", Kind::Str),
-                    ("pinned", Kind::StrList),
+                    ("zed_tasks", Kind::Str, RC1),
+                    ("pinned", Kind::StrList, RC1),
                     (
                         "list",
                         Kind::TableList(&[
-                            ("label", Kind::Str),
-                            ("command", Kind::Str),
-                            ("args", Kind::StrList),
-                            ("cwd", Kind::Str),
+                            ("label", Kind::Str, RC1),
+                            ("command", Kind::Str, RC1),
+                            ("args", Kind::StrList, RC1),
+                            ("cwd", Kind::Str, RC1),
                         ]),
+                        RC1,
                     ),
                 ]),
+                RC1,
             ),
         ]),
+        RC1,
     ),
     (
         "editor",
-        Kind::Table(&[("command", Kind::Str), ("name", Kind::Str)]),
+        Kind::Table(&[("command", Kind::Str, RC1), ("name", Kind::Str, RC1)]),
+        RC1,
     ),
     (
         "timeouts",
         Kind::Table(&[
-            ("rex_ms", TIMEOUT),
-            ("git_ms", TIMEOUT),
-            ("git_worktree_ms", TIMEOUT),
-            ("fetch_interactive_ms", TIMEOUT),
-            ("fetch_background_ms", TIMEOUT),
-            ("gh_ms", TIMEOUT),
-            ("omp_config_ms", TIMEOUT),
-            ("omp_usage_ms", TIMEOUT),
+            ("rex_ms", TIMEOUT, RC1),
+            ("git_ms", TIMEOUT, RC1),
+            ("git_worktree_ms", TIMEOUT, RC1),
+            ("fetch_interactive_ms", TIMEOUT, RC1),
+            ("fetch_background_ms", TIMEOUT, RC1),
+            ("gh_ms", TIMEOUT, RC1),
+            ("omp_config_ms", TIMEOUT, RC1),
+            ("omp_usage_ms", TIMEOUT, RC1),
         ]),
+        RC1,
     ),
     (
         "ui",
@@ -101,20 +118,65 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
             (
                 "button_style",
                 Kind::Enum(&["top-icon", "outline", "pill", "notch", "two-tone"]),
+                RC1,
             ),
-            ("icons", Kind::Bool),
+            ("icons", Kind::Bool, RC1),
             (
                 "screensaver",
                 Kind::Table(&[
-                    ("enabled", Kind::Bool),
-                    ("idle_minutes", Kind::Int { min: 1, max: 1440 }),
+                    ("enabled", Kind::Bool, RC1),
+                    ("idle_minutes", Kind::Int { min: 1, max: 1440 }, RC1),
                 ]),
+                RC1,
             ),
-            ("work_band", Kind::Bool),
+            ("work_band", Kind::Bool, RC1),
         ]),
+        RC1,
     ),
-    ("plugins", Kind::Plugins),
+    ("plugins", Kind::Plugins, RC1),
 ];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyInfo {
+    pub path: String,
+    pub since: &'static str,
+    pub choice: Choice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Text,
+    Bool,
+    Enum(&'static [&'static str]),
+    Other,
+}
+
+pub fn keys() -> Vec<KeyInfo> {
+    collect_keys(ROOT, "")
+}
+
+fn collect_keys(fields: Fields, prefix: &str) -> Vec<KeyInfo> {
+    fields
+        .iter()
+        .flat_map(|(name, kind, since)| match kind {
+            Kind::Table(nested) => collect_keys(nested, &join(prefix, name)),
+            _ => vec![KeyInfo {
+                path: join(prefix, name),
+                since,
+                choice: to_choice(kind),
+            }],
+        })
+        .collect()
+}
+
+fn to_choice(kind: &Kind) -> Choice {
+    match kind {
+        Kind::Str => Choice::Text,
+        Kind::Bool => Choice::Bool,
+        Kind::Enum(values) => Choice::Enum(values),
+        _ => Choice::Other,
+    }
+}
 
 /// Settings of rexomp 0.x that share its config file; rexomp ignores them without a warning.
 const LEGACY: &[&str] = &[
@@ -142,11 +204,11 @@ pub(crate) fn kind_at(path: &[String]) -> Option<&'static Kind> {
     Some(kind)
 }
 
-fn field(fields: &'static [(&str, Kind)], name: &str) -> Option<&'static Kind> {
+fn field(fields: Fields, name: &str) -> Option<&'static Kind> {
     fields
         .iter()
-        .find(|(key, _)| *key == name)
-        .map(|(_, kind)| kind)
+        .find(|(key, _, _)| *key == name)
+        .map(|(_, kind, _)| kind)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -208,7 +270,7 @@ impl Check<'_> {
 
     /// Validates a table against `fields`; unknown keys warn, invalid values are dropped with an error.
     /// `projects` at the root is left to the caller.
-    pub fn table(&mut self, table: &DeTable<'_>, fields: &[(&str, Kind)], path: &str) -> Tree {
+    pub fn table(&mut self, table: &DeTable<'_>, fields: Fields, path: &str) -> Tree {
         let mut tree = Tree::new();
         for (key, value) in in_file_order(table) {
             let name = key.get_ref().as_ref();
@@ -217,8 +279,8 @@ impl Check<'_> {
             }
             let full = join(path, name);
             let at = self.offset(key);
-            match fields.iter().find(|(field, _)| *field == name) {
-                Some((_, kind)) => {
+            match fields.iter().find(|(field, _, _)| *field == name) {
+                Some((_, kind, _)) => {
                     if let Some(node) = self.value(value, kind, &full) {
                         tree.insert(name.to_owned(), node);
                     }
@@ -441,5 +503,30 @@ mod tests {
         ));
         assert!(kind_at(&path("plugins.deploy.env")).is_none());
         assert!(kind_at(&path("user.nope")).is_none());
+    }
+
+    #[test]
+    fn keys_lists_leaves_with_their_choice_and_version() {
+        let all = keys();
+        let entry = |path: &str| all.iter().find(|key| key.path == path).cloned();
+        assert_eq!(
+            entry("user.name"),
+            Some(KeyInfo {
+                path: "user.name".to_owned(),
+                since: "1.0.0-rc.1",
+                choice: Choice::Text,
+            })
+        );
+        assert_eq!(
+            entry("ui.icons").map(|key| (key.since, key.choice)),
+            Some(("1.0.0-rc.1", Choice::Bool))
+        );
+        assert_eq!(
+            entry("worktree.location").map(|key| (key.since, key.choice)),
+            Some(("1.0.0-rc.1", Choice::Enum(&["auto", "sibling", "zed"])))
+        );
+        assert_eq!(entry("plugins").map(|key| key.choice), Some(Choice::Other));
+        assert!(entry("ui.screensaver.enabled").is_some());
+        assert!(entry("ui.screensaver").is_none());
     }
 }

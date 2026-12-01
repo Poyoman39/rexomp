@@ -1,0 +1,326 @@
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::Rect;
+
+use super::{
+    Feature, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice, Wizard,
+    get_new_features,
+};
+use crate::templates::TEMPLATES;
+use crate::text::plain;
+
+const NOW: u64 = 1_764_590_400_000;
+
+#[derive(Default)]
+struct Recorder {
+    calls: Vec<String>,
+    refuse: bool,
+}
+
+impl OnboardingHost for Recorder {
+    fn set(&mut self, path: &str, raw: &str) -> Result<String, String> {
+        self.calls.push(format!("set {path}={raw}"));
+        if self.refuse {
+            Err(format!("{path}: refused"))
+        } else {
+            Ok(format!("{path} = {raw}"))
+        }
+    }
+
+    fn apply_templates(&mut self, names: &[&str]) -> Result<String, String> {
+        self.calls.push(format!("apply {}", names.join(",")));
+        if self.refuse {
+            Err("apply refused".to_owned())
+        } else {
+            Ok("applied".to_owned())
+        }
+    }
+
+    fn mark_done(&mut self, step: &str) {
+        self.calls.push(format!("done {step}"));
+    }
+
+    fn finish(&mut self) {
+        self.calls.push("finish".to_owned());
+    }
+}
+
+fn build_setting(
+    path: &str,
+    choice: SettingChoice,
+    current: Option<&str>,
+    detected: Option<&str>,
+) -> Setting {
+    Setting {
+        path: path.to_owned(),
+        since: "1.0.0-rc.1".to_owned(),
+        choice,
+        current: current.map(str::to_owned),
+        detected: detected.map(str::to_owned),
+    }
+}
+
+fn build_wizard(done: &[&str]) -> Wizard {
+    Wizard::new(OnboardingInput {
+        settings: vec![
+            build_setting("ui.icons", SettingChoice::Bool, Some("true"), None),
+            build_setting(
+                "ui.buttons",
+                SettingChoice::Enum(vec![
+                    "flat".to_owned(),
+                    "boxed".to_owned(),
+                    "none".to_owned(),
+                ]),
+                Some("boxed"),
+                None,
+            ),
+            build_setting("worktree.editor", SettingChoice::Text, None, Some("zed")),
+        ],
+        templates: TEMPLATES.iter().collect(),
+        done: done.iter().map(|step| (*step).to_owned()).collect(),
+        installed: vec!["issues".to_owned()],
+    })
+}
+
+fn press_all(wizard: &mut Wizard, host: &mut Recorder, keys: &[KeyCode]) -> Option<Outcome> {
+    keys.iter().fold(None, |outcome, key| {
+        outcome.or_else(|| wizard.press(*key, host))
+    })
+}
+
+fn render(wizard: &mut Wizard, columns: u16) -> String {
+    let area = Rect::new(0, 0, columns, 40);
+    let mut buf = Buffer::empty(area);
+    wizard.render(area, &mut buf, NOW);
+    plain(&buf)
+}
+
+#[test]
+fn settings_toggle_cycle_and_type_through_the_host() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder::default();
+    let keys = [
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Enter,
+        KeyCode::Backspace,
+        KeyCode::Char('s'),
+        KeyCode::Char('q'),
+        KeyCode::Enter,
+    ];
+    assert_eq!(press_all(&mut wizard, &mut host, &keys), None);
+    assert_eq!(
+        host.calls,
+        [
+            "set ui.icons=false",
+            "set ui.buttons=none",
+            "set ui.buttons=flat",
+            "set worktree.editor=zesq"
+        ]
+    );
+    assert_eq!(wizard.settings[2].current.as_deref(), Some("zesq"));
+    assert_eq!(wizard.status, Some(Ok("worktree.editor = zesq".to_owned())));
+}
+
+#[test]
+fn escape_cancels_a_text_input_without_leaving() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder::default();
+    let keys = [
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Enter,
+        KeyCode::Char('x'),
+        KeyCode::Esc,
+    ];
+    assert_eq!(press_all(&mut wizard, &mut host, &keys), None);
+    assert!(host.calls.is_empty());
+    assert_eq!(wizard.input, None);
+    assert_eq!(wizard.settings[2].current, None);
+}
+
+#[test]
+fn a_refused_setting_keeps_its_value_and_shows_the_error() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder {
+        refuse: true,
+        ..Recorder::default()
+    };
+    assert_eq!(wizard.press(KeyCode::Enter, &mut host), None);
+    assert_eq!(wizard.settings[0].current.as_deref(), Some("true"));
+    assert_eq!(wizard.status, Some(Err("ui.icons: refused".to_owned())));
+    assert!(render(&mut wizard, 100).contains("ui.icons: refused"));
+}
+
+#[test]
+fn going_through_every_step_applies_the_picked_templates_and_finishes() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder::default();
+    let keys = [
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+    ];
+    assert_eq!(
+        press_all(&mut wizard, &mut host, &keys),
+        Some(Outcome::Finished)
+    );
+    assert_eq!(
+        host.calls,
+        [
+            "done settings",
+            "apply worktrees",
+            "done templates",
+            "finish"
+        ]
+    );
+}
+
+#[test]
+fn no_picked_template_moves_on_without_applying() {
+    let mut wizard = build_wizard(&["settings"]);
+    let mut host = Recorder::default();
+    assert_eq!(
+        wizard.press(KeyCode::Enter, &mut host),
+        Some(Outcome::Finished)
+    );
+    assert_eq!(host.calls, ["done templates", "finish"]);
+}
+
+#[test]
+fn a_refused_apply_stays_on_the_templates_step() {
+    let mut wizard = build_wizard(&["settings"]);
+    let mut host = Recorder {
+        refuse: true,
+        ..Recorder::default()
+    };
+    assert_eq!(
+        press_all(
+            &mut wizard,
+            &mut host,
+            &[KeyCode::Char(' '), KeyCode::Enter]
+        ),
+        None
+    );
+    assert_eq!(host.calls, ["apply issues"]);
+    assert_eq!(super::STEPS[wizard.step].name, "templates");
+}
+
+#[test]
+fn finished_and_empty_steps_are_skipped_and_theme_is_never_reached() {
+    let wizard = build_wizard(&["settings"]);
+    assert_eq!(super::STEPS[wizard.step].name, "templates");
+    assert!(build_wizard(&["settings", "templates"]).is_over());
+    let empty = Wizard::new(OnboardingInput {
+        settings: Vec::new(),
+        templates: TEMPLATES.iter().collect(),
+        done: Vec::new(),
+        installed: Vec::new(),
+    });
+    assert_eq!(super::STEPS[empty.step].name, "templates");
+}
+
+#[test]
+fn skip_finishes_and_later_leaves_without_a_call() {
+    let mut host = Recorder::default();
+    assert_eq!(
+        build_wizard(&[]).press(KeyCode::Char('s'), &mut host),
+        Some(Outcome::Skipped)
+    );
+    assert_eq!(host.calls, ["finish"]);
+    [KeyCode::Char('q'), KeyCode::Esc]
+        .into_iter()
+        .for_each(|key| {
+            let mut host = Recorder::default();
+            assert_eq!(
+                build_wizard(&[]).press(key, &mut host),
+                Some(Outcome::Later)
+            );
+            assert!(host.calls.is_empty());
+        });
+}
+
+#[test]
+fn the_templates_step_previews_the_highlighted_template() {
+    let mut wizard = build_wizard(&["settings"]);
+    let mut host = Recorder::default();
+    let first = render(&mut wizard, 140);
+    assert!(first.contains("[ ] issues  installed"), "{first}");
+    assert!(first.contains("template issues · sample data"), "{first}");
+    assert!(first.contains("↑↓ move · ␣ pick"), "{first}");
+    wizard.press(KeyCode::Down, &mut host);
+    let second = render(&mut wizard, 140);
+    assert!(
+        second.contains("template worktrees · sample data"),
+        "{second}"
+    );
+}
+
+#[test]
+fn the_settings_step_shows_current_values_and_detected_suggestions() {
+    let text = render(&mut build_wizard(&[]), 100);
+    assert!(text.contains("ui.icons         true"), "{text}");
+    assert!(text.contains("zed (detected)"), "{text}");
+    assert!(
+        text.contains("↑↓ move · ⏎ change/next · s skip all · q later"),
+        "{text}"
+    );
+    assert!(text.contains("theme"), "{text}");
+}
+
+fn to_keys(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(path, since)| ((*path).to_owned(), (*since).to_owned()))
+        .collect()
+}
+
+fn to_names(features: &[Feature]) -> Vec<String> {
+    features
+        .iter()
+        .map(|feature| format!("{} {} {}", feature.kind, feature.name, feature.description))
+        .collect()
+}
+
+#[test]
+fn new_features_are_those_after_seen_up_to_current() {
+    let keys = to_keys(&[
+        ("ui.icons", "1.0.0-rc.1"),
+        ("worktree.editor", "1.0.0-rc.1"),
+    ]);
+    assert_eq!(
+        to_names(&get_new_features("0.16.0", "1.0.0-rc.1", &keys)),
+        [
+            "setting ui.icons ui",
+            "setting worktree.editor worktree",
+            "template issues Your Notion tickets (Stories, Feature feedback) and the GitHub PRs awaiting your review",
+            "template worktrees Workers grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
+        ]
+    );
+    assert!(get_new_features("1.0.0-rc.1", "1.0.0-rc.1", &keys).is_empty());
+    assert!(get_new_features("1.1.0", "1.0.0-rc.1", &keys).is_empty());
+}
+
+#[test]
+fn skipping_versions_shows_every_one_in_between_and_ignores_bad_versions() {
+    let keys = to_keys(&[
+        ("ui.icons", "1.0.0-rc.1"),
+        ("ui.theme", "1.1.0"),
+        ("inbox.on_open", "1.2.0"),
+        ("ui.later", "1.3.0"),
+        ("ui.broken", "soon"),
+    ]);
+    assert_eq!(
+        to_names(&get_new_features("1.0.0", "1.2.0", &keys)),
+        ["setting ui.theme ui", "setting inbox.on_open inbox"]
+    );
+    assert!(get_new_features("unknown", "1.2.0", &keys).is_empty());
+}
