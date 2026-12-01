@@ -205,6 +205,21 @@ pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         ButtonStyle::Notch => notch(buf, area, face, look, state),
         ButtonStyle::TwoTone => two_tone(buf, area, face, look, state),
     }
+    clear_edge_backgrounds(buf, area);
+}
+
+fn clear_edge_backgrounds(buf: &mut Buffer, area: Rect) {
+    let columns = [area.x, area.right() - 1];
+    columns
+        .iter()
+        .flat_map(|&x| (area.y..area.bottom()).map(move |y| (x, y)))
+        .for_each(|position| {
+            let cell = &mut buf[position];
+            if cell.symbol() == " " && cell.bg != Color::Reset {
+                let color = cell.bg;
+                cell.set_symbol("█").set_fg(color).set_bg(Color::Reset);
+            }
+        });
 }
 
 fn shade((red, green, blue): (u8, u8, u8), factor: f32) -> Color {

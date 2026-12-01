@@ -45,32 +45,32 @@ fn every_design_puts_its_icon_label_and_key_where_the_sheet_shows() {
         (
             ButtonStyle::Pill,
             true,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n \u{f408}   Open PR    p\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█\u{f408}   Open PR    p█\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
         (
             ButtonStyle::Pill,
             false,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n p     Open PR\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█p     Open PR   █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
         (
             ButtonStyle::Notch,
             true,
-            "   ──────────────╮\n \u{f408}    Open PR    │\n   ────────── p ─╯\n",
+            "█  ──────────────╮\n█\u{f408}    Open PR    │\n█  ────────── p ─╯\n",
         ),
         (
             ButtonStyle::Notch,
             false,
-            "   ──────────────╮\n p    Open PR    │\n   ──────────────╯\n",
+            "█  ──────────────╮\n█p    Open PR    │\n█  ──────────────╯\n",
         ),
         (
             ButtonStyle::TwoTone,
             true,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n \u{f408}    Open PR p\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█\u{f408}    Open PR p  █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
         (
             ButtonStyle::TwoTone,
             false,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n p     Open PR\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█p     Open PR   █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
     ];
     for (style, icons, expected) in cases {
@@ -110,6 +110,24 @@ fn every_state_of_every_design_looks_different_in_the_same_place() {
             }
         }
     }
+}
+
+#[test]
+fn no_design_paints_a_background_in_its_first_or_last_column() {
+    ButtonStyle::ALL.iter().for_each(|&style| {
+        [true, false].iter().for_each(|&icons| {
+            State::NAMES.iter().for_each(|name| {
+                let buf = button(style, icons, State::named(name));
+                let painted =
+                    (0..3).any(|y| [0, 17].iter().any(|&x| buf[(x, y)].bg != Color::Reset));
+                assert!(
+                    !painted,
+                    "{} icons={icons} {name} paints an edge",
+                    style.name()
+                );
+            });
+        });
+    });
 }
 
 #[test]
