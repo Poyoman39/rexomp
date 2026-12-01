@@ -173,10 +173,10 @@ pub fn width(label: &str) -> u16 {
 /// `None` for one that does not fit in `area`.
 pub fn place(area: Rect, widths: &[u16]) -> Vec<Option<Rect>> {
     let lines = get_lines(area.width, widths);
-    let grown = get_grown_widths(area.width, widths, &lines);
+    let sizes = get_justified_widths(area.width, widths, &lines);
     lines
         .iter()
-        .zip(&grown)
+        .zip(&sizes)
         .scan((0u16, 0u16), |(current, x), (&line, &w)| {
             let left = if line == *current { *x } else { 0 };
             (*current, *x) = (line, left.saturating_add(w).saturating_add(1));
@@ -208,8 +208,11 @@ fn get_lines(width: u16, widths: &[u16]) -> Vec<u16> {
         .collect()
 }
 
-fn get_grown_widths(width: u16, widths: &[u16], lines: &[u16]) -> Vec<u16> {
+fn get_justified_widths(width: u16, widths: &[u16], lines: &[u16]) -> Vec<u16> {
     let last = lines.last().copied().unwrap_or(0);
+    if last == 0 {
+        return widths.to_vec();
+    }
     let full: Vec<Vec<u16>> = (0..last)
         .map(|line| grow_line(width, widths, lines, line, None))
         .collect();
@@ -243,11 +246,7 @@ fn grow_line(
         .zip(0u16..)
         .map(|(&natural, index)| {
             let extra = free / count + u16::from(index < free % count);
-            let max = widest
-                .map_or(natural.saturating_mul(2), |above| {
-                    above.min(natural.saturating_mul(2))
-                })
-                .max(natural);
+            let max = widest.map_or(u16::MAX, |above| above.max(natural));
             natural.saturating_add(extra).min(max)
         })
         .collect()
@@ -478,6 +477,21 @@ fn pill_edges(buf: &mut Buffer, area: Rect, colors: &[Color]) {
         put(buf, x, area.y, top, Style::new().fg(color));
         put(buf, x, area.y + 2, bottom, Style::new().fg(color));
     }
+    [
+        (area.x, colors.first(), "▐"),
+        (area.right() - 1, colors.last(), "▌"),
+    ]
+    .into_iter()
+    .filter_map(|(x, color, side)| color.map(|&color| (x, color, side)))
+    .for_each(|(x, color, side)| {
+        put(
+            buf,
+            x,
+            area.y + 1,
+            side,
+            Style::new().fg(color).bg(Color::Reset),
+        );
+    });
 }
 
 fn pill(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
@@ -506,7 +520,6 @@ fn pill(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State)
             }
         })
         .collect();
-    pill_edges(buf, area, &colors);
     let y = area.y + 1;
     let ink = if state.disabled { MUTED } else { WHITE };
     put(
@@ -536,6 +549,7 @@ fn pill(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State)
             Style::new().bg(end).fg(ink).add_modifier(Modifier::BOLD),
         );
     }
+    pill_edges(buf, area, &colors);
 }
 
 fn notch(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
@@ -602,7 +616,6 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
     let colors: Vec<Color> = (0..area.width)
         .map(|i| if i < 3 { segment } else { body })
         .collect();
-    pill_edges(buf, area, &colors);
     let (x, y, width) = (area.x, area.y + 1, area.width);
     let ink = if state.disabled { MUTED } else { WHITE };
     put(
@@ -652,6 +665,7 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
             Style::new().fg(key).bg(body).add_modifier(Modifier::BOLD),
         );
     }
+    pill_edges(buf, area, &colors);
 }
 
 /// `rexomp dashboard demo buttons`: every design in every state, side by side.
