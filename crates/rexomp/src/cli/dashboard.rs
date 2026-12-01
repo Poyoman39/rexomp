@@ -557,7 +557,8 @@ sparkline: field, window\n  text: source text (markdown: # headings, - lists, `c
 sections: sections = [panel ids] drawn one under the other inside this panel, each under its icon and title (the Work pane)\n\n\
 Templates: {{path}}, {{path|format}}, {{flag|text if set}}, {{flag|then|else}}, {{meta.x}}, {{source:<id>|count}}, {{source:<id>/meta.x}}, {{project}}, {{now|time}}, \
 {{fetched_at|ago}}, {{stale| · stale}}, {{refreshing|…}}.\nFormats: {formats}, trunc:N, join:SEP, \"#{{}}\" patterns.\nStyles: {styles}; \
-style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}.\n\
+style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}; \
+colors also as #rrggbb, backgrounds as bg:<color>. [styles] selected (the focused row), selected_inactive.\n\
 Expressions: comparisons, &&, ||, !, in [..], + -, field paths (row fields, meta.x, width, height, need).\n\
 Actions: {actions}. jump target \"{{worker}}\"; open_url target; run command = [argv] (pane = true for a service pane); \
 send_to_master text; send_to_agent target (a block) + text; copy text; open_editor target (a path, editor.command); \
