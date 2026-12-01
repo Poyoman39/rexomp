@@ -667,8 +667,8 @@ struct DashHost {
     omp_deadline: Duration,
     /// Keeps the last good config file when an edit breaks it.
     loader: std::sync::Mutex<rexomp_config::Loader>,
-    /// `editor.command`.
-    editor: String,
+    /// `editor.command` resolved, or why it cannot run.
+    editor: Result<rexomp_client::editor::Editor, String>,
     gh_deadline: Duration,
     tasks_config: TasksConfig,
     /// Per transcript: bytes read, tokens and dollars so far.
@@ -740,7 +740,7 @@ impl DashHost {
             git_deadline: timeouts.git,
             omp_deadline: Duration::from_secs(30),
             loader: std::sync::Mutex::new(rexomp_config::Loader::default()),
-            editor: session.config.editor(),
+            editor: rexomp_client::editor::Editor::from_config(&session.config),
             gh_deadline: timeouts.gh,
             tasks_config: TasksConfig::from(&session.config),
             usage: std::sync::Mutex::new(HashMap::new()),
@@ -1196,11 +1196,19 @@ impl DashHost {
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .collect::<Vec<_>>()
             .join(" ");
-        let (editor_label, editor_kind) = Self::editor_button(&self.editor);
+        let (editor_label, editor_kind, editor_ready) = match &self.editor {
+            Ok(editor) => (
+                format!("Open in {}", editor.name),
+                editor.kind.clone(),
+                true,
+            ),
+            Err(_) => ("Set editor.command".to_owned(), "editor".to_owned(), false),
+        };
         let mut data = Self::meta(json!({
             "kind": format!("[{}]", worker.kind), "title": worker.title, "branch": worker.branch,
             "slug": worker.slug, "block": worker.block, "worktree": worker.worktree,
             "base": worker.base, "editor_label": editor_label, "editor_kind": editor_kind,
+            "editor_ready": editor_ready, "editor_problem": self.editor.as_ref().err(),
         }));
         if !task.is_empty() {
             data.items.push(
@@ -1211,29 +1219,6 @@ impl DashHost {
             );
         }
         Ok(data)
-    }
-
-    /// rexomp 0.x's editor button: `Open in VS Code` for `code`, else `Open in <Program>`.
-    fn editor_button(command: &str) -> (String, &'static str) {
-        let program = command
-            .split_whitespace()
-            .next()
-            .and_then(|program| program.rsplit('/').next())
-            .filter(|program| !program.is_empty());
-        match program {
-            Some("code") => ("Open in VS Code".to_owned(), "vscode"),
-            Some(program) => {
-                let mut chars = program.chars();
-                let name: String = chars
-                    .next()
-                    .into_iter()
-                    .flat_map(char::to_uppercase)
-                    .chain(chars)
-                    .collect();
-                (format!("Open in {name}"), "editor")
-            }
-            None => ("Open in editor".to_owned(), "editor"),
-        }
     }
 
     /// The agent's `todo` list (its report, else the transcript's last `todo` result), with the
@@ -1969,9 +1954,13 @@ impl Host for DashHost {
                 }
             }
             Request::OpenEditor(path) => {
-                let mut words = self.editor.split_whitespace();
-                let program = words.next().ok_or("no editor.command")?;
-                let args: Vec<&str> = words.chain(std::iter::once(path.as_str())).collect();
+                let editor = self.editor.as_ref().map_err(Clone::clone)?;
+                let (program, args) = editor.argv.split_first().ok_or("no editor.command")?;
+                let args: Vec<&str> = args
+                    .iter()
+                    .map(String::as_str)
+                    .chain(std::iter::once(path.as_str()))
+                    .collect();
                 Detached::spawn(
                     Path::new(program),
                     args,
@@ -1979,8 +1968,13 @@ impl Host for DashHost {
                     &self.run_cwd(),
                     &self.dir.logs().join("editor.log"),
                 )
-                .map_err(|e| format!("{program}: {e}"))?;
-                Ok(Some(format!("Opened {path}")))
+                .map_err(|e| {
+                    format!(
+                        "{program}: {e}; fix it with {}",
+                        rexomp_client::editor::Editor::FIX
+                    )
+                })?;
+                Ok(Some(format!("Opened {path} in {}", editor.name)))
             }
             Request::Quit => Ok(None),
             Request::Plugin(name) => Err(format!("{name}: plugin actions come with plugins")),
