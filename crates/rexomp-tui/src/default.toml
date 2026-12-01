@@ -33,7 +33,8 @@ group_by = "group"
 groups = ["Working", "Waiting", "Finished", "Open", "No tab", "Removing"]
 number_rows = true
 row_keys = "digits"
-row_action = { action = "jump", target = "{worker}" }
+# A worker being removed ignores actions (rexomp 0.16).
+row_action = { action = "jump", target = "{worker}", when = "status != 'removing'" }
 height = { min = 2, max = "rows", priority = 3 }
 header_row = true
 hint = "¹⁻⁹ jump"

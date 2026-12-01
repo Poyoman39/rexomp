@@ -449,3 +449,91 @@ fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
         Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
     );
 }
+
+#[test]
+fn the_selected_row_is_tinted_and_bold_keeping_its_colors_and_bold_only_when_unfocused() {
+    use ratatui::style::{Color, Modifier};
+    let mut dash = work_pane();
+    render(&mut dash, 80, 30);
+    let cell_of = |dash: &mut Dashboard, text: &str| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 30));
+        dash.render(buf.area, &mut buf, NOW);
+        let screen = plain(&buf);
+        let y = screen.lines().position(|l| l.contains(text)).unwrap() as u16;
+        let x = screen
+            .lines()
+            .nth(y as usize)
+            .unwrap()
+            .find('▸')
+            .map(|b| screen.lines().nth(y as usize).unwrap()[..b].chars().count())
+            .unwrap() as u16;
+        buf[(x + 2, y)].clone()
+    };
+    assert_eq!(dash.key("Tab"), None);
+    let focused = cell_of(&mut dash, "▸ dev");
+    assert_eq!(focused.bg, Color::Rgb(40, 44, 56));
+    assert!(focused.modifier.contains(Modifier::BOLD));
+    assert!(!focused.modifier.contains(Modifier::REVERSED));
+    let other = cell_of(&mut dash, "▸ test");
+    assert_eq!(other.bg, Color::Reset);
+    // Back on the buttons: the row stays selected, bold only.
+    assert_eq!(dash.key("Tab"), None);
+    let unfocused = cell_of(&mut dash, "▸ dev");
+    assert_eq!(unfocused.bg, Color::Reset);
+    assert!(unfocused.modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn a_definition_can_restyle_the_selection() {
+    use ratatui::style::{Color, Modifier};
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        LayerText {
+            file: None,
+            text: "version = 1\n[styles]\nselected = \"reverse\"\n".to_owned(),
+        },
+    ])
+    .unwrap();
+    assert_eq!(def.styles["selected"], "reverse");
+    assert_eq!(def.styles["selected_inactive"], "bold");
+    let broken = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        LayerText {
+            file: None,
+            text: "version = 1\n[styles]\nselected = \"bg:#zz0000\"\n".to_owned(),
+        },
+    ])
+    .unwrap_err();
+    assert!(
+        broken[0]
+            .to_string()
+            .contains("styles.selected: unknown style \"bg:#zz0000\""),
+        "{broken:?}"
+    );
+    let style = crate::theme::Theme::get("bold bg:#282c38 #ff0000");
+    assert_eq!(style.bg, Some(Color::Rgb(40, 44, 56)));
+    assert_eq!(style.fg, Some(Color::Rgb(255, 0, 0)));
+    assert!(style.add_modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn a_worker_being_removed_says_so_and_ignores_actions() {
+    let mut dash = master();
+    dash.set_data(
+        "builtin:workers.active",
+        records(json!([
+            {"slug": "old", "name": "old", "status": "removing", "group": "Removing", "dot": "●",
+             "tab": "open", "age": 60, "activity": "removing…", "worker": "session:s|window:9", "created_at": 1},
+        ])),
+    );
+    let screen = render(&mut dash, 80, 22);
+    assert!(screen.contains("removing…"), "{screen}");
+    assert_eq!(dash.key("1"), None);
+    assert_eq!(dash.click(10, 4), None);
+}
