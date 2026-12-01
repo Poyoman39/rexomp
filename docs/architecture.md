@@ -1032,7 +1032,8 @@ location = "auto"               # auto | sibling | zed
 rex_ms = 3000                   # fetch_background_ms, gh_ms, omp_config_ms, omp_usage_ms
 
 [ui]
-button_style = "two-tone"
+button_style = "two-tone"       # top-icon | outline | pill | notch | two-tone
+icons = true
 screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
 
@@ -1816,7 +1817,7 @@ These come from eclips (Spec §7.4, lesson 8) and are enforced in the shell's `L
 - no emoji in data; Nerd Font icons only for chrome, with ASCII fallbacks when `ui.icons = false`;
 - ratatui's diff renderer replaces eclips' one-`printf`-per-frame rule.
 
-Theme: btop look, with rounded borders, dim chrome, two-tone or outline pill buttons with key caps (`[ui] button_style`), and a spinner.
+Theme: btop look, with rounded borders, dim chrome, five button designs with key caps (`[ui] button_style`: `top-icon`, `outline`, `pill`, `notch`, `two-tone`; `ui.icons = false` puts the key letter in place of the icon), and a spinner.
 
 ### 17.5 Screensaver
 
