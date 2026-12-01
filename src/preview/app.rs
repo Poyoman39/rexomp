@@ -122,6 +122,7 @@ pub struct App {
     extras: Option<Extras>,
     loading_extras: Option<String>,
     refreshing: bool,
+    pub loaded: bool,
     pub busy: Option<String>,
     pub assistant: Option<Vec<String>>,
     pub panel: Panel,
@@ -167,6 +168,7 @@ impl App {
             extras: None,
             loading_extras: None,
             refreshing: false,
+            loaded: false,
             busy: None,
             assistant: None,
             panel: Panel::Worktrees,
@@ -190,7 +192,7 @@ impl App {
     }
 
     pub fn pending(&self) -> bool {
-        self.busy.is_some() || self.extras_loading()
+        !self.loaded || self.busy.is_some() || self.extras_loading()
     }
 
     pub fn extras_loading(&self) -> bool {
@@ -239,6 +241,7 @@ impl App {
                 entries,
             } => {
                 self.refreshing = false;
+                self.loaded = true;
                 self.titles = titles;
                 self.refreshed(rows, entries);
             }

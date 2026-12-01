@@ -5,6 +5,8 @@ mod first_start;
 mod git;
 mod github;
 mod issue;
+mod loading;
+mod loading_demo;
 mod notion;
 mod persona;
 mod plugin;
@@ -84,6 +86,8 @@ enum Action {
     },
     #[command(about = "Follow an omp session transcript live")]
     View { transcript: std::path::PathBuf },
+    #[command(hide = true)]
+    LoadingDemo,
 }
 
 #[derive(Subcommand)]
@@ -228,6 +232,7 @@ fn execute(action: Option<Action>) -> Result<()> {
             ProjectAction::Start => project::start(),
             ProjectAction::Open => project::open(),
         },
+        Some(Action::LoadingDemo) => loading_demo::run(),
         Some(Action::View { transcript }) => view::run(&transcript),
     }
 }

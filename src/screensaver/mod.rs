@@ -1,5 +1,5 @@
 mod saver;
-mod sprite;
+pub mod sprite;
 
 use ratatui::buffer::Buffer;
 use saver::Saver;

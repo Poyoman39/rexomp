@@ -82,6 +82,41 @@ pub const SLEEP: Sprite = [
     "#..##..##...####.",
 ];
 
+pub type Mini = [&'static str; 8];
+
+pub const MINI_STAND: Mini = [
+    ".....####",
+    ".....#o##",
+    ".....####",
+    "...###.#.",
+    ".######..",
+    "##.####..",
+    "....#.#..",
+    "...##.##.",
+];
+
+pub const MINI_CHOMP: Mini = [
+    ".....####",
+    ".....#o##",
+    ".....##..",
+    "...######",
+    ".######..",
+    "##.####..",
+    "....#.#..",
+    "...##.##.",
+];
+
+pub const MINI_SLEEP: Mini = [
+    ".........",
+    ".........",
+    ".........",
+    ".........",
+    "......###",
+    "..####o##",
+    ".########",
+    "##.##.##.",
+];
+
 const EYE: Color = Color::Rgb(26, 24, 46);
 const MOON: Color = Color::Rgb(240, 198, 116);
 
@@ -124,8 +159,14 @@ pub const ECLIPS: [Sprite; 2] = [
     ],
 ];
 
-pub fn pixel(rows: &Sprite, flip: bool, column: i32, row: i32) -> Option<u8> {
-    let column = usize::try_from(if flip { 16 - column } else { column }).ok()?;
+pub fn pixel(rows: &[&str], flip: bool, column: i32, row: i32) -> Option<u8> {
+    let width = rows.first().map_or(0, |first| first.len());
+    let column = usize::try_from(if flip {
+        i32::try_from(width).unwrap_or(0) - 1 - column
+    } else {
+        column
+    })
+    .ok()?;
     let row = usize::try_from(row).ok()?;
     match rows.get(row)?.as_bytes().get(column)? {
         b'.' => None,
@@ -134,7 +175,7 @@ pub fn pixel(rows: &Sprite, flip: bool, column: i32, row: i32) -> Option<u8> {
 }
 
 pub struct Pose {
-    pub rows: &'static Sprite,
+    pub rows: &'static [&'static str],
     pub flip: bool,
     pub x: i32,
     pub y: i32,
@@ -142,10 +183,19 @@ pub struct Pose {
 }
 
 impl Pose {
+    fn size(&self) -> (i32, i32) {
+        let width = self.rows.first().map_or(0, |first| first.len());
+        (
+            i32::try_from(width).unwrap_or(0),
+            i32::try_from(self.rows.len()).unwrap_or(0),
+        )
+    }
+
     pub fn covered(&self) -> Vec<(i32, i32)> {
+        let (width, height) = self.size();
         let top = self.y.div_euclid(2);
-        (top..=top + 8)
-            .flat_map(|cell_y| (self.x..self.x + WIDTH).map(move |cell_x| (cell_x, cell_y)))
+        (top..=top + height / 2)
+            .flat_map(|cell_y| (self.x..self.x + width).map(move |cell_x| (cell_x, cell_y)))
             .filter(|&(cell_x, cell_y)| {
                 let (column, row) = (cell_x - self.x, 2 * cell_y - self.y);
                 pixel(self.rows, self.flip, column, row).is_some()
@@ -170,9 +220,10 @@ impl Pose {
     pub fn draw(&self, buffer: &mut Buffer) {
         let glow = Color::Rgb(46, 44, 74);
         let area = buffer.area;
+        let (width, height) = self.size();
         let top = self.y.div_euclid(2);
-        (top - 1..=top + 8)
-            .flat_map(|cell_y| (self.x - 1..=self.x + WIDTH).map(move |cell_x| (cell_x, cell_y)))
+        (top - 1..=top + height / 2)
+            .flat_map(|cell_y| (self.x - 1..=self.x + width).map(move |cell_x| (cell_x, cell_y)))
             .filter_map(|(cell_x, cell_y)| {
                 let x = u16::try_from(cell_x).ok().filter(|x| *x < area.width)?;
                 let y = u16::try_from(cell_y).ok().filter(|y| *y < area.height)?;

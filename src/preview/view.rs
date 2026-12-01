@@ -1,6 +1,6 @@
 use super::app::{App, Entry, Modal, Panel, Row};
 use crate::session::State;
-use crate::{button, ui};
+use crate::{button, loading, ui};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -108,15 +108,19 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
     ])
     .areas(inner);
     app.areas.lists[panel.index()] = list;
-    frame.render_stateful_widget(
-        List::new(items).highlight_style(if active {
-            Style::new().reversed()
-        } else {
-            Style::new().bold()
-        }),
-        list,
-        &mut app.states[panel.index()],
-    );
+    if app.loaded {
+        frame.render_stateful_widget(
+            List::new(items).highlight_style(if active {
+                Style::new().reversed()
+            } else {
+                Style::new().bold()
+            }),
+            list,
+            &mut app.states[panel.index()],
+        );
+    } else {
+        loading::draw_dream(frame, list);
+    }
     if active {
         let selected = app.focus.button(App::bar_zone(panel), buttons.len());
         app.areas.buttons = button::row(frame, bar, &buttons, app.theme, app.hover, selected);
