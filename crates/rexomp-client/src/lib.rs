@@ -11,6 +11,9 @@ pub mod lifecycle;
 /// `rexomp memory`: overlay reads, queued writes, client-side merge (§6.5).
 pub mod memory;
 
+/// Plugins: built-ins here, external ones through the core (§16.6).
+pub mod plugins;
+
 /// Connection, handshake, kick and subscriptions.
 pub mod rpc;
 

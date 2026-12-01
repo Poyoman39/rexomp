@@ -386,6 +386,105 @@ fn assert_wrapped(scratch: &Scratch) {
     assert!(!scratch.rex.alive(&worker.block.clone().unwrap()));
 }
 
+/// A plugin whose hooks answer as told, recording each call.
+struct Hooks {
+    manifest: rexomp_plugin::manifest::Manifest,
+    answer: fn(&str) -> Result<serde_json::Value, rexomp_plugin::api::PluginError>,
+    calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl rexomp_plugin::api::Plugin for Hooks {
+    fn manifest(&self) -> &rexomp_plugin::manifest::Manifest {
+        &self.manifest
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        _: serde_json::Value,
+        _: std::time::Duration,
+    ) -> Result<serde_json::Value, rexomp_plugin::api::PluginError> {
+        self.calls.lock().unwrap().push(method.to_owned());
+        (self.answer)(method)
+    }
+}
+
+fn with_hooks(
+    answer: fn(&str) -> Result<serde_json::Value, rexomp_plugin::api::PluginError>,
+) -> (Scratch, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let calls = std::sync::Arc::default();
+    let manifest = rexomp_plugin::manifest::Manifest::parse(
+        "name = \"tracker\"\nversion = \"1\"\napi = 1\ncommand = [\"x\"]\ncontributes = [\"hook\"]\nhooks = [\"pre_spawn\", \"post_spawn\", \"pre_wrap\", \"post_wrap\"]\n",
+    )
+    .unwrap();
+    let plugin = Hooks {
+        manifest,
+        answer,
+        calls: std::sync::Arc::clone(&calls),
+    };
+    (
+        Scratch::new().with_plugins(vec![std::sync::Arc::new(plugin)]),
+        calls,
+    )
+}
+
+#[test]
+fn a_pre_hook_veto_refuses_before_anything_changes() {
+    let (scratch, _) = with_hooks(|method| match method {
+        "hook/preSpawn" => Ok(serde_json::json!({ "veto": "no ticket", "guide": "link one" })),
+        _ => Ok(serde_json::Value::Null),
+    });
+    let refused = spawn(&scratch, "w").unwrap_err();
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused
+            .message
+            .contains("spawn refused by tracker: no ticket\nlink one")
+    );
+    assert!(!scratch.worktree("w").exists());
+    assert!(state(&scratch).workers.is_empty());
+
+    let (scratch, _) = with_hooks(|method| match method {
+        "hook/preWrap" => Ok(serde_json::json!({ "veto": "ticket not in review" })),
+        _ => Ok(serde_json::Value::Null),
+    });
+    spawn(&scratch, "w").unwrap();
+    commit_and_push(&scratch, "w");
+    put_summary(&scratch.master(), "w", SUMMARY);
+    scratch.gh.set(super::fakes::FakeGh::timeout());
+    let refused = wrap(&scratch, "w", WrapResult::Success).unwrap_err();
+    assert_eq!(refused.code, 2);
+    assert!(refused.message.contains("ticket not in review"));
+    assert!(scratch.worktree("w").exists());
+    assert_eq!(pings(&scratch), 0);
+}
+
+#[test]
+fn a_failed_post_wrap_hook_fails_its_step_and_every_other_step_runs() {
+    let (scratch, calls) = with_hooks(|method| match method {
+        "hook/postWrap" => Err(rexomp_plugin::api::PluginError::failed(
+            "tracker",
+            "status API down",
+        )),
+        _ => Ok(serde_json::Value::Null),
+    });
+    assert_eq!(
+        spawn_push_wrap(&scratch),
+        WrapOutcome::Partial(vec![WrapStep::Hooks])
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            "hook/preSpawn",
+            "hook/postSpawn",
+            "hook/preWrap",
+            "hook/postWrap"
+        ]
+    );
+    assert_eq!(pings(&scratch), 1);
+    assert!(!scratch.worktree("w").exists());
+}
+
 #[test]
 fn two_workers_wrap_at_the_same_time() {
     let scratch = Scratch::new();
@@ -622,7 +721,7 @@ fn init_wait_reports_the_exit_and_reinit_refuses_what_it_cannot_restart() {
         Init::restart(&ctx, "w", &mut Lines::default())
             .unwrap_err()
             .message
-            .contains("no init.sh")
+            .contains("no init for demo")
     );
 
     let scratch = Scratch::new().with_init("exit 3\n");

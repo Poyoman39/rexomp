@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rexomp_domain::layout::sim::Sim;
 use rexomp_domain::layout::{Dir, Place, RexView};
@@ -13,6 +13,10 @@ use rexomp_domain::ports::{
     Pr, PrState, Rex, SessionInfo, Side, Status, Terminal, WorktreeEntry, WorktreeStart,
 };
 use rexomp_memory::Kit;
+use rexomp_plugin::api::{Context, NoServices};
+use rexomp_plugin::catalog::Catalog;
+use rexomp_plugin::external::ProcessSpawner;
+use rexomp_plugin::host::{Plugins, Setup};
 use rexomp_store::clock::FixedClock;
 use rexomp_store::paths::StateDir;
 use tempfile::TempDir;
@@ -535,6 +539,8 @@ pub struct Scratch {
     pub git: FakeGit,
     pub gh: FakeGh,
     pub rex: FakeRex,
+    /// The built-in `scripts` plugin: the project's `init.sh`.
+    pub plugins: Plugins,
 }
 
 impl Scratch {
@@ -543,6 +549,23 @@ impl Scratch {
         let base = fs::canonicalize(tmp.path()).unwrap();
         let root = base.join("demo");
         fs::create_dir(&root).unwrap();
+        let plugins = Plugins::new(Setup {
+            enabled: vec!["scripts".to_owned()],
+            catalog: Catalog::discover(&base.join("config/plugins")),
+            configs: Default::default(),
+            context: Context {
+                project: "demo".to_owned(),
+                root: root.clone(),
+                state: base.join("state"),
+                config: base.join("config"),
+                worktrees: None,
+            },
+            services: Arc::new(NoServices),
+            clock: Arc::new(rexomp_store::clock::SystemClock),
+            spawner: Arc::new(ProcessSpawner),
+            logs: base.join("logs"),
+            route: None,
+        });
         Scratch {
             git: FakeGit::new(&root),
             root,
@@ -552,7 +575,14 @@ impl Scratch {
             _tmp: tmp,
             gh: FakeGh::none(),
             rex: FakeRex::new(),
+            plugins,
         }
+    }
+
+    /// Plugins of the test's own making, instead of `scripts`.
+    pub fn with_plugins(mut self, plugins: Vec<Arc<dyn rexomp_plugin::api::Plugin>>) -> Scratch {
+        self.plugins = Plugins::of(plugins);
+        self
     }
 
     pub fn with_init(self, script: &str) -> Scratch {
@@ -613,6 +643,7 @@ impl Scratch {
                 block: None,
             },
             env,
+            plugins: &self.plugins,
         }
     }
 

@@ -1,6 +1,7 @@
-//! The project's init script beside a new worker (§7.5, E-W3, E-P1).
+//! The init of a new worker (§7.5, E-W3, E-P1): what the init sources give (the `scripts`
+//! plugin's `init.sh`, the `zed` plugin's `create_worktree` tasks, any other plugin's).
 //!
-//! The Init pane opens in the terminals column through the layout engine, and runs the script
+//! The Init pane opens in the terminals column through the layout engine, and runs the commands
 //! on the pty runner: a real tty (colors), Ctrl-C reaches it, and its own session lets reinit stop
 //! it whole. State lives in `inits/<slug>/`: `meta.json`, `log`, `log.1`, `exit`.
 
@@ -14,15 +15,14 @@ use std::time::{Duration, Instant};
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, Worker, WorkerStatus};
 use rexomp_exec::Process;
+use rexomp_plugin::api::InitCommand;
 use rexomp_store::atomic::Atomic;
 use serde::{Deserialize, Serialize};
 
-use super::{Console, Ctx, Failure};
+use super::{Console, Ctx, Failure, worker_json};
 use crate::layout::LayoutExec;
 use crate::pane::PaneSpec;
 
-pub const SCRIPT: &str = "init.sh";
-pub const CLEANUP: &str = "init-cleanup.sh";
 const POLL: Duration = Duration::from_millis(250);
 const CLOSE_AFTER_SUCCESS: Duration = Duration::from_secs(15);
 /// Reinit's escalation (§9): SIGINT, then SIGTERM, then SIGKILL, each with its wait.
@@ -42,6 +42,9 @@ pub struct Meta {
     pub ready: bool,
     pub runner_pid: Option<u32>,
     pub child_pgid: Option<u32>,
+    /// What the Init pane runs, in order, resolved when it opens or restarts.
+    #[serde(default)]
+    pub commands: Vec<InitCommand>,
 }
 
 /// `inits/<slug>/`.
@@ -145,7 +148,12 @@ impl InitFiles {
 pub struct Init;
 
 impl Init {
-    /// Opens the Init pane in the worker's terminals column and records its row. No script, no
+    /// The init sources' commands for `worker`, and why some source gave none.
+    pub fn commands(ctx: &Ctx<'_>, worker: &Worker) -> (Vec<InitCommand>, Vec<String>) {
+        ctx.plugins.init_commands(&worker_json(worker))
+    }
+
+    /// Opens the Init pane in the worker's terminals column and records its row. No command, no
     /// pane. Returns the pane's block.
     pub fn open(
         ctx: &Ctx<'_>,
@@ -153,9 +161,13 @@ impl Init {
         block: &str,
         label: &str,
     ) -> Result<Option<String>, Failure> {
-        if ctx.script(SCRIPT).is_none() {
+        let (commands, _) = Self::commands(ctx, worker);
+        if commands.is_empty() {
             return Ok(None);
         }
+        InitFiles::new(ctx, &worker.slug)
+            .update(|meta| meta.commands = commands)
+            .map_err(|e| Failure::new(1, e.to_string()))?;
         let argv = ctx.pane_argv(
             &[
                 ("REXOMP_SLUG", worker.slug.clone()),
@@ -177,12 +189,18 @@ impl Init {
     /// `init-wait` (§7.5): waits for the init's exit while no restart is under way, then prints
     /// its last lines. Returns the init's exit code.
     pub fn wait(ctx: &Ctx<'_>, slug: &str, console: &mut dyn Console) -> Result<i32, Failure> {
-        if ctx.script(SCRIPT).is_none() {
+        let files = InitFiles::new(ctx, slug);
+        if files.exists() && files.meta().commands.is_empty() {
             console.out(&format!("rexomp: no init for {}", ctx.project));
             return Ok(0);
         }
-        let files = InitFiles::new(ctx, slug);
         if !files.exists() {
+            let state = ctx.state()?;
+            let worker = ctx.worker(&state, slug)?;
+            if Self::commands(ctx, &worker).0.is_empty() {
+                console.out(&format!("rexomp: no init for {}", ctx.project));
+                return Ok(0);
+            }
             return Err(Failure::new(
                 1,
                 format!("no init state for {slug}: run reinit {slug}"),
@@ -228,9 +246,18 @@ impl Init {
                 format!("the worktree of {slug} is gone: {}", worker.worktree),
             ));
         }
-        let Some(script) = ctx.script(SCRIPT) else {
-            return Err(Failure::new(1, format!("no {SCRIPT} for {}", ctx.project)));
-        };
+        let (commands, warnings) = Self::commands(ctx, &worker);
+        warnings
+            .iter()
+            .for_each(|warning| console.warn(&format!("rexomp: {warning}")));
+        if commands.is_empty() {
+            return Err(Failure::new(1, format!("no init for {}", ctx.project)));
+        }
+        let what = commands
+            .iter()
+            .map(|c| c.label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
         let files = InitFiles::new(ctx, slug);
         if !files.exists() {
             files.reset().map_err(|e| Failure::new(1, e.to_string()))?;
@@ -252,15 +279,25 @@ impl Init {
                 }
             }
         }
-        if killed && let Some(cleanup) = ctx.script(CLEANUP) {
-            console.out(&format!("init was killed: running {}", cleanup.display()));
-            let status = Command::new(&cleanup)
-                .current_dir(&worker.worktree)
-                .envs(Self::env(ctx, &worker))
-                .stdin(Stdio::null())
-                .status();
-            if !status.is_ok_and(|status| status.success()) {
-                console.warn(&format!("rexomp: {CLEANUP} failed; restarting anyway"));
+        if killed {
+            for cleanup in ctx.plugins.cleanup_commands(&worker_json(&worker)).0 {
+                console.out(&format!("init was killed: running {}", cleanup.label));
+                let Some((program, args)) = cleanup.argv.split_first() else {
+                    continue;
+                };
+                let status = Command::new(program)
+                    .args(args)
+                    .current_dir(Self::cwd(&worker.worktree, &cleanup))
+                    .envs(Self::env(ctx, &worker))
+                    .envs(&cleanup.env)
+                    .stdin(Stdio::null())
+                    .status();
+                if !status.is_ok_and(|status| status.success()) {
+                    console.warn(&format!(
+                        "rexomp: {} failed; restarting anyway",
+                        cleanup.label
+                    ));
+                }
             }
         }
         files.rotate().map_err(io)?;
@@ -268,6 +305,7 @@ impl Init {
             .update(|meta| {
                 meta.retries += 1;
                 meta.child_pgid = None;
+                meta.commands = commands;
             })
             .map_err(io)?;
         let label = format!("Init (retry {})", meta.retries);
@@ -281,8 +319,7 @@ impl Init {
             }
             files.update(|meta| meta.ready = true).map_err(io)?;
             console.out(&format!(
-                "init of {slug} restarted in its Init pane ({})",
-                script.display()
+                "init of {slug} restarted in its Init pane ({what})"
             ));
             return Ok(());
         }
@@ -300,11 +337,16 @@ impl Init {
             ));
         };
         Self::open(ctx, &worker, &block, &label)?;
-        console.out(&format!(
-            "init of {slug} restarted in a new pane ({})",
-            script.display()
-        ));
+        console.out(&format!("init of {slug} restarted in a new pane ({what})"));
         Ok(())
+    }
+
+    /// Where a command runs: its `cwd` inside the worktree, else the worktree.
+    pub fn cwd(worktree: &str, command: &InitCommand) -> PathBuf {
+        command.cwd.as_deref().map_or_else(
+            || PathBuf::from(worktree),
+            |cwd| Path::new(worktree).join(cwd),
+        )
     }
 
     /// The init's environment: rexomp's names, plus eclips' for imported scripts.
@@ -358,14 +400,13 @@ pub trait PtyRun {
     ) -> io::Result<(i32, bool)>;
 }
 
-/// The Init pane's process (`_init-run <slug>`): runs the script, records its exit, restarts it
-/// on reinit, and closes 15 s after a success.
+/// The Init pane's process (`_init-run <slug>`): runs the commands one after the other, records
+/// the exit, restarts on reinit, and closes 15 s after a success.
 pub struct InitRunner;
 
 impl InitRunner {
     pub fn run(
         files: &InitFiles,
-        script: &Path,
         worktree: &Path,
         env: &[(String, String)],
         pty: &dyn PtyRun,
@@ -382,22 +423,27 @@ impl InitRunner {
             } else {
                 format!(" (retry {})", meta.retries)
             };
-            println!("\x1b[1m$ {}{label}\x1b[0m", script.display());
-            let argv: Vec<String> = if Self::executable(script) {
-                vec![script.display().to_string()]
-            } else {
-                vec!["/bin/sh".to_owned(), script.display().to_string()]
-            };
-            let mut started = |pgid| {
-                let _ = files.update(|meta| meta.child_pgid = Some(pgid));
-            };
-            let (code, hung_up) = match pty.run(&argv, worktree, env, &files.log(), &mut started) {
-                Ok(ran) => ran,
-                Err(error) => {
-                    println!("rexomp: cannot run {}: {error}", script.display());
-                    (127, false)
+            let (mut code, mut hung_up) = (0, false);
+            for command in &meta.commands {
+                println!("\x1b[1m$ {}{label}\x1b[0m", command.label);
+                let mut started = |pgid| {
+                    let _ = files.update(|meta| meta.child_pgid = Some(pgid));
+                };
+                let mut env = env.to_vec();
+                env.extend(command.env.clone());
+                let cwd = Init::cwd(&worktree.display().to_string(), command);
+                (code, hung_up) =
+                    match pty.run(&command.argv, &cwd, &env, &files.log(), &mut started) {
+                        Ok(ran) => ran,
+                        Err(error) => {
+                            println!("rexomp: cannot run {}: {error}", command.label);
+                            (127, false)
+                        }
+                    };
+                if code != 0 || hung_up || files.meta().restarting {
+                    break;
                 }
-            };
+            }
             let restarting = files.meta().restarting;
             if hung_up {
                 if !restarting {
@@ -448,10 +494,5 @@ impl InitRunner {
             }
             thread::sleep(POLL);
         }
-    }
-
-    fn executable(path: &Path) -> bool {
-        use std::os::unix::fs::PermissionsExt;
-        fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
     }
 }

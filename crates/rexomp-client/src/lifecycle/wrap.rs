@@ -17,7 +17,8 @@ use rexomp_memory::format::Summary;
 use rexomp_store::inbox::Inbox;
 
 use super::init::InitFiles;
-use super::{Console, Ctx, Failure, exists};
+use super::{Console, Ctx, Failure, exists, worker_json};
+use rexomp_plugin::manifest::Hook;
 
 pub struct WrapArgs<'a> {
     pub result: Option<WrapResult>,
@@ -195,6 +196,18 @@ impl WrapCommand {
         })
         .map_err(refuse)?;
 
+        // §16.4: after every built-in check, before anything changes.
+        let mut payload = worker_json(worker);
+        payload["result"] = serde_json::json!(result);
+        payload["summary"] = serde_json::json!(text);
+        if let Some((plugin, reason, guide)) = ctx.hooks(Hook::PreWrap, &payload, console).veto {
+            let guide = guide.map(|g| format!("\n{g}")).unwrap_or_default();
+            return Err(Failure::new(
+                2,
+                format!("wrap refused by {plugin}: {reason}{guide}; nothing changed, no ping sent"),
+            ));
+        }
+
         ctx.queue(Op::WrapStarted {
             slug: slug.clone(),
             result,
@@ -353,6 +366,14 @@ impl WrapCommand {
                 })?;
             }
             WrapStep::Ping => Self::ping(ctx, worker, result, committed_at)?,
+            WrapStep::Hooks => {
+                let mut payload = worker_json(worker);
+                payload["result"] = serde_json::json!(result);
+                let report = ctx.plugins.hooks(Hook::PostWrap, &payload);
+                if !report.failed.is_empty() {
+                    return Err(Failure::new(1, report.failed.join("; ")));
+                }
+            }
             WrapStep::SyncMain => {
                 ctx.dir.create()?;
                 let log = ctx.dir.logs().join("sync-main.log");

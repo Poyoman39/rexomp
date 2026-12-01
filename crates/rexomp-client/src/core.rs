@@ -62,10 +62,19 @@ impl CoreProcess {
         dir.create()?;
         let attempts = previous.map_or(0, |stamp| stamp.attempts).saturating_add(1);
         SpawnStamp { at: now, attempts }.write(dir)?;
+        // The core hosts the project's plugins: it needs the project, and its cwd is the state.
+        let root = std::env::current_dir()
+            .ok()
+            .and_then(|cwd| rexomp_store::paths::Project::root(&cwd))
+            .or_else(|| std::env::var_os("REXOMP_ROOT_PATH").map(Into::into))
+            .unwrap_or_default();
         let pid = Detached::spawn(
             exe,
             ["core", "run"],
-            &[(STATE_ENV, dir.path().as_os_str())],
+            &[
+                (STATE_ENV, dir.path().as_os_str()),
+                ("REXOMP_ROOT_PATH", root.as_os_str()),
+            ],
             dir.path(),
             &dir.core_log(),
         )

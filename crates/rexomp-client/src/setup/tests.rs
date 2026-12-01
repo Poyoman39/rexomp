@@ -6,7 +6,7 @@ use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_config::{Loader, Project, Sources};
 use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
 
-use super::{DeployContract, Detect, DetectInput, ScriptTrial};
+use super::{Detect, DetectInput, ScriptTrial};
 
 /// git and omp as detection sees them.
 struct Fixture;
@@ -118,35 +118,6 @@ fn detects_eclips_settings_zed_tasks_package_files_env_files_and_roles() {
         .map(|r| r.role)
         .collect();
     assert_eq!(roles, ["rexomp-worker"]);
-}
-
-#[test]
-fn the_deploy_contract_accepts_the_eclips_example_and_names_each_problem() {
-    let good = r#"{
-      "prod": { "sha": "abc1234", "deployedAt": "2026-01-31T14:42:49Z" },
-      "ahead": 12,
-      "pending": [{ "pr": 123, "title": "Add dark mode", "ci": "ok", "todos": [] }],
-      "deployed": [{ "pr": 120, "title": "New billing table", "todos": [
-        { "id": "120:migration:x", "kind": "migration", "text": "run migration" } ] }]
-    }"#;
-    assert!(DeployContract::check(good).is_empty());
-    let bad = r#"{"prod": {"sha": 1}, "ahead": -1, "pending": [{"pr": "x", "title": "t", "ci": "green", "todos": []}],
-      "deployed": [{"pr": 1, "title": "t", "todos": [{"id": "a", "kind": "deploy", "text": "x"}]}]}"#;
-    let problems = DeployContract::check(bad);
-    for expected in [
-        "prod.sha",
-        "prod.deployedAt",
-        "ahead",
-        "pending[0].pr",
-        "pending[0].ci",
-        "deployed[0].todos[0].kind",
-    ] {
-        assert!(
-            problems.iter().any(|p| p.starts_with(expected)),
-            "{expected} in {problems:?}"
-        );
-    }
-    assert_eq!(DeployContract::check("not json").len(), 1);
 }
 
 #[test]

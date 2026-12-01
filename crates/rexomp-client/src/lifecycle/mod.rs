@@ -25,6 +25,8 @@ use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Gh, Git, PortError, Rex};
 use rexomp_domain::state::{State, Worker};
+use rexomp_plugin::host::{HookReport, Plugins};
+use rexomp_plugin::manifest::Hook;
 use rexomp_store::StoreError;
 use rexomp_store::clock::Millis;
 use rexomp_store::intents::Intents;
@@ -95,6 +97,8 @@ pub struct Ctx<'a> {
     pub clock: &'a dyn Clock,
     pub client: ClientInfo,
     pub env: Env,
+    /// The enabled plugins: hooks and init sources (§16).
+    pub plugins: &'a Plugins,
 }
 
 impl Ctx<'_> {
@@ -149,16 +153,26 @@ impl Ctx<'_> {
         argv
     }
 
-    /// `projects/<project>/<name>` in rexomp's config dir, when it exists.
-    pub fn script(&self, name: &str) -> Option<PathBuf> {
-        let path = self
-            .env
-            .config_dir
-            .join("projects")
-            .join(&self.project)
-            .join(name);
-        path.is_file().then_some(path)
+    /// Runs the plugins' `hook` hooks; their warnings and notes go to the console.
+    pub fn hooks(
+        &self,
+        hook: Hook,
+        payload: &serde_json::Value,
+        console: &mut dyn Console,
+    ) -> HookReport {
+        let report = self.plugins.hooks(hook, payload);
+        report.notes.iter().for_each(|note| console.out(note));
+        report
+            .warnings
+            .iter()
+            .for_each(|warning| console.warn(&format!("rexomp: {warning}")));
+        report
     }
+}
+
+/// A worker as plugins see it.
+pub fn worker_json(worker: &Worker) -> serde_json::Value {
+    serde_json::to_value(worker).unwrap_or_default()
 }
 
 /// Whether `path` exists; a path the OS cannot stat counts as present, so nothing overwrites it.

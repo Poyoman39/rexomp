@@ -10,7 +10,8 @@ use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
 use rexomp_domain::state::{Project, Worker, WorkerStatus};
 
 use super::init::{Init, InitFiles};
-use super::{Console, Ctx, Failure, exists};
+use super::{Console, Ctx, Failure, exists, worker_json};
+use rexomp_plugin::manifest::Hook;
 
 pub struct SpawnArgs<'a> {
     pub slug: &'a str,
@@ -116,6 +117,22 @@ impl SpawnCommand {
             return Err(refuse(SpawnRefusal::NoMaster));
         };
         let session = ctx.session_of(&master)?;
+        let request = serde_json::json!({
+            "slug": plan.slug,
+            "branch": plan.branch,
+            "kind": plan.kind,
+            "title": plan.title,
+            "brief": brief,
+            "worktree": worktree,
+        });
+        // §16.4: a plugin may refuse before anything exists.
+        if let Some((plugin, reason, guide)) = ctx.hooks(Hook::PreSpawn, &request, console).veto {
+            let guide = guide.map(|g| format!("\n{g}")).unwrap_or_default();
+            return Err(Failure::new(
+                1,
+                format!("spawn refused by {plugin}: {reason}{guide}"),
+            ));
+        }
 
         let base = ctx.git.default_base(&ctx.root)?;
         let start = if preexisting {
@@ -219,6 +236,7 @@ impl SpawnCommand {
                 if let Err(error) = Init::open(ctx, &worker, &block, "Init") {
                     console.warn(&format!("rexomp: could not open the Init pane: {error}"));
                 }
+                ctx.hooks(Hook::PostSpawn, &worker_json(&worker), console);
             }
             Err(error) => {
                 console.out(&summary);
