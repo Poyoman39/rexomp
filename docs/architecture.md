@@ -1626,25 +1626,47 @@ Hooks run in manifest-name order, sequentially, so their outcome is deterministi
 
 ### 16.7 Worked example: an external deploy data source (Python)
 
-This reproduces eclips' "next deploy" panel (Spec §7.3) outside the core, to show the protocol end to end. In practice the built-in `scripts` plugin already runs `deploy.sh` with the same JSON contract. A user who only wants a panel would write a **command source** instead (§18.4), with no plugin at all. A plugin is worth it when it also contributes actions, hooks or CLI commands.
+This reproduces eclips' "next deploy" panel (Spec §7.3) outside the core, to show the protocol end to end; it is the version tested end to end in phase 7. In practice the built-in `scripts` plugin already runs `deploy.sh` with the same JSON contract. A user who only wants a panel would write a **command source** instead (§18.4), with no plugin at all. A plugin is worth it when it also contributes actions, hooks or CLI commands.
 
-`~/.config/rexomp/plugins/deploy-panel/plugin.toml`: as in §16.2, with `contributes = ["data", "action"]`.
+`~/.config/rexomp/plugins/deploy-panel/plugin.toml`:
 
-`~/.config/rexomp/config.toml`:
+```toml
+name = "deploy-panel"
+version = "0.1.0"
+api = 1
+description = "Next deploy panel"
+command = ["python3", "plugin.py"]
+contributes = ["data", "action", "command", "omp_command"]
+[permissions]
+env = ["DEPLOY_TOKEN"]
+paths = ["root", "state"]
+confirm_actions = false
+[[commands]]
+name = "status"
+description = "Print the next deploy"
+[[commands]]
+name = "refresh"
+description = "Refresh the deploy panels"
+[[omp_commands]]
+name = "deploy-status"
+description = "Summarize the next deploy"
+template = "Run `rexomp-next deploy-panel status` and summarize it in 3 lines."
+```
+
+Enabled with `rexomp-next plugin enable deploy-panel`, and configured with `rexomp-next config set plugins.deploy-panel.script ~/bin/deploy-status` (any command printing the eclips deploy JSON). The config then holds:
 
 ```toml
 [plugins]
-enabled = ["scripts", "deploy-panel"]
+enabled = ["deploy-panel", "personas", "scripts", "usage", "zed"]
 [plugins.deploy-panel]
-script = "~/bin/deploy-status"        # any command printing the eclips deploy JSON
-env = ["DEPLOY_TOKEN"]
+script = "~/bin/deploy-status"
 ```
 
 `plugin.py`:
 
 ```python
 #!/usr/bin/env python3
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys
 cfg, root, state = {}, None, None
 
 def send(obj):
@@ -1658,9 +1680,12 @@ def done_ids():
     try: return set(json.load(open(state)))
     except FileNotFoundError: return set()
 
+def deploy():
+    return json.loads(subprocess.run([os.path.expanduser(cfg["script"])], cwd=root,
+                                     capture_output=True, text=True, timeout=4, check=True).stdout)
+
 def fetch(source):
-    d = json.loads(subprocess.run([os.path.expanduser(cfg["script"])], cwd=root,
-                                  capture_output=True, text=True, timeout=55, check=True).stdout)
+    d = deploy()
     if source == "pending":                       # one record per PR that ships next deploy
         items = [{"ci": p["ci"], "pr": p["pr"], "title": p["title"],
                   "todos": "; ".join(t["text"] for t in p["todos"])} for p in d["pending"]]
@@ -1669,30 +1694,31 @@ def fetch(source):
         items = [{"id": t["id"], "pr": p["pr"], "kind": t["kind"], "text": t["text"]}
                  for p in d["deployed"] for t in p["todos"] if t["id"] not in done]
     meta = {"prod_sha": d["prod"]["sha"][:7], "deployed_at": d["prod"]["deployedAt"], "ahead": d["ahead"]}
-    return {"shape": "records", "items": items, "meta": meta,
-            "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    return {"shape": "records", "items": items, "meta": meta}
 
-DEFAULT_PANELS = '''
+DEFAULT_PANELS = """
 [panels.deploy]
 title = "next deploy"
 widget = "table"
 source = "plugin:deploy-panel/pending"
-header = "prod {meta.prod_sha} · deployed {meta.deployed_at|age} ago · +{meta.ahead}"
+header = " prod {meta.prod_sha} · +{meta.ahead}"
 columns = [
-  { field = "ci", format = "icon", icons = { ok = "✓", running = "◐", failed = "✗", unknown = "–" } },
+  { field = "ci", format = "ci" },
   { field = "pr", format = "#{}", min = 4 },
   { field = "title", flex = 1 },
 ]
+row_action = { action = "none" }
 keys = { p = { action = "refresh" } }
 empty = "nothing pending"
-'''
+"""
 
 for line in sys.stdin:
-    m = json.loads(line); i, meth, p = m.get("id"), m.get("method"), m.get("params", {})
+    m = json.loads(line); i, meth, p = m.get("id"), m.get("method"), m.get("params") or {}
     try:
         if meth == "initialize":
-            cfg, root = p["config"], p["root"]
+            cfg, root = p["config"] or {}, p["root"]
             state = os.path.join(p["paths"]["state"], "done.json")
+            os.makedirs(p["paths"]["state"], exist_ok=True)
             reply(i, {"capabilities": {"data": True, "actions": True}})
         elif meth == "data/list":
             reply(i, {"sources": [{"id": "pending", "shape": "records", "refresh_every": "10m"},
@@ -1705,25 +1731,54 @@ for line in sys.stdin:
         elif meth == "action/invoke":
             ids = done_ids() | {p["target"]["item"]["id"]}
             json.dump(sorted(ids), open(state, "w"))
-            reply(i, {"ok": True}); notify("data/invalidate", {"source": "todos"})
+            reply(i, {"message": "done: " + p["target"]["item"]["text"]})
+            notify("data/invalidate", {"source": "todos"})
+        elif meth == "command/run" and p["name"] == "status":
+            d = deploy()
+            notify("command/output", {"text": f"prod {d['prod']['sha'][:7]}, {d['ahead']} commits ahead"})
+            for pr in d["pending"]:
+                notify("command/output", {"text": f"#{pr['pr']} {pr['title']} (CI {pr['ci']})"})
+            reply(i, {"code": 0})
+        elif meth == "command/run" and p["name"] == "refresh":
+            for source in ("pending", "todos"):
+                notify("data/invalidate", {"source": source})
+            reply(i, {"code": 0})
         elif meth == "shutdown":
             reply(i, None)
         elif meth == "exit":
             break
-        else:
+        elif i is not None:
             reply(i, error={"code": -32601, "message": meth})
     except Exception as e:  # never crash on one bad call
-        reply(i, error={"code": -32000, "message": str(e)})
+        if i is not None:
+            reply(i, error={"code": -32000, "message": str(e)})
+```
+
+A user panel recreates eclips' `d1`–`d9` on the todos, in `~/.config/rexomp/dashboard/dashboard.toml`:
+
+```toml
+[[views.master.layouts]]
+when = "true"
+root = { col = ["active", "deploy", "todos"] }
+
+[panels.todos]
+title = "after deploy"
+widget = "list"
+source = "plugin:deploy-panel/todos"
+line = " #{pr} {text}"
+row_keys = "d"
+row_action = { action = "plugin:deploy-panel/done" }
+empty = "nothing to do"
 ```
 
 End to end:
 
-1. At core start the plugin is enabled, so the core reads the manifest, which contributes data and actions.
-2. On first use, the core spawns `python3 plugin.py` with env `PATH HOME LANG TERM DEPLOY_TOKEN` and sends `initialize`, then `data/list`. Its `default_panels` fragment is merged into the effective dashboard definition **below** the user's files (§18.2), so the user can move, restyle or remove the panel like any other.
-3. The core calls `data/fetch` (timeout 5 s) when a dashboard shows a panel bound to the source, then every 10 min, and on `data/invalidate`. It caches the result in `cache/sources/plugin:deploy-panel/<source>.json`.
-4. The dashboard renders the panel with the generic `table` widget (§18.3). A user panel bound to `plugin:deploy-panel/todos` can bind `row_keys = "d"` to `{ action = "plugin:deploy-panel/done" }`, which recreates eclips' `d1`–`d9`.
-5. If the script hangs, the call times out after 5 s, the panel shows its last data with `stale`, and nothing else waits.
-6. If the plugin crashes, the backoff and circuit breaker of §16.6 apply. If the plugin is disabled, it costs nothing and its panels disappear from the effective definition.
+1. The plugin is enabled, so its manifest is read; it contributes a source, so the core starts it at once: `python3 plugin.py` in its directory, with env `PATH HOME LANG TERM DEPLOY_TOKEN`, then `initialize` and `data/list`.
+2. Its `default_panels` land in `$STATE/cache/plugins/deploy-panel.panels.toml`, merged **below** the user's files (§18.2): here it replaces the built-in deploy panel, and the user can still move, restyle or remove it.
+3. Every dashboard (the master band, a second one, any Work pane) fetches `plugin:deploy-panel/pending` through the core: one process for all, each answer cached 5 s, refetched every `refresh_every` and on `data/invalidate`.
+4. `d1` on the todos panel calls `action/invoke` with the row; the plugin marks it done and sends `data/invalidate`, which the core fans out, so every dashboard showing the todos refetches.
+5. `rexomp-next deploy-panel status` runs `command/run` through the core and prints its `command/output` lines; `/rx-deploy-panel-deploy-status` in omp sends the template, and the agent runs that command and summarizes it.
+6. If the script hangs, the call times out after 5 s, the panel shows its last data with `stale`, and nothing else waits. If the plugin crashes, the backoff and circuit breaker of §16.6 apply. If the core goes down, each dashboard runs the plugin itself until the core answers again. If the plugin is disabled, it costs nothing and its panels disappear from the effective definition.
 
 ### 16.8 Notion and Slack plugins (deferred)
 
