@@ -1,10 +1,10 @@
-# Workspace of rexomp-next (docs/architecture.md §11); the root package is the shipping 0.x rexomp.
+# Workspace of rexomp (docs/architecture.md §11); the root package is the `rexomp` binary.
 [workspace]
 members = [".", "crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.0"
+version = "1.0.0-rc.1"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -40,23 +40,53 @@ expect_used = "deny"
 
 [package]
 name = "rexomp"
-version = "0.16.0"
-edition = "2024"
+description = "Workflow hub on top of Rex and omp: a master agent per project, workers in their own worktrees, a shared memory and a customizable dashboard."
+version.workspace = true
+edition.workspace = true
 rust-version.workspace = true
-description = "Lightweight Rust workflow hub on top of Rex and omp: worktrees, quick tasks and Notion tickets."
-repository = "https://github.com/Poyoman39/rexomp"
-license = "LGPL-3.0-only"
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "rexomp"
+path = "src/main.rs"
 
 [dependencies]
-axoupdater = { version = "0.10.3", features = ["blocking"] }
-clap = { version = "4.6.10", features = ["derive"] }
-jiff = "1.0.3"
-json5 = "1.3.8"
-ratatui = "0.30.2"
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-toml = "1.2.3"
+clap.workspace = true
+diffy.workspace = true
+fastrand.workspace = true
+jiff.workspace = true
+json5.workspace = true
+rexomp-client = { path = "crates/rexomp-client" }
+rexomp-config = { path = "crates/rexomp-config" }
+rexomp-core = { path = "crates/rexomp-core" }
+rexomp-domain = { path = "crates/rexomp-domain" }
+rexomp-exec = { path = "crates/rexomp-exec" }
+rexomp-gh = { path = "crates/rexomp-gh" }
+rexomp-git = { path = "crates/rexomp-git" }
+rexomp-memory = { path = "crates/rexomp-memory" }
+rexomp-omp = { path = "crates/rexomp-omp" }
+rexomp-plugin = { path = "crates/rexomp-plugin" }
+rexomp-proto = { path = "crates/rexomp-proto" }
+rexomp-pty = { path = "crates/rexomp-pty" }
+rexomp-rex = { path = "crates/rexomp-rex" }
+rexomp-store = { path = "crates/rexomp-store" }
+rexomp-tui = { path = "crates/rexomp-tui" }
+serde_json.workspace = true
+signal-hook.workspace = true
+tracing-subscriber.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+# Released as binaries (dist), not on crates.io.
+[package.metadata.dist]
+dist = true
 
 [profile.dist]
 inherits = "release"

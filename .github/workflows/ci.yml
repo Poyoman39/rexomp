@@ -32,7 +32,7 @@ jobs:
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
       - name: Dependency rules
-        run: cargo test -p rexomp-next --test dependency_rules --locked
+        run: cargo test -p rexomp --test dependency_rules --locked
 
   extension:
     name: omp extension

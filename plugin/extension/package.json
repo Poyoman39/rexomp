@@ -1,8 +1,0 @@
-{
-  "name": "rexomp-extension",
-  "private": true,
-  "type": "module",
-  "omp": {
-    "extensions": ["./rexomp.ts"]
-  }
-}
