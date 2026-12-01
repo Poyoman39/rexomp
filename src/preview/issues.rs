@@ -15,7 +15,7 @@ fn section(heading: String, items: crate::Result<Vec<Row>>, empty: &'static str)
             |error| vec![Row::Error(error.to_string())],
             |items| {
                 if items.is_empty() {
-                    vec![Row::Empty(empty)]
+                    vec![Row::Empty(empty.to_owned())]
                 } else {
                     items
                 }

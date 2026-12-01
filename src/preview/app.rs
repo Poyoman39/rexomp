@@ -1,4 +1,5 @@
 use super::actions;
+use super::cache;
 use super::worker::{self, Message};
 use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Github, Notion, Template};
@@ -12,6 +13,7 @@ use crate::{ticket, ui, whats_new, worktree};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -42,10 +44,11 @@ impl Panel {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum Row {
     Heading(String),
     Error(String),
-    Empty(&'static str),
+    Empty(String),
     Issue(Issue, Option<Pr>),
     Review(ReviewRequest),
 }
@@ -60,6 +63,7 @@ impl Row {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Entry {
     pub branch: String,
     pub worktree: Option<Worktree>,
@@ -71,8 +75,9 @@ pub struct Entry {
     pub task: Option<String>,
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum WorktreeRow {
-    Heading(&'static str),
+    Heading(String),
     Entry(Entry),
 }
 
@@ -137,6 +142,8 @@ pub struct App {
     extras: Option<Extras>,
     loading_extras: Option<String>,
     refreshing: bool,
+    refresh_queued: bool,
+    cache: Option<PathBuf>,
     pub loaded: bool,
     pub busy: Option<String>,
     pub removing: HashSet<String>,
@@ -174,7 +181,9 @@ impl App {
         theme: Theme,
     ) -> App {
         let (sender, receiver) = mpsc::channel();
-        App {
+        let cache = cache::path();
+        let cached = cache.as_deref().and_then(cache::read);
+        let mut app = App {
             titles: Vec::new(),
             linked: Arc::default(),
             notion,
@@ -188,6 +197,8 @@ impl App {
             extras: None,
             loading_extras: None,
             refreshing: false,
+            refresh_queued: false,
+            cache,
             loaded: false,
             busy: None,
             removing: HashSet::new(),
@@ -205,7 +216,12 @@ impl App {
             focus: Focus::at(Panel::Worktrees.index() * 2),
             focused: true,
             quit: false,
+        };
+        if let Some((rows, worktree_rows)) = cached {
+            app.refreshed(rows, Ok(worktree_rows));
+            app.loaded = true;
         }
+        app
     }
 
     pub fn sender(&self) -> Sender<Message> {
@@ -235,6 +251,7 @@ impl App {
 
     pub fn refresh(&mut self) {
         if self.refreshing {
+            self.refresh_queued = true;
             return;
         }
         self.refreshing = true;
@@ -242,15 +259,21 @@ impl App {
         let github = self.github.clone();
         let titles = self.titles.clone();
         let linked = Arc::clone(&self.linked);
+        let cache = self.cache.clone();
         worker::spawn(&self.sender, move || {
             let titles = if titles.is_empty() {
                 notion.as_ref().map(notion::titles).unwrap_or_default()
             } else {
                 titles
             };
+            let rows = issues::rows(notion.as_ref(), github.as_ref(), &titles, &linked);
+            let worktree_rows = entries::read_entries().map(entries::group);
+            if let (Some(path), Ok(worktree_rows)) = (&cache, &worktree_rows) {
+                cache::write(path, &rows, worktree_rows);
+            }
             Message::Refreshed {
-                rows: issues::rows(notion.as_ref(), github.as_ref(), &titles, &linked),
-                worktree_rows: entries::read_entries().map(entries::group),
+                rows,
+                worktree_rows,
                 titles,
             }
         });
@@ -277,6 +300,10 @@ impl App {
                 self.loaded = true;
                 self.titles = titles;
                 self.refreshed(rows, worktree_rows);
+                if self.refresh_queued {
+                    self.refresh_queued = false;
+                    self.refresh();
+                }
             }
             Message::Extras {
                 path,
