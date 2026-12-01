@@ -10,3 +10,7 @@ Pistache has five cries, each for a moment:
 - `Croc-croc!`: when it eats letters.
 - `Grrr-ommit!`: when a commit is made.
 - `Rawr-ebase!`: angry, on a git conflict.
+
+Pistache has a best enemy: **Eclips**, a moon cat who loves coding in Java. They love each other as much as they hate each other. Pistache is better at it, which makes Eclips jealous. The name points at eclips, the bash tool rexomp replaces.
+
+In about 1 screensaver run out of 10, Eclips walks once across the bottom of the screen, saying `Java is better!`.
