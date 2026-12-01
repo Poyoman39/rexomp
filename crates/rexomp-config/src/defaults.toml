@@ -51,7 +51,7 @@ auto = true
 
 [plugins]
 # The built-ins are plugins too (§16.5); an external one is added to this list to run.
-enabled = ["personas", "scripts", "usage", "zed"]
+enabled = ["issues", "personas", "scripts", "usage", "zed"]
 
 [ui.screensaver]
 enabled = true

@@ -81,6 +81,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "issues",
                 "personas",
                 "scripts",
                 "usage",
@@ -92,14 +93,14 @@ mod tests {
         );
         assert!(catalog.get("deploy-panel").unwrap().manifest.is_ok());
         assert!(
-            catalog.entries[5]
+            catalog.entries[6]
                 .manifest
                 .as_ref()
                 .unwrap_err()
                 .contains("plugin API 9")
         );
         assert!(
-            catalog.entries[6]
+            catalog.entries[7]
                 .manifest
                 .as_ref()
                 .unwrap_err()

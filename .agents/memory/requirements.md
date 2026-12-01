@@ -3,7 +3,7 @@
 - Lightweight: a native binary, no Electron-like app.
 - Does not replace the text editor; hands the work over to it when a task grows.
 - Takes and handles small tasks fast, without opening the editor.
-- Shows the issues assigned to the user and handles them quickly: the dashboard's `issues` template reads them from command sources (a built-in Notion source is deferred).
+- Shows the issues assigned to the user and handles them quickly: the dashboard's `issues` template reads them from the built-in `issues` plugin (Notion sources, GitHub issues, review requests).
 - Lists every active worktree and creates new ones on demand, without blocking the user.
 - Uses Rex sessions, tabs and panes: a main tab opens one tab per worktree or task.
 - Installs with one command: a `curl … | sh` line shown at the top of the README.

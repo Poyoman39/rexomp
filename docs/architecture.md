@@ -119,7 +119,7 @@ Every section and sequence diagram is checked against these.
 | Tab naming | **Replaced** by eclips `[Type] Title` for workers and `★ master` | Spec §4.1; one naming scheme |
 | `.agents/memory` practice | **Keep**; it becomes the format of the master's memory (§6) | Jonas's decision |
 | First-start wizard and `rexomp setup` | **Replaced** by optional, resumable onboarding with plugin-contributed steps (§19) | Too complex to use |
-| Notion everywhere (preview panel, `ticket` CLI, first start, config types) | **Moved** to the deferred Notion plugin | P6; §16.8 |
+| Notion everywhere (preview panel, `ticket` CLI, first start, config types) | **Moved**: the tickets list to the built-in `issues` plugin; the ticket workflow and `ticket` CLI will be added to it later | P6; §16.8 |
 | Slack assistant source | **Moved** to a deferred plugin | §16.8 |
 | Typing reports into the director pane (`rex send` + enter) | **Dropped** | Races with user typing; no ack, queue or persistence (Study §6.5); replaced by the inbox (§6.4) |
 | Assistant hosted in the preview TUI | **Dropped** | Its lifetime is tied to a pane (Study §6.5); it now lives in the core |
@@ -1435,7 +1435,7 @@ flowchart LR
 - One `Plugin` trait whose methods are the JSON-RPC calls (`call(method, params, deadline)`, `command`, `notify`): built-ins and external processes are routed the same way, and the manifest's `contributes` says which calls apply. Calls are synchronous with a deadline each (the workspace has no async runtime; P1 holds through threads and deadlines).
 - No `LayoutPolicy` and no `layout` contribution: the layout gives every pane an equal share (§13.2), so there is no ratio to override.
 - Plugins come only from `$XDG_CONFIG_HOME/rexomp/plugins/<name>/`: there is no repo config (§12.3), so no repo search path either.
-- The built-ins `personas`, `scripts`, `usage` and `zed` are on by default (`plugins.enabled` default); `rexomp plugin enable|disable` rewrites the list through the config history.
+- The built-ins `issues`, `personas`, `scripts`, `usage` and `zed` are on by default (`plugins.enabled` default); `rexomp plugin enable|disable` rewrites the list through the config history.
 - The core hosts the external plugins, one process per plugin per project, for every dashboard and CLI; it caches each `data/fetch` 5 s and fans `data/invalidate` out to subscribed dashboards (`plugin.invalidate`). A client whose core is unreachable runs the plugin itself, and stops it once the core answers again. Built-ins run in-process where they are used.
 - `/rx-<plugin>-<name>`: the omp extension registers them at load from `$STATE/plugins/omp-commands.json`, then refreshes that cache with `rexomp plugin omp-commands` in the background.
 - `hook/deploy` fires when the deploy source sees `prod.sha` change; `hook/masterStart` when a master registers with the core.
@@ -1469,6 +1469,11 @@ description = "Refresh the deploy panel"
 name = "deploy-status"
 description = "Summarize the next deploy"
 template = "Run `rexomp deploy-panel status` and summarize it in 3 lines."
+[[settings]]                     # optional; onboarding lists them as plugins.<plugin>.<key>, next to the core keys (§19)
+key = "script"
+kind = "str"                     # bool | str
+since = "0.1.0"                  # version that introduced the setting
+description = "Command printing the deploy JSON"
 ```
 
 ### 16.3 Extension points: Rust traits and the JSON-RPC methods they map to
@@ -1609,6 +1614,7 @@ Hooks run in manifest-name order, sequentially, so their outcome is deterministi
 - Built-ins:
   - `scripts` (deploy, init, init-cleanup);
   - `zed` (worktree location detection, `tasks.json` init source and task runner);
+  - `issues` (ticket and review-request sources for the `issues` template: Notion databases, the repo's GitHub issues and review requests, §16.8);
   - `usage` (omp usage panel);
   - `workers` (active and done panels, always on as core UI);
   - `personas` (poirot, pistache, rules).
@@ -1788,14 +1794,13 @@ End to end:
 
 These are out of scope for the migration phases. They do not block parity, and nothing in the core assumes them. They are opt-in; many users, Jonas included, will not enable them.
 
-**Notion** will use:
+**Notion**: the tickets list is the built-in `issues` plugin. Its sources (`plugin:issues/notion.<id>`, `plugin:issues/github`, `plugin:issues/reviews`) feed the `issues` template (§18.6); its settings live under `[plugins.issues]` (`github`, `notion_token`, `notion.<id>.database` and `.filter`), and the Notion token comes from env `NOTION_TOKEN`, then `REXOMP_NOTION_TOKEN`, then `plugins.issues.notion_token`. The ticket workflow will be added to that plugin later:
 
-- `WorkSource` (multi-database lists with filters, pagination and 429 backoff, fixing Study §4);
-- `DataSourceProvider` (ticket lists, plus a suggested tickets panel fragment) and `ActionProvider` (open, start with confirm, comment);
-- `LifecycleHooks` (`pre_spawn` to suggest the branch and link, `pre_wrap` for `require` and `guide`, `post_wrap` for `set`, `set_by` and `comment_unless`, replacing `on_start` and `on_finish`);
-- `CommandProvider` (`rexomp notion ticket show|set|comment` with the consent protocol);
-- `SetupStep` (agent-driven view-filter setup, today's `rexomp setup`);
-- `[[omp_commands]]` (`/rx-notion-finish`).
+- `LifecycleHooks` (`pre_spawn` to set the status on start, `pre_wrap` for `require` and `guide`, `post_wrap` for `set`, `set_by` and `comment_unless` on finish, replacing `on_start` and `on_finish`);
+- `ActionProvider` (comment, start with confirm);
+- `CommandProvider` (`rexomp issues ticket show|set|comment` with the consent protocol);
+- `WorkSource` (pagination and 429 backoff for the assistant, fixing Study §4);
+- `[[omp_commands]]` (a finish command).
 
 Item links live in `workers[].links`, which are generic.
 
@@ -2177,7 +2182,7 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 7. `rexomp dashboard undo` restores the previous version of the most recently changed file, and re-seeds staging from it; `rexomp dashboard history` lists versions; `rexomp dashboard diff` shows the last change.
 8. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
 
-**Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts, then runs `check` and `apply`. Templates: `actions` (a buttons bar for the top of the master view: Ask sends `/rx-ask` and Settings `/rx-config` to the master agent, Customize opens the dashboard agent like `e`), `issues`, and `worktrees` (a row without a tab offers Respawn, `rexomp respawn <slug>`, instead of Open tab on the same key `t`).
+**Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts, then runs `check` and `apply`. Templates: `actions` (a buttons bar for the top of the master view: Ask sends `/rx-ask` and Settings `/rx-config` to the master agent, Customize opens the dashboard agent like `e`), `issues` (a `sections` widget fed by the `issues` plugin: `issues_stories` and `issues_feedback` over `plugin:issues/notion.stories` and `notion.feedback`, one per Notion source, `issues_github` titled `GitHub · <repo>` over `plugin:issues/github`, and `issues_reviews` over `plugin:issues/reviews`; each sub-panel has `hide_when = "meta.off"`, so an unconfigured source is hidden; a row opens its URL, and the generic Start work `w` asks the master to spawn a worker on the ticket, branch `<type>/<id>-<slug>` with the link in the brief, or to review the pull request for a review row), and `worktrees` (a row without a tab offers Respawn, `rexomp respawn <slug>`, instead of Open tab on the same key `t`).
 
 Manual editing is first-class too: users may edit `dashboard.toml` directly. The same validation guards the live view (§18.1 invariant 3).
 
@@ -2364,7 +2369,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | **5. omp integration: master, ask, subagents** | 5a launch package + `-e`, 5b extension hooks, 5c launch/focus/multi-master, 5d ask + guards | §14, §5.4 | `rexomp` focuses an existing session; two masters receive disjoint pings; subagent panes open and close; named bash → service pane; ask guard blocks repo and memory writes; transcript and status pushed | E-R1…E-R6, R-D1, R-D2 |
 | **6. TUI** | 6a shell + generic widgets, 6b definition engine + default definition (dashboard + Work pane), 6c tasks runner, 6d `/rx-dashboard` agent role + `dashboard check/apply/undo/gap`, 6e screensaver + buttons | §17, §18 | Snapshot suite; key→frame ≤16 ms; no redraw while idle; offline header; the default definition reproduces eclips' dashboard exactly; the §18.7 request works end to end without rebuilding; an invalid edit never breaks a live dashboard | E-D1…E-D7, R-U1…R-U6 |
 | **7. Plugins** | 7a host + manifest + supervision, 7b scripts/zed/usage/personas built-ins as plugins, 7c CLI/omp command contribution, setup steps, assistant policy | §16, §19 | The deploy-panel example works end to end; crash/timeout tests; disabled plugin = no process; deploy JSON contract parity | E-P1, E-D4, R-X1…R-X4 |
-| **8. Cutover + release** | 8a remove `src/`, rename bin (**done**: 1.0.0-rc.1, a pre-release without self-update), 8b self-update policy + what's new (**done**: §20.3), 8c docs (**done**) | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 1.0.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
+| **8. Cutover + release** | 8a remove `src/`, rename bin (**done**: 1.0.0-rc.1, a pre-release without self-update), 8b self-update policy + what's new (**done**: §20.3), 8c docs (**done**) | §20.3 | Parity checklist all ✅ or "dropped/deferred"; release 1.0.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
 
 ### 21.3 Parity checklist
 
@@ -2427,7 +2432,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-D1 | Session takeover + rename | 5 | ✅ cosmetic label |
 | R-D2 | Relaunch guard | 5 | **replaced** by focus-existing plus several masters |
 | R-D3 | Director agent | 5 | ✅ = master |
-| R-U1 | Preview pane (Notion + worktrees) | 6 | **replaced** by the dashboard; the Notion part is deferred |
+| R-U1 | Preview pane (Notion + worktrees) | 6 | **replaced** by the dashboard; the Notion part is the `issues` template over the `issues` plugin |
 | R-W1 | Create worktree (Zed location) | 2 | ✅ location policy |
 | R-W2 | Remove worktree with safety check | 2, 6 | ✅ = Work pane Delete: `/rx-wrap cancelled`, with confirm |
 | R-U2 | One tab per worktree, reopen/focus tab | 2, 6 | ✅ respawn / jump |
@@ -2447,8 +2452,8 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-A2 | Agent working/idle display | 5 | ✅ Rex `program_status` + extension |
 | R-A3 | Subagent panes (requirement) | 5 | ✅ |
 | R-A4 | Inbox / queued messages | 4 | ✅ |
-| R-N1 | Notion tickets list, start/finish workflow, `ticket` CLI | — | **deferred** to the Notion plugin (§16.8) |
-| R-N2 | Notion setup by agent, manual wizard, first start | — | **replaced** by onboarding (§19); the Notion step is deferred |
+| R-N1 | Notion tickets list, start/finish workflow, `ticket` CLI | — | ✅ tickets list via the built-in `issues` plugin; workflow and `ticket` CLI **deferred** to that plugin (§16.8) |
+| R-N2 | Notion setup by agent, manual wizard, first start | — | **replaced** by onboarding (§19); the agent-driven Notion discovery is the rx-config skill's Issues plugin section |
 | R-N3 | Slack mentions watcher | — | **deferred** to the Slack plugin |
 | R-N4 | Proactive assistant (prepared, cap) | 7 | **deferred**: no policy yet; the `[assistant]` table is accepted and ignored |
 | R-G1 | GitHub PR badge | 6 | ✅ |
@@ -2459,7 +2464,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-C2 | Config layering | 1 | ✅ new |
 | R-X3 | Button themes, icons, hover pointer | 6 | ✅ |
 | R-X4 | Screensaver | 6 | ✅ optional |
-| R-Q1 | Dev-server port allocation | — | ⏸ **deferred** (OQ-13, signed off by Jonas): not needed for the 1.0 cutover |
+| R-Q1 | Dev-server port allocation | — | ⏸ **deferred** (OQ-13): not needed for the 1.0 cutover |
 | R-Q2 | Pluggable sources and trackers | 7 | ✅ §16 |
 | R-Q3 | Tests | all | ✅ |
 | R-Q4 | Logging and diagnostics | 4 | ✅ tracing + `rexomp doctor` (§11) |
