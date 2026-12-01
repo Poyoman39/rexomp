@@ -5,7 +5,9 @@ version = 1
 
 [views.master]
 frame = "rounded"
-header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:sync_main/meta.line}{source:sync_main/meta.line|  }{now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done · {source:prs/meta.open} PR open " }
+# Pings held when the master opened (inbox.on_open = "hold"): i hands them over now.
+keys = { i = { action = "run", command = ["rexomp-next", "dashboard", "deliver-inbox"] } }
+header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:sync_main/meta.line}{source:sync_main/meta.line|  }{source:core.health/meta.held|{source:core.health/meta.held} pending · i deliver  }{now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done · {source:prs/meta.open} PR open " }
 
 [[views.master.layouts]]
 when = "width >= 130"
