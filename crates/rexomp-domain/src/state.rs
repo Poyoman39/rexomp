@@ -138,6 +138,9 @@ pub struct Worker {
     pub spawned_by: Option<OpId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap: Option<WrapProgress>,
+    /// The local branch existed before spawn (a reused branch): wrap keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub branch_preexisting: bool,
 }
 
 /// A wrap in progress (§8): its result, and the steps done after the point of no return.

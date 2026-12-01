@@ -77,6 +77,7 @@ fn worker() -> Box<Worker> {
         result: None,
         spawned_by: None,
         wrap: None,
+        branch_preexisting: false,
     })
 }
 

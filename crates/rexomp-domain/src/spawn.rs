@@ -38,8 +38,8 @@ pub enum SpawnRefusal {
     Active(String),
     #[error("worktree path {0} already exists")]
     WorktreeExists(String),
-    #[error("branch {0} already exists")]
-    BranchExists(String),
+    #[error("branch {branch} is already checked out in {worktree}")]
+    BranchCheckedOut { branch: String, worktree: String },
     #[error("no master here: run spawn inside a Rex pane")]
     NoMaster,
     #[error("not inside a git repository")]
@@ -119,6 +119,7 @@ mod tests {
             result: None,
             spawned_by: None,
             wrap: None,
+            branch_preexisting: false,
         }
     }
 

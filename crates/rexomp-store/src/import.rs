@@ -344,6 +344,7 @@ impl EclipsImport {
             result: eclips.result.clone(),
             spawned_by: None,
             wrap: None,
+            branch_preexisting: false,
         };
         let id = Self::id(created_at, &["worker", &slug, &created_at.to_string()]);
         let outcome = state

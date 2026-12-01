@@ -76,11 +76,28 @@ pub enum FetchOutcome {
     Stale,
 }
 
+/// How a worktree's branch starts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum WorktreeStart {
+    /// A new branch from `base`, not tracking it: `--no-track -b <branch> <path> <base>`.
+    New { base: String },
+    /// The existing local branch, as is: `<path> <branch>`.
+    Existing,
+    /// A new local branch tracking `origin/<branch>` (a colleague's branch): `--track -b`.
+    Tracking,
+}
+
 pub trait Git {
     /// Every worktree of the repository holding `repo`, the main checkout first.
     fn worktrees(&self, repo: &Path) -> PortResult<Vec<WorktreeEntry>>;
-    /// `git worktree add --quiet --no-track -b <branch> <path> <base>`.
-    fn worktree_add(&self, repo: &Path, path: &Path, branch: &str, base: &str) -> PortResult<()>;
+    /// `git worktree add --quiet …` on `branch`, started as `start` says.
+    fn worktree_add(
+        &self,
+        repo: &Path,
+        path: &Path,
+        branch: &str,
+        start: &WorktreeStart,
+    ) -> PortResult<()>;
     /// `git worktree remove <path>`, never `--force` (§8.2).
     fn worktree_remove(&self, repo: &Path, path: &Path) -> PortResult<()>;
     fn worktree_prune(&self, repo: &Path) -> PortResult<()>;

@@ -173,6 +173,7 @@ impl Rexomp09Import {
             result: None,
             spawned_by: None,
             wrap: None,
+            branch_preexisting: false,
         }
     }
 
@@ -257,7 +258,13 @@ mod tests {
         fn default_base(&self, _: &Path) -> PortResult<String> {
             Ok("origin/main".to_owned())
         }
-        fn worktree_add(&self, _: &Path, _: &Path, _: &str, _: &str) -> PortResult<()> {
+        fn worktree_add(
+            &self,
+            _: &Path,
+            _: &Path,
+            _: &str,
+            _: &rexomp_domain::ports::WorktreeStart,
+        ) -> PortResult<()> {
             unreachable!()
         }
         fn worktree_remove(&self, _: &Path, _: &Path) -> PortResult<()> {
