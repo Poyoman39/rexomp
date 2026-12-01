@@ -141,7 +141,7 @@ Every section and sequence diagram is checked against these.
 | Subagent view panes keyed by session id; `advisor` excluded | **Keep** | Spec §5.2, lesson 18 |
 | Named `bash` call rewritten into a service pane, with env injection and a double-wrap guard | **Keep** | Spec §5.2, lesson 17 |
 | Ask write guard and end-of-turn git snapshot diff | **Keep** | Spec §5.2 |
-| Layout: agent 60%, columns L and R, equalize, dashboard band 35%, reuse within 12 s, close at 15 s, reclaim by key | **Keep**, as pure functions (§13) | Spec §4 |
+| Layout: agent 60%, columns L and R, equalize, dashboard band 35%, reuse within 12 s, close at 15 s, reclaim by key | **Keep**, as pure functions (§13), with equal shares instead of the 60% and 35% | Spec §4 |
 | Spawn and wrap semantics, exit codes, PONR, cleanup order | **Keep**, with hooks added (§7, §8) | Spec §1.1, §2.4 |
 | Respawn, reinit, init-wait, rename, ls, sync-main, ask | **Keep** | Spec §1.1, §2.6 |
 | Model role resolution (only use `@role` if it exists) | **Keep** | Spec §2.1 |
@@ -1217,7 +1217,7 @@ impl Layout {                                  // times are Unix ms from the `Cl
 }
 ```
 
-### 13.2 Rules (Spec §4.2, kept exactly)
+### 13.2 Rules (Spec §4.2, kept except the sizes: every share is equal)
 
 1. **Agent reuse**, only for `kind=agent`:
    - Same key, block alive and running → `Noop`.
@@ -1225,14 +1225,15 @@ impl Layout {                                  // times are Unix ms from the `Cl
    - Else the oldest agent pane of this anchor with `done_at > now−12 s` → `Handoff`.
    - Other kinds always get a new pane.
 2. **No children**:
-   - The anchor has a live band → `Split{target: band, side: below, ratio: 65}`.
-   - Else → `Split{target: anchor, side: right, ratio: 40}` (the agent keeps 60%).
+   - The anchor has a live band → `Split{target: band, side: below, ratio: 50}`.
+   - Else → `Split{target: anchor, side: right, ratio: 50}`.
 3. **Own column exists** → `Split{target: last block of the column by rect.y, side: below}`.
 4. **Only the other column exists**:
    - Find the split whose leaves are exactly the other column's blocks → `NewSplit{anchor: split, direction: horizontal, side: Before for L, After for R}`.
    - If no such split exists, `Split` the first other-column block `left` for L or `right` for R.
-5. **Equalize** after every open or close:
-   - For each column, every vertical split whose leaves all belong to it gets `Resize{ratio = |before leaves| / |all leaves|}`.
+5. **Equalize** after every open or close, so every share is equal:
+   - Width: the agent and each right column get the same width (half each with one column, a third each with two); the split between L and R is 50/50.
+   - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of the taller column (`1 / (1 + its panes)`). Rex rounds to whole cells; any spare cell goes to the first pane.
    - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
 6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).
 7. **Reclaim on respawn**:
@@ -1240,15 +1241,15 @@ impl Layout {                                  // times are Unix ms from the `Cl
    - A resumed subagent reclaims its view by key (rule 1).
    - A worker whose tab died gets fresh panes in the new tab.
 
-**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp-next keeps the rules above: agent views go to column L, services and init to column R, each column equalized, with the band on top. Why: with several subagents, services and the init at once, two equalized columns stay readable and are planned from IDs by tested pure code, where 0.x's fixed percentage stacks under one pane; and the Work pane is the band (§13.3), above both columns. A per-kind size override can come later as configuration (`configurable-values.md`) if the equalized split proves too small.
+**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp-next keeps the rules above: agent views go to column L, services and init to column R, each column equalized, with the band on top. Why: with several subagents, services and the init at once, two equalized columns stay readable and are planned from IDs by tested pure code, where 0.x's fixed percentage stacks under one pane (rexomp-next has no percentages at all: every share is equal); and the Work pane is the band (§13.3), above both columns. A per-kind size override can come later as configuration (`configurable-values.md`) if the equalized split proves too small.
 
 ### 13.3 Band (dashboard or Work pane)
 
-The band is a pane of kind `band`, at the top of the right area, taking 35%. It is placed by `plan_band`, following Spec §4.3:
+The band is a pane of kind `band`, at the top of the right area. Alone, it is the whole right column; with panes below, it is one more pane of the taller column (equalize, §13.2). It is placed by `plan_band`, following Spec §4.3:
 
-- No children: `Split{anchor, right, 40}`.
-- One child: `Split{child, above, 35}`.
-- Several children: `NewSplit{split holding exactly all children, vertical, Before, 0.35}`.
+- No children: `Split{anchor, right, 50}`.
+- One child: `Split{child, above, 50}`.
+- Several children: `NewSplit{split holding exactly all children, vertical, Before}`, then equalize.
 
 Where bands go:
 
@@ -1815,7 +1816,7 @@ Kept from rexomp (Study §5). It is the `views.worker` part of the same definiti
   - one `Work` box of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
 - Every part is a built-in source (`worker.task`, `worker.upstream`, `agent.todo`, `git.commits`, `git.status`, `worker.tasks`, `worker.pr`, `worker.screenshots`) and a panel of the default definition; the box is the generic `sections` widget.
-- Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it keeps `[views.worker] band.pct` (60) of the height.
+- Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it gets an equal share of the height (§13.2).
 - **Refresh**: git sources every 3 s, the todo every 2 s, the PR every 60 s; transcripts are read incrementally.
 
 ### 17.4 Rendering rules
@@ -2282,9 +2283,9 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-M2 | Wrap summaries `Result:`, ≤5 paragraphs, omp session id | 1, 2 | ✅ validated by wrap |
 | E-M3 | Briefs written by /rx-spawn, read by the worker | 1, 2 | ✅ |
 | E-M4 | Memory safe with several masters | 1, 4 | ✅ rev + merge |
-| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ |
+| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: the agent and each column share the width equally |
 | E-L2 | Equalize per column | 3 | ✅ |
-| E-L3 | Dashboard band 35% | 3, 6 | ✅ |
+| E-L3 | Dashboard band 35% | 3, 6 | ✅ band on top; **simplified**: one equal share of the height, the whole column when alone |
 | E-L4 | Reuse ≤12 s, close 15 s, reclaim by key | 3 | ✅ |
 | E-L5 | IDs not labels, session from `REX_BLOCK` | 3 | ✅ |
 | E-S1 | Named bash → service pane, env injection, no double wrap | 3, 5 | ✅ |
