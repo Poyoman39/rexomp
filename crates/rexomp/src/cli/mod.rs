@@ -5,5 +5,6 @@ pub mod import;
 pub mod inbox;
 pub mod lifecycle;
 pub mod memory;
+pub mod panes;
 mod probe;
 mod shared;

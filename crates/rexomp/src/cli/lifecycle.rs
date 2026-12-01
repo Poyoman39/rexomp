@@ -112,7 +112,7 @@ impl Console for Terminal {
 }
 
 /// What a lifecycle command runs with: the project, its config and the ports.
-struct Session {
+pub(super) struct Session {
     dir: StateDir,
     root: PathBuf,
     project: String,
@@ -127,7 +127,7 @@ struct Session {
 impl Session {
     /// Works from a deleted cwd: `REXOMP_STATE` and `REXOMP_ROOT_PATH` (set in every pane) or
     /// the root recorded in the state find the project.
-    fn open() -> Result<Session, Failure> {
+    pub(super) fn open() -> Result<Session, Failure> {
         let dir = Shared::state_dir().map_err(|e| Failure::new(1, e))?;
         let cwd = std::env::current_dir().ok();
         let root = std::env::var_os("REXOMP_ROOT_PATH")
@@ -169,7 +169,7 @@ impl Session {
         })
     }
 
-    fn ctx(&self) -> Result<Ctx<'_>, Failure> {
+    pub(super) fn ctx(&self) -> Result<Ctx<'_>, Failure> {
         let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
         let bin =
             CoreProcess::binary().map_err(|e| Failure::new(1, format!("this executable: {e}")))?;
@@ -444,7 +444,13 @@ fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
     };
     let files = InitFiles::at(ctx.dir.path(), slug);
     let env = Init::env(ctx, &worker);
-    InitRunner::run(&files, &script, Path::new(&worker.worktree), &env)
-        .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
+    InitRunner::run(
+        &files,
+        &script,
+        Path::new(&worker.worktree),
+        &env,
+        &super::panes::PtyPort,
+    )
+    .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
     Ok(ExitCode::SUCCESS)
 }

@@ -21,6 +21,8 @@ enum Command {
     Import(cli::import::Args),
     #[command(flatten)]
     Lifecycle(cli::lifecycle::LifecycleCommand),
+    #[command(flatten)]
+    Panes(cli::panes::PaneCommand),
 }
 
 fn main() -> ExitCode {
@@ -31,5 +33,6 @@ fn main() -> ExitCode {
         Command::Memory(args) => cli::memory::run(args),
         Command::Import(args) => cli::import::run(args),
         Command::Lifecycle(command) => cli::lifecycle::run(command),
+        Command::Panes(command) => cli::panes::run(command),
     }
 }

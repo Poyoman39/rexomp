@@ -11,6 +11,8 @@ use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
 
 use super::inbox::{InboxCommand, InboxDebug};
+use super::lifecycle::Session;
+use super::panes::{LayoutAction, PaneAction};
 use super::probe::{GhCommand, GitCommand, Probe, RexCommand};
 use super::shared::Shared;
 
@@ -48,6 +50,22 @@ enum DebugCommand {
         #[command(subcommand)]
         command: InboxCommand,
     },
+    /// [debug] The layout planner on the current tab.
+    Layout {
+        #[command(subcommand)]
+        command: LayoutDebug,
+    },
+    /// [debug] Open child panes through the layout engine, or mark a view done.
+    Pane {
+        #[command(subcommand)]
+        command: PaneAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum LayoutDebug {
+    /// Print what opening each kind would do beside `anchor` (default `REX_BLOCK`).
+    Plan { anchor: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -79,6 +97,12 @@ pub fn run(args: Args) -> ExitCode {
         DebugCommand::Gh { command } => return Probe::gh(command),
         DebugCommand::Rex { command } => return Probe::rex(command),
         DebugCommand::Inbox { command } => return InboxDebug::run(command),
+        DebugCommand::Layout {
+            command: LayoutDebug::Plan { anchor },
+        } => return with_ctx(|ctx| super::panes::layout(ctx, LayoutAction::Plan { anchor })),
+        DebugCommand::Pane { command } => {
+            return with_ctx(|ctx| super::panes::pane(ctx, command));
+        }
     };
     let dir = match Shared::state_dir() {
         Ok(dir) => dir,
@@ -136,4 +160,16 @@ fn list(dir: &StateDir) -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+fn with_ctx(
+    run: impl FnOnce(
+        &rexomp_client::lifecycle::Ctx<'_>,
+    ) -> Result<ExitCode, rexomp_client::lifecycle::Failure>,
+) -> ExitCode {
+    let result = Session::open().and_then(|session| run(&session.ctx()?));
+    result.unwrap_or_else(|error| {
+        eprintln!("rexomp-next: {}", error.message);
+        ExitCode::from(error.code)
+    })
 }

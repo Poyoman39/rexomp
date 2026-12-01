@@ -2296,6 +2296,7 @@ dependencies = [
  "rexomp-store",
  "serde",
  "serde_json",
+ "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -2389,9 +2390,11 @@ dependencies = [
  "rexomp-memory",
  "rexomp-omp",
  "rexomp-proto",
+ "rexomp-pty",
  "rexomp-rex",
  "rexomp-store",
  "serde_json",
+ "signal-hook",
  "tracing",
  "tracing-subscriber",
 ]
