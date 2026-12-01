@@ -2373,7 +2373,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-M2 | Wrap summaries `Result:`, ≤5 paragraphs, omp session id | 1, 2 | ✅ validated by wrap |
 | E-M3 | Briefs written by /rx-spawn, read by the worker | 1, 2 | ✅ |
 | E-M4 | Memory safe with several masters | 1, 4 | ✅ rev + merge |
-| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: the agent and each column share the width equally |
+| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: subagents get a 25% column right next to their agent pane, and the anchor and the right area split the other 75% equally |
 | E-L2 | Equalize per column | 3 | ✅ |
 | E-L3 | Dashboard band 35% | 3, 6 | ✅ band on top; **simplified**: one equal share of the height, the whole column when alone |
 | E-L4 | Reuse ≤12 s, close 15 s, reclaim by key | 3 | ✅ |
@@ -2390,7 +2390,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-W7 | respawn with omp resume | 2, 5 | ✅ |
 | E-W8 | sync-main ff only | 2 | ✅ |
 | E-W9 | `ls` | 2 | ✅ |
-| E-W10 | Model roles only if they exist | 2 | ✅ cached |
+| E-W10 | Model roles only if they exist | 2 | ✅ checked on each agent launch, off the hot path |
 | E-I1 | Ping exactly-once, claim by rename, sweep | 4, 5 | ✅ + crash recovery |
 | E-I2 | Pings while the master is closed delivered on start | 4 | ✅ |
 | E-I3 | Several masters | 4, 5 | ✅ new |
@@ -2426,7 +2426,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-D3 | Director agent | 5 | ✅ = master |
 | R-U1 | Preview pane (Notion + worktrees) | 6 | **replaced** by the dashboard; the Notion part is deferred |
 | R-W1 | Create worktree (Zed location) | 2 | ✅ location policy |
-| R-W2 | Remove worktree with safety check | 2, 6 | ✅ = wrap `cancelled` (dashboard action with confirm) |
+| R-W2 | Remove worktree with safety check | 2, 6 | ✅ = Work pane Delete: `/rx-wrap cancelled`, with confirm |
 | R-U2 | One tab per worktree, reopen/focus tab | 2, 6 | ✅ respawn / jump |
 | R-U3 | Worktree init (Zed `create_worktree`) | 7 | ✅ `zed` init source |
 | R-U4 | Tasks runner (Zed, pinned 1–9, filter) | 6 | ✅ Work pane |
@@ -2447,19 +2447,19 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-N1 | Notion tickets list, start/finish workflow, `ticket` CLI | — | **deferred** to the Notion plugin (§16.8) |
 | R-N2 | Notion setup by agent, manual wizard, first start | — | **replaced** by onboarding (§19); the Notion step is deferred |
 | R-N3 | Slack mentions watcher | — | **deferred** to the Slack plugin |
-| R-N4 | Proactive assistant (prepared, cap) | 7 | ✅ core policy; inert without sources |
+| R-N4 | Proactive assistant (prepared, cap) | 7 | **deferred**: no policy yet; the `[assistant]` table is accepted and ignored |
 | R-G1 | GitHub PR badge | 6 | ✅ |
 | R-G2 | Open in editor, file, ticket, PR | 6 | ✅ `open`/`xdg-open` |
 | R-X1 | omp commands and skill, embedded | 5 | ✅ `-e` package |
 | R-X2 | Personas | 7 | ✅ data plus plugins |
-| R-C1 | Per-project config | 1 | ✅ layered |
+| R-C1 | Per-project config | 1 | ✅ layered; user-owned in `~/.config/rexomp/projects/<p>/` or the global file's per-project table, never in the repository |
 | R-C2 | Config layering | 1 | ✅ new |
 | R-X3 | Button themes, icons, hover pointer | 6 | ✅ |
 | R-X4 | Screensaver | 6 | ✅ optional |
-| R-Q1 | Dev-server port allocation | — | open (OQ-13) |
+| R-Q1 | Dev-server port allocation | — | ⏸ **deferred** (OQ-13, signed off by Jonas): not needed for the 1.0 cutover |
 | R-Q2 | Pluggable sources and trackers | 7 | ✅ §16 |
 | R-Q3 | Tests | all | ✅ |
-| R-Q4 | Logging and diagnostics | 4 | ✅ tracing + `doctor` |
+| R-Q4 | Logging and diagnostics | 4 | ✅ tracing + `rexomp doctor` (§11) |
 
 ---
 
@@ -2481,7 +2481,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | OQ-10 | Rex integration tests in CI | GitHub runners have no Rex **[INFERENCE]** | Local opt-in for now; ask the Rex authors about a headless server |
 | OQ-11 | Plugin permissions are not a sandbox | No OS sandbox planned | Document plugins as trusted code; repo plugins need user-config enablement |
 | OQ-12 | ~~Service pane after exit~~ **closed** | — | Decided: stays 15 s, any key closes it |
-| OQ-13 | Dev-server port allocation for parallel worktrees | Open in rexomp `open-questions.md` | Later: a `pre_spawn` hook plus an env var `PORT` from a per-project pool |
+| OQ-13 | ~~Dev-server port allocation for parallel worktrees~~ **deferred** | Open in rexomp `open-questions.md` | Deferred after 1.0, signed off by Jonas; then: a `pre_spawn` hook plus an env var `PORT` from a per-project pool |
 | OQ-14 | ~~Model role names~~ **closed** | — | Decided: `@rexomp`, `@rexomp-worker`, `@rexomp-ask`; the eclips import prints the mapping |
 | OQ-15 | Rex `program_status` change event name and payload | Only the method is verified | Confirm in phase 3 with `rex events -s S --json` |
 | OQ-16 | ~~omp transcript contains the ping text verbatim~~ **closed** | Verified in phase 5 on omp 19.4.0: a `sendUserMessage` ping is in the session jsonl with its `REXOMP-PING <id>` marker | Recovery searches the transcript as designed (§6.4) |
