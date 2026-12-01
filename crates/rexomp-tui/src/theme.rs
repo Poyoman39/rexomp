@@ -1,6 +1,8 @@
 //! Theme tokens (§18.3): definitions name styles, never raw ANSI. Colors are the terminal's 16
 //! named ones, so the dashboard follows the terminal's own palette (btop look).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use ratatui::style::{Color, Modifier, Style};
 
 pub struct Theme;
@@ -44,19 +46,9 @@ impl Theme {
                     "italic" => style.add_modifier(Modifier::ITALIC),
                     "underline" => style.add_modifier(Modifier::UNDERLINED),
                     "reverse" => style.add_modifier(Modifier::REVERSED),
-                    "red" | "error" => style.fg(Color::Red),
-                    "green" | "ok" => style.fg(Color::Green),
-                    "yellow" | "warn" => style.fg(Color::Yellow),
-                    "blue" => style.fg(Color::Blue),
-                    "magenta" => style.fg(Color::Magenta),
-                    "cyan" | "accent" => style.fg(Color::Cyan),
-                    "white" => style.fg(Color::White),
-                    "gray" => style.fg(Color::Gray),
-                    "dark-gray" => style.fg(Color::DarkGray),
-                    "light-green" => style.fg(Color::LightGreen),
-                    "light-yellow" => style.fg(Color::LightYellow),
-                    "light-magenta" => style.fg(Color::LightMagenta),
-                    "light-cyan" => style.fg(Color::LightCyan),
+                    other if Self::named(other).is_some() => {
+                        style.fg(Self::named(other).unwrap_or_default())
+                    }
                     other if other.starts_with("bg:") => {
                         style.bg(Self::color(&other[3..]).ok_or_else(|| other.to_owned())?)
                     }
@@ -84,21 +76,53 @@ impl Theme {
     }
 
     pub fn dim() -> Style {
-        Style::default().add_modifier(Modifier::DIM)
+        Self::get(Self::preset().dim)
+    }
+
+    pub fn border() -> Style {
+        Self::get(Self::preset().border)
     }
 
     pub fn title() -> Style {
-        Style::default().add_modifier(Modifier::BOLD)
+        Self::get(Self::preset().title)
+    }
+
+    pub fn panel_title() -> Style {
+        Self::get(Self::preset().panel_title)
+    }
+
+    pub fn section_title() -> Style {
+        Self::get(Self::preset().section_title)
     }
 
     pub fn warn() -> Style {
-        Style::default().fg(Color::Yellow)
+        Self::get("yellow")
     }
 
     pub fn key() -> Style {
-        Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD)
+        Self::get("bold cyan")
+    }
+
+    pub fn preset() -> &'static Preset {
+        &PRESETS[ACTIVE_PRESET.load(Ordering::Relaxed)]
+    }
+
+    pub fn set_preset(index: usize) {
+        ACTIVE_PRESET.store(index.min(PRESETS.len() - 1), Ordering::Relaxed);
+    }
+
+    fn named(token: &str) -> Option<Color> {
+        let token = match token {
+            "error" => "red",
+            "ok" => "green",
+            "warn" => "yellow",
+            "accent" => "cyan",
+            other => other,
+        };
+        COLOR_TOKENS
+            .iter()
+            .position(|name| *name == token)
+            .map(|index| Self::preset().colors[index])
     }
 
     /// A button kind's icon and color, by name.
@@ -106,9 +130,313 @@ impl Theme {
         BUTTON_KINDS
             .iter()
             .find(|(kind, _)| *kind == name)
-            .map(|(_, kind)| *kind)
+            .map(|(kind, button)| match Self::get_kind_color(kind) {
+                Some(Color::Rgb(red, green, blue)) => ButtonKind {
+                    rgb: (red, green, blue),
+                    ..*button
+                },
+                _ => *button,
+            })
+    }
+
+    fn get_kind_color(kind: &str) -> Option<Color> {
+        KIND_TOKENS
+            .iter()
+            .find(|(name, _)| *name == kind)
+            .and_then(|(_, token)| Self::named(token))
     }
 }
+
+const COLOR_TOKENS: [&str; 13] = [
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "gray",
+    "dark-gray",
+    "light-green",
+    "light-yellow",
+    "light-magenta",
+    "light-cyan",
+];
+
+const KIND_TOKENS: [(&str, &str); 13] = [
+    ("action", "dark-gray"),
+    ("editor", "blue"),
+    ("vscode", "blue"),
+    ("ticket", "dark-gray"),
+    ("browser", "dark-gray"),
+    ("pr", "green"),
+    ("tab", "magenta"),
+    ("new", "cyan"),
+    ("remove", "red"),
+    ("task", "yellow"),
+    ("start", "light-magenta"),
+    ("rebase", "light-yellow"),
+    ("finish", "light-green"),
+];
+
+static ACTIVE_PRESET: AtomicUsize = AtomicUsize::new(0);
+
+pub struct Preset {
+    pub name: &'static str,
+    pub colors: [Color; 13],
+    pub dim: &'static str,
+    pub border: &'static str,
+    pub title: &'static str,
+    pub panel_title: &'static str,
+    pub section_title: &'static str,
+    pub selected: &'static str,
+    pub selected_inactive: &'static str,
+}
+
+const NAMED_COLORS: [Color; 13] = [
+    Color::Red,
+    Color::Green,
+    Color::Yellow,
+    Color::Blue,
+    Color::Magenta,
+    Color::Cyan,
+    Color::White,
+    Color::Gray,
+    Color::DarkGray,
+    Color::LightGreen,
+    Color::LightYellow,
+    Color::LightMagenta,
+    Color::LightCyan,
+];
+
+const fn rgb(hex: u32) -> Color {
+    Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+pub const PRESETS: [Preset; 10] = [
+    Preset {
+        name: "btop",
+        colors: NAMED_COLORS,
+        dim: "dim",
+        border: "dim",
+        title: "bold",
+        panel_title: "bold cyan",
+        section_title: "bold light-magenta",
+        selected: "bold bg:#282c38",
+        selected_inactive: "bold",
+    },
+    Preset {
+        name: "classic",
+        colors: NAMED_COLORS,
+        dim: "dim",
+        border: "cyan",
+        title: "bold light-magenta",
+        panel_title: "bold light-magenta",
+        section_title: "bold yellow",
+        selected: "bold bg:#282c38",
+        selected_inactive: "bold",
+    },
+    Preset {
+        name: "tokyo-night",
+        colors: [
+            rgb(0xf7768e),
+            rgb(0x9ece6a),
+            rgb(0xe0af68),
+            rgb(0x7aa2f7),
+            rgb(0xbb9af7),
+            rgb(0x7dcfff),
+            rgb(0xc0caf5),
+            rgb(0xa9b1d6),
+            rgb(0x565f89),
+            rgb(0x73daca),
+            rgb(0xff9e64),
+            rgb(0x9d7cd8),
+            rgb(0xb4f9f8),
+        ],
+        dim: "dark-gray",
+        border: "#3b4261",
+        title: "bold white",
+        panel_title: "bold blue",
+        section_title: "bold magenta",
+        selected: "bold bg:#283457",
+        selected_inactive: "bold bg:#1f2335",
+    },
+    Preset {
+        name: "catppuccin-mocha",
+        colors: [
+            rgb(0xf38ba8),
+            rgb(0xa6e3a1),
+            rgb(0xf9e2af),
+            rgb(0x89b4fa),
+            rgb(0xcba6f7),
+            rgb(0x89dceb),
+            rgb(0xcdd6f4),
+            rgb(0xbac2de),
+            rgb(0x6c7086),
+            rgb(0x94e2d5),
+            rgb(0xfab387),
+            rgb(0xf5c2e7),
+            rgb(0x74c7ec),
+        ],
+        dim: "dark-gray",
+        border: "#45475a",
+        title: "bold white",
+        panel_title: "bold magenta",
+        section_title: "bold light-magenta",
+        selected: "bold bg:#313244",
+        selected_inactive: "bold bg:#181825",
+    },
+    Preset {
+        name: "gruvbox",
+        colors: [
+            rgb(0xfb4934),
+            rgb(0xb8bb26),
+            rgb(0xfabd2f),
+            rgb(0x83a598),
+            rgb(0xd3869b),
+            rgb(0x8ec07c),
+            rgb(0xebdbb2),
+            rgb(0xa89984),
+            rgb(0x665c54),
+            rgb(0x98971a),
+            rgb(0xfe8019),
+            rgb(0xb16286),
+            rgb(0x689d6a),
+        ],
+        dim: "dark-gray",
+        border: "#504945",
+        title: "bold white",
+        panel_title: "bold yellow",
+        section_title: "bold light-yellow",
+        selected: "bold bg:#3c3836",
+        selected_inactive: "bold bg:#32302f",
+    },
+    Preset {
+        name: "nord",
+        colors: [
+            rgb(0xbf616a),
+            rgb(0xa3be8c),
+            rgb(0xebcb8b),
+            rgb(0x81a1c1),
+            rgb(0xb48ead),
+            rgb(0x88c0d0),
+            rgb(0xeceff4),
+            rgb(0xd8dee9),
+            rgb(0x4c566a),
+            rgb(0x8fbcbb),
+            rgb(0xd08770),
+            rgb(0xb48ead),
+            rgb(0x5e81ac),
+        ],
+        dim: "dark-gray",
+        border: "#434c5e",
+        title: "bold white",
+        panel_title: "bold cyan",
+        section_title: "bold blue",
+        selected: "bold bg:#3b4252",
+        selected_inactive: "bold bg:#2e3440",
+    },
+    Preset {
+        name: "monochrome",
+        colors: [
+            rgb(0xeeeeee),
+            rgb(0xbcbcbc),
+            rgb(0xdadada),
+            rgb(0x9e9e9e),
+            rgb(0xb2b2b2),
+            rgb(0x5fafd7),
+            rgb(0xeeeeee),
+            rgb(0xa8a8a8),
+            rgb(0x626262),
+            rgb(0xc6c6c6),
+            rgb(0xe4e4e4),
+            rgb(0x5fafd7),
+            rgb(0x8a8a8a),
+        ],
+        dim: "dark-gray",
+        border: "#444444",
+        title: "bold white",
+        panel_title: "bold cyan",
+        section_title: "bold white",
+        selected: "bold bg:#303030",
+        selected_inactive: "bold bg:#262626",
+    },
+    Preset {
+        name: "phosphor",
+        colors: [
+            rgb(0xccffcc),
+            rgb(0x33ff33),
+            rgb(0x99ff66),
+            rgb(0x22aa44),
+            rgb(0x66cc66),
+            rgb(0x33ff99),
+            rgb(0xb3ffb3),
+            rgb(0x2fbf4f),
+            rgb(0x1a6b2a),
+            rgb(0x66ff66),
+            rgb(0xccff99),
+            rgb(0x99ff99),
+            rgb(0x80ffb0),
+        ],
+        dim: "dark-gray",
+        border: "#1a6b2a",
+        title: "bold light-green",
+        panel_title: "bold green",
+        section_title: "bold light-green",
+        selected: "bold bg:#0f3318",
+        selected_inactive: "bold bg:#0a2010",
+    },
+    Preset {
+        name: "pistache",
+        colors: [
+            rgb(0xd64848),
+            rgb(0xb5bd68),
+            rgb(0xf0c674),
+            rgb(0x81a2be),
+            rgb(0xaaa0eb),
+            rgb(0xb5bd68),
+            rgb(0xfff6dc),
+            rgb(0xb0bed6),
+            rgb(0x5c5f77),
+            rgb(0xcdd68a),
+            rgb(0xf0c674),
+            rgb(0xaaa0eb),
+            rgb(0x8abeb7),
+        ],
+        dim: "dark-gray",
+        border: "#5a5478",
+        title: "bold green",
+        panel_title: "bold green",
+        section_title: "bold light-magenta",
+        selected: "bold bg:#2e2a48",
+        selected_inactive: "bold bg:#221f36",
+    },
+    Preset {
+        name: "light",
+        colors: [
+            rgb(0xdc322f),
+            rgb(0x859900),
+            rgb(0xb58900),
+            rgb(0x268bd2),
+            rgb(0xd33682),
+            rgb(0x2aa198),
+            rgb(0x073642),
+            rgb(0x586e75),
+            rgb(0x93a1a1),
+            rgb(0x859900),
+            rgb(0xcb4b16),
+            rgb(0x6c71c4),
+            rgb(0x2aa198),
+        ],
+        dim: "dark-gray",
+        border: "#93a1a1",
+        title: "bold white",
+        panel_title: "bold blue",
+        section_title: "bold light-magenta",
+        selected: "bold bg:#eee8d5",
+        selected_inactive: "bold bg:#f5efdc",
+    },
+];
 
 /// A button kind: its Nerd Font icon and its color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

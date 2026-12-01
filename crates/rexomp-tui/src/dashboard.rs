@@ -842,11 +842,14 @@ impl Dashboard {
             title_text,
             frame,
             bare,
-            border: panel.border.as_deref().map_or_else(Theme::dim, Theme::get),
+            border: panel
+                .border
+                .as_deref()
+                .map_or_else(Theme::border, Theme::get),
             title_style: panel
                 .title_style
                 .as_deref()
-                .map_or_else(|| Theme::get("bold cyan"), Theme::get),
+                .map_or_else(Theme::panel_title, Theme::get),
             header,
             labels,
             hint: panel.hint.as_ref().map(|h| Template::render(h, &vars)),
@@ -985,7 +988,7 @@ impl Dashboard {
                 .panels
                 .get(id)
                 .and_then(|p| p.title_style.as_deref())
-                .map_or_else(|| Theme::get("bold light-magenta"), Theme::get);
+                .map_or_else(Theme::section_title, Theme::get);
             heading.push(sub.title_text.clone(), heading_style);
             rows.push(text_row(heading));
             for line in sub.header.iter().chain(sub.labels.iter()) {
@@ -1318,12 +1321,12 @@ impl Dashboard {
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0)
                     .clamp(0.0, 100.0);
-                let style = Style::default().fg(if pct < 50.0 {
-                    Color::Green
+                let style = Theme::get(if pct < 50.0 {
+                    "green"
                 } else if pct < 80.0 {
-                    Color::Yellow
+                    "yellow"
                 } else {
-                    Color::Red
+                    "red"
                 });
                 let filled = ((pct / 100.0) * bar as f64).round() as usize;
                 let label = Format::text(row.get("label").unwrap_or(&Value::Null));
@@ -1386,7 +1389,7 @@ impl Dashboard {
             return Vec::new();
         }
         let mut line = Line::new();
-        line.push(spark, Style::default().fg(Color::Cyan));
+        line.push(spark, Theme::get("cyan"));
         vec![Row {
             line,
             bound: None,

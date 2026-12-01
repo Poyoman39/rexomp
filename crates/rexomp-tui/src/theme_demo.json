@@ -1,0 +1,37 @@
+{
+  "builtin:workers.active": {
+    "items": [
+      {"slug": "fix-login", "name": "fix-login", "status": "working", "group": "Working", "dot": "●", "pr_state": "OPEN", "tab": "open", "age": 754, "model": "anthropic/claude-opus-4-5-20251101", "activity": "Running the tests", "worker": "session:s|window:1", "created_at": 1},
+      {"slug": "theme-presets", "name": "theme-presets", "status": "working", "group": "Working", "dot": "●", "pr_state": null, "tab": "open", "age": 320, "model": "opus-4-5", "activity": "Editing theme.rs", "worker": "session:s|window:2", "created_at": 2},
+      {"slug": "add-export", "name": "add-export", "status": "waiting", "group": "Waiting", "dot": "●", "pr_state": null, "tab": "closed", "age": 8040, "model": "sonnet-4-5", "activity": "Waits for your answer", "worker": "session:s|window:3", "created_at": 3},
+      {"slug": "onboarding", "name": "onboarding", "status": "init", "group": "Working", "dot": "●", "pr_state": null, "tab": "open", "age": 12, "model": "opus-4-5", "activity": "Running the init script", "worker": "session:s|window:4", "created_at": 4},
+      {"slug": "drop-legacy", "name": "drop-legacy", "status": "idle", "group": "Finished", "dot": "●", "pr_state": "CLOSED", "tab": "open", "age": 15400, "model": "sonnet-4-5", "activity": "Done", "worker": "session:s|window:5", "created_at": 5}
+    ]
+  },
+  "builtin:workers.done_week": {
+    "items": [
+      {"slug": "bump-deps", "name": "bump-deps", "dot": "●", "pr_state": "MERGED", "result": "success", "tab": "closed", "age": 3600, "model": "opus-4-5", "worker": "session:s|window:6", "wrapped_at": 3},
+      {"slug": "flaky-ci", "name": "flaky-ci", "dot": "●", "pr_state": "OPEN", "result": "cancelled", "tab": "closed", "age": 86400, "model": "sonnet-4-5", "worker": "session:s|window:7", "wrapped_at": 2},
+      {"slug": "spike-cache", "name": "spike-cache", "dot": "●", "pr_state": null, "result": "error", "tab": "closed", "age": 172800, "model": "opus-4-5", "worker": "session:s|window:8", "wrapped_at": 1}
+    ]
+  },
+  "plugin:usage/claude": {
+    "items": [
+      {"label": "Session 5h", "pct": 42},
+      {"label": "Week all", "pct": 67},
+      {"label": "Week opus", "pct": 87}
+    ],
+    "meta": {"account": "johan · max"}
+  },
+  "plugin:scripts/deploy": {
+    "items": [
+      {"kind": "section", "prefix": "", "text": "Checks"},
+      {"kind": "ok", "prefix": "✓ ", "text": "tests"},
+      {"kind": "running", "prefix": "◌ ", "text": "build"},
+      {"kind": "failed", "prefix": "✗ ", "text": "lint"},
+      {"kind": "todo", "prefix": "☐ ", "text": "announce the release", "todo_id": 1}
+    ],
+    "meta": {"prod": {"sha": "a1b2c3d"}, "deployed_ms": 1764500000000, "base": "main", "ahead": 4}
+  },
+  "builtin:prs": {"meta": {"open": 2}}
+}
