@@ -13,7 +13,7 @@ pub mod ops;
 pub mod state;
 
 /// Layout planner: pane placement, reuse and equalize as pure plans (§13).
-pub mod layout {}
+pub mod layout;
 
 /// Spawn rules and refusals (§7).
 pub mod spawn;

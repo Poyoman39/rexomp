@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::layout::{Dir, Place, RexView};
+
 /// Why a port call failed. The message is user-facing (`rexomp: <msg>`).
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
 pub enum PortError {
@@ -210,8 +212,35 @@ pub trait Rex {
     fn window_new(&self, session: &str, terminal: &Terminal) -> PortResult<Created>;
     fn window_rename(&self, session: &str, window: &str, label: &str) -> PortResult<()>;
     fn window_close(&self, session: &str, window: &str) -> PortResult<()>;
-    fn split(&self, anchor: &str, side: Side, ratio: u8, terminal: &Terminal)
-    -> PortResult<String>;
+    fn split(
+        &self,
+        session: &str,
+        anchor: &str,
+        side: Side,
+        ratio: u8,
+        terminal: &Terminal,
+    ) -> PortResult<String>;
+    /// `session.view`: the session's windows and their layouts.
+    fn session_view(&self, session: &str) -> PortResult<RexView>;
+    /// `session.new_split` beside the split or block `anchor`; returns the new block.
+    fn new_split(
+        &self,
+        session: &str,
+        anchor: &str,
+        dir: Dir,
+        side: Place,
+        ratio: Option<f64>,
+        terminal: &Terminal,
+    ) -> PortResult<String>;
+    /// `session.resize_pane`; `ratio` is the before part's fraction.
+    fn resize_pane(
+        &self,
+        session: &str,
+        before: &str,
+        after: &str,
+        dir: Dir,
+        ratio: f64,
+    ) -> PortResult<()>;
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()>;
     fn block_close(&self, block: &str) -> PortResult<()>;
     fn apps(&self) -> PortResult<Vec<AppClient>>;
