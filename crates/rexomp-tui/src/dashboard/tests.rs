@@ -565,3 +565,55 @@ fn a_worker_being_removed_says_so_and_ignores_actions() {
     assert_eq!(dash.key("1"), None);
     assert_eq!(dash.click(10, 4, NOW), None);
 }
+
+#[test]
+fn a_row_button_acts_on_the_focused_row_and_is_inactive_without_one() {
+    let tickets = LayerText {
+        file: None,
+        text: r#"
+[panels.tickets]
+widget = "table"
+source = "command:tickets"
+row_action = { action = "open_url", target = "{url}" }
+columns = [{ field = "title" }]
+buttons = [{ key = "o", label = "Open", row = true, action = "open_url", target = "{url}", when = "url != null" }]
+
+[sources.tickets]
+command = ["true"]
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["tickets"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        tickets,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data(
+        "command:tickets",
+        records(json!([
+            {"title": "first", "url": "https://a"},
+            {"title": "second", "url": "https://b"},
+            {"title": "third"},
+        ])),
+    );
+    render(&mut dash, 60, 14);
+    assert_eq!(dash.key("o"), None);
+    dash.key("Tab");
+    dash.key("Down");
+    render(&mut dash, 60, 14);
+    assert_eq!(
+        dash.key("o"),
+        Some(Request::OpenUrl("https://b".to_owned()))
+    );
+    dash.key("Down");
+    render(&mut dash, 60, 14);
+    assert_eq!(dash.key("o"), None);
+}

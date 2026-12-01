@@ -8,6 +8,7 @@ pub mod data;
 pub mod def;
 pub mod format;
 pub mod shell;
+pub mod templates;
 pub mod text;
 pub mod theme;
 

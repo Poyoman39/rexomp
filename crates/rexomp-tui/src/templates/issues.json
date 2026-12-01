@@ -1,0 +1,21 @@
+{
+  "command:issues_stories": {
+    "items": [
+      { "title": "intercom#4821 Sequence stuck in pending after CSV import", "url": "https://www.notion.so/lempire/4821" },
+      { "title": "V2 resources: page mode for campaigns", "url": "https://www.notion.so/lempire/v2-page-mode" },
+      { "title": "Notif error → LinkedIn token expired twice a day", "url": "https://www.notion.so/lempire/notif-linkedin" }
+    ]
+  },
+  "command:issues_feedback": {
+    "items": [
+      { "title": "Export to CRM drops the custom fields", "url": "https://www.notion.so/lempire/crm-export" },
+      { "title": "Dark mode: unreadable labels in the side panel", "url": "https://www.notion.so/lempire/dark-mode-labels" }
+    ]
+  },
+  "command:issues_reviews": {
+    "items": [
+      { "number": 20198, "title": "V2 framework", "url": "https://github.com/lempire/app/pull/20198", "author": "camille-ingouf" },
+      { "number": 20231, "title": "Fix billing cart bridge deprecation warnings", "url": "https://github.com/lempire/app/pull/20231", "author": "jonas-roussel" }
+    ]
+  }
+}

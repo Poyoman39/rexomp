@@ -52,6 +52,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`worktree-groups.md`](decisions/product/worktree-groups.md)
   - [`work-pane-finish-buttons.md`](decisions/product/work-pane-finish-buttons.md)
   - [`preview-cache.md`](decisions/product/preview-cache.md)
+  - [`dashboard-templates.md`](decisions/product/dashboard-templates.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

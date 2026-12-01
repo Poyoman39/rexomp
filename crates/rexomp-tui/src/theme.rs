@@ -7,7 +7,7 @@ pub struct Theme;
 
 impl Theme {
     /// Every token a definition may use.
-    pub const TOKENS: [&'static str; 22] = [
+    pub const TOKENS: [&'static str; 23] = [
         "default",
         "bold",
         "dim",
@@ -24,6 +24,7 @@ impl Theme {
         "gray",
         "dark-gray",
         "light-green",
+        "light-yellow",
         "light-magenta",
         "light-cyan",
         "warn",
@@ -53,6 +54,7 @@ impl Theme {
                     "gray" => style.fg(Color::Gray),
                     "dark-gray" => style.fg(Color::DarkGray),
                     "light-green" => style.fg(Color::LightGreen),
+                    "light-yellow" => style.fg(Color::LightYellow),
                     "light-magenta" => style.fg(Color::LightMagenta),
                     "light-cyan" => style.fg(Color::LightCyan),
                     other if other.starts_with("bg:") => {

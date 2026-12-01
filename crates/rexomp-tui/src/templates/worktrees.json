@@ -1,0 +1,11 @@
+{
+  "builtin:workers.worktrees": {
+    "items": [
+      { "slug": "fix-login-redirect", "name": "[Fix] Login redirect", "branch": "fix/login-redirect", "status": "working", "group": "Working", "task": "Run the e2e login tests", "files": "4 files", "added": 120, "deleted": 18, "usage": "22.8M tokens · $10.30", "behind": 25, "worker": "rexomp|2", "block": "b-12", "worktree": "/Users/me/code/app-fix-login-redirect", "base": "main", "created_at": 1 },
+      { "slug": "csv-import", "name": "[Feat] CSV import", "branch": "feat/csv-import", "status": "working", "group": "Working", "task": "Map the CSV columns to lead fields", "files": "9 files", "added": 642, "deleted": 75, "usage": "8.1M tokens · $3.42", "behind": 0, "worker": "rexomp|3", "block": "b-13", "worktree": "/Users/me/code/app-csv-import", "base": "main", "created_at": 2 },
+      { "slug": "crm-export", "name": "[Fix] CRM export", "branch": "fix/crm-export-custom-fields", "status": "idle", "group": "Finished", "task": null, "files": "2 files", "added": 31, "deleted": 4, "usage": "3.6M tokens · $1.12", "behind": 3, "worker": "rexomp|4", "block": "b-14", "worktree": "/Users/me/code/app-crm-export", "base": "main", "created_at": 3 },
+      { "slug": "dark-mode", "name": "[Fix] Dark mode labels", "branch": "fix/dark-mode-labels", "status": "idle", "group": "Open", "task": null, "files": null, "added": null, "deleted": null, "usage": null, "behind": 0, "worker": "rexomp|5", "block": "b-15", "worktree": "/Users/me/code/app-dark-mode", "base": "main", "created_at": 4 },
+      { "slug": "v2-page-mode", "name": "[Feat] V2 page mode", "branch": "feat/v2-page-mode", "status": "idle", "group": "No tab", "task": null, "files": "14 files", "added": 1203, "deleted": 388, "usage": "41.2M tokens · $18.75", "behind": 61, "worker": "rexomp|", "block": "", "worktree": "/Users/me/code/app-v2-page-mode", "base": "main", "created_at": 5 }
+    ]
+  }
+}

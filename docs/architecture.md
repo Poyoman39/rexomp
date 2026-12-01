@@ -2169,6 +2169,8 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 7. `rexomp dashboard undo` restores the previous version of the most recently changed file, and re-seeds staging from it; `rexomp dashboard history` lists versions; `rexomp dashboard diff` shows the last change.
 8. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
 
+**Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts, then runs `check` and `apply`. First templates: `issues` and `worktrees`.
+
 Manual editing is first-class too: users may edit `dashboard.toml` directly. The same validation guards the live view (§18.1 invariant 3).
 
 ### 18.7 Example: request → diff
@@ -2242,6 +2244,7 @@ Principles only; the detailed UX is OQ-7.
 3. **Optional, skippable, resumable**:
    - `/rx-config [request]` opens the setup agent, which detects first (`rexomp setup detect --json`), proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
    - Any role may also read and change settings on the user's request with the `rx-config` skill, through the same CLI (file tools cannot write rexomp's config dir). It supersedes rexomp 0.x's `rexomp-config` skill, which 0.x keeps until the cutover.
+   - The setup agent offers the built-in dashboard templates (list, preview, pick) and hands the picked ones to `rexomp dashboard edit`, which writes them through staging, `check` and `apply` (§18.6).
    - The dashboard shows a dim one-line hint `setup: 2 optional steps` until they are done or dismissed.
    - Progress is stored in `$XDG_CONFIG_HOME/rexomp/setup.toml`.
 4. **The core asks only what it needs**: user name and language (defaults "the user" and "English").

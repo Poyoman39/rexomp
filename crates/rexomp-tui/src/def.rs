@@ -17,8 +17,9 @@ use crate::theme::Theme;
 pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
-pub const BUILTINS: [&str; 18] = [
+pub const BUILTINS: [&str; 19] = [
     "workers.active",
+    "workers.worktrees",
     "workers.done_week",
     "prs",
     "memory.index",
@@ -445,6 +446,8 @@ pub struct Column {
     /// Value → glyph, for `format = "icon"`.
     #[serde(default)]
     pub icons: BTreeMap<String, String>,
+    #[serde(default)]
+    pub parts: Vec<Segment>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -507,6 +510,8 @@ pub struct Button {
     /// Drawn but inactive while this expression does not hold.
     #[serde(default)]
     pub enabled: Option<String>,
+    #[serde(default)]
+    pub row: bool,
 }
 
 /// Buttons made from a source's rows: every field is a template over the row.
@@ -983,6 +988,19 @@ impl Definitions {
                 }
                 if let Some(message) = Self::style_ok(column.style.as_ref()) {
                     bad("style", format!("column {}: {message}", column.field));
+                }
+                if let Some((text, message)) = column.parts.iter().find_map(|part| {
+                    Template::check(&part.text)
+                        .err()
+                        .or_else(|| {
+                            part.style
+                                .as_deref()
+                                .and_then(|style| Theme::style(style).err())
+                                .map(|token| format!("unknown style \"{token}\""))
+                        })
+                        .map(|message| (part.text.as_str(), message))
+                }) {
+                    bad(text, format!("column {}: {message}", column.field));
                 }
             }
             if let Some(message) = Self::style_ok(panel.style.as_ref()) {

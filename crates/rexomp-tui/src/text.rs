@@ -94,6 +94,36 @@ impl Line {
         self.spans.iter().map(|(text, _)| text.as_str()).collect()
     }
 
+    pub fn fit(&self, columns: usize, right: bool, fill: Style) -> Line {
+        let spans: Vec<(String, Style)> = if self.width() <= columns {
+            self.spans.clone()
+        } else {
+            self.spans
+                .iter()
+                .scan(0usize, |used, (text, style)| {
+                    let room = columns.saturating_sub(*used);
+                    *used += width(text);
+                    (room > 0).then(|| {
+                        if *used < columns {
+                            (text.clone(), *style)
+                        } else {
+                            (cut(&format!("{text}…"), room), *style)
+                        }
+                    })
+                })
+                .collect()
+        };
+        let shown: usize = spans.iter().map(|(text, _)| width(text)).sum();
+        let padding = (shown < columns).then(|| (" ".repeat(columns - shown), fill));
+        Line {
+            spans: if right {
+                padding.into_iter().chain(spans).collect()
+            } else {
+                spans.into_iter().chain(padding).collect()
+            },
+        }
+    }
+
     /// Writes the line at `(x, y)`, cut with `…` or padded with `fill` to exactly `columns`.
     pub fn draw(&self, buf: &mut Buffer, x: u16, y: u16, columns: u16, fill: Style) {
         let columns = usize::from(columns);
@@ -175,6 +205,12 @@ pub fn ansi(buf: &Buffer) -> String {
             Color::Cyan => (base + 6).to_string(),
             Color::Gray | Color::White => (base + 7).to_string(),
             Color::DarkGray => (base + 60).to_string(),
+            Color::LightRed => (base + 61).to_string(),
+            Color::LightGreen => (base + 62).to_string(),
+            Color::LightYellow => (base + 63).to_string(),
+            Color::LightBlue => (base + 64).to_string(),
+            Color::LightMagenta => (base + 65).to_string(),
+            Color::LightCyan => (base + 66).to_string(),
             _ => (base + 9).to_string(),
         }
     };
