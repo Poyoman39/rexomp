@@ -5,14 +5,10 @@ set -eu
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 bin="$HOME/.local/bin/rexomp"
-# Left by the former scripts/install-next.sh.
-next_link="$HOME/.local/bin/rexomp-next"
-next_root="$HOME/.local/share/rexomp-next"
 
 case "${1:-}" in
 --uninstall)
 	cargo uninstall --root "$HOME/.local" rexomp 2>/dev/null || true
-	if [ -L "$next_link" ] && [ "$(readlink "$next_link")" = "$bin" ]; then rm "$next_link"; fi
 	echo "rexomp uninstalled from $bin"
 	exit 0
 	;;
@@ -40,13 +36,6 @@ if [ -x "$release_bin" ] && [ "$(first_on_path)" = "$bin" ]; then
 fi
 
 cargo install --path "$repo" --root "$HOME/.local" --target-dir "$repo/target" --locked --force --quiet
-
-# Panes and agents started by rexomp-next still call it: point it at rexomp. Its state and
-# config are rexomp's already ($XDG_STATE_HOME/rexomp, $XDG_CONFIG_HOME/rexomp).
-if [ -L "$next_link" ] && [ "$(readlink "$next_link")" = "$next_root/bin/rexomp-next" ]; then
-	ln -sfn "$bin" "$next_link"
-	echo "rexomp-next now runs rexomp ($next_link)"
-fi
 
 commit=$(git -C "$repo" rev-parse --short HEAD)
 if [ -n "$(git -C "$repo" status --porcelain)" ]; then commit="$commit (with uncommitted changes)"; fi
