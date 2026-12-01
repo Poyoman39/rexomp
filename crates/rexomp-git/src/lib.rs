@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rexomp_domain::ports::{FetchOutcome, Git, PortError, PortResult, Status, WorktreeEntry};
+use rexomp_domain::ports::{
+    FetchOutcome, Git, PortError, PortResult, Status, WorktreeEntry, WorktreeStart,
+};
 use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
 
 use crate::parse::Parse;
@@ -121,12 +123,26 @@ impl Git for GitCli {
         Ok(Parse::worktrees(&self.ok(&cmd)?))
     }
 
-    fn worktree_add(&self, repo: &Path, path: &Path, branch: &str, base: &str) -> PortResult<()> {
+    fn worktree_add(
+        &self,
+        repo: &Path,
+        path: &Path,
+        branch: &str,
+        start: &WorktreeStart,
+    ) -> PortResult<()> {
         let cmd = self
             .cmd(repo, self.deadlines.worktree)
-            .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
-            .arg(path)
-            .arg(base);
+            .args(["worktree", "add", "--quiet"]);
+        let cmd = match start {
+            WorktreeStart::New { base } => {
+                cmd.args(["--no-track", "-b", branch]).arg(path).arg(base)
+            }
+            WorktreeStart::Existing => cmd.arg(path).arg(branch),
+            WorktreeStart::Tracking => cmd
+                .args(["--track", "-b", branch])
+                .arg(path)
+                .arg(format!("origin/{branch}")),
+        };
         self.ok(&cmd).map(drop)
     }
 

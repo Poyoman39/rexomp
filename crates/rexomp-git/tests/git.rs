@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rexomp_domain::ports::{FetchOutcome, Git, PortError};
+use rexomp_domain::ports::{FetchOutcome, Git, PortError, WorktreeStart};
 use rexomp_git::{GitCli, GitDeadlines};
 use tempfile::TempDir;
 
@@ -65,7 +65,14 @@ fn worktrees_branches_status_and_removal() {
     assert!(git_port.branch_name_valid(&repo, "feat/x").unwrap());
     assert!(!git_port.branch_name_valid(&repo, "bad..name").unwrap());
     git_port
-        .worktree_add(&repo, &wt, "feat/x", "origin/main")
+        .worktree_add(
+            &repo,
+            &wt,
+            "feat/x",
+            &WorktreeStart::New {
+                base: "origin/main".to_owned(),
+            },
+        )
         .unwrap();
     let worktrees = git_port.worktrees(&repo).unwrap();
     assert_eq!(worktrees.len(), 2);
@@ -201,4 +208,61 @@ fn outside_a_repository_is_an_error_not_a_panic() {
         cli().status(tmp.path()),
         Err(PortError::Failed { .. })
     ));
+}
+
+#[test]
+fn worktrees_reuse_a_local_branch_or_track_a_remote_only_one() {
+    let (_tmp, repo) = setup();
+    let root = repo.parent().unwrap().to_path_buf();
+    let git_port = cli();
+    // A colleague's branch, only on origin.
+    git(&root.join("seed"), &["checkout", "-q", "-b", "colleague"]);
+    commit(&root.join("seed"), "b");
+    git(
+        &root.join("seed"),
+        &["push", "-q", "../origin.git", "colleague"],
+    );
+    assert_eq!(
+        git_port.fetch(&repo, "colleague", false),
+        FetchOutcome::Fetched
+    );
+    assert!(
+        git_port
+            .rev(&repo, "refs/remotes/origin/colleague")
+            .unwrap()
+            .is_some()
+    );
+    let tracked = root.join("repo-colleague");
+    git_port
+        .worktree_add(&repo, &tracked, "colleague", &WorktreeStart::Tracking)
+        .unwrap();
+    assert_eq!(
+        git_port.status(&tracked).unwrap().upstream.as_deref(),
+        Some("origin/colleague")
+    );
+    // A local branch, reused as is.
+    git(&repo, &["branch", "mine"]);
+    let reused = root.join("repo-mine");
+    git_port
+        .worktree_add(&repo, &reused, "mine", &WorktreeStart::Existing)
+        .unwrap();
+    assert_eq!(
+        git_port.status(&reused).unwrap().branch.as_deref(),
+        Some("mine")
+    );
+    // A branch checked out elsewhere cannot get a second worktree.
+    assert!(
+        git_port
+            .worktree_add(
+                &repo,
+                &root.join("repo-mine-2"),
+                "mine",
+                &WorktreeStart::Existing
+            )
+            .is_err()
+    );
+    assert_eq!(
+        git_port.fetch(&repo, "nobody-has-this", false),
+        FetchOutcome::Stale
+    );
 }
