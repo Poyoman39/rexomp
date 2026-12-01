@@ -192,71 +192,208 @@ fn a_definition_problem_shows_in_the_corner_while_the_last_good_one_renders() {
     assert!(screen.contains("fix-login"), "{screen}");
 }
 
-#[test]
-fn the_work_pane_has_buttons_and_delete_asks_first() {
+fn work_pane() -> Dashboard {
     let def = Definitions::load(&[LayerText {
         file: None,
         text: DEFAULT.to_owned(),
     }])
     .unwrap();
     let mut dash = Dashboard::new(def, "worker", "demo");
+    let data = |value: Value| -> SourceData { serde_json::from_value(value).unwrap() };
     dash.set_data(
         "builtin:worker.task",
-        serde_json::from_value(json!({"text": "Fix the login redirect.",
-            "meta": {"kind": "[Fix]", "title": "Fix login", "branch": "fix-login", "slug": "fix-login", "block": "block:w"}}))
-        .unwrap(),
+        data(json!({"items": [{"line": "Fix the login redirect loop on expired sessions."}],
+            "meta": {"kind": "[Fix]", "title": "Fix login", "branch": "fix-login", "slug": "fix-login",
+                "block": "block:w", "worktree": "/w/fix-login", "base": "origin/main",
+                "editor_label": "Open in Zed", "editor_kind": "editor"}})),
+    );
+    dash.set_data(
+        "builtin:worker.upstream",
+        data(json!({"meta": {"branch": "fix-login", "upstream": "origin/fix-login", "ahead": 2, "behind": 0}})),
     );
     dash.set_data(
         "builtin:worker.pr",
-        serde_json::from_value(json!({"meta": {"checked": true}})).unwrap(),
+        data(
+            json!({"meta": {"checked": true, "url": "https://github.com/o/r/pull/7", "number": 7,
+            "summary": "PR #7 open · checks ✔", "threads": 0}}),
+        ),
     );
     dash.set_data(
         "builtin:agent.todo",
-        records(json!([{"mark": "✓", "content": "Reproduce", "status": "completed"}, {"mark": "◐", "content": "Fix", "status": "in_progress"}])),
+        data(json!({"items": [
+            {"mark": "✔", "content": "Reproduce", "status": "completed"},
+            {"mark": "▶", "content": "Fix the redirect", "status": "in_progress"},
+            {"mark": "○", "content": "Report", "status": "pending"}],
+            "meta": {"usage": "5.4M tokens · $4.58"}})),
     );
-    let screen = render(&mut dash, 80, 20);
-    assert!(screen.starts_with(" [Fix] Fix login"), "{screen}");
-    assert!(screen.contains("✓ Reproduce"), "{screen}");
-    // The default design: rexomp 0.x's two-tone pills, 3 rows tall.
+    dash.set_data(
+        "builtin:git.commits",
+        data(json!({"items": [{"line": "acf5e3e fix(auth): keep the session"}, {"line": "5b58c0e test(auth): expired sessions"}],
+            "meta": {"count": 2, "stat": "3 files changed, 40 insertions(+), 2 deletions(-)", "behind": 3, "base": "origin/main"}})),
+    );
+    dash.set_data("builtin:git.status", data(json!({"items": []})));
+    dash.set_data(
+        "builtin:worker.tasks",
+        data(json!({"items": [{"label": "dev", "command": "npm run dev", "pin": 1, "cwd": "/w/fix-login"},
+            {"label": "test", "command": "npm test", "pin": null, "cwd": "/w/fix-login"}]})),
+    );
+    dash
+}
+
+#[test]
+fn the_work_pane_reproduces_rexomp_0x() {
+    let mut dash = work_pane();
+    let screen = render(&mut dash, 80, 30);
     let lines: Vec<&str> = screen.lines().collect();
-    assert!(lines[15].starts_with("│▗▄▄▄"), "{screen}");
-    assert!(
-        lines[16].contains("Finish f")
-            && lines[16].contains("Create PR p")
-            && lines[16].contains("Delete d"),
+    assert_eq!(
+        lines[0], "fix-login → origin/fix-login ↑2 ↓0 · ↓3 · PR #7 open · checks ✔",
         "{screen}"
     );
-    assert!(!screen.contains("Open PR"), "{screen}");
+    // Buttons: the editor, Open PR, Rebase (3 behind), Finish, Delete, then pinned task 1.
+    for label in [
+        "Open in Zed e",
+        "Open PR p",
+        "Rebase b",
+        "Finish f",
+        "Delete d",
+        "dev 1",
+    ] {
+        assert!(
+            lines[1..=6].iter().any(|l| l.contains(label)),
+            "{label}\n{screen}"
+        );
+    }
+    let work = lines.iter().position(|l| l.starts_with("╭─Work ")).unwrap();
+    let body: Vec<String> = lines[work + 1..]
+        .iter()
+        .take_while(|l| !l.starts_with('╰'))
+        .map(|l| {
+            l.trim_start_matches('│')
+                .trim_end_matches('│')
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        body[..17],
+        [
+            "\u{f0a38} Task",
+            " Fix the login redirect loop on expired sessions.",
+            "",
+            "\u{f0756} Progress · 5.4M tokens · $4.58",
+            " ✔ Reproduce",
+            " ▶ Fix the redirect",
+            " ○ Report",
+            "",
+            "\u{f0718} Done · 2 commits · 3 files changed, 40 insertions(+), 2 deletions(-)",
+            " acf5e3e fix(auth): keep the session",
+            " 5b58c0e test(auth): expired sessions",
+            "",
+            "\u{f0cb6} In progress",
+            " Working tree clean",
+            "",
+            "\u{f040d} Tasks",
+            " ▸ dev",
+        ],
+        "{screen}"
+    );
+    assert_eq!(
+        lines[29], "←→ choose · ⏎ press · Tab next · / filter tasks · q quit",
+        "{screen}"
+    );
+    // The box runs to the footer, every line at the pane's width.
+    assert!(
+        lines[28].starts_with('╰') && text::width(lines[28]) == 80,
+        "{screen}"
+    );
+}
+
+#[test]
+fn the_work_pane_keys_buttons_rows_filter_and_quit() {
+    let mut dash = work_pane();
+    render(&mut dash, 80, 30);
+    // The first button has the focus; Enter presses it, ←→ choose.
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::OpenEditor("/w/fix-login".to_owned()))
+    );
+    assert_eq!(dash.key("Right"), None);
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
+    );
+    assert_eq!(dash.key("b"), None, "Rebase asks first");
+    assert!(
+        dash.confirm
+            .as_ref()
+            .unwrap()
+            .question
+            .contains("3 commits behind")
+    );
+    assert_eq!(
+        dash.key("y"),
+        Some(Request::SendToAgent {
+            block: "block:w".to_owned(),
+            text: "Rebase this branch on origin/main and resolve any conflicts.".to_owned()
+        })
+    );
+    // Tab moves to the rows: the tasks run in a service pane named after them.
+    assert_eq!(dash.key("Tab"), None);
+    render(&mut dash, 80, 30);
+    let run = |label: &str, command: &str| Request::Run {
+        argv: ["sh", "-c", command].map(String::from).to_vec(),
+        pane: true,
+        label: Some(label.to_owned()),
+    };
+    assert_eq!(dash.key("Down"), None);
+    assert_eq!(dash.key("Enter"), Some(run("test", "npm test")));
+    assert_eq!(dash.key("1"), Some(run("dev", "npm run dev")));
+    // `/` filters the tasks.
+    assert_eq!(dash.key("/"), None);
+    for c in ["x", "y"] {
+        dash.key(c);
+    }
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Tasks · /xy"), "{screen}");
+    assert!(screen.contains(" No task matches"), "{screen}");
+    assert!(screen.contains("type to filter: xy"), "{screen}");
+    dash.key("Esc");
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains(" ▸ test"), "{screen}");
+    assert_eq!(dash.key("q"), Some(Request::Quit));
+}
+
+#[test]
+fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
+    let mut dash = work_pane();
     let finish = Request::SendToAgent {
         block: "block:w".to_owned(),
         text: "/rx-wrap".to_owned(),
     };
-    // The hit-box is the whole drawn button, its top edge included.
-    dash.press(1, 15);
-    assert_eq!(dash.release(1, 15), Some(finish.clone()));
-    // Down on one button and up on another is no click.
-    dash.press(1, 16);
-    assert_eq!(dash.release(30, 16), None);
-    // Keyboard focus, then Enter.
-    assert_eq!(dash.key("Tab"), None);
-    assert_eq!(dash.key("Enter"), Some(finish));
-    // Hover redraws the button under the mouse.
-    let before = render(&mut dash, 80, 20);
-    dash.hover = Some((40, 16));
-    let mut hovered = Buffer::empty(Rect::new(0, 0, 80, 20));
-    dash.render(hovered.area, &mut hovered, NOW);
-    let mut plain_buf = Buffer::empty(Rect::new(0, 0, 80, 20));
-    dash.hover = None;
-    dash.render(plain_buf.area, &mut plain_buf, NOW);
-    assert_eq!(plain(&hovered), before);
-    assert_ne!(hovered, plain_buf);
+    let screen = render(&mut dash, 80, 30);
+    let lines: Vec<&str> = screen.lines().collect();
+    let row = lines.iter().position(|l| l.contains("Finish f")).unwrap() as u16;
+    let x = lines[row as usize]
+        .find("Finish")
+        .map(|b| lines[row as usize][..b].chars().count())
+        .unwrap() as u16;
+    // The top edge of the pill is part of the button.
+    dash.press(x, row - 1);
+    assert_eq!(dash.release(x, row - 1), Some(finish));
+    dash.press(x, row);
     assert_eq!(
-        dash.key("f"),
-        Some(Request::SendToAgent {
-            block: "block:w".to_owned(),
-            text: "/rx-wrap".to_owned()
-        })
+        dash.release(0, row),
+        None,
+        "down on one button, up on another"
     );
+    dash.hover = Some((x, row));
+    let mut hovered = Buffer::empty(Rect::new(0, 0, 80, 30));
+    dash.render(hovered.area, &mut hovered, NOW);
+    dash.hover = None;
+    let mut still = Buffer::empty(Rect::new(0, 0, 80, 30));
+    dash.render(still.area, &mut still, NOW);
+    assert_eq!(plain(&hovered), plain(&still));
+    assert_ne!(hovered, still);
     assert_eq!(dash.key("d"), None);
     assert!(
         dash.confirm
@@ -265,7 +402,6 @@ fn the_work_pane_has_buttons_and_delete_asks_first() {
             .question
             .starts_with("Delete this worker?")
     );
-    assert!(render(&mut dash, 80, 20).contains("[y]es / [n]o"));
     assert_eq!(
         dash.key("y"),
         Some(Request::Run {
@@ -279,7 +415,8 @@ fn the_work_pane_has_buttons_and_delete_asks_first() {
             ]
             .map(String::from)
             .to_vec(),
-            pane: true
+            pane: true,
+            label: None,
         })
     );
 }

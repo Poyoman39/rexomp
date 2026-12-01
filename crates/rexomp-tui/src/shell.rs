@@ -294,7 +294,10 @@ impl Loop {
                     KeyCode::BackTab => "BackTab".to_owned(),
                     KeyCode::Left => "Left".to_owned(),
                     KeyCode::Right => "Right".to_owned(),
-                    KeyCode::Esc => "n".to_owned(),
+                    KeyCode::Esc => "Esc".to_owned(),
+                    KeyCode::Backspace => "Backspace".to_owned(),
+                    KeyCode::Up => "Up".to_owned(),
+                    KeyCode::Down => "Down".to_owned(),
                     _ => return false,
                 };
                 self.dash.key(&name)
@@ -313,8 +316,10 @@ impl Loop {
             },
             _ => None,
         };
-        if let Some(request) = request {
-            self.request(request);
+        match request {
+            Some(Request::Quit) => return true,
+            Some(request) => self.request(request),
+            None => {}
         }
         false
     }

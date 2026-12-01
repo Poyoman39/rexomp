@@ -12,7 +12,9 @@ use serde_json::{Map, Value};
 
 use crate::button::{self, Face, Look, State};
 use crate::data::{Record, SourceData, lookup};
-use crate::def::{ActionSpec, Column, Definition, Definitions, Node, Panel, Size, StyleRule};
+use crate::def::{
+    ActionSpec, Column, Definition, Definitions, Node, Panel, Segments, Size, StyleRule,
+};
 use crate::format::{Format, Template, Vars};
 use crate::text::{self, Line, fit};
 use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
@@ -27,6 +29,8 @@ pub enum Request {
     Run {
         argv: Vec<String>,
         pane: bool,
+        /// The service pane's label (the action's `text`), else the command line.
+        label: Option<String>,
     },
     SendToMaster(String),
     SendToAgent {
@@ -35,6 +39,10 @@ pub enum Request {
     },
     Copy(String),
     EditDashboard,
+    /// A path in the configured editor (`editor.command`).
+    OpenEditor(String),
+    /// Ends the band (`q` in the Work pane, as in rexomp 0.x).
+    Quit,
     Plugin(String),
 }
 
@@ -77,6 +85,10 @@ struct Built {
     title_text: String,
     /// Drawn as a btop box: borders take a column on each side and the footer sits in the bottom one.
     frame: bool,
+    /// No title and no border: only the content (`frame = "none"`).
+    bare: bool,
+    border: Style,
+    title_style: Style,
     header: Option<Line>,
     /// A table's column labels.
     labels: Option<Line>,
@@ -99,13 +111,15 @@ struct Built {
     min: u16,
     max: u16,
     priority: i64,
+    fill: bool,
 }
 
 impl Built {
     fn chrome(&self) -> u16 {
-        1 + u16::from(self.header.is_some())
+        u16::from(!self.bare)
+            + u16::from(self.header.is_some())
             + u16::from(self.labels.is_some())
-            + u16::from(self.frame || self.footer.is_some())
+            + u16::from((self.frame && !self.bare) || self.footer.is_some())
             + self.button_rows * button::HEIGHT
     }
 
@@ -114,6 +128,9 @@ impl Built {
         let floor = u16::from(self.buttons.is_empty());
         let content = (self.rows.len() as u16).max(floor);
         let least = self.chrome() + floor;
+        if self.fill {
+            return u16::MAX;
+        }
         (self.chrome() + content).clamp(self.min.min(least), self.max.max(least))
     }
 }
@@ -147,6 +164,14 @@ pub struct Dashboard {
     focus: Option<usize>,
     /// The enabled buttons of the last frame, in drawing order.
     focusable: Vec<Bound>,
+    /// Tab moves the keyboard between the buttons and the rows with an action.
+    in_rows: bool,
+    row_focus: Option<usize>,
+    /// The rows with an action of the last frame, in drawing order.
+    selectable: Vec<Bound>,
+    /// The `/` filter of the filterable panels, and whether keys type into it.
+    filter: String,
+    typing: bool,
     pending_d: bool,
     bindings: HashMap<String, Bound>,
     hits: Vec<Hit>,
@@ -169,6 +194,11 @@ impl Dashboard {
             pressed: None,
             focus: None,
             focusable: Vec::new(),
+            in_rows: false,
+            row_focus: None,
+            selectable: Vec::new(),
+            filter: String::new(),
+            typing: false,
             pending_d: false,
             bindings: HashMap::new(),
             hits: Vec::new(),
@@ -196,24 +226,44 @@ impl Dashboard {
     /// Source ids (`builtin:x`, `command:y`) the current view shows, for the scheduler.
     pub fn sources(&self, width: u16, height: u16) -> Vec<String> {
         let mut ids = Vec::new();
+        let mut add = |id: String| {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        };
         if let Some(root) = self.root(width, height) {
             let mut panels = Vec::new();
             Definitions::panel_ids(&root, &mut panels);
-            for id in panels {
-                if let Some(source) = self.def.panels.get(&id).and_then(|p| p.source.clone())
-                    && !ids.contains(&source)
-                {
-                    ids.push(source);
+            let mut i = 0;
+            while i < panels.len() {
+                if let Some(panel) = self.def.panels.get(&panels[i]) {
+                    for section in &panel.sections {
+                        if !panels.contains(section) {
+                            panels.push(section.clone());
+                        }
+                    }
+                    panel.source.iter().cloned().for_each(&mut add);
+                    if let Some(items) = &panel.button_items {
+                        add(items.source.clone());
+                    }
+                    for text in panel_texts(panel) {
+                        source_refs(text)
+                            .into_iter()
+                            .for_each(|id| add(format!("builtin:{id}")));
+                    }
                 }
+                i += 1;
             }
         }
         if let Some(view) = self.def.views.get(&self.view) {
-            for text in [&view.header.left, &view.header.right] {
+            let footer = view.footer.clone().unwrap_or_default();
+            let texts: Vec<String> = [&view.header.left, &view.header.right, &footer]
+                .into_iter()
+                .flat_map(|s| s.parts().into_iter().map(|(t, _)| t.to_owned()))
+                .collect();
+            for text in &texts {
                 for id in source_refs(text) {
-                    let id = format!("builtin:{id}");
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
+                    add(format!("builtin:{id}"));
                 }
             }
         }
@@ -248,14 +298,43 @@ impl Dashboard {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let header = self.header(area.width, now);
-        header.draw(buf, area.x, area.y, area.width, Style::default());
+        self.selectable.clear();
+        let (left, right) = self.header(now);
+        let rw = u16::try_from(right.width())
+            .unwrap_or(u16::MAX)
+            .min(area.width);
+        right.draw(buf, area.x + area.width - rw, area.y, rw, Style::default());
+        left.draw(
+            buf,
+            area.x,
+            area.y,
+            area.width.saturating_sub(rw + u16::from(rw > 0)),
+            Style::default(),
+        );
+        let footer = self.footer(now);
         let body = Rect::new(
             area.x,
             area.y + 1,
             area.width,
-            area.height.saturating_sub(1),
+            area.height.saturating_sub(1 + u16::from(footer.is_some())),
         );
+        if let Some(footer) = footer {
+            footer.draw(
+                buf,
+                area.x,
+                area.y + area.height - 1,
+                area.width,
+                Style::default(),
+            );
+        }
+        if let Some(view) = self.def.views.get(&self.view).cloned() {
+            let none = SourceData::default();
+            for (key, spec) in &view.keys {
+                if let Some(bound) = self.bind(spec, None, &none, now) {
+                    self.bindings.insert(key.clone(), bound);
+                }
+            }
+        }
         let mut placed: Vec<(Built, Rect)> = Vec::new();
         if let Some(root) = self.root(area.width, area.height) {
             self.place(&root, body, now, &mut placed);
@@ -290,29 +369,59 @@ impl Dashboard {
         }
     }
 
-    fn header(&self, width: u16, now: u64) -> Line {
+    /// The view's header line: left (title style by default) and right (dim), with the corner
+    /// warning first on the right.
+    fn header(&self, now: u64) -> (Line, Line) {
         let view = self.def.views.get(&self.view).cloned().unwrap_or_default();
-        let vars = self.vars(None, None, now, width);
-        let left = Template::render(&view.header.left, &vars);
-        let mut right = Template::render(&view.header.right, &vars);
+        let vars = self.vars(None, None, now, 0);
+        let left = Self::segments(&view.header.left, &vars, Theme::title());
+        let mut right = Line::new();
         if let Some(badge) = self.badge.as_ref().or(self.warning.as_ref()) {
-            right = format!("⚠ {badge}  {right}");
+            right.push(format!("⚠ {badge}  "), Theme::warn());
         }
+        right
+            .spans
+            .extend(Self::segments(&view.header.right, &vars, Theme::dim()).spans);
+        (left, right)
+    }
+
+    /// The view's last line, when it has one; typing a filter shows how to end it instead.
+    fn footer(&self, now: u64) -> Option<Line> {
+        let view = self.def.views.get(&self.view)?;
+        let footer = view.footer.as_ref()?;
+        if self.typing {
+            let mut line = Line::new();
+            line.push(
+                format!("type to filter: {}▏ · ⏎ keep · Esc clear", self.filter),
+                Theme::dim(),
+            );
+            return Some(line);
+        }
+        Some(Self::segments(
+            footer,
+            &self.vars(None, None, now, 0),
+            Theme::dim(),
+        ))
+    }
+
+    fn segments(segments: &Segments, vars: &PanelVars<'_>, default: Style) -> Line {
         let mut line = Line::new();
-        let room = usize::from(width);
-        // The right part wins, as in eclips; one space still separates the two.
-        let right = text::cut(&right, room);
-        let left = text::cut(&left, room.saturating_sub(text::width(&right) + 1));
-        let gap = room.saturating_sub(text::width(&left) + text::width(&right));
-        line.push(left, Theme::title())
-            .push(" ".repeat(gap), Style::default());
-        let badge_style = if self.badge.is_some() || self.warning.is_some() {
-            Theme::warn()
-        } else {
-            Theme::dim()
-        };
-        line.push(right, badge_style);
+        for (text, style) in segments.parts() {
+            let text = Template::render(text, vars);
+            if !text.is_empty() {
+                line.push(text, style.map_or(default, Theme::get));
+            }
+        }
         line
+    }
+
+    /// What the keys of the focused zone do (`{keys}` in a view's footer, as in rexomp 0.x).
+    fn zone_keys(&self) -> &'static str {
+        if self.in_rows {
+            "↑↓ move · ⏎ open · Tab next"
+        } else {
+            "←→ choose · ⏎ press · Tab next"
+        }
     }
 
     fn vars<'a>(
@@ -330,6 +439,8 @@ impl Dashboard {
             now,
             width,
             hidden: 0,
+            filter: &self.filter,
+            keys: self.zone_keys(),
         }
     }
 
@@ -506,8 +617,18 @@ impl Dashboard {
 
     /// One panel at `width`: its rows filtered, sorted, grouped and formatted.
     fn build(&self, id: &str, width: u16, now: u64) -> Option<Built> {
+        self.build_at(id, width, now, false)
+    }
+
+    /// `nested`: a section inside another panel, at that panel's inner width.
+    fn build_at(&self, id: &str, width: u16, now: u64, nested: bool) -> Option<Built> {
         let panel = self.def.panels.get(id)?;
-        let frame = self.framed();
+        let bare = nested || panel.frame.as_deref() == Some("none");
+        let frame = match panel.frame.as_deref() {
+            Some("rounded") => true,
+            Some(_) => false,
+            None => self.framed(),
+        } && !bare;
         let width = if frame {
             width.saturating_sub(2)
         } else {
@@ -541,6 +662,12 @@ impl Dashboard {
         };
         let vars = self.vars(Some(source), None, now, width);
         let title_text = Template::render(&panel.title, &vars);
+        let title_text = match &panel.icon {
+            Some(icon) if self.look.icons && !title_text.is_empty() => {
+                format!("{icon} {title_text}")
+            }
+            _ => title_text,
+        };
         let title = {
             let mut line = Line::new();
             line.push(title_text.clone(), Theme::title());
@@ -600,7 +727,15 @@ impl Dashboard {
             "text" => Self::text(source, panel, content_width),
             "log" => Self::log(panel, &records),
             "badges" => Self::badges(panel, &records, content_width),
+            "sections" => self.sections(panel, content_width, now),
             _ => Vec::new(),
+        };
+        let rows = if panel.filterable && !self.filter.is_empty() {
+            rows.into_iter()
+                .filter(|row| row.heading || row.line.plain().contains(&self.filter))
+                .collect()
+        } else {
+            rows
         };
         let keys = panel
             .keys
@@ -610,33 +745,58 @@ impl Dashboard {
                     .map(|bound| (key.clone(), bound))
             })
             .collect();
-        let buttons = panel
+        let holds = |expr: &str, vars: &PanelVars<'_>| {
+            let expr = Template::render(expr, vars);
+            Expr::parse(&expr).is_ok_and(|e| e.eval(&PanelScope { data: source }).truthy())
+        };
+        let kind = |name: Option<String>| {
+            name.as_deref()
+                .and_then(Theme::button_kind)
+                .unwrap_or(BUTTON_KINDS[0].1)
+        };
+        let mut buttons = panel
             .buttons
             .iter()
-            .filter(|button| {
-                button.when.as_deref().is_none_or(|w| {
-                    Expr::parse(w).is_ok_and(|e| e.eval(&PanelScope { data: source }).truthy())
-                })
-            })
+            .filter(|button| button.when.as_deref().is_none_or(|w| holds(w, &vars)))
             .filter_map(|button| {
-                let enabled = button.enabled.as_deref().is_none_or(|e| {
-                    Expr::parse(e).is_ok_and(|e| e.eval(&PanelScope { data: source }).truthy())
-                });
-                let kind = button
-                    .kind
-                    .as_deref()
-                    .and_then(Theme::button_kind)
-                    .unwrap_or(BUTTON_KINDS[0].1);
-                self.bind(&button.spec(), None, source, now)
+                let enabled = button.enabled.as_deref().is_none_or(|e| holds(e, &vars));
+                let spec = ActionSpec {
+                    when: None,
+                    ..button.spec()
+                };
+                self.bind(&spec, None, source, now)
                     .map(|bound| BuiltButton {
-                        key: button.key.clone(),
-                        label: button.label.clone(),
-                        kind,
+                        key: Template::render(&button.key, &vars),
+                        label: Template::render(&button.label, &vars),
+                        kind: kind(button.kind.as_ref().map(|k| Template::render(k, &vars))),
                         bound,
                         enabled,
                     })
             })
             .collect::<Vec<_>>();
+        if let Some(items) = &panel.button_items {
+            let data = self.data.get(&items.source).cloned().unwrap_or_default();
+            let filter = items.filter.as_deref();
+            for row in &data.items {
+                let vars = self.vars(Some(&data), Some(row), now, width);
+                if let Some(filter) = filter {
+                    let filter = Template::render(filter, &vars);
+                    if !Expr::parse(&filter).is_ok_and(|e| e.eval(&RowScope { row, now }).truthy())
+                    {
+                        continue;
+                    }
+                }
+                if let Some(bound) = self.bind(&items.spec(), Some(row), &data, now) {
+                    buttons.push(BuiltButton {
+                        key: Template::render(&items.key, &vars),
+                        label: Template::render(&items.label, &vars),
+                        kind: kind(items.kind.as_ref().map(|k| Template::render(k, &vars))),
+                        bound,
+                        enabled: true,
+                    });
+                }
+            }
+        }
         let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
         let button_rows = button::rows(width, &widths);
         let max = match &panel.height.max {
@@ -651,6 +811,12 @@ impl Dashboard {
             title,
             title_text,
             frame,
+            bare,
+            border: panel.border.as_deref().map_or_else(Theme::dim, Theme::get),
+            title_style: panel
+                .title_style
+                .as_deref()
+                .map_or_else(|| Theme::get("bold cyan"), Theme::get),
             header,
             labels,
             hint: panel.hint.as_ref().map(|h| Template::render(h, &vars)),
@@ -664,7 +830,7 @@ impl Dashboard {
             row_keys,
             number,
             hidden,
-            empty: panel.empty.clone(),
+            empty: Template::render(&panel.empty, &vars),
             overflow: panel.overflow.clone(),
             min: panel.height.min,
             max: max.saturating_add(
@@ -673,6 +839,7 @@ impl Dashboard {
                     + u16::from(frame || panel.footer.is_some()),
             ),
             priority: panel.height.priority,
+            fill: panel.height.fill,
         })
     }
 
@@ -686,7 +853,8 @@ impl Dashboard {
     ) -> Option<Bound> {
         let vars = self.vars(Some(data), row, now, 0);
         if let Some(when) = &spec.when {
-            let holds = Expr::parse(when).is_ok_and(|e| e.eval(&Either { row, data }).truthy());
+            let when = Template::render(when, &vars);
+            let holds = Expr::parse(&when).is_ok_and(|e| e.eval(&Either { row, data }).truthy());
             if !holds {
                 return None;
             }
@@ -707,6 +875,7 @@ impl Dashboard {
                     .map(|arg| Template::render(arg, &vars))
                     .collect(),
                 pane: spec.pane,
+                label: spec.text.as_ref().map(|t| Template::render(t, &vars)),
             },
             "send_to_master" => Request::SendToMaster(fill(&spec.text)),
             "send_to_agent" => Request::SendToAgent {
@@ -715,6 +884,8 @@ impl Dashboard {
             },
             "copy" => Request::Copy(fill(&spec.text)),
             "edit_dashboard" => Request::EditDashboard,
+            "open_editor" => Request::OpenEditor(fill(&spec.target)),
+            "quit" => Request::Quit,
             "none" => return None,
             other => Request::Plugin(other.to_owned()),
         };
@@ -756,6 +927,42 @@ impl Dashboard {
 
     /// eclips' column rules: fixed columns fit their content; flex columns share the rest up to
     /// their caps; under `protect`, columns are dropped by `drop` order.
+    /// The panels of `sections`, one after the other: each one's title as a heading (icon,
+    /// bold light magenta), its header, then its rows or its empty text; a blank line between.
+    fn sections(&self, panel: &Panel, width: u16, now: u64) -> Vec<Row> {
+        let text_row = |line: Line| Row {
+            line,
+            bound: None,
+            keyed: false,
+            heading: true,
+        };
+        let mut rows = Vec::new();
+        for id in &panel.sections {
+            let Some(sub) = self.build_at(id, width, now, true).filter(|b| !b.hidden) else {
+                continue;
+            };
+            if !rows.is_empty() {
+                rows.push(text_row(Line::new()));
+            }
+            let mut heading = Line::new();
+            heading.push(sub.title_text.clone(), Theme::get("bold light-magenta"));
+            rows.push(text_row(heading));
+            for line in sub.header.iter().chain(sub.labels.iter()) {
+                rows.push(text_row(line.clone()));
+            }
+            if sub.rows.is_empty() && !sub.empty.is_empty() {
+                let mut line = Line::new();
+                line.push(sub.empty.clone(), Theme::dim());
+                rows.push(text_row(line));
+            }
+            rows.extend(sub.rows.into_iter().map(|row| Row {
+                keyed: false,
+                ..row
+            }));
+        }
+        rows
+    }
+
     fn labels_style() -> Style {
         Theme::dim().add_modifier(ratatui::style::Modifier::UNDERLINED)
     }
@@ -1226,10 +1433,11 @@ impl Dashboard {
         if built.frame && rect.height >= 2 && rect.width >= 4 {
             Self::frame(built, rect, buf);
             (x, w, bottom, footer) = (x + 1, w - 2, bottom - 1, None);
-        } else {
+            y += 1;
+        } else if !built.bare {
             built.title.draw(buf, x, y, w, Style::default());
+            y += 1;
         }
-        y += 1;
         if let Some(header) = &built.header
             && y < bottom
         {
@@ -1293,6 +1501,13 @@ impl Dashboard {
             line.spans.extend(row.line.spans.iter().cloned());
             line.draw(buf, x, y, w, Style::default());
             if let Some(bound) = &row.bound {
+                if self.in_rows && self.row_focus == Some(self.selectable.len()) {
+                    buf.set_style(
+                        Rect::new(x, y, w, 1),
+                        Style::default().add_modifier(ratatui::style::Modifier::REVERSED),
+                    );
+                }
+                self.selectable.push(bound.clone());
                 self.hits.push(Hit {
                     area: Rect::new(x, y, w, 1),
                     bound: bound.clone(),
@@ -1334,7 +1549,7 @@ impl Dashboard {
                 let index = self.focusable.len();
                 let state = State {
                     hover: b.enabled && inside(rect, self.hover),
-                    selected: b.enabled && self.focus == Some(index),
+                    selected: b.enabled && !self.in_rows && self.focus.unwrap_or(0) == index,
                     pressed: b.enabled && inside(rect, self.pressed),
                     disabled: !b.enabled,
                 };
@@ -1378,21 +1593,21 @@ impl Dashboard {
         let last_y = rect.y + rect.height - 1;
         let title = text::cut(&built.title_text, w.saturating_sub(4));
         let mut top = Line::new();
-        top.push("╭─", Theme::dim())
-            .push(format!("{title} "), Theme::get("bold cyan"))
+        top.push("╭─", built.border)
+            .push(format!("{title} "), built.title_style)
             .push(
                 format!(
                     "{}╮",
                     "─".repeat(w.saturating_sub(3 + text::width(&title) + 1))
                 ),
-                Theme::dim(),
+                built.border,
             );
         top.draw(buf, x, rect.y, rect.width, Style::default());
         for y in rect.y + 1..last_y {
             Line::new()
-                .push("│", Theme::dim())
+                .push("│", built.border)
                 .draw(buf, x, y, 1, Style::default());
-            Line::new().push("│", Theme::dim()).draw(
+            Line::new().push("│", built.border).draw(
                 buf,
                 x + rect.width - 1,
                 y,
@@ -1410,7 +1625,7 @@ impl Dashboard {
             .map(|f| f.plain().trim().to_owned())
             .filter(|f| !f.is_empty());
         let mut bottom = Line::new();
-        bottom.push("╰─", Theme::dim());
+        bottom.push("╰─", built.border);
         let room = w.saturating_sub(5);
         let mut used = 0;
         if hint.is_some() || footer.is_some() {
@@ -1431,7 +1646,7 @@ impl Dashboard {
         }
         bottom.push(
             format!("{}╯", "─".repeat(w.saturating_sub(3 + used))),
-            Theme::dim(),
+            built.border,
         );
         bottom.draw(buf, x, last_y, rect.width, Style::default());
     }
@@ -1474,21 +1689,67 @@ impl Dashboard {
             self.help = true;
             return None;
         }
-        if !self.focusable.is_empty() && matches!(key, "Tab" | "Right" | "BackTab" | "Left") {
-            let n = self.focusable.len();
-            let back = matches!(key, "BackTab" | "Left");
-            self.focus = Some(match self.focus {
-                None if back => n - 1,
-                None => 0,
-                Some(i) if back => (i + n - 1) % n,
-                Some(i) => (i + 1) % n,
-            });
+        if self.typing {
+            match key {
+                "Esc" => {
+                    self.filter.clear();
+                    self.typing = false;
+                }
+                "Enter" => self.typing = false,
+                "Backspace" => {
+                    self.filter.pop();
+                }
+                key if key.chars().count() == 1 => self.filter.push_str(key),
+                _ => {}
+            }
             return None;
         }
-        if key == "Enter"
-            && let Some(bound) = self.focus.and_then(|i| self.focusable.get(i)).cloned()
+        if key == "/" && self.filterable() {
+            self.typing = true;
+            self.filter.clear();
+            return None;
+        }
+        if key == "Esc" {
+            self.filter.clear();
+            return None;
+        }
+        if matches!(key, "Tab" | "BackTab") && !self.selectable.is_empty() {
+            self.in_rows = !self.in_rows || self.focusable.is_empty();
+            if self.in_rows && self.row_focus.is_none() {
+                self.row_focus = Some(0);
+            }
+            return None;
+        }
+        let (zone, at) = if self.in_rows {
+            (self.selectable.len(), &mut self.row_focus)
+        } else {
+            (self.focusable.len(), &mut self.focus)
+        };
+        let step = match (self.in_rows, key) {
+            (false, "Right") | (true, "Down") => Some(1),
+            (false, "Left") | (true, "Up") => Some(zone.saturating_sub(1)),
+            _ => None,
+        };
+        if let Some(step) = step
+            && zone > 0
         {
-            return self.fire(bound);
+            *at = Some((at.unwrap_or(0) + step) % zone);
+            return None;
+        }
+        if key == "Enter" {
+            let index = if self.in_rows {
+                self.row_focus
+            } else {
+                self.focus
+            };
+            let pool = if self.in_rows {
+                &self.selectable
+            } else {
+                &self.focusable
+            };
+            if let Some(bound) = pool.get(index.unwrap_or(0)).cloned() {
+                return self.fire(bound);
+            }
         }
         if key == "e" && !self.bindings.contains_key("e") {
             return Some(Request::EditDashboard);
@@ -1509,6 +1770,26 @@ impl Dashboard {
         };
         let bound = self.bindings.get(&key)?.clone();
         self.fire(bound)
+    }
+
+    /// Whether the view shows a panel with a `/` filter.
+    fn filterable(&self) -> bool {
+        let Some(root) = self.root(u16::MAX, u16::MAX) else {
+            return false;
+        };
+        let mut ids = Vec::new();
+        Definitions::panel_ids(&root, &mut ids);
+        let mut i = 0;
+        while i < ids.len() {
+            if let Some(panel) = self.def.panels.get(&ids[i]) {
+                if panel.filterable {
+                    return true;
+                }
+                ids.extend(panel.sections.iter().cloned());
+            }
+            i += 1;
+        }
+        false
     }
 
     /// The left button goes down: the button under it shows pressed until it comes up.
@@ -1582,6 +1863,25 @@ fn compare(a: Option<&Value>, b: Option<&Value>) -> std::cmp::Ordering {
 }
 
 /// The ids named by `{source:<id>…}` in a template.
+/// Every template of a panel, for the sources they name.
+fn panel_texts(panel: &Panel) -> Vec<&str> {
+    let mut texts: Vec<&str> = vec![panel.title.as_str(), panel.empty.as_str()];
+    texts.extend(panel.header.as_deref());
+    texts.extend(panel.footer.as_deref());
+    texts.extend(panel.hint.as_deref());
+    texts.extend(panel.line.as_deref());
+    for button in &panel.buttons {
+        texts.extend([button.label.as_str(), button.key.as_str()]);
+        texts.extend(button.kind.as_deref());
+        texts.extend(button.target.as_deref());
+        texts.extend(button.text.as_deref());
+        texts.extend(button.when.as_deref());
+        texts.extend(button.enabled.as_deref());
+        texts.extend(button.command.iter().map(String::as_str));
+    }
+    texts
+}
+
 pub fn source_refs(template: &str) -> Vec<String> {
     template
         .split("{source:")
@@ -1685,6 +1985,8 @@ struct PanelVars<'a> {
     now: u64,
     width: u16,
     hidden: usize,
+    filter: &'a str,
+    keys: &'static str,
 }
 
 impl Vars for PanelVars<'_> {
@@ -1709,6 +2011,8 @@ impl Vars for PanelVars<'_> {
             "now" => return Value::from(self.now),
             "width" => return Value::from(self.width),
             "hidden" => return Value::from(self.hidden),
+            "filter" => return Value::String(self.filter.to_owned()),
+            "keys" => return Value::String(self.keys.to_owned()),
             _ => {}
         }
         if let Some(row) = self.row

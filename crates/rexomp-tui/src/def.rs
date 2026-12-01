@@ -17,7 +17,7 @@ use crate::theme::Theme;
 pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
-pub const BUILTINS: [&str; 18] = [
+pub const BUILTINS: [&str; 20] = [
     "workers.active",
     "workers.done_week",
     "usage.claude",
@@ -36,9 +36,11 @@ pub const BUILTINS: [&str; 18] = [
     "git.commits",
     "worker.pr",
     "worker.tasks",
+    "worker.upstream",
+    "worker.screenshots",
 ];
 
-pub const WIDGETS: [&str; 9] = [
+pub const WIDGETS: [&str; 10] = [
     "table",
     "list",
     "kv",
@@ -48,9 +50,10 @@ pub const WIDGETS: [&str; 9] = [
     "log",
     "badges",
     "buttons",
+    "sections",
 ];
 
-pub const ACTIONS: [&str; 10] = [
+pub const ACTIONS: [&str; 12] = [
     "refresh",
     "jump",
     "open_url",
@@ -59,6 +62,8 @@ pub const ACTIONS: [&str; 10] = [
     "send_to_agent",
     "copy",
     "edit_dashboard",
+    "open_editor",
+    "quit",
     "plugin",
     "none",
 ];
@@ -80,6 +85,15 @@ pub struct Definition {
 pub struct View {
     #[serde(default)]
     pub header: Header,
+    /// The last line: key hints; `{keys}` is what the focused zone's keys do.
+    #[serde(default)]
+    pub footer: Option<Segments>,
+    /// The band's share of its tab's height once panes open below it.
+    #[serde(default)]
+    pub band: Option<Band>,
+    /// Keys of the whole view (`q = { action = "quit" }`).
+    #[serde(default)]
+    pub keys: BTreeMap<String, ActionSpec>,
     /// `rounded` draws btop-style boxes (titles in the top border, footers in the bottom one);
     /// otherwise a title rule.
     #[serde(default)]
@@ -92,9 +106,73 @@ pub struct View {
 #[serde(deny_unknown_fields)]
 pub struct Header {
     #[serde(default)]
-    pub left: String,
+    pub left: Segments,
     #[serde(default)]
-    pub right: String,
+    pub right: Segments,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Band {
+    /// Percent of the height, 10–90.
+    pub pct: u8,
+}
+
+/// A line of text: one template, or styled parts (`[{ text = "{branch}", style = "bold green" }]`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Segments {
+    Text(String),
+    Parts(Vec<Segment>),
+}
+
+impl Default for Segments {
+    fn default() -> Segments {
+        Segments::Text(String::new())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    pub text: String,
+    #[serde(default)]
+    pub style: Option<String>,
+}
+
+impl Segments {
+    /// Each part's template and style.
+    pub fn parts(&self) -> Vec<(&str, Option<&str>)> {
+        match self {
+            Segments::Text(text) => vec![(text.as_str(), None)],
+            Segments::Parts(parts) => parts
+                .iter()
+                .map(|p| (p.text.as_str(), p.style.as_deref()))
+                .collect(),
+        }
+    }
+}
+
+/// An expression may hold templates (`"{source:git.commits/meta.behind|0} > 0"`), filled
+/// before it is parsed; this checks both.
+pub fn check_expr(text: &str) -> Result<(), String> {
+    Template::check(text)?;
+    let mut plain = String::new();
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '{' => {
+                if depth == 0 {
+                    plain.push('0');
+                }
+                depth += 1;
+            }
+            '}' => depth = depth.saturating_sub(1),
+            c if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    Expr::parse(&plain).map(drop).map_err(|e| e.to_string())
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -165,6 +243,27 @@ pub struct Panel {
     pub header: Option<String>,
     #[serde(default)]
     pub footer: Option<String>,
+    /// `rounded`, `rule` or `none` (no title, no border), else the view's frame.
+    #[serde(default)]
+    pub frame: Option<String>,
+    /// The frame's style (`cyan`).
+    #[serde(default)]
+    pub border: Option<String>,
+    /// The title's style in a frame (`bold cyan`).
+    #[serde(default)]
+    pub title_style: Option<String>,
+    /// A Nerd Font icon before the title, unless `ui.icons = false`.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// `sections`: the panels drawn one after the other inside this one, each under its title.
+    #[serde(default)]
+    pub sections: Vec<String>,
+    /// `/` types a filter over the rows; `{filter}` in templates.
+    #[serde(default)]
+    pub filterable: bool,
+    /// `buttons`: one more button per row of a source.
+    #[serde(default)]
+    pub button_items: Option<ButtonItems>,
     /// Key hints, shown before the footer when the panel is the last of its column.
     #[serde(default)]
     pub hint: Option<String>,
@@ -234,6 +333,9 @@ pub struct Height {
     pub max: Option<Value>,
     #[serde(default = "Height::one_i")]
     pub priority: i64,
+    /// Takes the room left in its column, whatever its content.
+    #[serde(default)]
+    pub fill: bool,
 }
 
 impl Default for Height {
@@ -242,6 +344,7 @@ impl Default for Height {
             min: 1,
             max: None,
             priority: 1,
+            fill: false,
         }
     }
 }
@@ -350,6 +453,44 @@ pub struct Button {
     /// Drawn but inactive while this expression does not hold.
     #[serde(default)]
     pub enabled: Option<String>,
+}
+
+/// Buttons made from a source's rows: every field is a template over the row.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ButtonItems {
+    pub source: String,
+    #[serde(default)]
+    pub filter: Option<String>,
+    pub key: String,
+    pub label: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    pub action: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub pane: bool,
+    #[serde(default)]
+    pub confirm: Option<Value>,
+}
+
+impl ButtonItems {
+    pub fn spec(&self) -> ActionSpec {
+        ActionSpec {
+            action: self.action.clone(),
+            target: self.target.clone(),
+            text: self.text.clone(),
+            command: self.command.clone(),
+            pane: self.pane,
+            confirm: self.confirm.clone(),
+            when: None,
+        }
+    }
 }
 
 impl Button {
@@ -654,7 +795,7 @@ impl Definitions {
                 );
             }
             match panel.source.as_deref() {
-                None if panel.widget != "buttons" && panel.widget != "text" => {
+                None if !["buttons", "text", "sections"].contains(&panel.widget.as_str()) => {
                     bad("widget", "needs a source".to_owned());
                 }
                 Some(source) => {
@@ -663,6 +804,45 @@ impl Definitions {
                     }
                 }
                 None => {}
+            }
+            for section in &panel.sections {
+                if !def.panels.contains_key(section) {
+                    bad(section, format!("section \"{section}\" is not a panel"));
+                }
+            }
+            if let Some(frame) = &panel.frame
+                && !["rounded", "rule", "none"].contains(&frame.as_str())
+            {
+                bad(
+                    frame,
+                    format!("unknown frame \"{frame}\" (rounded, rule or none)"),
+                );
+            }
+            for style in panel.border.iter().chain(panel.title_style.iter()) {
+                if let Err(token) = crate::theme::Theme::style(style) {
+                    bad(style, format!("unknown style \"{token}\""));
+                }
+            }
+            if let Some(items) = &panel.button_items {
+                if let Err(message) = Self::source_ok(def, &items.source) {
+                    bad(&items.source, message);
+                }
+                for text in [&items.key, &items.label]
+                    .into_iter()
+                    .chain(items.kind.iter())
+                {
+                    if let Err(e) = Template::check(text) {
+                        bad(text, e);
+                    }
+                }
+                if let Some(filter) = &items.filter
+                    && let Err(e) = check_expr(filter)
+                {
+                    bad(filter, format!("filter: {e}"));
+                }
+                if let Err(message) = Self::action_ok(&items.spec()) {
+                    bad(&items.action, message);
+                }
             }
             for (name, text) in [("filter", &panel.filter), ("hide_when", &None)] {
                 if let Some(text) = text
@@ -748,6 +928,7 @@ impl Definitions {
             }
             for button in &panel.buttons {
                 if let Some(kind) = &button.kind
+                    && !kind.contains('{')
                     && crate::theme::Theme::button_kind(kind).is_none()
                 {
                     let known: Vec<&str> =
@@ -761,7 +942,7 @@ impl Definitions {
                     );
                 }
                 if let Some(enabled) = &button.enabled
-                    && let Err(e) = Expr::parse(enabled)
+                    && let Err(e) = check_expr(enabled)
                 {
                     bad(enabled, format!("enabled: {e}"));
                 }
@@ -809,13 +990,47 @@ impl Definitions {
             }
         }
         for (name, view) in &def.views {
-            for text in [&view.header.left, &view.header.right] {
+            let footer = view.footer.clone().unwrap_or_default();
+            for (text, style) in [&view.header.left, &view.header.right, &footer]
+                .into_iter()
+                .flat_map(Segments::parts)
+            {
+                if let Some(style) = style
+                    && let Err(token) = crate::theme::Theme::style(style)
+                {
+                    out.push((
+                        "views",
+                        name.clone(),
+                        None,
+                        format!("views.{name}: unknown style \"{token}\""),
+                    ));
+                }
                 if let Err(e) = Template::check(text) {
                     out.push((
                         "views",
                         name.clone(),
                         None,
                         format!("views.{name}.header: {e}"),
+                    ));
+                }
+            }
+            if let Some(band) = &view.band
+                && !(10..=90).contains(&band.pct)
+            {
+                out.push((
+                    "views",
+                    name.clone(),
+                    None,
+                    format!("views.{name}: band.pct is {}, not from 10 to 90", band.pct),
+                ));
+            }
+            for (key, action) in &view.keys {
+                if let Err(message) = Self::action_ok(action) {
+                    out.push((
+                        "views",
+                        name.clone(),
+                        Some(key.clone()),
+                        format!("views.{name}.keys.{key}: {message}"),
                     ));
                 }
             }
@@ -961,7 +1176,7 @@ impl Definitions {
             Template::check(text)?;
         }
         if let Some(when) = &action.when {
-            Expr::parse(when).map_err(|e| format!("when: {e}"))?;
+            check_expr(when).map_err(|e| format!("when: {e}"))?;
         }
         Ok(())
     }
@@ -1083,7 +1298,7 @@ root = { col = ["active", "mine"] }
         );
         let errors = Definitions::load(&[default(), broken]).unwrap_err();
         let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
+        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
         assert!(
             text.iter()
                 .any(|e| e.starts_with("dashboard.toml:3: panels.prs: unknown widget \"tabel\"")),

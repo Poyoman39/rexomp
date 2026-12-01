@@ -86,70 +86,102 @@ height = { min = 2, max = "rows+2", priority = 4 }
 keys = { c = { action = "refresh" } }
 footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"
 
-# The Work pane: the band of a worker tab (§17.3).
+# The Work pane (§17.3): rexomp 0.x's, in every worker tab. A tall column right of the agent
+# while nothing else runs there; it keeps 60% of the height once panes open below it.
 [views.worker]
 frame = "rounded"
-header = { left = " {source:worker.task/meta.kind} {source:worker.task/meta.title}", right = "{source:worker.task/meta.branch}  {source:worker.pr/meta.badge}  {now|hm} " }
+band = { pct = 60 }
+footer = "{keys} · / filter tasks · q quit"
+keys = { q = { action = "quit" } }
 
-[[views.worker.layouts]]
-when = "width >= 110"
-root = { row = [ { col = ["task", "todo"], size = { pct = 50 } }, { col = ["commits", "status", "tasks", "actions"], size = "fill" } ] }
+[views.worker.header]
+left = [
+  { text = "{source:worker.upstream/meta.branch}", style = "bold light-green" },
+  { text = "{source:worker.upstream/meta.upstream| → {source:worker.upstream/meta.upstream} ↑{source:worker.upstream/meta.ahead} ↓{source:worker.upstream/meta.behind}| · no upstream}", style = "default" },
+  { text = "{source:git.commits/meta.behind| · ↓{source:git.commits/meta.behind}}", style = "bold yellow" },
+  { text = "{source:worker.pr/meta.summary| · {source:worker.pr/meta.summary}}", style = "cyan" },
+]
 
 [[views.worker.layouts]]
 when = "true"
-root = { col = ["task", "todo", "commits", "status", "tasks", "actions"] }
+root = { col = ["work_buttons", "work"] }
 
-[panels.task]
-title = "task"
-widget = "text"
-source = "builtin:worker.task"
-height = { min = 2, max = 6, priority = 2 }
-
-[panels.todo]
-title = "todo"
-widget = "list"
-source = "builtin:agent.todo"
-line = "{mark} {content}"
-style = { by = "status", map = { completed = "dim", in_progress = "yellow", abandoned = "dim" } }
-empty = "no todo yet"
-height = { min = 2, max = "rows", priority = 2 }
-
-[panels.commits]
-title = "commits"
-widget = "list"
-source = "builtin:git.commits"
-line = "{sha} {subject}"
-empty = "no commits since the fork"
-height = { min = 2, max = 8, priority = 1 }
-
-[panels.status]
-title = "changes"
-widget = "list"
-source = "builtin:git.status"
-line = "{code} {path}"
-style = { by = "code", map = { "??" = "dim", M = "yellow", A = "green", D = "red" } }
-empty = "clean"
-height = { min = 2, max = 8, priority = 1 }
-
-# The worktree's Zed tasks (`.zed/tasks.json`), run in a service pane with 1–9.
-[panels.tasks]
-title = "tasks"
-widget = "list"
-source = "builtin:worker.tasks"
-line = "{label}"
-row_keys = "digits"
-row_action = { action = "run", command = ["sh", "-c", "{command}"], pane = true }
-hide_when = "empty"
-height = { min = 2, max = 10, priority = 1 }
-
-[panels.actions]
-title = "actions"
+# Buttons above the box: the editor, the PR, Rebase when the base moved on, then the pinned tasks.
+[panels.work_buttons]
 widget = "buttons"
+frame = "none"
 source = "builtin:worker.pr"
-height = { min = 5, max = 5, priority = 4 }
+height = { min = 3, max = 9, priority = 5 }
 buttons = [
+  { key = "e", label = "{source:worker.task/meta.editor_label}", kind = "{source:worker.task/meta.editor_kind}", action = "open_editor", target = "{source:worker.task/meta.worktree}" },
+  { key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
+  { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
+  { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
+  { key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
   { key = "f", label = "Finish", kind = "finish", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap" },
-  { key = "o", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
-  { key = "p", label = "Create PR", kind = "new", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { key = "d", label = "Delete", kind = "remove", action = "run", command = ["rexomp-next", "wrap", "--slug", "{source:worker.task/meta.slug}", "--result", "cancelled"], confirm = "Delete this worker? Its worktree and local branch go (the remote branch stays).", pane = true },
 ]
+button_items = { source = "builtin:worker.tasks", filter = "pin != null", key = "{pin}", label = "{label}", kind = "task", action = "run", command = ["sh", "-c", "{command}"], text = "{label}", pane = true }
+
+[panels.work]
+title = "Work"
+widget = "sections"
+border = "cyan"
+title_style = "bold light-magenta"
+sections = ["work_task", "work_progress", "work_screenshots", "work_done", "work_changes", "work_tasks"]
+height = { min = 4, fill = true, priority = 1 }
+
+[panels.work_task]
+title = "Task"
+icon = "\U000F0A38"
+widget = "list"
+source = "builtin:worker.task"
+line = " {line}"
+empty = " No task recorded"
+
+[panels.work_progress]
+title = "Progress{meta.usage| · {meta.usage}}"
+icon = "\U000F0756"
+widget = "list"
+source = "builtin:agent.todo"
+line = " {mark} {content}"
+style = { by = "status", map = { completed = "green", in_progress = "bold yellow", abandoned = "dark-gray" } }
+empty = " No todo list yet"
+
+[panels.work_screenshots]
+title = "Screenshots"
+icon = "\U000F0EB9"
+widget = "list"
+source = "builtin:worker.screenshots"
+line = " ▸ {name}"
+hide_when = "empty"
+row_action = { action = "open_url", target = "{path}" }
+
+[panels.work_done]
+title = "Done · {meta.count} commits{meta.stat| · {meta.stat}}"
+icon = "\U000F0718"
+widget = "list"
+source = "builtin:git.commits"
+line = " {line}"
+style = "dark-gray"
+empty = ""
+
+[panels.work_changes]
+title = "In progress"
+icon = "\U000F0CB6"
+widget = "list"
+source = "builtin:git.status"
+line = "{text}"
+style = { by = "kind", map = { heading = "bold", staged = "green", unstaged = "yellow", untracked = "dark-gray" } }
+empty = " Working tree clean"
+row_action = { action = "open_editor", target = "{file}", when = "file != null" }
+
+[panels.work_tasks]
+title = "Tasks{filter| · /{filter}}"
+icon = "\U000F040D"
+widget = "list"
+source = "builtin:worker.tasks"
+filterable = true
+line = " ▸ {label}"
+empty = "{filter| No task matches| No tasks: add [worktree.tasks] to the Rexomp config}"
+row_action = { action = "run", command = ["sh", "-c", "{command}"], text = "{label}", pane = true }
