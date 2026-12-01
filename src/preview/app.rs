@@ -12,7 +12,7 @@ use crate::{ticket, ui, whats_new, worktree};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -139,6 +139,7 @@ pub struct App {
     refreshing: bool,
     pub loaded: bool,
     pub busy: Option<String>,
+    pub removing: HashSet<String>,
     pub assistant: Option<Vec<String>>,
     pub panel: Panel,
     pub rows: Vec<Row>,
@@ -185,6 +186,7 @@ impl App {
             refreshing: false,
             loaded: false,
             busy: None,
+            removing: HashSet::new(),
             assistant: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
@@ -293,9 +295,12 @@ impl App {
                 force,
                 result,
             } => {
+                let branch = worktree
+                    .branch
+                    .clone()
+                    .unwrap_or_else(|| worktree.path.clone());
                 match result {
                     Err(error) if !force => {
-                        self.busy = None;
                         self.status = Some((error, true));
                         self.modal = Some(Modal::Confirm {
                             question: "Force remove? Uncommitted changes will be lost".to_owned(),
@@ -305,7 +310,17 @@ impl App {
                             },
                         });
                     }
-                    result => self.report(result),
+                    result => {
+                        if let Err(error) = &result {
+                            self.status = Some((error.clone(), true));
+                        } else if let Ok(message) = &result {
+                            self.status = Some((message.clone(), false));
+                        }
+                    }
+                }
+                self.removing.remove(&branch);
+                if self.removing.is_empty() {
+                    self.busy = None;
                 }
                 self.refresh();
             }
@@ -696,7 +711,19 @@ impl App {
     fn confirmed(&mut self, action: Confirmed) {
         match action {
             Confirmed::Remove { worktree, force } => {
-                self.start("Removing the worktree", move || Message::Removed {
+                let branch = worktree
+                    .branch
+                    .clone()
+                    .unwrap_or_else(|| worktree.path.clone());
+                self.removing.insert(branch);
+                if self.busy.is_none() {
+                    self.busy = Some(format!(
+                        "Removing {} worktree{}",
+                        self.removing.len(),
+                        if self.removing.len() == 1 { "" } else { "s" }
+                    ));
+                }
+                worker::spawn(&self.sender, move || Message::Removed {
                     result: text(actions::remove(&worktree, force)),
                     worktree,
                     force,
