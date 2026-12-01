@@ -1,5 +1,6 @@
 pub mod config;
 pub mod core;
+pub mod dashboard;
 pub mod debug;
 pub mod import;
 pub mod inbox;

@@ -36,6 +36,51 @@ const PANE_DEADLINE: Duration = Duration::from_secs(5);
 pub(super) struct Launch;
 
 impl Launch {
+    /// Opens the band above an agent's columns (§13.3): the dashboard for a master, the Work
+    /// pane for a worker. Detached, so the agent never waits on Rex or the layout lock.
+    pub(super) fn band(ctx: &Ctx<'_>, block: &str, args: &[&str]) {
+        let bin = ctx.env.bin.display().to_string();
+        let label = if args.contains(&"worker") {
+            "Work"
+        } else {
+            "Dashboard"
+        };
+        let mut argv: Vec<String> = [
+            "pane",
+            "open",
+            "--kind",
+            "band",
+            "--label",
+            label,
+            "--key",
+            &format!("band-{block}"),
+            "--",
+            "env",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        argv.extend(ctx.env.forward.iter().map(|(k, v)| format!("{k}={v}")));
+        argv.extend([
+            format!("REXOMP_STATE={}", ctx.dir.path().display()),
+            format!("REXOMP_ROOT_PATH={}", ctx.root.display()),
+            format!("REXOMP_ANCHOR_BLOCK={block}"),
+            bin,
+            "dashboard".to_owned(),
+            "run".to_owned(),
+        ]);
+        argv.extend(args.iter().map(|s| (*s).to_owned()));
+        let log = ctx.dir.logs().join("band.log");
+        let _ = ctx.dir.create();
+        let _ = rexomp_exec::Detached::spawn(
+            &ctx.env.bin,
+            argv,
+            &[("REX_BLOCK", std::ffi::OsStr::new(block))],
+            &ctx.root,
+            &log,
+        );
+    }
+
     /// `$XDG_DATA_HOME/rexomp-next/omp/<version>-<hash>/`, beside the `rexomp-next` install and
     /// apart from 0.x's `~/.local/share/rexomp`.
     fn package(session: &Session) -> Result<PathBuf, Failure> {
@@ -97,6 +142,7 @@ impl Launch {
                 Role::Worker => models.worker.clone(),
                 Role::Ask => models.ask.clone(),
                 Role::Setup => models.setup.clone(),
+                Role::Dashboard => models.dashboard.clone(),
             },
             str::to_owned,
         );
@@ -107,7 +153,7 @@ impl Launch {
             "--append-system-prompt".to_owned(),
             prompt.display().to_string(),
         ];
-        if matches!(role, Role::Ask | Role::Setup) {
+        if matches!(role, Role::Ask | Role::Setup | Role::Dashboard) {
             argv.extend([
                 "--config".to_owned(),
                 package.join("ask.yml").display().to_string(),
@@ -116,7 +162,7 @@ impl Launch {
         let deadline = session.config.timeouts().omp_config;
         let chosen = ModelRoles::model(&System, deadline, &configured).or_else(|| {
             // The setup agent falls back to the ask model, then to omp's default.
-            (role == Role::Setup && model.is_none())
+            (matches!(role, Role::Setup | Role::Dashboard) && model.is_none())
                 .then(|| ModelRoles::model(&System, deadline, &models.ask))
                 .flatten()
         });
@@ -292,6 +338,7 @@ impl MasterCli {
             .rex
             .window_rename(&master.rex_session, &master.window, "master");
         let _ = ctx.rex.block_rename(&block, "rexomp:master");
+        Launch::band(ctx, &block, &["--view", "master"]);
         let mut omp = Launch::omp(
             session,
             ctx,
@@ -374,6 +421,26 @@ impl MasterCli {
         };
         Self::agent_pane(ctx, Role::Setup, &label, &text, model)?;
         console.out(&format!("setup opened beside this pane: {label}"));
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// `rexomp-next dashboard edit`: the dashboard agent beside the master (§18.6); without a
+    /// request it proposes ideas.
+    pub(super) fn dashboard(
+        ctx: &Ctx<'_>,
+        model: Option<&str>,
+        text: &str,
+        console: &mut dyn Console,
+    ) -> Result<ExitCode, Failure> {
+        let label = if text.trim().is_empty() {
+            "Dashboard".to_owned()
+        } else {
+            Self::label("Dashboard", text)
+        };
+        Self::agent_pane(ctx, Role::Dashboard, &label, text, model)?;
+        console.out(&format!(
+            "the dashboard agent opened beside the master: {label}"
+        ));
         Ok(ExitCode::SUCCESS)
     }
 
@@ -470,6 +537,7 @@ impl MasterCli {
         let role = match role {
             "ask" => Role::Ask,
             "setup" => Role::Setup,
+            "dashboard" => Role::Dashboard,
             other => return Err(Failure::new(1, format!("unknown agent role {other}"))),
         };
         let text = std::fs::read_to_string(file)
@@ -478,9 +546,17 @@ impl MasterCli {
             (Role::Setup, true) => {
                 "No request: detect what can be set up and propose it.".to_owned()
             }
+            (Role::Dashboard, true) => {
+                "No request: look at the dashboard and its sources, and propose three useful changes.".to_owned()
+            }
             _ => text,
         };
-        let mut omp = Launch::omp(session, ctx, role, "", model, "")?;
+        let extra = if role == Role::Dashboard {
+            super::dashboard::agent_context(session)
+        } else {
+            String::new()
+        };
+        let mut omp = Launch::omp(session, ctx, role, "", model, &extra)?;
         omp.extend(["--".to_owned(), text]);
         // Its own subagents and services open in the master's grid, not beside this pane.
         let anchor = std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default();

@@ -111,6 +111,11 @@ pub enum LifecycleCommand {
         #[arg(last = true)]
         text: Vec<String>,
     },
+    /// The dashboard and Work pane, and the commands that edit them (`/rx-dashboard`).
+    Dashboard {
+        #[command(subcommand)]
+        command: super::dashboard::DashboardCommand,
+    },
     #[command(name = "_run-agent", hide = true)]
     RunAgent {
         role: String,
@@ -374,6 +379,9 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             stdin,
             text,
         } => MasterCli::setup(&ctx, model.as_deref(), text, stdin, console),
+        LifecycleCommand::Dashboard { command } => {
+            super::dashboard::run(&session, &ctx, command, console)
+        }
         LifecycleCommand::RunAgent { role, file, model } => {
             MasterCli::run_agent(&session, &ctx, &role, &file, model.as_deref())
         }
@@ -467,6 +475,13 @@ fn run_worker(
         ]),
         (true, None) => omp.extend(["--".to_owned(), format!("{brief}\n\n{note}")]),
         (false, _) => omp.extend(["--".to_owned(), brief]),
+    }
+    let work_band = !matches!(
+        rexomp_config::get(session.config.tree(), &["ui", "work_band"]).map(|n| &n.value),
+        Some(rexomp_config::Value::Boolean(false))
+    );
+    if let (true, Some(block)) = (work_band, ctx.env.rex_block.as_deref()) {
+        Launch::band(ctx, block, &["--view", "worker", "--slug", slug]);
     }
     let vars = [
         ("REXOMP_SLUG", slug.to_owned()),
