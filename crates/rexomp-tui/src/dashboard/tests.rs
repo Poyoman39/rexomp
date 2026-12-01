@@ -106,13 +106,19 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
         "{narrow}"
     );
     assert_eq!(
-        lines[13..=16],
+        [lines[13], lines[15], lines[16]],
         [
             "│ jo… · max · 1 reset available                                                │",
-            "│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ 14:00      │",
             "│ Week all     ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  87%              │",
             "╰─ updated 2m ago · c refresh ─────────────────────────────────────────────────╯",
         ],
+        "{narrow}"
+    );
+    // The reset time is local, so only its place is pinned.
+    assert!(
+        lines[14].starts_with(
+            "│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ "
+        ) && lines[14].ends_with("      │"),
         "{narrow}"
     );
     for line in &lines[1..=16] {
