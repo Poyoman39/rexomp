@@ -3,7 +3,7 @@
 //! Serde types only; this crate does no IO.
 
 /// Client-core JSON-RPC methods and notifications (§12.7).
-pub mod rpc {}
+pub mod rpc;
 
 /// Core-plugin JSON-RPC methods and notifications (§16.3).
 pub mod plugin {}
