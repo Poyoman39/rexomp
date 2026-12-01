@@ -160,9 +160,7 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
 fn every_spawn_refusal_exits_1_and_creates_nothing() {
     let scratch = Scratch::new();
     spawn(&scratch, "busy").unwrap();
-    scratch
-        .git
-        .with(|git| git.branches.insert("taken".to_owned()));
+    // `busy`'s branch is checked out in its worktree.
     fs::create_dir(scratch.worktree("there")).unwrap();
     let pending = Intents::list(&scratch.dir).unwrap().len();
     let base = scratch.base.clone();
@@ -192,10 +190,10 @@ fn every_spawn_refusal_exits_1_and_creates_nothing() {
         (spawn_args("there", &brief, &placement), "already exists"),
         (
             SpawnArgs {
-                branch: Some("taken"),
+                branch: Some("busy"),
                 ..spawn_args("ok", &brief, &placement)
             },
-            "branch taken already exists",
+            "branch busy is already checked out in",
         ),
     ];
     for (args, expected) in cases {
@@ -730,4 +728,65 @@ mod master {
         );
         assert!(!state.masters[0].rex_session.is_empty());
     }
+}
+
+#[test]
+fn spawn_reuses_a_local_or_remote_only_branch_and_wrap_keeps_only_the_preexisting_one() {
+    use rexomp_domain::ports::WorktreeStart;
+
+    let scratch = Scratch::new();
+    scratch.git.with(|git| {
+        git.branches.insert("mine".to_owned());
+        git.remote_branches.insert("colleague".to_owned());
+    });
+    let brief = scratch.brief("# B\n\nx\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    for (slug, branch) in [("a", "mine"), ("b", "colleague"), ("c", "fresh")] {
+        let mut lines = Lines::default();
+        SpawnCommand::run(
+            &scratch.master(),
+            &SpawnArgs {
+                branch: Some(branch),
+                ..spawn_args(slug, &brief, &placement)
+            },
+            &mut lines,
+        )
+        .unwrap();
+    }
+    let starts = scratch.git.with(|git| git.starts.clone());
+    assert_eq!(
+        starts,
+        [
+            ("mine".to_owned(), WorktreeStart::Existing),
+            ("colleague".to_owned(), WorktreeStart::Tracking),
+            (
+                "fresh".to_owned(),
+                WorktreeStart::New {
+                    base: "origin/main".to_owned()
+                }
+            ),
+        ]
+    );
+    let preexisting: Vec<bool> = state(&scratch)
+        .workers
+        .iter()
+        .map(|w| w.branch_preexisting)
+        .collect();
+    assert_eq!(preexisting, [true, false, false]);
+
+    for slug in ["a", "b"] {
+        put_summary(&scratch.master(), slug, SUMMARY);
+        assert_eq!(
+            wrap(&scratch, slug, WrapResult::Success).unwrap(),
+            WrapOutcome::Wrapped
+        );
+    }
+    assert!(scratch.git.branch_exists(&scratch.root, "mine").unwrap());
+    assert!(
+        !scratch
+            .git
+            .branch_exists(&scratch.root, "colleague")
+            .unwrap()
+    );
 }

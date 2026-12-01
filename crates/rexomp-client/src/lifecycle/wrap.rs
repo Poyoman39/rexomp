@@ -301,6 +301,8 @@ impl WrapCommand {
                 }
                 ctx.git.worktree_prune(&ctx.root)?;
             }
+            // A branch that existed before spawn is the user's (or a colleague's): kept.
+            WrapStep::Branch if worker.branch_preexisting => {}
             WrapStep::Branch => {
                 if ctx.git.branch_exists(&ctx.root, &worker.branch)? {
                     ctx.git.branch_delete(&ctx.root, &worker.branch)?;

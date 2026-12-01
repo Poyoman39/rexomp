@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rexomp_domain::ops::Op;
-use rexomp_domain::ports::{FetchOutcome, Terminal};
+use rexomp_domain::ports::{FetchOutcome, Terminal, WorktreeStart};
 use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
 use rexomp_domain::state::{Project, Worker, WorkerStatus};
 
@@ -29,6 +29,42 @@ pub struct SpawnArgs<'a> {
 pub struct SpawnCommand;
 
 impl SpawnCommand {
+    /// A branch that is not local: track it when origin has it (a colleague's branch), else
+    /// create it from the base. Each fetch is capped by the interactive fetch deadline.
+    fn remote_start(
+        ctx: &Ctx<'_>,
+        branch: &str,
+        base: &str,
+        console: &mut dyn Console,
+    ) -> Result<WorktreeStart, Failure> {
+        let Some(remote_base) = base.strip_prefix("origin/") else {
+            return Ok(WorktreeStart::New {
+                base: base.to_owned(),
+            });
+        };
+        let fetched = ctx.git.fetch(&ctx.root, branch, false) == FetchOutcome::Fetched;
+        if ctx
+            .git
+            .rev(&ctx.root, &format!("refs/remotes/origin/{branch}"))?
+            .is_some()
+        {
+            if !fetched {
+                console.warn(&format!(
+                    "rexomp: could not fetch {branch}; using the cached origin/{branch}"
+                ));
+            }
+            return Ok(WorktreeStart::Tracking);
+        }
+        if ctx.git.fetch(&ctx.root, remote_base, false) == FetchOutcome::Stale {
+            console.warn(&format!(
+                "rexomp: could not fetch {base}; branching from the cached ref"
+            ));
+        }
+        Ok(WorktreeStart::New {
+            base: base.to_owned(),
+        })
+    }
+
     pub fn run(
         ctx: &Ctx<'_>,
         args: &SpawnArgs<'_>,
@@ -62,8 +98,19 @@ impl SpawnCommand {
                 worktree.display().to_string(),
             )));
         }
-        if ctx.git.branch_exists(&ctx.root, &plan.branch)? {
-            return Err(refuse(SpawnRefusal::BranchExists(plan.branch)));
+        // An existing branch is reused (§7.2): local as is, or a colleague's from origin.
+        let preexisting = ctx.git.branch_exists(&ctx.root, &plan.branch)?;
+        if preexisting
+            && let Some(taken) = ctx
+                .git
+                .worktrees(&ctx.root)?
+                .into_iter()
+                .find(|entry| entry.branch.as_deref() == Some(plan.branch.as_str()))
+        {
+            return Err(refuse(SpawnRefusal::BranchCheckedOut {
+                branch: plan.branch,
+                worktree: taken.path.display().to_string(),
+            }));
         }
         let Some(master) = ctx.env.rex_block.clone() else {
             return Err(refuse(SpawnRefusal::NoMaster));
@@ -71,20 +118,28 @@ impl SpawnCommand {
         let session = ctx.session_of(&master)?;
 
         let base = ctx.git.default_base(&ctx.root)?;
-        if let Some(remote_branch) = base.strip_prefix("origin/")
-            && ctx.git.fetch(&ctx.root, remote_branch, false) == FetchOutcome::Stale
-        {
-            console.warn(&format!(
-                "rexomp: could not fetch {base}; branching from the cached ref"
-            ));
-        }
+        let start = if preexisting {
+            WorktreeStart::Existing
+        } else {
+            Self::remote_start(ctx, &plan.branch, &base, console)?
+        };
         if let Some(parent) = worktree.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| Failure::new(1, format!("{}: {e}", parent.display())))?;
         }
         ctx.git
-            .worktree_add(&ctx.root, &worktree, &plan.branch, &base)
+            .worktree_add(&ctx.root, &worktree, &plan.branch, &start)
             .map_err(|error| Failure::new(1, format!("git worktree add failed: {error}")))?;
+        match start {
+            WorktreeStart::Existing => {
+                console.out(&format!("rexomp: reusing the local branch {}", plan.branch))
+            }
+            WorktreeStart::Tracking => console.out(&format!(
+                "rexomp: checking out origin/{} (tracking it)",
+                plan.branch
+            )),
+            WorktreeStart::New { .. } => {}
+        }
 
         if state.project.is_none() {
             ctx.queue(Op::ProjectCreated {
@@ -135,6 +190,7 @@ impl SpawnCommand {
             result: None,
             spawned_by: None,
             wrap: None,
+            branch_preexisting: preexisting,
         };
         ctx.queue(Op::WorkerSpawned {
             worker: Box::new(worker.clone()),

@@ -10,7 +10,7 @@ use rexomp_domain::layout::{Dir, Place, RexView};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_domain::ports::{
     AppClient, Block, BlockPlace, Change, Created, FetchOutcome, Gh, Git, PortError, PortResult,
-    Pr, PrState, Rex, SessionInfo, Side, Status, Terminal, WorktreeEntry,
+    Pr, PrState, Rex, SessionInfo, Side, Status, Terminal, WorktreeEntry, WorktreeStart,
 };
 use rexomp_memory::Kit;
 use rexomp_store::clock::FixedClock;
@@ -334,6 +334,10 @@ pub struct GitState {
     pub dirty: BTreeSet<PathBuf>,
     pub unpushed: BTreeMap<String, Vec<String>>,
     pub fetch_ok: bool,
+    /// Branches only on origin (a colleague's), visible after a fetch.
+    pub remote_branches: BTreeSet<String>,
+    /// How each worktree was started, in order.
+    pub starts: Vec<(String, WorktreeStart)>,
     /// Whether origin/main is a fast-forward of the main checkout, and whether it moved.
     pub behind: bool,
 }
@@ -350,6 +354,8 @@ impl FakeGit {
                 dirty: BTreeSet::new(),
                 unpushed: BTreeMap::new(),
                 fetch_ok: true,
+                remote_branches: BTreeSet::new(),
+                starts: Vec::new(),
                 behind: false,
             }),
         }
@@ -388,11 +394,27 @@ impl Git for FakeGit {
             })
             .collect())
     }
-    fn worktree_add(&self, _: &Path, path: &Path, branch: &str, _: &str) -> PortResult<()> {
+    fn worktree_add(
+        &self,
+        _: &Path,
+        path: &Path,
+        branch: &str,
+        start: &WorktreeStart,
+    ) -> PortResult<()> {
         let mut state = self.state.lock().unwrap();
-        if !state.branches.insert(branch.to_owned()) {
-            return Err(Self::failed("branch exists"));
+        let created = state.branches.insert(branch.to_owned());
+        let ok = match start {
+            WorktreeStart::New { .. } => created,
+            WorktreeStart::Existing => !created && !state.worktrees.values().any(|b| b == branch),
+            WorktreeStart::Tracking => created && state.remote_branches.contains(branch),
+        };
+        if !ok {
+            if created {
+                state.branches.remove(branch);
+            }
+            return Err(Self::failed("cannot add that worktree"));
         }
+        state.starts.push((branch.to_owned(), start.clone()));
         fs::create_dir_all(path).unwrap();
         state.worktrees.insert(path.to_owned(), branch.to_owned());
         Ok(())
@@ -461,8 +483,11 @@ impl Git for FakeGit {
         };
         Ok(state.unpushed.get(&branch).cloned().unwrap_or_default())
     }
-    fn fetch(&self, _: &Path, _: &str, _: bool) -> FetchOutcome {
-        if self.state.lock().unwrap().fetch_ok {
+    fn fetch(&self, _: &Path, refspec: &str, _: bool) -> FetchOutcome {
+        let state = self.state.lock().unwrap();
+        let known =
+            refspec.is_empty() || refspec == "main" || state.remote_branches.contains(refspec);
+        if state.fetch_ok && known {
             FetchOutcome::Fetched
         } else {
             FetchOutcome::Stale
@@ -470,6 +495,12 @@ impl Git for FakeGit {
     }
     fn rev(&self, _: &Path, rev: &str) -> PortResult<Option<String>> {
         let state = self.state.lock().unwrap();
+        if let Some(branch) = rev.strip_prefix("refs/remotes/origin/") {
+            return Ok(state
+                .remote_branches
+                .contains(branch)
+                .then(|| "cccccccc".to_owned()));
+        }
         Ok(Some(
             if rev == "HEAD" && state.behind {
                 "aaaaaaaa"
