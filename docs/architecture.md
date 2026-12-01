@@ -633,7 +633,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp rename [--type] [--title]` | Worker only: `rex window rename` (effect), then queue the new type and title | — |
 | `rexomp ls` | `SLUG NAME BRANCH STATUS PANE PR WORKTREE` from the overlay registry (state + pending intents), Rex liveness from the core view (core down: one `block ls`) and cached PR | Never calls gh synchronously |
 | `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<ts>-<pid>.md`; open a pane of kind `ask` anchored at the calling master with label `Ask: <first 39 characters>…`; it runs `rexomp _run ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root | Anchored at the calling master, not "the" master |
-| `rexomp pane --kind … --label … [--key K] -- cmd…` | Public, as in eclips | layout by the core, or in the client when the core is down; the pane row is queued |
+| `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>` | Public, as in eclips | layout by the core, or in the client when the core is down; the pane row is queued |
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
 | `rexomp memory get/put/rm/mv` | §6.5 | new |
@@ -904,7 +904,7 @@ sequenceDiagram
 ## 11. Cargo workspace
 
 ```
-Cargo.toml                (virtual workspace + `rexomp` bin package during transition, §21)
+Cargo.toml                (workspace + the `rexomp` bin package, whose code is `src/`)
 crates/
   rexomp-domain/          pure: types, Op reducer, layout planner, wrap/spawn state machines, naming rules, view-models
   rexomp-proto/           serde types: client↔core JSON-RPC, plugin JSON-RPC, versions
@@ -921,9 +921,9 @@ crates/
   rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier
   rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
   rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, screensaver (feature)
-  rexomp/                 bin: clap CLI, dispatch, self-update, what's new, doctor
 omp-extension/            rexomp.ts, lib.ts, commands/rx-*.md, skills/rx-*/SKILL.md, prompts/*.md (embedded)
-plugins/examples/         deploy-panel (python), hello (bash) — docs/tests only
+src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor
+tests/                    dependency_rules.rs
 ```
 
 **Dependency rules**, enforced by a test that reads `cargo metadata`:
@@ -941,7 +941,7 @@ plugins/examples/         deploy-panel (python), hello (bash) — docs/tests onl
 
 **Async**:
 
-- The core, client and plugin host use tokio (current-thread runtime in the CLI, multi-thread in the core).
+- The core, client and plugin host use plain threads, channels and `poll`; no workspace crate depends on an async runtime. The bin builds a current-thread tokio runtime only around `axoupdater` for the self-update.
 - Domain traits are synchronous, port traits included (`domain::ports::{Git, Gh, Rex}`): every adapter call already has a deadline (§12.1) and only blocks its caller, the one-shot CLI has no runtime, and the domain stays free of async crates. The core runs port calls on blocking threads.
 
 ---
@@ -997,7 +997,7 @@ There is no config file in the repo: settings are the user's, never the team's. 
 **Merge rules:**
 
 - Tables deep-merge. Scalars and arrays replace.
-- `enabled = false` turns a module off.
+- Modules are turned on and off with `plugins.enabled`.
 - Unknown keys warn once and are ignored.
 - This replaces "first file wins" and "table-level replace" (Study §4).
 
@@ -1006,11 +1006,11 @@ There is no config file in the repo: settings are the user's, never the team's. 
 - Every layer is the user's own (or their environment), so no layer can be used by a repository to make rexomp run code (§16.5).
 - Missing config is never an error (P8).
 - An invalid value is ignored with its file, line and column, and the lower layers keep the key. A file that does not parse is skipped, or replaced by its last good version in a long-lived process. Reading is bounded by a 500 ms deadline, past which the defaults apply. A bad file never blocks a launch.
-- Rexomp never writes any config file.
+- Rexomp writes the user's config only on request, through `rexomp config set|unset|undo`, `rexomp plugin enable|disable` and `rexomp project script set|rm|undo`, validated and with history.
 
-**Coexistence with rexomp 0.x** until the cutover: the global file is the one rexomp 0.x reads too.
+**Sharing the file with rexomp 0.x**: the global file is the one rexomp 0.x read.
 
-- Its 0.x settings (`notion`, `assistant`, `screensaver`, `work`, `preview`, `worktree.init`, `worktree.tasks`, `worktree.init_pane_percent`, `ui.icons`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command`, `ui.button_style` and `persona.name` mean the same in both.
+- Its 0.x settings (`notion`, `assistant`, `screensaver`, `work`, `preview`, `run`, `github`, `templates`, `prompts`, `worktree.init`, `worktree.init_pane_percent`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command`, `ui.button_style`, `ui.icons`, `persona.name` and `worktree.tasks` mean the same in both (a 1.0 task has only `label`, `command`, `args` and `cwd`).
 - 0.x per-project tables (`[projects."<root>"]`) replace whole tables; rexomp deep-merges them, so an empty table no longer turns a 0.x feature off there.
 
 ```toml
@@ -1138,14 +1138,14 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
 
 ### 12.6 Imports
 
-- `rexomp import eclips [<project>]` (automatic on first launch, non-destructive):
+- `rexomp import eclips [--project <name|path>] [--dry-run]` (automatic on first launch, non-destructive):
   - `workers.json` maps one-to-one, with `status`, `result` and `links: []`;
   - `master.json` → `masters.json` (a dead master record keeps `omp_session_file` for resume);
   - `panes.json` rows are dropped (they are ephemeral);
   - `workers/<slug>.session` → `workers[].omp_session_file`;
   - memory as in §6.6;
   - `~/.config/eclips/config` `user_name` and `language` → printed as a TOML snippet to paste. Nothing is written into the user's config.
-  - `~/.config/eclips/projects/<p>/*.sh` → copied to `~/.config/rexomp/projects/<p>/` (`init.sh`, `init-cleanup.sh`, `deploy.sh`), with one line printed.
+  - `~/.config/eclips/projects/<p>/*.sh` are not copied: the setup agent (`/rx-config`) offers them and writes them with `rexomp project script set --from`.
 - `rexomp import rexomp09`: for each worktree with `git config branch.<b>.rexomp-*`, create an `active` worker:
   - the description becomes the brief;
   - `rexomp-ticket` becomes a `links[]` entry with source `url`;
@@ -1298,7 +1298,7 @@ The validated decision said to load the extension with `--plugin-dir`. A probe o
 - `-e <pkg dir>` (an explicit extension package) **loaded the extension and its sibling `commands/`**, un-namespaced (`/probemd`).
 - `extension-loading.md` confirms that explicit package dirs authorize sibling commands, skills, rules, prompts and hooks. `cli-reference.md` documents `--plugin-dir` only as "local plugin directory to discovery". `--no-extensions` still honors `-e`.
 
-**Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**. Until cutover, `rexomp` writes it under `$XDG_DATA_HOME/rexomp/omp/`, beside its install, so 0.x's `~/.local/share/rexomp` is never touched.
+**Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**.
 
 - The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `commands/rx-{spawn,wrap,ask,respawn,reinit,config,dashboard}.md` and the skills `skills/rx-cli/` and `skills/rx-config/`.
 - **Every slash command and skill rexomp ships is prefixed `rx-`**, including plugin-contributed ones (§14.3). omp's built-in commands are dispatched before extension commands, so an unprefixed name can be shadowed: omp 19.4's built-in `/setup [providers]` hid a rexomp `/setup` **[verified]**. No omp 19.4 built-in starts with `rx-`.
@@ -2259,7 +2259,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
 6. **CLI**: `rexomp onboard` (TUI in the current pane, full run, resumes), `rexomp onboard --new` (every step again, the features new since `seen` first and tagged `new`, without recording progress), `rexomp onboard --dismiss` (writes `seen` = current version, prints one line), `rexomp onboard --pane [--new]` (opens the TUI in an ask-kind pane beside the master and returns at once).
 7. **Agent-driven changes** stay available after onboarding:
    - `/rx-config [request]` opens the setup agent, which detects first, proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
-   - Any role may also read and change settings on the user's request with the `rx-config` skill, through the same CLI (file tools cannot write rexomp's config dir). It supersedes rexomp 0.x's `rexomp-config` skill, which 0.x keeps until the cutover.
+   - Any role may also read and change settings on the user's request with the `rx-config` skill, through the same CLI (file tools cannot write rexomp's config dir). It replaces rexomp 0.x's `rexomp-config` skill.
    - The setup agent offers the built-in dashboard templates (list, preview, pick) and hands the picked ones to `rexomp dashboard edit`, which writes them through staging, `check` and `apply` (§18.6).
 8. **The core asks only what it needs**: user name and language (defaults "the user" and "English").
 9. **Plugins contribute their own steps** through `SetupStep` (§16.3). Notion's agent-driven setup lives in the Notion plugin.
@@ -2271,7 +2271,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
 
 ### 20.1 Testing
 
-All unit tests are fast: no sleeps, a `Clock` trait or `tokio::time::pause`, no real subprocesses.
+All unit tests are fast: no sleeps, a `Clock` trait, no real subprocesses.
 
 | Layer | What | How |
 |---|---|---|
@@ -2336,8 +2336,8 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 
 ### 21.1 Strategy
 
-- The new crates land in the same repo as a workspace beside the current `src/`.
-- The new CLI builds as `rexomp` (`publish = false`, excluded from dist) until cutover. Each phase is one or a few reviewable PRs to `Poyoman39/rexomp`, and 0.x releases (0.10.0 already shipped) keep shipping from `src/` until then.
+- The new crates landed in the same repo as a workspace beside the 0.x `src/`, which phase 8a replaced with the 1.0 CLI.
+- Each phase was one or a few reviewable PRs to `Poyoman39/rexomp`, and 0.x releases kept shipping from the old `src/` until 1.0.0-rc.1.
 - Memory decisions in `.agents/memory/` are updated in the PR that changes them (AGENTS.md):
   - `language` (workspace);
   - `director-reports` (inbox);
