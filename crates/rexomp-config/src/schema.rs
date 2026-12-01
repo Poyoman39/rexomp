@@ -381,6 +381,10 @@ const LEGACY: &[&str] = &[
     "worktree.init",
     "worktree.init_pane_percent",
     "ui.main_tab_prefix",
+    "run",
+    "github",
+    "templates",
+    "prompts",
 ];
 
 /// The kind at a dotted path, for env values (`plugins.<name>.*` is free-form, so unknown).
