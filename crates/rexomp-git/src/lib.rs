@@ -1,10 +1,239 @@
-//! git port of rexomp-next (architecture §7, §8).
+//! git port of rexomp-next (architecture §7, §8, §12.1): the domain's [`Git`] over the git CLI,
+//! every call under a deadline.
 
-/// Porcelain v2 status parsing.
-pub mod status {}
+pub mod parse;
 
-/// Worktree add, list and remove.
-pub mod worktree {}
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
-/// merge-base, fetch and fast-forward.
-pub mod refs {}
+use rexomp_domain::ports::{FetchOutcome, Git, PortError, PortResult, Status, WorktreeEntry};
+use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
+
+use crate::parse::Parse;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GitDeadlines {
+    pub local: Duration,
+    pub worktree: Duration,
+    pub fetch_interactive: Duration,
+    pub fetch_background: Duration,
+}
+
+impl Default for GitDeadlines {
+    /// §12.1.
+    fn default() -> GitDeadlines {
+        GitDeadlines {
+            local: Duration::from_secs(5),
+            worktree: Duration::from_secs(60),
+            fetch_interactive: Duration::from_secs(3),
+            fetch_background: Duration::from_secs(30),
+        }
+    }
+}
+
+pub struct GitCli {
+    runner: Arc<dyn Runner>,
+    deadlines: GitDeadlines,
+}
+
+impl GitCli {
+    pub fn new(deadlines: GitDeadlines) -> GitCli {
+        GitCli::with_runner(Arc::new(System), deadlines)
+    }
+
+    pub fn with_runner(runner: Arc<dyn Runner>, deadlines: GitDeadlines) -> GitCli {
+        GitCli { runner, deadlines }
+    }
+
+    fn cmd(&self, repo: &Path, deadline: Duration) -> Cmd {
+        Cmd::new("git", deadline)
+            .arg("-C")
+            .arg(repo)
+            // Machine-readable output, no prompt, and reads never take the index lock.
+            .env("LC_ALL", "C")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+    }
+
+    fn local<I, S>(&self, repo: &Path, args: I) -> Cmd
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<std::ffi::OsStr>,
+    {
+        self.cmd(repo, self.deadlines.local).args(args)
+    }
+
+    /// Runs `cmd`; any exit code is returned, only a failure to run is an error.
+    fn output(&self, cmd: &Cmd) -> PortResult<Output> {
+        self.runner.run(cmd).map_err(|error| match error {
+            ExecError::Timeout { cmd, after } => PortError::Timeout {
+                cmd,
+                after_ms: u64::try_from(after.as_millis()).unwrap_or(u64::MAX),
+            },
+            ExecError::Spawn { cmd, source } => PortError::Unavailable {
+                cmd,
+                reason: source.to_string(),
+            },
+        })
+    }
+
+    /// Runs `cmd` and requires exit 0.
+    fn ok(&self, cmd: &Cmd) -> PortResult<String> {
+        let output = self.output(cmd)?;
+        if output.success() {
+            return Ok(output.stdout);
+        }
+        Err(PortError::Failed {
+            cmd: cmd.to_string(),
+            code: output.code,
+            stderr: output.stderr.trim().to_owned(),
+        })
+    }
+
+    /// Exit 0 → `Some`, exit 1 → `None` (git's "not found"), anything else is an error.
+    fn maybe(&self, cmd: &Cmd) -> PortResult<Option<String>> {
+        let output = self.output(cmd)?;
+        match output.code {
+            0 => Ok(Some(output.stdout)),
+            1 => Ok(None),
+            code => Err(PortError::Failed {
+                cmd: cmd.to_string(),
+                code,
+                stderr: output.stderr.trim().to_owned(),
+            }),
+        }
+    }
+
+    fn has_ref(&self, repo: &Path, name: &str) -> PortResult<bool> {
+        let cmd = self.local(repo, ["rev-parse", "--verify", "--quiet", name]);
+        Ok(self.maybe(&cmd)?.is_some())
+    }
+
+    fn has_remote(&self, repo: &Path) -> PortResult<bool> {
+        Ok(!self.ok(&self.local(repo, ["remote"]))?.trim().is_empty())
+    }
+}
+
+impl Git for GitCli {
+    fn worktrees(&self, repo: &Path) -> PortResult<Vec<WorktreeEntry>> {
+        let cmd = self.local(repo, ["worktree", "list", "--porcelain", "-z"]);
+        Ok(Parse::worktrees(&self.ok(&cmd)?))
+    }
+
+    fn worktree_add(&self, repo: &Path, path: &Path, branch: &str, base: &str) -> PortResult<()> {
+        let cmd = self
+            .cmd(repo, self.deadlines.worktree)
+            .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
+            .arg(path)
+            .arg(base);
+        self.ok(&cmd).map(drop)
+    }
+
+    fn worktree_remove(&self, repo: &Path, path: &Path) -> PortResult<()> {
+        let cmd = self
+            .cmd(repo, self.deadlines.worktree)
+            .args(["worktree", "remove"])
+            .arg(path);
+        self.ok(&cmd).map(drop)
+    }
+
+    fn worktree_prune(&self, repo: &Path) -> PortResult<()> {
+        self.ok(&self.local(repo, ["worktree", "prune"])).map(drop)
+    }
+
+    fn branch_exists(&self, repo: &Path, branch: &str) -> PortResult<bool> {
+        self.has_ref(repo, &format!("refs/heads/{branch}"))
+    }
+
+    fn branch_delete(&self, repo: &Path, branch: &str) -> PortResult<()> {
+        self.ok(&self.local(repo, ["branch", "-D", branch]))
+            .map(drop)
+    }
+
+    fn branch_name_valid(&self, repo: &Path, branch: &str) -> PortResult<bool> {
+        let cmd = self.local(repo, ["check-ref-format", "--branch", branch]);
+        Ok(self.output(&cmd)?.success())
+    }
+
+    fn status(&self, worktree: &Path) -> PortResult<Status> {
+        let cmd = self.local(
+            worktree,
+            [
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "-z",
+                "--untracked-files=all",
+            ],
+        );
+        Ok(Parse::status(&self.ok(&cmd)?))
+    }
+
+    fn unpushed(&self, repo: &Path, rev: &str, base: Option<&str>) -> PortResult<Vec<String>> {
+        let range = if self.has_remote(repo)? {
+            vec![rev.to_owned(), "--not".to_owned(), "--remotes".to_owned()]
+        } else {
+            let base = base.ok_or_else(|| {
+                PortError::Refused("no remote and no base to compare with".to_owned())
+            })?;
+            vec![format!("{base}..{rev}")]
+        };
+        let cmd = self
+            .local(repo, ["log", "--oneline", "--no-decorate"])
+            .args(range);
+        Ok(self.ok(&cmd)?.lines().map(str::to_owned).collect())
+    }
+
+    fn fetch(&self, repo: &Path, refspec: &str, background: bool) -> FetchOutcome {
+        let deadline = if background {
+            self.deadlines.fetch_background
+        } else {
+            self.deadlines.fetch_interactive
+        };
+        let cmd = self
+            .cmd(repo, deadline)
+            .args(["fetch", "--quiet", "origin", refspec]);
+        match self.ok(&cmd) {
+            Ok(_) => FetchOutcome::Fetched,
+            Err(_) => FetchOutcome::Stale,
+        }
+    }
+
+    fn default_base(&self, repo: &Path) -> PortResult<String> {
+        let head = self.local(repo, ["rev-parse", "--abbrev-ref", "origin/HEAD"]);
+        if let Some(name) = self.maybe(&head).ok().flatten() {
+            let name = name.trim();
+            if !name.is_empty() && name != "origin/HEAD" {
+                return Ok(name.to_owned());
+            }
+        }
+        for candidate in ["origin/main", "origin/master"] {
+            if self.has_ref(repo, &format!("refs/remotes/{candidate}"))? {
+                return Ok(candidate.to_owned());
+            }
+        }
+        self.worktrees(repo)?
+            .into_iter()
+            .next()
+            .and_then(|main| main.branch)
+            .ok_or_else(|| {
+                PortError::Refused("no default branch: the main checkout is detached".to_owned())
+            })
+    }
+
+    fn config_get(&self, repo: &Path, key: &str) -> PortResult<Option<String>> {
+        let cmd = self.local(repo, ["config", "--get", key]);
+        Ok(self
+            .maybe(&cmd)?
+            .map(|value| value.strip_suffix('\n').unwrap_or(&value).to_owned()))
+    }
+
+    fn config_regexp(&self, repo: &Path, pattern: &str) -> PortResult<Vec<(String, String)>> {
+        let cmd = self.local(repo, ["config", "-z", "--get-regexp", pattern]);
+        Ok(self
+            .maybe(&cmd)?
+            .map(|output| Parse::config(&output))
+            .unwrap_or_default())
+    }
+}

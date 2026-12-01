@@ -10,3 +10,10 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rexomp-domain = { path = "../rexomp-domain" }
+rexomp-exec = { path = "../rexomp-exec" }
+
+[dev-dependencies]
+tempfile.workspace = true
