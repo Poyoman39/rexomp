@@ -232,7 +232,7 @@ fn going_through_every_step_applies_the_picked_templates_and_finishes() {
         host.calls,
         [
             "done settings",
-            "apply worktrees",
+            "apply issues,worktrees",
             "done templates",
             "finish"
         ]
@@ -244,7 +244,11 @@ fn no_picked_template_moves_on_without_applying() {
     let mut wizard = build_wizard(&["settings"]);
     let mut host = Recorder::default();
     assert_eq!(
-        wizard.press(KeyCode::Enter, &mut host),
+        press_all(
+            &mut wizard,
+            &mut host,
+            &[KeyCode::Char(' '), KeyCode::Enter]
+        ),
         Some(Outcome::Finished)
     );
     assert_eq!(host.calls, ["done templates", "finish"]);
@@ -257,14 +261,7 @@ fn a_refused_apply_stays_on_the_templates_step() {
         refuse: true,
         ..Recorder::default()
     };
-    assert_eq!(
-        press_all(
-            &mut wizard,
-            &mut host,
-            &[KeyCode::Char(' '), KeyCode::Enter]
-        ),
-        None
-    );
+    assert_eq!(wizard.press(KeyCode::Enter, &mut host), None);
     assert_eq!(host.calls, ["apply issues"]);
     assert_eq!(super::STEPS[wizard.step].name, "templates");
 }
@@ -310,7 +307,7 @@ fn the_templates_step_previews_the_highlighted_template() {
     let mut wizard = build_wizard(&["settings"]);
     let mut host = Recorder::default();
     let first = render(&mut wizard, 140);
-    assert!(first.contains("[ ] issues  installed"), "{first}");
+    assert!(first.contains("[x] issues  installed"), "{first}");
     assert!(first.contains("template issues · sample data"), "{first}");
     assert!(first.contains("↑↓ move · ␣ pick"), "{first}");
     wizard.press(KeyCode::Down, &mut host);
@@ -422,13 +419,16 @@ fn an_upgrade_lists_new_templates_first_with_a_tag() {
     let mut host = Recorder::default();
     let text = render(&mut wizard, 140);
     assert!(text.contains(" › new [ ] worktrees"), "{text}");
-    assert!(text.contains("       [ ] issues  installed"), "{text}");
+    assert!(text.contains("       [x] issues  installed"), "{text}");
     press_all(
         &mut wizard,
         &mut host,
-        &[KeyCode::Down, KeyCode::Char(' '), KeyCode::Enter],
+        &[KeyCode::Char(' '), KeyCode::Enter],
     );
-    assert_eq!(host.calls, ["apply issues", "done templates", "finish"]);
+    assert_eq!(
+        host.calls,
+        ["apply worktrees,issues", "done templates", "finish"]
+    );
 }
 
 fn to_keys(pairs: &[(&str, &str)]) -> Vec<(String, String, String)> {
