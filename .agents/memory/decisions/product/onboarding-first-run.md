@@ -7,3 +7,5 @@ The steps are `settings` (scalar config keys, after detection), `templates` (bui
 The `settings` step shows the selected key's schema description (and an Enum's values) as a dim line under the list; Zed's user `tasks.json` under `$XDG_CONFIG_HOME/zed/` is suggested for `worktree.tasks.zed_tasks`.
 
 Right or Tab continues to the next step (as Enter on Continue does), Left or Shift-Tab shows the previous step again; Continue is a clickable button.
+
+The onboarding screen opens with a title in a big half-block font that depends on the mode: `WELCOME` then `rexomp {current} · first-time setup` on first run, `WHAT'S NEW` then `rexomp {seen} → {current}` after an upgrade, and `ONBOARDING` then `rexomp {current} · review your settings and templates` when run again on the same version; the big word falls back to the normal-size line when it does not fit the width.
