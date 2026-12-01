@@ -17,7 +17,7 @@ contributes = ["data"]
 [[settings]]
 key = "github"
 kind = "bool"
-since = "1.0.0-rc.3"
+since = "1.0.0"
 description = "Shows the repo's open GitHub issues assigned to you in the issues panel; defaults to false."
 "#;
 
