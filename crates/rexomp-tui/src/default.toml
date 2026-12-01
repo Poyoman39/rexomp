@@ -120,8 +120,9 @@ buttons = [
   { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
   { key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
-  { key = "f", label = "Finish", kind = "finish", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap" },
-  { key = "d", label = "Delete", kind = "remove", action = "run", command = ["rexomp-next", "wrap", "--slug", "{source:worker.task/meta.slug}", "--result", "cancelled"], confirm = "Delete this worker? Its worktree and local branch go (the remote branch stays).", pane = true },
+  { key = "f", label = "Finish", kind = "finish", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap", confirm = "Finish this worker? (/rx-wrap)" },
+  # The wrap itself writes the summary and refuses or asks on uncommitted or unpushed work.
+  { key = "d", label = "Delete", kind = "remove", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap cancelled", confirm = "Wrap this worker as cancelled?" },
 ]
 button_items = { source = "builtin:worker.tasks", filter = "pin != null", key = "{pin}", label = "{label}", kind = "task", action = "run", command = ["sh", "-c", "{command}"], text = "{label}", pane = true }
 

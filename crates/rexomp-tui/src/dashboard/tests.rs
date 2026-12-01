@@ -377,9 +377,14 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
         .find("Finish")
         .map(|b| lines[row as usize][..b].chars().count())
         .unwrap() as u16;
-    // The top edge of the pill is part of the button.
+    // The top edge of the pill is part of the button; Finish asks first.
     dash.press(x, row - 1);
-    assert_eq!(dash.release(x, row - 1), Some(finish));
+    assert_eq!(dash.release(x, row - 1), None);
+    assert_eq!(
+        dash.confirm.as_ref().unwrap().question,
+        "Finish this worker? (/rx-wrap)"
+    );
+    assert_eq!(dash.key("y"), Some(finish.clone()));
     dash.press(x, row);
     assert_eq!(
         dash.release(0, row),
@@ -394,29 +399,24 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
     dash.render(still.area, &mut still, NOW);
     assert_eq!(plain(&hovered), plain(&still));
     assert_ne!(hovered, still);
+    // Delete is a wrap with the result forced: `n` or Esc sends nothing, `y` sends it.
+    for no in ["n", "Esc"] {
+        assert_eq!(dash.key("d"), None);
+        assert_eq!(
+            dash.confirm.as_ref().unwrap().question,
+            "Wrap this worker as cancelled?"
+        );
+        assert_eq!(dash.key(no), None);
+        assert!(dash.confirm.is_none());
+    }
+    assert_eq!(dash.key("f"), None);
+    assert_eq!(dash.key("y"), Some(finish));
     assert_eq!(dash.key("d"), None);
-    assert!(
-        dash.confirm
-            .as_ref()
-            .unwrap()
-            .question
-            .starts_with("Delete this worker?")
-    );
     assert_eq!(
         dash.key("y"),
-        Some(Request::Run {
-            argv: [
-                "rexomp-next",
-                "wrap",
-                "--slug",
-                "fix-login",
-                "--result",
-                "cancelled"
-            ]
-            .map(String::from)
-            .to_vec(),
-            pane: true,
-            label: None,
+        Some(Request::SendToAgent {
+            block: "block:w".to_owned(),
+            text: "/rx-wrap cancelled".to_owned(),
         })
     );
 }
