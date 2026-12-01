@@ -80,6 +80,10 @@ pub struct Definition {
 pub struct View {
     #[serde(default)]
     pub header: Header,
+    /// `rounded` draws btop-style boxes (titles in the top border, footers in the bottom one);
+    /// otherwise a title rule.
+    #[serde(default)]
+    pub frame: Option<String>,
     #[serde(default)]
     pub layouts: Vec<LayoutRule>,
 }
@@ -161,6 +165,12 @@ pub struct Panel {
     pub header: Option<String>,
     #[serde(default)]
     pub footer: Option<String>,
+    /// Key hints, shown before the footer when the panel is the last of its column.
+    #[serde(default)]
+    pub hint: Option<String>,
+    /// `table`: a dim underlined row of column labels.
+    #[serde(default)]
+    pub header_row: bool,
     #[serde(default)]
     pub columns: Vec<Column>,
     /// `list`: one template per item.
@@ -250,6 +260,9 @@ impl Height {
 #[serde(deny_unknown_fields)]
 pub struct Column {
     pub field: String,
+    /// The header row's label; the field name by default.
+    #[serde(default)]
+    pub label: Option<String>,
     #[serde(default)]
     pub format: Option<String>,
     #[serde(default)]
@@ -662,6 +675,7 @@ impl Definitions {
                 ("title", Some(&panel.title)),
                 ("header", panel.header.as_ref()),
                 ("footer", panel.footer.as_ref()),
+                ("hint", panel.hint.as_ref()),
                 ("line", panel.line.as_ref()),
                 ("overflow", Some(&panel.overflow)),
             ] {
@@ -778,6 +792,16 @@ impl Definitions {
                         format!("views.{name}.header: {e}"),
                     ));
                 }
+            }
+            if let Some(frame) = &view.frame
+                && !["rounded", "rule"].contains(&frame.as_str())
+            {
+                out.push((
+                    "views",
+                    name.clone(),
+                    None,
+                    format!("views.{name}: unknown frame \"{frame}\" (rounded or rule)"),
+                ));
             }
             for rule in &view.layouts {
                 if let Err(e) = Expr::parse(&rule.when) {
@@ -1033,7 +1057,7 @@ root = { col = ["active", "mine"] }
         );
         let errors = Definitions::load(&[default(), broken]).unwrap_err();
         let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `columns`, `line`, `style`, `keys`, `row_action`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
+        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
         assert!(
             text.iter()
                 .any(|e| e.starts_with("dashboard.toml:3: panels.prs: unknown widget \"tabel\"")),

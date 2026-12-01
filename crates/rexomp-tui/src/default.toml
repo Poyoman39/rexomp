@@ -4,6 +4,7 @@
 version = 1
 
 [views.master]
+frame = "rounded"
 header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:sync_main/meta.line}{source:sync_main/meta.line|  }{now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done · {source:prs/meta.open} PR open " }
 
 [[views.master.layouts]]
@@ -26,10 +27,12 @@ number_rows = true
 row_keys = "digits"
 row_action = { action = "jump", target = "{worker}" }
 height = { min = 2, max = "rows", priority = 3 }
+header_row = true
+hint = "¹⁻⁹ jump"
 columns = [
   { field = "dot", format = "icon", style = { by = "status", map = { working = "green", idle = "blue", waiting = "yellow", init = "magenta", init_failed = "red", removing = "dim" }, default = "blue" } },
-  { field = "name", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
-  { field = "pr_state", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
+  { field = "name", label = "worker", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
+  { field = "pr_state", label = "pr", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
   { field = "tab", width = 6, style = { by = "tab", map = { closed = "dim" } }, drop = 2 },
   { field = "age", format = "age", width = 5, align = "right" },
   { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
@@ -45,11 +48,14 @@ number_rows = true
 row_keys = "digits"
 row_action = { action = "jump", target = "{worker}" }
 height = { min = 1, max = "rows", priority = 2 }
+header_row = true
+hint = "¹⁻⁹ jump"
 columns = [
   { field = "dot", format = "icon", style = "dim" },
-  { field = "name", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
-  { field = "pr_state", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
+  { field = "name", label = "worker", style = "bold", flex = 1, protect = 16, min = 6 },
+  { field = "pr_state", label = "pr", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
   { field = "result", min = 6, style = { by = "result", map = { success = "green", cancelled = "yellow", error = "red" } } },
+  { field = "tab", width = 6, style = { by = "tab", map = { closed = "dim" } }, drop = 2 },
   { field = "age", format = "age", width = 5, align = "right" },
   { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
 ]
@@ -59,27 +65,30 @@ title = "⁴ next deploy"
 widget = "list"
 source = "builtin:scripts.deploy"
 hide_when = "source_missing"
-header = "prod {meta.prod.sha} · deployed {meta.deployed_ago} ago · {meta.base} +{meta.ahead}"
+header = " prod {meta.prod.sha} · deployed {meta.deployed_ago} ago · {meta.base} +{meta.ahead}"
 line = "{prefix}{text}"
-style = { by = "kind", map = { section = "dim", empty = "dim", ok = "green", running = "yellow", failed = "red", todo = "yellow", done_key = "cyan" } }
+style = { by = "kind", map = { section = "bold", empty = "dim", ok = "green", running = "yellow", failed = "red", todo = "yellow", done_key = "cyan" } }
 row_keys = "d"
 row_action = { action = "run", command = ["rexomp-next", "dashboard", "deploy-done", "{todo_id}"], when = "todo_id != null" }
 height = { min = 4, max = "rows+2", priority = 1 }
 keys = { p = { action = "refresh" } }
 footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 done"
+hint = "¹⁻⁹ jump"
 
 [panels.usage]
 title = "³ claude"
 widget = "meter"
 source = "builtin:usage.claude"
 hide_when = "source_missing"
-header = "{meta.account}"
-height = { min = 2, max = "rows+2", priority = 0 }
+header = " {meta.account}"
+# eclips gives the claude panel its full height first.
+height = { min = 2, max = "rows+2", priority = 4 }
 keys = { c = { action = "refresh" } }
 footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"
 
 # The Work pane: the band of a worker tab (§17.3).
 [views.worker]
+frame = "rounded"
 header = { left = " {source:worker.task/meta.kind} {source:worker.task/meta.title}", right = "{source:worker.task/meta.branch}  {source:worker.pr/meta.badge}  {now|hm} " }
 
 [[views.worker.layouts]]

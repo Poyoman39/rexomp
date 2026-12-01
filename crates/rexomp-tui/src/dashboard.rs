@@ -63,7 +63,18 @@ struct Row {
 struct Built {
     id: String,
     title: Line,
+    /// The plain title, for a frame's top border.
+    title_text: String,
+    /// Drawn as a btop box: borders take a column on each side and the footer sits in the bottom one.
+    frame: bool,
     header: Option<Line>,
+    /// A table's column labels.
+    labels: Option<Line>,
+    hint: Option<String>,
+    /// The last panel of its column, where the hint shows.
+    last: bool,
+    /// The width that shows the rows whole (eclips' `need`), 0 when unknown.
+    need: u16,
     rows: Vec<Row>,
     footer: Option<Line>,
     buttons: Vec<(String, String, Bound)>,
@@ -81,7 +92,8 @@ struct Built {
 impl Built {
     fn chrome(&self) -> u16 {
         1 + u16::from(self.header.is_some())
-            + u16::from(self.footer.is_some())
+            + u16::from(self.labels.is_some())
+            + u16::from(self.frame || self.footer.is_some())
             + u16::from(!self.buttons.is_empty())
     }
 
@@ -180,6 +192,13 @@ impl Dashboard {
         ids
     }
 
+    fn framed(&self) -> bool {
+        self.def
+            .views
+            .get(&self.view)
+            .is_some_and(|v| v.frame.as_deref() == Some("rounded"))
+    }
+
     fn root(&self, width: u16, height: u16) -> Option<Node> {
         let view = self.def.views.get(&self.view)?;
         let vars = Screen {
@@ -252,11 +271,8 @@ impl Dashboard {
         }
         let mut line = Line::new();
         let room = usize::from(width);
-        // The left part keeps at least half the width; one space always separates the two.
-        let right = text::cut(
-            &right,
-            room.saturating_sub(text::width(&left).min(room / 2) + 1),
-        );
+        // The right part wins, as in eclips; one space still separates the two.
+        let right = text::cut(&right, room);
         let left = text::cut(&left, room.saturating_sub(text::width(&right) + 1));
         let gap = room.saturating_sub(text::width(&left) + text::width(&right));
         line.push(left, Theme::title())
@@ -292,14 +308,17 @@ impl Dashboard {
     fn place(&self, node: &Node, area: Rect, now: u64, out: &mut Vec<(Built, Rect)>) {
         match node {
             Node::Panel(id) => {
-                if let Some(built) = self.build(id, area.width, now)
+                if let Some(mut built) = self.build(id, area.width, now)
                     && !built.hidden
                 {
+                    built.last = true;
                     out.push((built, area));
                 }
             }
             Node::Row { row, .. } => {
                 let widths = self.widths(row, area.width, now);
+                // Boxes sit side by side; rules need a blank column between them.
+                let gap = u16::from(!self.framed());
                 let mut x = area.x;
                 for (child, width) in row.iter().zip(widths) {
                     if width == 0 {
@@ -307,7 +326,7 @@ impl Dashboard {
                     }
                     self.place(child, Rect::new(x, area.y, width, area.height), now, out);
                     // One blank column between columns.
-                    x += width + 1;
+                    x += width + gap;
                 }
             }
             Node::Col { col, .. } => {
@@ -319,6 +338,11 @@ impl Dashboard {
                     })
                     .collect();
                 let heights = Self::heights(&built, area.height);
+                let last = (0..col.len()).rev().find(|i| heights[*i] > 0);
+                let mut built = built;
+                if let Some(Some(b)) = last.and_then(|i| built.get_mut(i)) {
+                    b.last = true;
+                }
                 let mut y = area.y;
                 for ((child, built), height) in col.iter().zip(built).zip(heights) {
                     if height == 0 {
@@ -338,7 +362,11 @@ impl Dashboard {
 
     /// Column widths of a row: fixed and percentage sizes first, `fill` shares the rest.
     fn widths(&self, children: &[Node], width: u16, now: u64) -> Vec<u16> {
-        let gaps = children.len().saturating_sub(1) as u16;
+        let gaps = if self.framed() {
+            0
+        } else {
+            children.len().saturating_sub(1) as u16
+        };
         let avail = width.saturating_sub(gaps);
         let need = children
             .iter()
@@ -400,12 +428,17 @@ impl Dashboard {
         ids.iter()
             .filter_map(|id| self.build(id, u16::MAX / 2, now))
             .map(|built| {
-                built
-                    .rows
-                    .iter()
-                    .map(|row| row.line.width())
-                    .max()
-                    .unwrap_or(0) as u16
+                let rows = if built.need > 0 {
+                    built.need
+                } else {
+                    built
+                        .rows
+                        .iter()
+                        .map(|row| row.line.width())
+                        .max()
+                        .unwrap_or(0) as u16
+                };
+                rows + 3 * u16::from(built.number) + 2 * u16::from(built.frame)
             })
             .max()
             .unwrap_or(0)
@@ -445,6 +478,12 @@ impl Dashboard {
     /// One panel at `width`: its rows filtered, sorted, grouped and formatted.
     fn build(&self, id: &str, width: u16, now: u64) -> Option<Built> {
         let panel = self.def.panels.get(id)?;
+        let frame = self.framed();
+        let width = if frame {
+            width.saturating_sub(2)
+        } else {
+            width
+        };
         let data = self.panel_data(panel);
         let missing = panel.source.is_some()
             && data.is_none_or(|d| {
@@ -472,11 +511,11 @@ impl Dashboard {
             }
         };
         let vars = self.vars(Some(source), None, now, width);
+        let title_text = Template::render(&panel.title, &vars);
         let title = {
             let mut line = Line::new();
-            let title = Template::render(&panel.title, &vars);
-            line.push(title.clone(), Theme::title());
-            let rule = usize::from(width).saturating_sub(text::width(&title) + 1);
+            line.push(title_text.clone(), Theme::title());
+            let rule = usize::from(width).saturating_sub(text::width(&title_text) + 1);
             if rule > 0 {
                 line.push(format!(" {}", "─".repeat(rule)), Theme::dim());
             }
@@ -503,14 +542,28 @@ impl Dashboard {
             footer = Some(line);
         }
         let row_keys = panel.row_keys.clone().unwrap_or_else(|| "none".to_owned());
-        let number = panel.number_rows || row_keys != "none";
+        let number = panel.number_rows || row_keys == "digits";
         let content_width = if number {
             width.saturating_sub(3)
         } else {
             width
         };
+        let mut labels = None;
+        let mut need = 0;
         let rows = match panel.widget.as_str() {
-            "table" => self.table(panel, &records, content_width, now),
+            "table" => {
+                let (rows, header, natural) = self.table(panel, &records, content_width, now);
+                need = natural;
+                if panel.header_row {
+                    let mut line = Line::new();
+                    if number {
+                        line.push("   ", Self::labels_style());
+                    }
+                    line.spans.extend(header.spans);
+                    labels = Some(line);
+                }
+                rows
+            }
             "list" => self.list(panel, &records, source, now, content_width),
             "kv" => self.kv(panel, &records, source, now),
             "meter" => self.meters(&records, content_width, now),
@@ -551,7 +604,13 @@ impl Dashboard {
         Some(Built {
             id: id.to_owned(),
             title,
+            title_text,
+            frame,
             header,
+            labels,
+            hint: panel.hint.as_ref().map(|h| Template::render(h, &vars)),
+            last: false,
+            need,
             rows,
             footer,
             buttons,
@@ -563,7 +622,9 @@ impl Dashboard {
             overflow: panel.overflow.clone(),
             min: panel.height.min,
             max: max.saturating_add(
-                u16::from(panel.header.is_some()) + u16::from(panel.footer.is_some()),
+                u16::from(panel.header.is_some())
+                    + u16::from(panel.header_row && panel.widget == "table")
+                    + u16::from(frame || panel.footer.is_some()),
             ),
             priority: panel.height.priority,
         })
@@ -649,7 +710,19 @@ impl Dashboard {
 
     /// eclips' column rules: fixed columns fit their content; flex columns share the rest up to
     /// their caps; under `protect`, columns are dropped by `drop` order.
-    fn table(&self, panel: &Panel, records: &[&Record], width: u16, now: u64) -> Vec<Row> {
+    fn labels_style() -> Style {
+        Theme::dim().add_modifier(ratatui::style::Modifier::UNDERLINED)
+    }
+
+    /// The rows, the column labels at the same widths, and the width that shows every row's
+    /// content-sized columns whole plus each `hide_below` column at its threshold.
+    fn table(
+        &self,
+        panel: &Panel,
+        records: &[&Record],
+        width: u16,
+        now: u64,
+    ) -> (Vec<Row>, Line, u16) {
         let cells: Vec<Vec<String>> = records
             .iter()
             .map(|row| {
@@ -688,6 +761,30 @@ impl Dashboard {
                 _ => break widths,
             }
         };
+        let mut labels = Line::new();
+        let mut need = 0usize;
+        for (c, column) in panel.columns.iter().enumerate() {
+            if !shown[c] || widths[c] == 0 {
+                continue;
+            }
+            if labels.width() > 0 || need > 0 {
+                labels.push(" ", Self::labels_style());
+                need += 1;
+            }
+            let label = column.label.as_deref().unwrap_or(&column.field);
+            let label = if column.format.as_deref() == Some("icon") {
+                ""
+            } else {
+                label
+            };
+            let right = column.align.as_deref() == Some("right");
+            labels.push(fit(label, widths[c], right), Self::labels_style());
+            need += match (column.flex, column.hide_below) {
+                (Some(_), Some(threshold)) => usize::from(threshold),
+                (Some(_), None) => natural[c].max(usize::from(column.min.unwrap_or(0))),
+                _ => widths[c],
+            };
+        }
         let mut rows = Vec::new();
         let mut group: Option<String> = None;
         let mut order: Vec<usize> = (0..records.len()).collect();
@@ -748,7 +845,7 @@ impl Dashboard {
                 heading: false,
             });
         }
-        rows
+        (rows, labels, u16::try_from(need).unwrap_or(u16::MAX))
     }
 
     fn column_widths(
@@ -759,8 +856,10 @@ impl Dashboard {
     ) -> Vec<usize> {
         let mut widths = vec![0usize; columns.len()];
         let visible: Vec<usize> = (0..columns.len()).filter(|i| shown[*i]).collect();
+        // eclips ends a row with a blank column unless a flex column runs to the border.
+        let trailing = usize::from(visible.last().is_some_and(|i| columns[*i].flex.is_none()));
         let gaps = visible.len().saturating_sub(1);
-        let mut used = gaps;
+        let mut used = gaps + trailing;
         for &i in &visible {
             let c = &columns[i];
             if c.flex.is_none() {
@@ -780,9 +879,7 @@ impl Dashboard {
             }
             let cap = match &c.max {
                 Some(toml::Value::String(s)) if s == "content" => natural[i],
-                Some(toml::Value::Integer(n)) => {
-                    usize::try_from(*n).unwrap_or(0).min(natural[i].max(1))
-                }
+                Some(toml::Value::Integer(n)) => usize::try_from(*n).unwrap_or(0),
                 _ => left,
             };
             let w = cap.min(left).max(usize::from(c.min.unwrap_or(0)).min(left));
@@ -876,18 +973,14 @@ impl Dashboard {
 
     /// eclips' claude meters: a `■` bar of `W − 35` (plus 13 without the reset column under 6),
     /// green under 50%, yellow under 80%, red above.
+    /// eclips' meter: ` label(12) bar pct(4) reset(12) `, the bar taking the rest.
     fn meters(&self, records: &[&Record], width: u16, now: u64) -> Vec<Row> {
-        let label_width = records
-            .iter()
-            .map(|r| text::width(&Format::text(r.get("label").unwrap_or(&Value::Null))))
-            .max()
-            .unwrap_or(0)
-            .min(14);
-        let mut bar = usize::from(width).saturating_sub(35);
+        let mut bar = usize::from(width).saturating_sub(33);
         let with_reset = bar >= 6;
         if !with_reset {
             bar += 13;
         }
+        let bar = bar.max(1);
         records
             .iter()
             .map(|row| {
@@ -904,24 +997,24 @@ impl Dashboard {
                     Color::Red
                 });
                 let filled = ((pct / 100.0) * bar as f64).round() as usize;
+                let label = Format::text(row.get("label").unwrap_or(&Value::Null));
                 let mut line = Line::new();
-                line.push(
-                    fit(
-                        &Format::text(row.get("label").unwrap_or(&Value::Null)),
-                        label_width,
-                        false,
-                    ),
-                    Style::default(),
-                )
-                .push(" ", Style::default())
-                .push("■".repeat(filled), style)
-                .push("■".repeat(bar.saturating_sub(filled)), Theme::dim())
-                .push(format!(" {:>3}%", pct.round() as i64), style);
-                if with_reset && let Some(reset) = row.get("resets_at").filter(|v| !v.is_null()) {
-                    line.push(
-                        format!("  {}", Format::apply("reset", reset, now)),
-                        Theme::dim(),
-                    );
+                line.push(format!(" {} ", fit(&label, 12, false)), Style::default())
+                    .push("■".repeat(filled), style)
+                    .push("■".repeat(bar.saturating_sub(filled)), Theme::dim())
+                    .push(" ", Style::default())
+                    .push(
+                        fit(&format!("{}%", pct.round() as i64), 4, true),
+                        Style::default().add_modifier(ratatui::style::Modifier::BOLD),
+                    )
+                    .push(" ", Style::default());
+                if with_reset {
+                    let reset = row
+                        .get("resets_at")
+                        .filter(|v| !v.is_null())
+                        .map(|r| Format::apply("reset", r, now))
+                        .unwrap_or_default();
+                    line.push(format!("{} ", fit(&reset, 12, false)), Theme::dim());
                 }
                 if let Some(extra) = row.get("text").filter(|v| !v.is_null()) {
                     line.push(format!("  {}", Format::text(extra)), Theme::dim());
@@ -1080,10 +1173,16 @@ impl Dashboard {
         number: &mut usize,
         d_number: &mut usize,
     ) {
-        let (x, w) = (rect.x, rect.width);
+        let (mut x, mut w) = (rect.x, rect.width);
         let mut y = rect.y;
-        let bottom = rect.y + rect.height;
-        built.title.draw(buf, x, y, w, Style::default());
+        let mut bottom = rect.y + rect.height;
+        let mut footer = built.footer.as_ref();
+        if built.frame && rect.height >= 2 && rect.width >= 4 {
+            Self::frame(built, rect, buf);
+            (x, w, bottom, footer) = (x + 1, w - 2, bottom - 1, None);
+        } else {
+            built.title.draw(buf, x, y, w, Style::default());
+        }
         y += 1;
         if let Some(header) = &built.header
             && y < bottom
@@ -1091,17 +1190,20 @@ impl Dashboard {
             header.draw(buf, x, y, w, Style::default());
             y += 1;
         }
-        let tail = u16::from(built.footer.is_some()) + u16::from(!built.buttons.is_empty());
+        if let Some(labels) = &built.labels
+            && y < bottom
+        {
+            labels.draw(buf, x, y, w, Self::labels_style());
+            y += 1;
+        }
+        let indent = "   ";
+        let tail = u16::from(footer.is_some()) + u16::from(!built.buttons.is_empty());
         let room = bottom.saturating_sub(y).saturating_sub(tail);
         let rows = &built.rows;
         if rows.is_empty() && built.buttons.is_empty() && room > 0 {
-            Line::new().push(built.empty.clone(), Theme::dim()).draw(
-                buf,
-                x,
-                y,
-                w,
-                Style::default(),
-            );
+            Line::new()
+                .push(format!("{indent}{}", built.empty), Theme::dim())
+                .draw(buf, x, y, w, Style::default());
             y += 1;
         }
         let fits = rows.len() <= usize::from(room);
@@ -1112,7 +1214,7 @@ impl Dashboard {
         };
         for row in rows.iter().take(show) {
             let mut line = Line::new();
-            if built.number {
+            if built.number || built.row_keys == "d" {
                 let key = if row.keyed && !row.heading {
                     match built.row_keys.as_str() {
                         "d" if row.bound.is_some() => {
@@ -1128,9 +1230,16 @@ impl Dashboard {
                 } else {
                     None
                 };
-                let label = key.clone().unwrap_or_default();
-                line.push(fit(&label, 2, true), Theme::dim())
-                    .push(" ", Style::default());
+                if built.row_keys == "d" {
+                    // eclips: ` d1 ` before a deploy todo, nothing before other lines.
+                    if let Some(key) = &key {
+                        line.push(format!(" {key} "), Theme::get("cyan"));
+                    }
+                } else {
+                    let label = key.clone().unwrap_or_default();
+                    line.push(fit(&label, 2, true), Theme::dim())
+                        .push(" ", Style::default());
+                }
                 if let (Some(key), Some(bound)) = (key, &row.bound) {
                     self.bindings.insert(key, bound.clone());
                 }
@@ -1147,13 +1256,16 @@ impl Dashboard {
         }
         if !fits && y < bottom.saturating_sub(tail) {
             let hidden = rows.len() - show;
-            let text = built.overflow.replace("{hidden}", &hidden.to_string());
+            let text = format!(
+                "{indent}{}",
+                built.overflow.replace("{hidden}", &hidden.to_string())
+            );
             Line::new()
                 .push(text, Theme::dim())
                 .draw(buf, x, y, w, Style::default());
         }
         let mut y = bottom.saturating_sub(tail);
-        if let Some(footer) = &built.footer
+        if let Some(footer) = footer
             && y < bottom
         {
             footer.draw(buf, x, y, w, Style::default());
@@ -1198,6 +1310,70 @@ impl Dashboard {
             };
             self.bindings.insert(key.clone(), bound);
         }
+    }
+
+    /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯` (eclips).
+    fn frame(built: &Built, rect: Rect, buf: &mut Buffer) {
+        let (x, w) = (rect.x, usize::from(rect.width));
+        let last_y = rect.y + rect.height - 1;
+        let title = text::cut(&built.title_text, w.saturating_sub(4));
+        let mut top = Line::new();
+        top.push("╭─", Theme::dim())
+            .push(format!("{title} "), Theme::get("bold cyan"))
+            .push(
+                format!(
+                    "{}╮",
+                    "─".repeat(w.saturating_sub(3 + text::width(&title) + 1))
+                ),
+                Theme::dim(),
+            );
+        top.draw(buf, x, rect.y, rect.width, Style::default());
+        for y in rect.y + 1..last_y {
+            Line::new()
+                .push("│", Theme::dim())
+                .draw(buf, x, y, 1, Style::default());
+            Line::new().push("│", Theme::dim()).draw(
+                buf,
+                x + rect.width - 1,
+                y,
+                1,
+                Style::default(),
+            );
+        }
+        let hint = built
+            .hint
+            .as_deref()
+            .filter(|h| built.last && !h.is_empty());
+        let footer = built
+            .footer
+            .as_ref()
+            .map(|f| f.plain().trim().to_owned())
+            .filter(|f| !f.is_empty());
+        let mut bottom = Line::new();
+        bottom.push("╰─", Theme::dim());
+        let room = w.saturating_sub(5);
+        let mut used = 0;
+        if hint.is_some() || footer.is_some() {
+            bottom.push(" ", Theme::dim());
+            if let Some(hint) = hint {
+                let hint = text::cut(hint, room);
+                used += text::width(&hint);
+                bottom.push(hint, Theme::get("cyan"));
+            }
+            if let Some(footer) = footer {
+                let sep = if used > 0 { " " } else { "" };
+                let footer = text::cut(&format!("{sep}{footer}"), room.saturating_sub(used));
+                used += text::width(&footer);
+                bottom.push(footer, Theme::dim());
+            }
+            bottom.push(" ", Theme::dim());
+            used += 2;
+        }
+        bottom.push(
+            format!("{}╯", "─".repeat(w.saturating_sub(3 + used))),
+            Theme::dim(),
+        );
+        bottom.draw(buf, x, last_y, rect.width, Style::default());
     }
 
     /// A centered box; long lines wrap to the area's width.

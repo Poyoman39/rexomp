@@ -75,50 +75,68 @@ fn render(dash: &mut Dashboard, width: u16, height: u16) -> String {
 #[test]
 fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     let mut dash = master();
-    let narrow = render(&mut dash, 80, 16);
+    let narrow = render(&mut dash, 80, 22);
     let lines: Vec<&str> = narrow.lines().collect();
     assert!(lines[0].starts_with(" rexomp · demo"), "{narrow}");
     assert!(
         lines[0].ends_with("2 active · 1 done · 1 PR open"),
         "{narrow}"
     );
-    assert!(lines[1].starts_with("¹ active ───"), "{narrow}");
-    assert_eq!(lines[2].trim(), "Working");
+    // eclips' btop boxes: every framed line is exactly the pane width, right border included.
     assert_eq!(
-        lines[3],
-        " 1 ● fix-login  open open     12m opus-4-5   Running the tests"
-    );
-    assert_eq!(lines[4].trim(), "Waiting");
-    assert_eq!(
-        lines[5],
-        " 2 ● add-export -    closed  2h14 sonnet-4-5 Waits for your answer"
-    );
-    assert!(
-        narrow.contains("\n 3 ● bump-deps merged success  1h00 opus-4-5\n"),
+        lines[1..=7],
+        [
+            "╭─¹ active ────────────────────────────────────────────────────────────────────╮",
+            "│     worker     pr   tab      age model      activity                         │",
+            "│   Working                                                                    │",
+            "│ 1 ● fix-login  open open     12m opus-4-5   Running the tests                │",
+            "│   Waiting                                                                    │",
+            "│ 2 ● add-export -    closed  2h14 sonnet-4-5 Waits for your answer            │",
+            "╰──────────────────────────────────────────────────────────────────────────────╯",
+        ],
         "{narrow}"
     );
-    assert!(narrow.contains("³ claude"), "{narrow}");
-    assert!(narrow.contains("Session 5h ■"), "{narrow}");
-    assert!(narrow.contains(" 87%"), "{narrow}");
-    assert!(narrow.contains("updated 2m ago · c refresh"), "{narrow}");
+    assert_eq!(
+        lines[9..=11],
+        [
+            "│     worker                              pr     result  tab      age model    │",
+            "│ 3 ● bump-deps                           merged success         1h00 opus-4-5 │",
+            "╰──────────────────────────────────────────────────────────────────────────────╯",
+        ],
+        "{narrow}"
+    );
+    assert_eq!(
+        lines[13..=16],
+        [
+            "│ jo… · max · 1 reset available                                                │",
+            "│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ 14:00      │",
+            "│ Week all     ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  87%              │",
+            "╰─ updated 2m ago · c refresh ─────────────────────────────────────────────────╯",
+        ],
+        "{narrow}"
+    );
+    for line in &lines[1..=16] {
+        assert_eq!(text::width(line), 80, "{line:?}");
+    }
     // No deploy.sh: its panel is hidden.
     assert!(!narrow.contains("next deploy"), "{narrow}");
 
-    let wide = render(&mut dash, 140, 12);
-    let first_panel_row = wide.lines().nth(1).unwrap();
-    assert!(first_panel_row.starts_with("¹ active ─"), "{wide}");
-    assert!(first_panel_row.contains("³ claude ─"), "{wide}");
-    let claude_at = first_panel_row.find("³ claude").unwrap();
-    assert!(
-        (50..=100).contains(&text::width(&first_panel_row[..claude_at])),
-        "{wide}"
-    );
+    // Wide: claude is the right column, and the jump hint goes to the last left panel.
+    let wide = render(&mut dash, 140, 14);
+    let lines: Vec<&str> = wide.lines().collect();
+    assert!(lines[1].starts_with("╭─¹ active ─"), "{wide}");
+    let claude_at = lines[1].find("╭─³ claude").unwrap();
+    // eclips: claude takes 38% of 140 = 53 columns.
+    assert_eq!(text::width(&lines[1][..claude_at]), 87, "{wide}");
+    assert!(lines[1].ends_with('╮'), "{wide}");
+    assert_eq!(text::width(lines[1]), 140, "{wide}");
+    assert!(lines[11].starts_with("╰─ ¹⁻⁹ jump ─"), "{wide}");
 }
 
 #[test]
 fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     let mut dash = master();
-    render(&mut dash, 80, 16);
+    render(&mut dash, 80, 22);
     assert_eq!(
         dash.key("1"),
         Some(Request::Jump("session:s|window:1".to_owned()))
@@ -129,7 +147,7 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     );
     assert_eq!(dash.key("9"), None);
     assert_eq!(
-        dash.click(10, 5),
+        dash.click(10, 6),
         Some(Request::Jump("session:s|window:2".to_owned()))
     );
     assert_eq!(
