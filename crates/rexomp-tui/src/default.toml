@@ -8,6 +8,7 @@ version = 1
 [styles]
 selected = "bold bg:#282c38"
 selected_inactive = "bold"
+hovered = "bg:#22252e"
 
 [views.master]
 frame = "rounded"

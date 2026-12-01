@@ -171,6 +171,7 @@ pub struct Dashboard {
     pub hover: Option<(u16, u16)>,
     /// Where the left button went down, until it comes up.
     pressed: Option<(u16, u16)>,
+    pointing: bool,
     /// The keyboard-focused button, by drawing order.
     focus: Option<usize>,
     /// The enabled buttons of the last frame, in drawing order.
@@ -206,6 +207,7 @@ impl Dashboard {
             warning: None,
             hover: None,
             pressed: None,
+            pointing: false,
             focus: None,
             focusable: Vec::new(),
             in_rows: false,
@@ -1593,16 +1595,21 @@ impl Dashboard {
             line.spans.extend(row.line.spans.iter().cloned());
             line.draw(buf, x, y, w, Style::default());
             if let Some(bound) = &row.bound {
-                if self.row_focus == Some(self.selectable.len()) {
-                    let name = if self.in_rows {
+                let area = Rect::new(x, y, w, 1);
+                let name = if self.row_focus == Some(self.selectable.len()) {
+                    Some(if self.in_rows {
                         "selected"
                     } else {
                         "selected_inactive"
-                    };
-                    buf.set_style(Rect::new(x, y, w, 1), self.named_style(name));
+                    })
+                } else {
+                    (!self.covered() && covers(area, self.hover)).then_some("hovered")
+                };
+                if let Some(name) = name {
+                    buf.set_style(area, self.named_style(name));
                 }
                 self.hits.push(Hit {
-                    area: Rect::new(x, y, w, 1),
+                    area,
                     bound: bound.clone(),
                     row: Some(self.selectable.len()),
                 });
@@ -2011,6 +2018,19 @@ impl Dashboard {
         );
     }
 
+    fn covered(&self) -> bool {
+        self.confirm.is_some() || self.help
+    }
+
+    pub fn track_pointer(&mut self) -> Option<bool> {
+        let over = !self.covered() && self.hits.iter().any(|zone| covers(zone.area, self.hover));
+        if over == self.pointing {
+            return None;
+        }
+        self.pointing = over;
+        Some(over)
+    }
+
     fn fire(&mut self, bound: Bound) -> Option<Request> {
         match bound.confirm.clone() {
             Some(question) => {
@@ -2020,6 +2040,10 @@ impl Dashboard {
             None => Some(bound.request),
         }
     }
+}
+
+fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
+    at.is_some_and(|(x, y)| x >= area.x && x < area.right() && y >= area.y && y < area.bottom())
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {

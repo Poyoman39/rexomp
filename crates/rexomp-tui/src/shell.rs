@@ -172,6 +172,7 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
         schedules: HashMap::new(),
     }
     .run(&mut terminal, &rx);
+    let _ = show_pointer(false);
     let _ = execute!(
         terminal.backend_mut(),
         DisableMouseCapture,
@@ -226,6 +227,9 @@ impl Loop {
                 terminal
                     .draw(|frame| self.dash.render(frame.area(), frame.buffer_mut(), now_ms()))?;
                 dirty = false;
+                if let Some(over) = self.dash.track_pointer() {
+                    let _ = show_pointer(over);
+                }
             }
             #[cfg(feature = "screensaver")]
             let wait = idle.wait(next_tick);
@@ -601,6 +605,13 @@ pub fn render_text(
     let mut buf = ratatui::buffer::Buffer::empty(area);
     dash.render(area, &mut buf, now_ms());
     crate::text::plain(&buf)
+}
+
+fn show_pointer(over: bool) -> io::Result<()> {
+    let shape = if over { "pointer" } else { "default" };
+    let mut out = io::stdout();
+    write!(out, "\x1b]22;{shape}\x07")?;
+    out.flush()
 }
 
 /// Writes `text` to the terminal's clipboard (OSC 52).
