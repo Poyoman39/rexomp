@@ -1,7 +1,9 @@
 # Rexomp docs
 
-- [Configuration](configuration.md): where settings live, how to change them, and plugins.
+- [Install](../README.md#install): release, release candidate and dev installs.
+- [Configuration](configuration.md): where settings live, how to change them, the dashboard, plugins, and where state and memory live.
+- [Updates](updates.md): how rexomp updates itself, and how to turn it off.
 - [Releasing](releasing.md): for maintainers.
-- [Architecture](architecture.md): for contributors. To try a branch, `scripts/install-dev.sh` builds it from the checkout and installs it as `~/.local/bin/rexomp`; `--uninstall` removes it.
+- [Architecture](architecture.md): for contributors.
 
 Back to the [README](../README.md).

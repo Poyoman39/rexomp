@@ -23,6 +23,22 @@ case "${1:-}" in
 	;;
 esac
 
+release_bin="${CARGO_HOME:-$HOME/.cargo}/bin/rexomp"
+# The `rexomp` PATH resolves to once this build is in ~/.local/bin.
+first_on_path() (
+	set -f
+	IFS=:
+	for dir in $PATH; do
+		if [ "$dir" = "$HOME/.local/bin" ] || [ -x "$dir/rexomp" ]; then
+			echo "$dir/rexomp"
+			return
+		fi
+	done
+)
+if [ -x "$release_bin" ] && [ "$(first_on_path)" = "$bin" ]; then
+	echo "warning: \`rexomp\` will run this dev build ($bin), not the release install ($release_bin): $HOME/.local/bin comes first in PATH. Go back to the release with scripts/install-dev.sh --uninstall."
+fi
+
 cargo install --path "$repo" --root "$HOME/.local" --target-dir "$repo/target" --locked --force --quiet
 
 # Panes and agents started by rexomp-next still call it: point it at rexomp. Its state and
@@ -38,7 +54,7 @@ echo "rexomp $("$bin" --version | cut -d' ' -f2) installed at $bin from $(git -C
 case ":$PATH:" in
 *":$HOME/.local/bin:"*)
 	first=$(command -v rexomp || true)
-	if [ "$first" != "$bin" ]; then echo "note: \`rexomp\` on PATH is $first (rexomp 0.x?); $HOME/.local/bin must come first"; fi
+	if [ "$first" != "$bin" ]; then echo "warning: \`rexomp\` runs $first, not this dev build: put $HOME/.local/bin before $(dirname "$first") in PATH, or run $bin"; fi
 	;;
 *) echo "note: $HOME/.local/bin is not on PATH" ;;
 esac
