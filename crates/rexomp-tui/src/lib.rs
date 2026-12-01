@@ -1,16 +1,16 @@
-//! Terminal UI of rexomp-next (architecture §17, §18).
+//! Terminal UI of rexomp-next (architecture §17, §18): one app shell for the dashboard and the
+//! Work pane, generic widgets over data sources, and the definition engine that makes both
+//! user-editable without recompiling.
 
-/// App shell, input and rendering loop.
-pub mod shell {}
+pub mod button;
+pub mod dashboard;
+pub mod data;
+pub mod def;
+pub mod format;
+pub mod shell;
+pub mod text;
+pub mod theme;
 
-/// Generic widgets bound to data sources.
-pub mod widgets {}
-
-/// Dashboard definition engine: schema, merge, layout, hot reload (§18).
-pub mod dashboard {}
-
-/// Theme and button styles.
-pub mod theme {}
-
-/// Screensaver (§17.5).
-pub mod screensaver {}
+/// Pistache, from rexomp 0.x (§17.5): an overlay after idle minutes.
+#[cfg(feature = "screensaver")]
+pub mod screensaver;

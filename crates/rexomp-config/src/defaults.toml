@@ -1,0 +1,52 @@
+[user]
+name = "the user"
+language = "English"
+
+[models]
+master = "@rexomp"
+worker = "@rexomp-worker"
+ask = "@rexomp-ask"
+setup = "@rexomp-setup"
+dashboard = "@rexomp-dashboard"
+
+[spawn]
+branch_template = "{slug}"
+
+[worker]
+# A reopened worker resumes with this note as silent context ("message" sends it, starting a turn).
+respawn_note = "silent"
+
+[inbox]
+# Pings waiting when a master opens join its context for the next message; "deliver" starts a turn.
+on_open = "hold"
+
+[worktree]
+location = "auto"
+
+[editor]
+# Unset: zed on PATH, else Zed.app's cli (macOS). Run directly: shell aliases are not seen.
+# command = "/Applications/Zed.app/Contents/MacOS/cli"
+# name = "Zed"
+
+[timeouts]
+rex_ms = 3000
+git_ms = 5000
+git_worktree_ms = 60000
+fetch_interactive_ms = 3000
+fetch_background_ms = 30000
+gh_ms = 5000
+omp_config_ms = 5000
+omp_usage_ms = 20000
+
+[ui]
+button_style = "two-tone"
+icons = true
+work_band = true
+
+[plugins]
+# The built-ins are plugins too (§16.5); an external one is added to this list to run.
+enabled = ["personas", "scripts", "usage", "zed"]
+
+[ui.screensaver]
+enabled = true
+idle_minutes = 10

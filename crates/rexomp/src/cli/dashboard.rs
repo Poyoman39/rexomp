@@ -1,0 +1,2071 @@
+//! `rexomp-next dashboard …` (§17, §18): the dashboard and Work pane bands, and the commands the
+//! `/rx-dashboard` agent edits them with. Built-in sources and action effects live here; the
+//! renderer in `rexomp-tui` knows only definitions.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use clap::Subcommand;
+use rexomp_client::health::CoreHealth;
+use rexomp_client::lifecycle::init::InitFiles;
+use rexomp_client::lifecycle::{Console, Failure};
+use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
+use rexomp_client::rpc::{Core, CoreLink};
+use rexomp_config::history::Versioned;
+use rexomp_domain::ids::OpId;
+use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::ports::Rex;
+use rexomp_domain::state::{State, Worker, WorkerStatus};
+use rexomp_exec::{Cmd, Detached, Runner, System};
+use rexomp_memory::Kit;
+use rexomp_plugin::api::{Consent, DataList};
+use rexomp_plugin::host::Plugins;
+use rexomp_proto::rpc::{ClientHello, PluginInvalidate, notification, topic};
+use rexomp_rex::RexCli;
+use rexomp_store::clock::{Millis, SystemClock};
+use rexomp_store::inbox::Inbox;
+use rexomp_store::overlay::Overlay;
+use rexomp_store::paths::StateDir;
+use rexomp_tui::button::{self, Look};
+use rexomp_tui::dashboard::Request;
+use rexomp_tui::data::SourceData;
+use rexomp_tui::def::{self, BUILTINS, Definitions};
+use rexomp_tui::shell::{self, CommandRunner, Host, ShellConfig};
+use serde_json::{Value, json};
+
+use super::lifecycle::Session;
+use super::master::MasterCli;
+
+/// A plugin source with no `refresh_every` hint.
+const PLUGIN_EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Subcommand)]
+pub enum DashboardCommand {
+    /// Run a band: the dashboard (master) or the Work pane of a worker.
+    Run {
+        #[arg(long, default_value = "master")]
+        view: String,
+        #[arg(long)]
+        slug: Option<String>,
+    },
+    /// Print a view once as plain text, its sources fetched now.
+    Render {
+        #[arg(long, default_value = "master")]
+        view: String,
+        #[arg(long)]
+        slug: Option<String>,
+        #[arg(long, default_value_t = 120)]
+        width: u16,
+        #[arg(long, default_value_t = 30)]
+        height: u16,
+        /// The staged definition instead of the live one.
+        #[arg(long)]
+        staging: bool,
+    },
+    /// Validate the staged definition (or the live one): schema, a dry run of every command
+    /// source, and a render at 80, 130 and 200 columns.
+    Check {
+        #[arg(long)]
+        live: bool,
+    },
+    /// Copy the staged definition into place, keeping the previous version; refused unless
+    /// `check` passes.
+    Apply,
+    /// Restore the previous version of the definition.
+    Undo,
+    /// Previous versions, newest first.
+    History,
+    /// The changes of the last apply (or undo).
+    Diff,
+    /// Record something the dashboard cannot express yet, for the user to turn into a request.
+    Gap {
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
+    /// Widgets, options, formats, styles, actions and sources a definition may use.
+    Schema,
+    /// Every source, with one cached sample row.
+    Sources,
+    /// Open the dashboard agent beside the master (`/rx-dashboard`); without a request it
+    /// proposes ideas.
+    Edit {
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        stdin: bool,
+        #[arg(last = true)]
+        text: Vec<String>,
+    },
+    /// Every button design in every state, side by side, to choose `ui.button_style`.
+    Demo {
+        #[arg(value_parser = ["buttons"])]
+        what: String,
+        /// No colors, for pasting.
+        #[arg(long)]
+        plain: bool,
+    },
+    /// Hand the pings the masters hold over now: each master starts a turn with them.
+    #[command(name = "deliver-inbox", hide = true)]
+    DeliverInbox,
+}
+
+/// The definition files of a project (§18.2), live or staged.
+struct Files {
+    dir: PathBuf,
+    project: String,
+}
+
+impl Files {
+    fn new(session: &Session) -> Files {
+        Files {
+            dir: session.config_home.join("rexomp").join("dashboard"),
+            project: session.project.clone(),
+        }
+    }
+
+    fn live(&self) -> Vec<PathBuf> {
+        def::files(&self.dir, &self.project)
+    }
+
+    fn staging_dir(&self) -> PathBuf {
+        self.dir.join(".staging")
+    }
+
+    fn staged(&self) -> Vec<PathBuf> {
+        def::files(&self.staging_dir(), &self.project)
+    }
+
+    /// Staging starts as a copy of the live files.
+    fn seed(&self) -> std::io::Result<()> {
+        for (live, staged) in self.live().iter().zip(self.staged()) {
+            if let Some(parent) = staged.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            match fs::read(live) {
+                Ok(bytes) => fs::write(&staged, bytes)?,
+                Err(_) => {
+                    let _ = fs::remove_file(&staged);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn run(
+    session: &Session,
+    ctx: &rexomp_client::lifecycle::Ctx<'_>,
+    command: DashboardCommand,
+    console: &mut dyn Console,
+) -> Result<ExitCode, Failure> {
+    let files = Files::new(session);
+    let host = |view: &str, slug: Option<String>| DashHost::new(session, ctx, view, slug);
+    match command {
+        DashboardCommand::Run { view, slug } => {
+            let host = Arc::new(host(&view, slug.clone()));
+            host.refresh_fragments();
+            let cache = session
+                .dir
+                .path()
+                .join("cache")
+                .join("sources")
+                .join(slug.as_deref().unwrap_or(&view));
+            let ui = &session.config;
+            let idle = match rexomp_config::get(ui.tree(), &["ui", "screensaver", "enabled"])
+                .map(|n| &n.value)
+            {
+                Some(rexomp_config::Value::Boolean(false)) => 0,
+                _ => match rexomp_config::get(ui.tree(), &["ui", "screensaver", "idle_minutes"])
+                    .map(|n| &n.value)
+                {
+                    Some(rexomp_config::Value::Integer(n)) => u64::try_from(*n).unwrap_or(10),
+                    _ => 10,
+                },
+            };
+            shell::run(
+                ShellConfig {
+                    view,
+                    project: session.project.clone(),
+                    files: Self_::with_fragments(session, files.live()),
+                    // The whole config dir: definitions, source scripts and config.toml
+                    // (`ui.button_style` applies live); and the plugins' panel fragments.
+                    watch: vec![
+                        session.config_home.join("rexomp"),
+                        session.dir.path().join("cache").join("plugins"),
+                    ],
+                    cache,
+                    idle_minutes: idle,
+                },
+                host,
+            )
+            .map_err(|e| Failure::new(1, e.to_string()))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Render {
+            view,
+            slug,
+            width,
+            height,
+            staging,
+        } => {
+            let paths = if staging {
+                files.staged()
+            } else {
+                files.live()
+            };
+            let host = host(&view, slug);
+            host.write_fragments();
+            let def =
+                Definitions::load(&Definitions::layers(&Self_::with_fragments(session, paths)))
+                    .map_err(|errors| Self_::errors(&errors))?;
+            let text = shell::render_text(def, &view, &session.project, &host, width, height);
+            print!("{text}");
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Check { live } => {
+            let staged = !live && files.staging_dir().is_dir();
+            let paths = if staged { files.staged() } else { files.live() };
+            let which = if staged { "staged" } else { "live" };
+            let def = match Definitions::load(&Definitions::layers(&paths)) {
+                Ok(def) => def,
+                Err(errors) => {
+                    console.out(&format!("{which} definition: {} problem(s)", errors.len()));
+                    for error in &errors {
+                        console.out(&format!("  {error}"));
+                    }
+                    return Ok(ExitCode::FAILURE);
+                }
+            };
+            console.out(&format!(
+                "{which} definition: valid ({} panels, {} command sources)",
+                def.panels.len(),
+                def.sources.len()
+            ));
+            let host = host("master", None);
+            let mut failed = false;
+            for (id, source) in &def.sources {
+                match CommandRunner::run(source, &host) {
+                    Ok(data) => console.out(&format!(
+                        "  source {id}: ok, {} items{}",
+                        data.items.len(),
+                        Self_::sample(&data)
+                    )),
+                    Err(error) => {
+                        failed = true;
+                        console.out(&format!("  source {id}: FAILED: {error}"));
+                    }
+                }
+            }
+            for width in [80, 130, 200] {
+                console.out(&format!("\n--- master view at {width} columns ---"));
+                let text =
+                    shell::render_text(def.clone(), "master", &session.project, &host, width, 24);
+                console.out(text.trim_end());
+            }
+            // The Work pane, on a live worker: the asking one, else the newest.
+            let slug = std::env::var("REXOMP_SLUG").ok().or_else(|| {
+                Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
+                    o.state
+                        .workers
+                        .iter()
+                        .filter(|w| w.status != WorkerStatus::Wrapped)
+                        .max_by_key(|w| w.created_at)
+                        .map(|w| w.slug.clone())
+                })
+            });
+            if let Some(slug) = slug {
+                let host = DashHost::new(session, ctx, "worker", Some(slug.clone()));
+                for (width, height) in [(80, 30), (120, 30)] {
+                    console.out(&format!(
+                        "\n--- worker view (the Work pane of {slug}) at {width} columns ---"
+                    ));
+                    let text = shell::render_text(
+                        def.clone(),
+                        "worker",
+                        &session.project,
+                        &host,
+                        width,
+                        height,
+                    );
+                    console.out(text.trim_end());
+                }
+            }
+            Ok(if failed {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
+        }
+        DashboardCommand::Apply => {
+            let staged = files.staged();
+            if !files.staging_dir().is_dir() {
+                return Err(Failure::new(
+                    1,
+                    "nothing staged: `rexomp-next dashboard edit` starts a staged copy",
+                ));
+            }
+            let def = Definitions::load(&Definitions::layers(&staged))
+                .map_err(|errors| Self_::errors(&errors))?;
+            let host = host("master", None);
+            for (id, source) in &def.sources {
+                CommandRunner::run(source, &host).map_err(|e| {
+                    Failure::new(
+                        1,
+                        format!("source {id} fails its dry run: {e}; not applied"),
+                    )
+                })?;
+            }
+            let mut changed = Vec::new();
+            for (live, staged) in files.live().iter().zip(&staged) {
+                let file = Versioned::new(live);
+                let now = file.read().map_err(|e| Failure::new(1, e.to_string()))?;
+                let next = fs::read_to_string(staged).ok();
+                if now == next {
+                    continue;
+                }
+                match &next {
+                    Some(text) => file.write(text, false),
+                    None => file.remove().map(drop),
+                }
+                .map_err(|e| Failure::new(1, e.to_string()))?;
+                changed.push(live.display().to_string());
+            }
+            if changed.is_empty() {
+                console.out("nothing to apply: the staged definition is the live one");
+            } else {
+                console.out(&format!(
+                    "applied {} (previous version kept; `rexomp-next dashboard undo` restores it)",
+                    changed.join(", ")
+                ));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Undo => {
+            let newest = files
+                .live()
+                .into_iter()
+                .filter_map(|path| {
+                    let file = Versioned::new(&path);
+                    let at = file.history().ok()?.first()?.at;
+                    Some((at, file))
+                })
+                .max_by_key(|(at, _)| *at);
+            let Some((_, file)) = newest else {
+                return Err(Failure::new(1, "nothing to undo"));
+            };
+            file.undo().map_err(|e| Failure::new(1, e.to_string()))?;
+            files.seed().map_err(|e| Failure::new(1, e.to_string()))?;
+            console.out(&format!("restored the previous {}", file.file().display()));
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::History => {
+            for path in files.live() {
+                let versions = Versioned::new(&path)
+                    .history()
+                    .map_err(|e| Failure::new(1, e.to_string()))?;
+                console.out(&format!(
+                    "{}: {} previous version(s)",
+                    path.display(),
+                    versions.len()
+                ));
+                for version in versions {
+                    console.out(&format!(
+                        "  {}  {}",
+                        version.at,
+                        if version.absent { "no file" } else { "file" }
+                    ));
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Diff => {
+            for path in files.live() {
+                let file = Versioned::new(&path);
+                let Some(previous) = file.history().ok().and_then(|h| h.into_iter().next()) else {
+                    continue;
+                };
+                let before = if previous.absent {
+                    String::new()
+                } else {
+                    fs::read_to_string(&previous.path).unwrap_or_default()
+                };
+                let after = file.read().ok().flatten().unwrap_or_default();
+                let patch = diffy::create_patch(&before, &after);
+                console.out(&format!(
+                    "@@ {} @@\n{}",
+                    path.display(),
+                    patch
+                        .to_string()
+                        .lines()
+                        .skip(2)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Gap { text } => {
+            let file = files.dir.join("gaps.md");
+            fs::create_dir_all(&files.dir).map_err(|e| Failure::new(1, e.to_string()))?;
+            let mut gaps = fs::read_to_string(&file).unwrap_or_else(|_| "# Dashboard gaps\n\nRequests the dashboard could not express; turn them into rexomp feature requests.\n\n".to_owned());
+            gaps.push_str(&format!("- {} {}\n", ctx.today(), text.join(" ")));
+            fs::write(&file, gaps).map_err(|e| Failure::new(1, e.to_string()))?;
+            console.out(&format!("recorded in {}", file.display()));
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Schema => {
+            console.out(&Self_::schema());
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Sources => {
+            console.out(&Self_::sources(session, &files));
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::Edit { model, stdin, text } => {
+            files.seed().map_err(|e| Failure::new(1, e.to_string()))?;
+            let text = if stdin {
+                let mut text = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut text)
+                    .map_err(|e| Failure::new(1, e.to_string()))?;
+                text
+            } else {
+                text.join(" ")
+            };
+            // From a worker tab, "the pane" is that worker's Work pane.
+            let text = match std::env::var("REXOMP_SLUG") {
+                Ok(slug) if std::env::var("REXOMP_ROLE").as_deref() == Ok("worker") => format!(
+                    "{text}\n\n(Asked from the worker tab of {slug}: unless the request names the dashboard, it is about the Work pane, `[views.worker]`; `rexomp-next dashboard render --staging --view worker --slug {slug} --width 80 --height 30` shows it.)"
+                ),
+                _ => text,
+            };
+            MasterCli::dashboard(ctx, model.as_deref(), &text, console)
+        }
+        DashboardCommand::Demo { what: _, plain } => {
+            use std::io::IsTerminal;
+            let (look, warning) = host("master", None).look();
+            if let Some(warning) = warning {
+                console.out(&format!("warning: {warning}"));
+            }
+            console.out(&format!(
+                "ui.button_style = \"{}\", ui.icons = {}; change it with `rexomp-next config set ui.button_style <name>`",
+                look.style.name(),
+                look.icons
+            ));
+            let color = !plain && std::io::stdout().is_terminal();
+            for icons in [true, false] {
+                let buf = button::demo(icons, Some(look.style));
+                let text = if color {
+                    rexomp_tui::text::ansi(&buf)
+                } else {
+                    rexomp_tui::text::plain(&buf)
+                };
+                console.out(text.trim_end());
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::DeliverInbox => {
+            let held = session.dir.path().join("inbox").join("held");
+            let mut masters = 0;
+            for master in fs::read_dir(&held)
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+            {
+                let has_pings = fs::read_dir(master.path())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .any(|e| e.path().extension().is_some_and(|x| x == "json"));
+                if has_pings {
+                    fs::write(master.path().join(".deliver"), "")
+                        .map_err(|e| Failure::new(1, e.to_string()))?;
+                    masters += 1;
+                }
+            }
+            console.out(&if masters == 0 {
+                "no held messages".to_owned()
+            } else {
+                format!("handed the held messages over to {masters} master(s)")
+            });
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// Helpers that format for the agent and the CLI.
+struct Self_;
+
+impl Self_ {
+    /// The plugins' panel fragments go below the user's files (§18.2).
+    fn with_fragments(session: &Session, files: Vec<PathBuf>) -> Vec<PathBuf> {
+        ClientPlugins::catalog(&session.config_home.join("rexomp"))
+            .entries
+            .iter()
+            .map(|entry| DashHost::fragment(&session.dir, &entry.name))
+            .chain(files)
+            .collect()
+    }
+
+    fn errors(errors: &[def::DefError]) -> Failure {
+        Failure::new(
+            1,
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
+    fn sample(data: &SourceData) -> String {
+        data.items
+            .first()
+            .map(|row| format!(", first: {}", Value::Object(row.clone())))
+            .unwrap_or_default()
+    }
+
+    /// The catalog the dashboard agent works from (§18.6).
+    fn schema() -> String {
+        format!(
+            "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
+dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
+source; a view's `layouts` replace the default's whole. Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
+[views.master|worker] (master: the dashboard band; worker: the Work pane of each worker tab) header = {{ left, right }}, \
+footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused zone's keys); frame = rounded|rule; \
+keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
+root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \"fill\" | N columns | {{ pct, min, max, fit = \"width - need\" }}.\n\n\
+[panels.<id>] title, widget, source, filter (expr), sort = [{{field, order = asc|desc}}], height = {{ min, max = N|\"rows\"|\"rows+N\", priority }}, \
+number_rows, row_keys = digits|d|none, row_action, keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
+overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
+icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
+filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled }}] \
+(label, kind, when and enabled are templates over the panel's source; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
+start, rebase, finish, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
+Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|\"content\", min, width, protect, drop, hide_below, align = left|right, icons }}]\n  \
+list: line = \"<template per item>\", style\n  kv: items {{key, value, format?}} or meta\n  meter: items {{label, pct, resets_at?, text?}}\n  \
+sparkline: field, window\n  text: source text (markdown: # headings, - lists, `code`)\n  log: items {{line}}, window, highlight\n  badges: items {{label}}, style\n  buttons: buttons only (ui.button_style draws them)\n  \
+sections: sections = [panel ids] drawn one under the other inside this panel, each under its icon and title (the Work pane)\n\n\
+Templates: {{path}}, {{path|format}}, {{flag|text if set}}, {{flag|then|else}}, {{meta.x}}, {{source:<id>|count}}, {{source:<id>/meta.x}}, {{project}}, {{now|time}}, \
+{{fetched_at|ago}}, {{stale| · stale}}, {{refreshing|…}}.\nFormats: {formats}, trunc:N, join:SEP, \"#{{}}\" patterns.\nStyles: {styles}; \
+style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}; \
+colors also as #rrggbb, backgrounds as bg:<color>. [styles] selected (the focused row), selected_inactive.\n\
+Expressions: comparisons, &&, ||, !, in [..], + -, field paths (row fields, meta.x, width, height, need).\n\
+Actions: {actions}. jump target \"{{worker}}\"; open_url target; run command = [argv] (pane = true for a service pane); \
+send_to_master text; send_to_agent target (a block) + text; copy text; open_editor target (a path, editor.command); \
+quit; confirm = \"question\". `when` may hold templates: \"{{source:git.commits/meta.behind}} > 0\".\n\n\
+[sources.<id>] command = [argv] (no shell unless `sh -c`), cwd = root|worktree|config, every = \"2m\", timeout = \"10s\" (max 60 s), \
+env = [allowed vars], shape = records|meters|text|lines. The command prints JSON: {{\"items\": [..], \"meta\": {{..}}}}, a bare array, \
+or {{\"text\": \"..\"}}; it gets REXOMP_PROJECT, REXOMP_ROOT_PATH and REXOMP_STATE. Exit ≠ 0 or bad JSON → the panel keeps its last \
+data, marked stale.\n\nBuilt-in sources: {builtins}.",
+            widgets = def::WIDGETS.join(", "),
+            formats = rexomp_tui::format::Format::NAMES.join(", "),
+            styles = rexomp_tui::theme::Theme::TOKENS.join(", "),
+            actions = def::ACTIONS.join(", "),
+            builtins = BUILTINS
+                .iter()
+                .map(|b| format!("builtin:{b}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    }
+
+    fn sources(session: &Session, files: &Files) -> String {
+        let cache = session.dir.path().join("cache").join("sources");
+        let def = Definitions::load(&Definitions::layers(&files.live())).ok();
+        let ids: Vec<String> = BUILTINS
+            .iter()
+            .map(|b| format!("builtin:{b}"))
+            .chain(
+                def.iter()
+                    .flat_map(|d| d.sources.keys().map(|k| format!("command:{k}"))),
+            )
+            .collect();
+        let mut out = String::new();
+        for id in ids {
+            let sample = ["master", "worker"]
+                .iter()
+                .find_map(|view| {
+                    fs::read_to_string(
+                        cache
+                            .join(view)
+                            .join(format!("{}.json", id.replace([':', '/'], "_"))),
+                    )
+                    .ok()
+                })
+                .and_then(|text| serde_json::from_str::<SourceData>(&text).ok())
+                .map(|data| {
+                    let meta = if data.meta.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" meta {}", Value::Object(data.meta.clone()))
+                    };
+                    format!("{}{}", Self::sample(&data).trim_start_matches(", "), meta)
+                })
+                .unwrap_or_else(|| "(no cached sample yet)".to_owned());
+            out.push_str(&format!("{id}: {}\n", rexomp_tui::text::cut(&sample, 400)));
+        }
+        out
+    }
+
+    /// The prompt's appendix for the dashboard agent: catalog, sources and current files.
+    fn agent_context(session: &Session) -> String {
+        let files = Files::new(session);
+        let mut out = format!(
+            "\n## Schema\n\n{}\n\n## Sources (one cached sample each)\n\n{}\n## Staged files (edit these)\n",
+            Self::schema(),
+            Self::sources(session, &files)
+        );
+        for path in files.staged() {
+            let text =
+                fs::read_to_string(&path).unwrap_or_else(|_| "(does not exist yet)".to_owned());
+            out.push_str(&format!("\n### {}\n```toml\n{text}\n```\n", path.display()));
+        }
+        out.push_str(&format!(
+            "\n## Built-in default (read only; override by id)\n```toml\n{}\n```\n",
+            def::DEFAULT
+        ));
+        out
+    }
+}
+
+pub(super) fn agent_context(session: &Session) -> String {
+    Self_::agent_context(session)
+}
+
+/// Built-in sources and action effects for a band.
+struct DashHost {
+    dir: StateDir,
+    root: PathBuf,
+    project: String,
+    config_dir: PathBuf,
+    bin: PathBuf,
+    view: String,
+    slug: Option<String>,
+    /// The agent block the band belongs to, where its panes anchor.
+    anchor: Option<String>,
+    rex: RexCli,
+    git_deadline: Duration,
+    /// Keeps the last good config file when an edit breaks it.
+    loader: std::sync::Mutex<rexomp_config::Loader>,
+    /// `editor.command` resolved, or why it cannot run.
+    editor: Result<rexomp_client::editor::Editor, String>,
+    gh_deadline: Duration,
+    tasks_config: TasksConfig,
+    /// Per transcript: bytes read, tokens and dollars so far.
+    usage: std::sync::Mutex<HashMap<PathBuf, (u64, u64, f64)>>,
+    /// The enabled plugins, rebuilt when `plugins.enabled` changes.
+    plugins: std::sync::Mutex<DashPlugins>,
+    /// The shell's refetch, once it watches: plugin sources to fetch again now.
+    refetch: Refetch,
+    /// `data/list` answers, for refresh hints.
+    lists: std::sync::Mutex<HashMap<String, DataList>>,
+}
+
+/// The shell's refetch, set once it watches.
+type Refetch = Arc<std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>>>;
+
+struct DashPlugins {
+    enabled: Vec<String>,
+    plugins: Arc<Plugins>,
+}
+
+/// `[worktree.tasks]` (rexomp 0.x): Zed's file, the pinned names (1–9), and own tasks.
+#[derive(Default)]
+struct TasksConfig {
+    zed_tasks: Option<String>,
+    pinned: Vec<String>,
+    list: Vec<Value>,
+}
+
+impl TasksConfig {
+    fn from(config: &rexomp_config::Config) -> TasksConfig {
+        let at = |key: &str| {
+            rexomp_config::get(config.tree(), &["worktree", "tasks", key])
+                .map(|n| json_of(&n.value))
+        };
+        TasksConfig {
+            zed_tasks: at("zed_tasks").and_then(|v| v.as_str().map(str::to_owned)),
+            pinned: at("pinned")
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+            list: at("list")
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+fn json_of(value: &rexomp_config::Value) -> Value {
+    use rexomp_config::Value as V;
+    match value {
+        V::String(s) | V::Datetime(s) => Value::String(s.clone()),
+        V::Integer(n) => Value::from(*n),
+        V::Float(f) => Value::from(*f),
+        V::Boolean(b) => Value::Bool(*b),
+        V::Array(items) => Value::Array(items.iter().map(json_of).collect()),
+        V::Table(tree) => Value::Object(
+            tree.iter()
+                .map(|(k, node)| (k.clone(), json_of(&node.value)))
+                .collect(),
+        ),
+    }
+}
+
+impl DashHost {
+    fn new(
+        session: &Session,
+        ctx: &rexomp_client::lifecycle::Ctx<'_>,
+        view: &str,
+        slug: Option<String>,
+    ) -> DashHost {
+        let timeouts = session.config.timeouts();
+        let host = DashHost {
+            dir: session.dir.clone(),
+            root: session.root.clone(),
+            project: session.project.clone(),
+            config_dir: session.config_home.join("rexomp"),
+            bin: ctx.env.bin.clone(),
+            view: view.to_owned(),
+            slug,
+            anchor: std::env::var("REXOMP_ANCHOR_BLOCK")
+                .ok()
+                .or_else(|| ctx.env.rex_block.clone()),
+            rex: RexCli::new(timeouts.rex),
+            git_deadline: timeouts.git,
+            loader: std::sync::Mutex::new(rexomp_config::Loader::default()),
+            editor: rexomp_client::editor::Editor::from_config(&session.config),
+            gh_deadline: timeouts.gh,
+            tasks_config: TasksConfig::from(&session.config),
+            usage: std::sync::Mutex::new(HashMap::new()),
+            plugins: std::sync::Mutex::new(DashPlugins {
+                enabled: session.config.plugins_enabled(),
+                plugins: Arc::clone(&session.plugins),
+            }),
+            refetch: Arc::default(),
+            lists: std::sync::Mutex::new(HashMap::new()),
+        };
+        host.forward(&session.plugin_services);
+        host
+    }
+
+    /// A plugin's `data/invalidate`, from a plugin run here, refetches in this band.
+    fn forward(&self, services: &LocalServices) {
+        let refetch = Arc::clone(&self.refetch);
+        services.on_invalidate(move |plugin, source| {
+            if let Some(refetch) = refetch.get() {
+                refetch(format!("plugin:{plugin}/{source}"));
+            }
+        });
+    }
+
+    fn plugins_now(&self) -> Arc<Plugins> {
+        self.plugins
+            .lock()
+            .map(|p| Arc::clone(&p.plugins))
+            .unwrap_or_else(|poisoned| Arc::clone(&poisoned.into_inner().plugins))
+    }
+
+    /// `$STATE/cache/plugins/<plugin>.panels.toml`: a plugin's suggested panels (§18.2).
+    fn fragment(dir: &StateDir, plugin: &str) -> PathBuf {
+        dir.path()
+            .join("cache")
+            .join("plugins")
+            .join(format!("{plugin}.panels.toml"))
+    }
+
+    /// Asks each enabled source plugin for its sources and panels, in the background: the
+    /// fragments land as files, which the band's watch picks up.
+    fn refresh_fragments(self: &Arc<Self>) {
+        let host = Arc::clone(self);
+        std::thread::spawn(move || host.write_fragments());
+    }
+
+    fn write_fragments(&self) {
+        let plugins = self.plugins_now();
+        let catalog = ClientPlugins::catalog(&self.config_dir);
+        for entry in &catalog.entries {
+            let file = Self::fragment(&self.dir, &entry.name);
+            let panels = match plugins.data_list(&entry.name) {
+                Ok(list) => {
+                    let panels = list.default_panels.clone();
+                    if let Ok(mut lists) = self.lists.lock() {
+                        lists.insert(entry.name.clone(), list);
+                    }
+                    panels
+                }
+                Err(_) => None,
+            };
+            match panels {
+                Some(text) if fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) => {
+                    if let Some(parent) = file.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    let _ = fs::write(&file, text);
+                }
+                Some(_) => {}
+                None => {
+                    let _ = fs::remove_file(&file);
+                }
+            }
+        }
+    }
+
+    /// `plugin.invalidate` from the core, for as long as the band runs; reconnects with backoff.
+    fn follow_core(dir: StateDir, refetch: Refetch) {
+        std::thread::spawn(move || {
+            let mut backoff = Duration::from_secs(2);
+            loop {
+                let hello = ClientHello {
+                    kind: "dashboard".to_owned(),
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                    pid: std::process::id(),
+                    role: None,
+                    block: None,
+                };
+                if let Some(mut link) = CoreLink::connect(&dir, hello)
+                    .and_then(|link| link.subscribe(&[topic::PLUGINS], None))
+                {
+                    backoff = Duration::from_secs(2);
+                    while let Ok(message) = link.next(Duration::from_secs(60)) {
+                        let Some(message) = message else { continue };
+                        if message.method.as_deref() == Some(notification::PLUGIN_INVALIDATE)
+                            && let Some(about) = message.params::<PluginInvalidate>()
+                            && let Some(refetch) = refetch.get()
+                        {
+                            refetch(format!("plugin:{}/{}", about.plugin, about.source));
+                        }
+                    }
+                }
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(30));
+            }
+        });
+    }
+
+    /// `plugin:<plugin>/<source>`, through the core when it hosts the plugin.
+    fn plugin_source(&self, id: &str) -> Result<SourceData, String> {
+        let (plugin, source) = id
+            .strip_prefix("plugin:")
+            .and_then(|rest| rest.split_once('/'))
+            .ok_or_else(|| format!("bad source {id}: plugin:<plugin>/<source>"))?;
+        let params = json!({ "view": self.view, "slug": self.slug });
+        let value = self
+            .plugins_now()
+            .fetch(plugin, source, params)
+            .map_err(|e| e.to_string())?;
+        SourceData::parse(&value.to_string(), false)
+    }
+
+    /// Actions run in the worker's worktree from a Work pane, in the project root otherwise.
+    fn run_cwd(&self) -> PathBuf {
+        self.cwd(if self.slug.is_some() {
+            "worktree"
+        } else {
+            "root"
+        })
+    }
+
+    fn state(&self) -> Result<State, String> {
+        Overlay::read(&self.dir, &Kit)
+            .map(|o| o.state)
+            .map_err(|e| e.to_string())
+    }
+
+    fn worker(&self) -> Result<Worker, String> {
+        let slug = self
+            .slug
+            .as_deref()
+            .ok_or("no worker: run the Work pane with --slug")?;
+        self.state()?
+            .workers
+            .into_iter()
+            .find(|w| w.slug == slug)
+            .ok_or_else(|| format!("no worker {slug}"))
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, String> {
+        let out = System
+            .run(&Cmd::new("git", self.git_deadline).cwd(cwd).args(args))
+            .map_err(|e| e.to_string())?;
+        if out.success() {
+            Ok(out.stdout)
+        } else {
+            Err(out.stderr.trim().to_owned())
+        }
+    }
+
+    fn records(items: Vec<Value>) -> SourceData {
+        SourceData {
+            items: items
+                .into_iter()
+                .filter_map(|v| v.as_object().cloned())
+                .collect(),
+            ..SourceData::default()
+        }
+    }
+
+    fn meta(meta: Value) -> SourceData {
+        SourceData {
+            meta: meta.as_object().cloned().unwrap_or_default(),
+            ..SourceData::default()
+        }
+    }
+
+    fn prs(&self) -> std::collections::BTreeMap<String, String> {
+        let (prs, age) = rexomp_client::lifecycle::ls::PrCache::read(&self.dir);
+        if age.is_none_or(|age| age > rexomp_client::lifecycle::ls::PrCache::MAX_AGE_MS) {
+            let _ = Detached::spawn(
+                &self.bin,
+                ["_pr-refresh"],
+                &[("REXOMP_STATE", self.dir.path().as_os_str())],
+                &self.root,
+                &self.dir.logs().join("pr-refresh.log"),
+            );
+        }
+        prs
+    }
+
+    /// `#12 OPEN` from the PR cache → `OPEN`.
+    fn pr_state(prs: &std::collections::BTreeMap<String, String>, branch: &str) -> Value {
+        prs.get(branch)
+            .and_then(|s| s.split_whitespace().nth(1))
+            .map_or(Value::Null, |s| Value::String(s.to_owned()))
+    }
+
+    fn workers_active(&self) -> Result<SourceData, String> {
+        let state = self.state()?;
+        let prs = self.prs();
+        let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
+        let now = SystemClock.millis();
+        let items = state
+            .workers
+            .iter()
+            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .map(|w| {
+                let block = w.block.clone().unwrap_or_default();
+                let report = &status["reports"][&block];
+                let rex = status["statuses"][&block]["record"]["state"].as_str().unwrap_or_default().to_owned();
+                let init = InitFiles::at(self.dir.path(), &w.slug);
+                // An init dir without a log is a project without an init script.
+                let init_state = if !init.log().exists() {
+                    None
+                } else {
+                    match init.exit() {
+                        None => Some("init"),
+                        Some(0) => None,
+                        Some(_) => Some("init_failed"),
+                    }
+                };
+                let agent = report["state"].as_str().unwrap_or_default();
+                let waiting = agent == "waiting" || rex == "blocked" || rex == "question";
+                let removing = w.wrap.is_some();
+                let closed = w.tab.as_deref() == Some("closed") || w.block.is_none();
+                let status = if removing {
+                    "removing"
+                } else if let Some(init) = init_state {
+                    init
+                } else if waiting {
+                    "waiting"
+                } else if agent == "working" || rex == "working" {
+                    "working"
+                } else {
+                    "idle"
+                };
+                // rexomp 0.15's groups: Working, Waiting, Finished, Open, No tab, Removing.
+                let group = if removing {
+                    "Removing"
+                } else if closed {
+                    "No tab"
+                } else if status == "waiting" {
+                    "Waiting"
+                } else if status == "working" || status == "init" {
+                    "Working"
+                } else if agent == "idle" {
+                    "Finished"
+                } else {
+                    "Open"
+                };
+                let activity = if removing {
+                    "removing…".to_owned()
+                } else if status == "waiting" {
+                    "Waits for your answer".to_owned()
+                } else {
+                    report["activity"].as_str().filter(|a| !a.is_empty()).unwrap_or(if agent == "idle" { "Idle" } else { "" }).to_owned()
+                };
+                json!({
+                    "slug": w.slug, "name": Self::name(w), "type": w.kind, "title": w.title, "branch": w.branch,
+                    "status": status, "group": group, "dot": "●",
+                    "pr_state": Self::pr_state(&prs, &w.branch),
+                    "tab": if closed { "closed" } else { "open" },
+                    "age": now.saturating_sub(w.created_at) / 1000,
+                    "model": w.model.clone().or_else(|| {
+                        report["transcript"].as_str().or(w.omp_session_file.as_deref()).and_then(Self::transcript_model)
+                    }),
+                    "activity": activity,
+                    "worker": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
+                    "block": block,
+                    "created_at": w.created_at,
+                })
+            })
+            .collect();
+        Ok(Self::records(items))
+    }
+
+    fn workers_done(&self) -> Result<SourceData, String> {
+        let state = self.state()?;
+        let prs = self.prs();
+        let monday = Self::week_start();
+        let items = state
+            .workers
+            .iter()
+            .filter(|w| w.status == WorkerStatus::Wrapped && w.wrapped_at.is_some_and(|at| at >= monday))
+            .map(|w| {
+                let wrapped = w.wrapped_at.unwrap_or(w.created_at);
+                json!({
+                    "slug": w.slug, "name": Self::name(w), "type": w.kind, "title": w.title, "branch": w.branch,
+                    "status": "wrapped", "dot": "●", "pr_state": Self::pr_state(&prs, &w.branch),
+                    // Wrap closes the tab.
+                    "tab": "closed",
+                    "result": w.result.clone(),
+                    "age": wrapped.saturating_sub(w.created_at) / 1000,
+                    "model": w.model.clone().or_else(|| w.omp_session_file.as_deref().and_then(Self::transcript_model)),
+                    "wrapped_at": wrapped,
+                    "worker": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
+                })
+            })
+            .collect();
+        Ok(Self::records(items))
+    }
+
+    /// The model of the last assistant message (else the last `model_change`) in the tail of the
+    /// agent's transcript, as eclips reads it.
+    fn transcript_model(path: &str) -> Option<String> {
+        use std::io::{Seek, SeekFrom};
+        const TAIL: u64 = 256 * 1024;
+        let mut file = fs::File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
+        let mut tail = Vec::new();
+        file.take(TAIL).read_to_end(&mut tail).ok()?;
+        let tail = String::from_utf8_lossy(&tail);
+        let mut change = None;
+        for line in tail.lines().rev() {
+            let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if entry["message"]["role"] == "assistant"
+                && let Some(model) = entry["message"]["model"].as_str()
+            {
+                return Some(model.to_owned());
+            }
+            if change.is_none() && entry["type"] == "model_change" {
+                change = entry["model"].as_str().map(str::to_owned);
+            }
+        }
+        change
+    }
+
+    /// eclips' row name: `[Type] Title`, else the slug.
+    fn name(worker: &Worker) -> String {
+        if worker.kind.is_empty() {
+            worker.slug.clone()
+        } else {
+            format!("[{}] {}", worker.kind, worker.title)
+        }
+    }
+
+    /// Pings a master holds for its next message (`inbox/held/<block>/`, `inbox.on_open`).
+    fn held(dir: &StateDir) -> Vec<PathBuf> {
+        let held = dir.path().join("inbox").join("held");
+        fs::read_dir(held)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .flat_map(|master| {
+                fs::read_dir(master.path())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+            })
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .collect()
+    }
+
+    /// Monday 00:00 local, in Unix milliseconds.
+    fn week_start() -> u64 {
+        let now = jiff::ZonedDateTime::now();
+        let days = i64::from(now.weekday().to_monday_zero_offset());
+        now.start_of_day()
+            .ok()
+            .and_then(|start| start.checked_sub(jiff::Span::new().days(days)).ok())
+            .map_or(0, |monday| {
+                u64::try_from(monday.timestamp().as_millisecond()).unwrap_or(0)
+            })
+    }
+
+    /// The worker's task (its brief, one line), and what the Work pane's buttons need.
+    fn worker_task(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let state = self.state()?;
+        let brief = state
+            .memory
+            .get(&format!("briefs/{}.md", worker.slug))
+            .cloned()
+            .unwrap_or_default();
+        let task = brief
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (editor_label, editor_kind, editor_ready) = match &self.editor {
+            Ok(editor) => (
+                format!("Open in {}", editor.name),
+                editor.kind.clone(),
+                true,
+            ),
+            Err(_) => ("Set editor.command".to_owned(), "editor".to_owned(), false),
+        };
+        let mut data = Self::meta(json!({
+            "kind": format!("[{}]", worker.kind), "title": worker.title, "branch": worker.branch,
+            "slug": worker.slug, "block": worker.block, "worktree": worker.worktree,
+            "base": worker.base, "editor_label": editor_label, "editor_kind": editor_kind,
+            "editor_ready": editor_ready, "editor_problem": self.editor.as_ref().err(),
+        }));
+        if !task.is_empty() {
+            data.items.push(
+                json!({"line": task})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
+        Ok(data)
+    }
+
+    /// The agent's `todo` list (its report, else the transcript's last `todo` result), with the
+    /// tokens and cost of its session and subagents (rexomp 0.x).
+    fn todo(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let block = worker.block.clone().unwrap_or_default();
+        let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
+        let report = &status["reports"][&block];
+        let transcript = report["transcript"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| worker.omp_session_file.clone());
+        let mut todo = report["todo"].clone();
+        if todo.is_null()
+            && let Some(path) = &transcript
+        {
+            todo = Self::transcript_todo(path).unwrap_or(Value::Null);
+        }
+        let mut items = Vec::new();
+        Self::tasks(&todo, None, &mut items);
+        let mut data = Self::records(items);
+        if let Some(path) = &transcript
+            && let Some((tokens, cost)) = self.usage_of(Path::new(path))
+        {
+            data.meta.insert(
+                "usage".to_owned(),
+                Value::String(Self::usage_text(tokens, cost)),
+            );
+        }
+        Ok(data)
+    }
+
+    fn transcript_todo(path: &str) -> Option<Value> {
+        let text = fs::read_to_string(path).ok()?;
+        text.lines().rev().find_map(|line| {
+            let entry: Value = serde_json::from_str(line).ok()?;
+            let message = &entry["message"];
+            (message["role"] == "toolResult"
+                && message["toolName"] == "todo"
+                && !message["details"].is_null())
+            .then(|| message["details"].clone())
+        })
+    }
+
+    /// Tokens and dollars of a transcript and its subagents' (`<session>/*.jsonl`), read
+    /// incrementally: each file is parsed only past where the last call stopped.
+    fn usage_of(&self, main: &Path) -> Option<(u64, f64)> {
+        use std::io::{Seek, SeekFrom};
+        let subagents = fs::read_dir(main.with_extension(""))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == "jsonl"));
+        let mut cache = self.usage.lock().ok()?;
+        let (mut tokens, mut cost) = (0u64, 0f64);
+        for path in std::iter::once(main.to_path_buf()).chain(subagents) {
+            let entry = cache.entry(path.clone()).or_default();
+            if let Ok(mut file) = fs::File::open(&path) {
+                let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                if len < entry.0 {
+                    *entry = (0, 0, 0.0);
+                }
+                if file.seek(SeekFrom::Start(entry.0)).is_ok() {
+                    let mut text = String::new();
+                    let _ = file.take(len - entry.0).read_to_string(&mut text);
+                    // Only whole lines count: a line still being written is read next time.
+                    let complete = text.rfind('\n').map_or(0, |i| i + 1);
+                    for line in text[..complete].lines() {
+                        let Ok(line) = serde_json::from_str::<Value>(line) else {
+                            continue;
+                        };
+                        let usage = if line["usage"].is_object() {
+                            &line["usage"]
+                        } else {
+                            &line["message"]["usage"]
+                        };
+                        entry.1 += usage["totalTokens"].as_u64().unwrap_or(0);
+                        entry.2 += usage["cost"]["total"].as_f64().unwrap_or(0.0);
+                    }
+                    entry.0 += complete as u64;
+                }
+            }
+            tokens += entry.1;
+            cost += entry.2;
+        }
+        (tokens > 0).then_some((tokens, cost))
+    }
+
+    fn usage_text(tokens: u64, cost: f64) -> String {
+        let tokens = match tokens {
+            t if t >= 1_000_000 => format!("{:.1}M", t as f64 / 1_000_000.0),
+            t if t >= 1_000 => format!("{:.1}k", t as f64 / 1_000.0),
+            t => t.to_string(),
+        };
+        format!("{tokens} tokens · ${cost:.2}")
+    }
+
+    fn tasks(value: &Value, list: Option<&str>, out: &mut Vec<Value>) {
+        // omp's todo details: the phases hold the list; `completedTasks` only repeats a delta.
+        if let Some(phases) = value.get("phases") {
+            let tasks: Vec<Value> = phases
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|phase| phase["tasks"].as_array().cloned().unwrap_or_default())
+                .collect();
+            return Self::tasks(&Value::Array(tasks), list, out);
+        }
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| Self::tasks(item, list, out)),
+            Value::Object(map) if map.contains_key("content") => {
+                let status = map
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| list.map(|l| l.trim_end_matches("Tasks").to_owned()))
+                    .unwrap_or_else(|| "pending".to_owned());
+                let mark = match status.as_str() {
+                    "completed" => "✔",
+                    "in_progress" | "current" => "▶",
+                    "abandoned" => "✗",
+                    _ => "○",
+                };
+                out.push(json!({"content": map["content"], "status": status, "mark": mark}));
+            }
+            Value::Object(map) => map
+                .iter()
+                .for_each(|(key, item)| Self::tasks(item, Some(key), out)),
+            _ => {}
+        }
+    }
+
+    /// rexomp 0.x's In progress: staged, not staged and untracked files under their headings.
+    fn git_status(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let out = self.git(Path::new(&worker.worktree), &["status", "--porcelain=v1"])?;
+        let (mut staged, mut unstaged, mut untracked) = (Vec::new(), Vec::new(), Vec::new());
+        for line in out.lines() {
+            let (code, path) = (line.get(..2).unwrap_or("  "), line.get(3..).unwrap_or(""));
+            if code == "??" {
+                untracked.push(('?', path));
+                continue;
+            }
+            let mut chars = code.chars();
+            let (x, y) = (chars.next().unwrap_or(' '), chars.next().unwrap_or(' '));
+            if x != ' ' {
+                staged.push((x, path));
+            }
+            if y != ' ' {
+                unstaged.push((y, path));
+            }
+        }
+        let mut items = Vec::new();
+        for (group, title, files) in [
+            ("staged", "Staged", staged),
+            ("unstaged", "Not staged", unstaged),
+            ("untracked", "Untracked", untracked),
+        ] {
+            if files.is_empty() {
+                continue;
+            }
+            items.push(json!({"kind": "heading", "text": format!(" {title}")}));
+            for (code, path) in files {
+                items.push(json!({
+                    "kind": group, "text": format!("   {code} {path}"), "path": path,
+                    "file": Path::new(&worker.worktree).join(path),
+                }));
+            }
+        }
+        Ok(Self::records(items))
+    }
+
+    /// Commits since the fork with their diffstat, and how far the base moved on (Rebase).
+    fn git_commits(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let cwd = Path::new(&worker.worktree);
+        let fork = self
+            .git(cwd, &["merge-base", "HEAD", &worker.base])
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_else(|_| worker.base.clone());
+        let range = format!("{fork}..HEAD");
+        let out = self.git(cwd, &["log", "--oneline", &range])?;
+        let items: Vec<Value> = out.lines().map(|line| json!({"line": line})).collect();
+        let stat = self
+            .git(cwd, &["diff", "--shortstat", &range])
+            .unwrap_or_default();
+        let behind = self
+            .git(
+                cwd,
+                &["rev-list", "--count", &format!("HEAD..{}", worker.base)],
+            )
+            .ok()
+            .and_then(|n| n.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let mut data = Self::records(items);
+        let count = data.items.len();
+        data.meta =
+            json!({"count": count, "stat": stat.trim(), "behind": behind, "base": worker.base})
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+        Ok(data)
+    }
+
+    /// `<branch> → <upstream> ↑a ↓b`, from `git status --branch`.
+    fn upstream(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let out = self.git(
+            Path::new(&worker.worktree),
+            &["status", "--porcelain=v2", "--branch"],
+        )?;
+        let mut meta = json!({"branch": worker.branch, "upstream": null, "ahead": 0, "behind": 0});
+        for line in out.lines() {
+            if let Some(head) = line.strip_prefix("# branch.head ") {
+                meta["branch"] = json!(head);
+            } else if let Some(upstream) = line.strip_prefix("# branch.upstream ") {
+                meta["upstream"] = json!(upstream);
+            } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
+                let mut parts = ab.split_whitespace();
+                let num = |p: Option<&str>| {
+                    p.and_then(|p| p.get(1..))
+                        .and_then(|p| p.parse::<u64>().ok())
+                        .unwrap_or(0)
+                };
+                meta["ahead"] = json!(num(parts.next()));
+                meta["behind"] = json!(num(parts.next()));
+            }
+        }
+        Ok(Self::meta(meta))
+    }
+
+    /// The worker's PR (rexomp 0.x summary with CI checks) and its unresolved review threads.
+    fn worker_pr(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let cwd = Path::new(&worker.worktree);
+        let out = System
+            .run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
+                "pr",
+                "view",
+                &worker.branch,
+                "--json",
+                "number,url,state,isDraft,reviewDecision,statusCheckRollup,title",
+            ]))
+            .map_err(|e| e.to_string())?;
+        if !out.success() {
+            if out.stderr.contains("no pull requests found") {
+                return Ok(Self::meta(json!({"checked": true, "badge": "no PR"})));
+            }
+            return Err(format!("gh pr view: {}", out.stderr.trim()));
+        }
+        let pr: Value = serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
+        let number = pr["number"].as_u64().unwrap_or(0);
+        let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
+        let results: Vec<String> = pr["statusCheckRollup"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                c["conclusion"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or(c["state"].as_str())
+                    .unwrap_or("")
+                    .to_owned()
+            })
+            .collect();
+        let failed = |r: &String| {
+            matches!(
+                r.as_str(),
+                "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
+            )
+        };
+        let checks = if results.is_empty() {
+            None
+        } else if results.iter().any(failed) {
+            Some("checks ✖")
+        } else if results
+            .iter()
+            .all(|r| matches!(r.as_str(), "SUCCESS" | "NEUTRAL" | "SKIPPED"))
+        {
+            Some("checks ✔")
+        } else {
+            Some("checks …")
+        };
+        let review = pr["reviewDecision"]
+            .as_str()
+            .filter(|d| !d.is_empty())
+            .map(|d| format!("review: {}", d.to_lowercase().replace('_', " ")));
+        let summary = [
+            Some(format!("PR #{number} {state}")),
+            pr["isDraft"]
+                .as_bool()
+                .unwrap_or(false)
+                .then(|| "draft".to_owned()),
+            review,
+            checks.map(str::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let threads = self.review_threads(cwd, number);
+        let comments: usize = threads.iter().map(|t| t.1.len()).sum();
+        let review_message = (!threads.is_empty()).then(|| {
+            let text = threads
+                .iter()
+                .flat_map(|(place, comments)| {
+                    comments.iter().map(move |c| {
+                        format!(
+                            "{place}: {}",
+                            c.split_whitespace().collect::<Vec<_>>().join(" ")
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            format!("Fix these unresolved review comments on the pull request: {text}")
+        });
+        Ok(Self::meta(json!({
+            "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
+            "summary": summary, "checks": checks, "badge": summary,
+            "threads": threads.len(), "comments": comments, "review_message": review_message,
+        })))
+    }
+
+    /// Unresolved review threads: `(path:line, comments)` (rexomp 0.x, `gh api graphql`).
+    fn review_threads(&self, cwd: &Path, number: u64) -> Vec<(String, Vec<String>)> {
+        const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved path line comments(first: 100) { nodes { body } } } } } } }";
+        const JQ: &str = "[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | {path, line, comments: [.comments.nodes[].body]}]";
+        let number = format!("number={number}");
+        let query = format!("query={QUERY}");
+        let Ok(out) = System.run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
+            "api",
+            "graphql",
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &number,
+            "-f",
+            &query,
+            "--jq",
+            JQ,
+        ])) else {
+            return Vec::new();
+        };
+        let threads: Vec<Value> = serde_json::from_str(&out.stdout).unwrap_or_default();
+        threads
+            .iter()
+            .map(|t| {
+                let path = t["path"].as_str().unwrap_or_default();
+                let place = t["line"]
+                    .as_u64()
+                    .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
+                let comments = t["comments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str().map(str::to_owned))
+                    .collect();
+                (place, comments)
+            })
+            .collect()
+    }
+
+    /// The worktree's tasks: Zed's (`[worktree.tasks] zed_tasks`, else the worktree's
+    /// `.zed/tasks.json`) and the config's own list; `pinned` ones get 1–9 (rexomp 0.x).
+    fn worktree_tasks(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let tasks = &self.tasks_config;
+        // Zed's tasks come from the `zed` plugin: none when it is disabled.
+        let plugins = self.plugins_now();
+        let imported: Vec<Value> = if plugins.get("zed").is_ok() {
+            let params = json!({ "worktree": worker.worktree, "file": tasks.zed_tasks });
+            plugins
+                .fetch("zed", "tasks", params)
+                .map_err(|e| e.to_string())?["items"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let name = |t: &Value| {
+            t["label"]
+                .as_str()
+                .or(t["command"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let own: Vec<String> = tasks.list.iter().map(name).collect();
+        let items = imported
+            .into_iter()
+            .filter(|t| !own.contains(&name(t)))
+            .chain(tasks.list.iter().cloned())
+            .filter(|t| t["command"].is_string())
+            .map(|t| {
+                let label = name(&t);
+                let shell = std::iter::once(t["command"].as_str().unwrap_or_default().to_owned())
+                    .chain(
+                        t["args"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|a| a.as_str().map(Self::quote)),
+                    )
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let pin = tasks
+                    .pinned
+                    .iter()
+                    .take(9)
+                    .position(|p| *p == label)
+                    .map(|i| i + 1);
+                let cwd = t["cwd"].as_str().map_or_else(
+                    || worker.worktree.clone(),
+                    |c| Path::new(&worker.worktree).join(c).display().to_string(),
+                );
+                json!({"label": label, "command": shell, "pin": pin, "cwd": cwd})
+            })
+            .collect();
+        Ok(Self::records(items))
+    }
+
+    fn quote(arg: &str) -> String {
+        if arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c))
+        {
+            arg.to_owned()
+        } else {
+            format!("'{}'", arg.replace('\'', "'\\''"))
+        }
+    }
+
+    /// Image paths in the agent's last report (`write agent://…`), as rexomp 0.x lists them.
+    fn screenshots(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let Some(path) = worker.omp_session_file.as_deref() else {
+            return Ok(SourceData::default());
+        };
+        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let report = text.lines().rev().find_map(|line| {
+            let entry: Value = serde_json::from_str(line).ok()?;
+            let message = &entry["message"];
+            if message["role"] != "assistant" {
+                return None;
+            }
+            message["content"].as_array()?.iter().rev().find_map(|c| {
+                let to_agent = c["arguments"]["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("agent://"));
+                (c["type"] == "toolCall" && c["name"] == "write" && to_agent)
+                    .then(|| c["arguments"]["content"].as_str().map(str::to_owned))
+                    .flatten()
+            })
+        });
+        let items = report
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/'))
+            .filter(|w| {
+                [".png", ".jpg", ".jpeg"]
+                    .iter()
+                    .any(|e| w.to_lowercase().ends_with(e))
+            })
+            .map(|w| {
+                let name = Path::new(w)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                json!({"path": w, "name": name})
+            })
+            .collect();
+        Ok(Self::records(items))
+    }
+
+    fn memory(&self, id: &str) -> Result<SourceData, String> {
+        let state = self.state()?;
+        match id {
+            "memory.open_questions" => Ok(SourceData {
+                text: Some(
+                    state
+                        .memory
+                        .get("open-questions.md")
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+                ..SourceData::default()
+            }),
+            "memory.recent" => {
+                let since = std::time::SystemTime::now() - Duration::from_secs(7 * 86_400);
+                let dir = self.dir.memory();
+                let items = state
+                    .memory
+                    .iter()
+                    .filter(|(path, _)| fs::metadata(dir.join(path)).and_then(|m| m.modified()).is_ok_and(|t| t >= since))
+                    .map(|(path, content)| json!({"path": path, "title": content.lines().next().unwrap_or_default().trim_start_matches("# ")}))
+                    .collect();
+                Ok(Self::records(items))
+            }
+            _ => {
+                let items = state
+                    .memory
+                    .iter()
+                    .map(|(path, content)| json!({"path": path, "title": content.lines().next().unwrap_or_default().trim_start_matches("# ")}))
+                    .collect();
+                Ok(Self::records(items))
+            }
+        }
+    }
+}
+
+impl Host for DashHost {
+    fn builtin(&self, id: &str) -> Result<SourceData, String> {
+        if id.starts_with("plugin:") {
+            return self.plugin_source(id);
+        }
+        match id {
+            "workers.active" => self.workers_active(),
+            "workers.done_week" => self.workers_done(),
+            "prs" => {
+                let prs = self.prs();
+                let open = prs.values().filter(|s| s.ends_with("OPEN")).count();
+                let items = prs
+                    .iter()
+                    .map(|(branch, pr)| json!({"branch": branch, "pr": pr}))
+                    .collect();
+                let mut data = Self::records(items);
+                data.meta.insert("open".to_owned(), Value::from(open));
+                Ok(data)
+            }
+            "memory.index" | "memory.open_questions" | "memory.recent" => self.memory(id),
+            "inbox.pending" => {
+                let items = Inbox::pending(&self.dir)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .filter_map(|id| {
+                        fs::read_to_string(self.dir.inbox_new().join(format!("{id}.json"))).ok()
+                    })
+                    .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
+                    .collect();
+                Ok(Self::records(items))
+            }
+            "core.health" => {
+                let health = CoreHealth::read(&self.dir);
+                Ok(Self::meta(json!({
+                    "online": health.live.is_some(), "pending": health.pending, "banner": health.banner(),
+                    "held": Self::held(&self.dir).len(),
+                })))
+            }
+            "masters" => {
+                let items = self.state()?.masters.iter().map(|m| json!({"id": m.id, "window": m.window, "last_active_at": m.last_active_at})).collect();
+                Ok(Self::records(items))
+            }
+            "sync_main" => {
+                let value: Value = fs::read_to_string(self.dir.path().join("sync-main.json"))
+                    .ok()
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or(Value::Null);
+                if value.is_null() {
+                    return Ok(SourceData::default());
+                }
+                let at = rexomp_tui::format::Format::apply("hm", &value["at"], 0);
+                let short = |v: &Value| {
+                    v.as_str()
+                        .map(|s| s[..s.len().min(7)].to_owned())
+                        .unwrap_or_default()
+                };
+                let line = match value["result"].as_str() {
+                    Some("ok") | Some("updated") => format!(
+                        "[main ↻ {at} ✓ {}→{}]",
+                        short(&value["old"]),
+                        short(&value["new"])
+                    ),
+                    Some(result) => format!(
+                        "[main ↻ {at} {result}: {}]",
+                        value["reason"].as_str().unwrap_or_default()
+                    ),
+                    None => String::new(),
+                };
+                let mut data = Self::meta(value);
+                data.meta.insert("line".to_owned(), Value::String(line));
+                Ok(data)
+            }
+            "worker.task" => self.worker_task(),
+            "agent.todo" => self.todo(),
+            "git.status" => self.git_status(),
+            "git.commits" => self.git_commits(),
+            "worker.pr" => self.worker_pr(),
+            "worker.tasks" => self.worktree_tasks(),
+            "worker.upstream" => self.upstream(),
+            "worker.screenshots" => self.screenshots(),
+            other => Err(format!("unknown built-in source {other}")),
+        }
+    }
+
+    fn every(&self, id: &str) -> Duration {
+        if let Some((plugin, source)) = id.strip_prefix("plugin:").and_then(|r| r.split_once('/')) {
+            return self
+                .lists
+                .lock()
+                .ok()
+                .and_then(|lists| {
+                    lists
+                        .get(plugin)?
+                        .sources
+                        .iter()
+                        .find(|s| s.id == source)?
+                        .refresh_every
+                        .as_deref()
+                        .and_then(def::duration)
+                })
+                .unwrap_or(PLUGIN_EVERY);
+        }
+        match id {
+            "prs" | "worker.pr" => Duration::from_secs(60),
+            "workers.active" | "workers.done_week" | "agent.todo" | "core.health" => {
+                Duration::from_secs(2)
+            }
+            "git.status" | "git.commits" | "worker.upstream" => Duration::from_secs(3),
+            _ => Duration::from_secs(10),
+        }
+    }
+
+    fn request(&self, request: &Request) -> Result<Option<String>, String> {
+        match request {
+            Request::Jump(target) => {
+                let (session, window) = target.split_once('|').ok_or("this row has no tab")?;
+                if window.is_empty() {
+                    return Err("this worker has no tab: /rx-respawn it".to_owned());
+                }
+                let apps = self.rex.apps().map_err(|e| e.to_string())?;
+                let app = apps.first().ok_or("no Rex app is connected")?;
+                self.rex
+                    .select(&app.client_id, session, window)
+                    .map_err(|e| e.to_string())?;
+                Ok(None)
+            }
+            Request::OpenUrl(url) => {
+                if url.is_empty() {
+                    return Err("no URL".to_owned());
+                }
+                let opener = if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                System
+                    .run(&Cmd::new(opener, Duration::from_secs(5)).arg(url))
+                    .map_err(|e| e.to_string())?;
+                Ok(None)
+            }
+            Request::Run { argv, pane, label } => {
+                let (program, args) = argv.split_first().ok_or("empty command")?;
+                let program = if program == "rexomp-next" {
+                    self.bin.display().to_string()
+                } else {
+                    program.clone()
+                };
+                if *pane {
+                    let mut pane_args = vec![
+                        "pane".to_owned(),
+                        "open".to_owned(),
+                        "--kind".to_owned(),
+                        "service".to_owned(),
+                        "--label".to_owned(),
+                        label
+                            .clone()
+                            .filter(|l| !l.is_empty())
+                            .unwrap_or_else(|| argv.join(" ")),
+                        "--".to_owned(),
+                        program,
+                    ];
+                    pane_args.extend(args.iter().cloned());
+                    let mut cmd = Cmd::new(&self.bin, Duration::from_secs(10))
+                        .args(pane_args)
+                        .cwd(self.run_cwd());
+                    if let Some(anchor) = &self.anchor {
+                        cmd = cmd.env("REXOMP_ANCHOR_BLOCK", anchor);
+                    }
+                    let out = System.run(&cmd).map_err(|e| e.to_string())?;
+                    return if out.success() {
+                        Ok(None)
+                    } else {
+                        Err(out.stderr.trim().to_owned())
+                    };
+                }
+                let out = System
+                    .run(
+                        &Cmd::new(&program, Duration::from_secs(30))
+                            .args(args)
+                            .cwd(self.run_cwd()),
+                    )
+                    .map_err(|e| e.to_string())?;
+                let first = |text: &str| text.lines().next().unwrap_or_default().to_owned();
+                if out.success() {
+                    Ok(Some(first(&out.stdout)).filter(|t| !t.is_empty()))
+                } else {
+                    Err(first(&out.stderr))
+                }
+            }
+            Request::SendToMaster(text) => {
+                let message = InboxMessage {
+                    id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
+                    kind: MessageKind::Plugin,
+                    from: format!("dashboard:{}", self.view),
+                    text: text.clone(),
+                    reference: None,
+                };
+                Inbox::post(&self.dir, &message).map_err(|e| e.to_string())?;
+                Ok(Some("sent to the master".to_owned()))
+            }
+            Request::SendToAgent { block, text } => {
+                let deadline = Duration::from_secs(5);
+                let sent = !block.is_empty()
+                    && System
+                        .run(&Cmd::new("rex", deadline).args(["block", "send", "-b", block, text]))
+                        .is_ok_and(|out| out.success());
+                if sent {
+                    let _ = System.run(
+                        &Cmd::new("rex", deadline)
+                            .args(["block", "send-key", "-b", block, "Enter"]),
+                    );
+                    return Ok(None);
+                }
+                // The agent's pane is gone: the master does what it does for a dead worker.
+                let slug = self.slug.as_deref().ok_or("no agent pane")?;
+                self.request(&Request::SendToMaster(format!(
+                    "The agent pane of worker {slug} is gone and the user asked it to run `{text}`: \
+                     respawn it with /rx-respawn {slug}, then have it run `{text}`."
+                )))?;
+                Ok(Some(format!(
+                    "{slug}'s agent is gone: asked the master to respawn it and run {text}"
+                )))
+            }
+            Request::Copy(text) => shell::copy(text)
+                .map(|()| Some("copied".to_owned()))
+                .map_err(|e| e.to_string()),
+            Request::EditDashboard => {
+                let mut cmd =
+                    Cmd::new(&self.bin, Duration::from_secs(10)).args(["dashboard", "edit"]);
+                if let Some(anchor) = &self.anchor {
+                    cmd = cmd.env("REX_BLOCK", anchor).env("REXOMP_ROLE", "master");
+                }
+                let out = System.run(&cmd).map_err(|e| e.to_string())?;
+                if out.success() {
+                    Ok(Some(
+                        "the dashboard agent opened beside the master".to_owned(),
+                    ))
+                } else {
+                    Err(out.stderr.trim().to_owned())
+                }
+            }
+            Request::OpenEditor(path) => {
+                let editor = self.editor.as_ref().map_err(Clone::clone)?;
+                let (program, args) = editor.argv.split_first().ok_or("no editor.command")?;
+                let args: Vec<&str> = args
+                    .iter()
+                    .map(String::as_str)
+                    .chain(std::iter::once(path.as_str()))
+                    .collect();
+                Detached::spawn(
+                    Path::new(program),
+                    args,
+                    &[],
+                    &self.run_cwd(),
+                    &self.dir.logs().join("editor.log"),
+                )
+                .map_err(|e| {
+                    format!(
+                        "{program}: {e}; fix it with {}",
+                        rexomp_client::editor::Editor::FIX
+                    )
+                })?;
+                Ok(Some(format!("Opened {path} in {}", editor.name)))
+            }
+            Request::Quit => Ok(None),
+            Request::Plugin {
+                action,
+                item,
+                confirmed,
+            } => {
+                let (plugin, id) = action
+                    .strip_prefix("plugin:")
+                    .and_then(|rest| rest.split_once('/'))
+                    .ok_or_else(|| format!("bad action {action}: plugin:<plugin>/<action>"))?;
+                let consent = if *confirmed {
+                    Consent::Yes
+                } else {
+                    Consent::Tty
+                };
+                let target = json!({ "item": item, "view": self.view, "slug": self.slug });
+                let answer = self
+                    .plugins_now()
+                    .invoke(plugin, id, target, consent)
+                    .map_err(|e| e.to_string())?;
+                Ok(answer
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned))
+            }
+            Request::Refresh(_) => Ok(None),
+        }
+    }
+
+    fn source_env(&self) -> Vec<(String, String)> {
+        let mut env = vec![
+            ("REXOMP_PROJECT".to_owned(), self.project.clone()),
+            (
+                "REXOMP_ROOT_PATH".to_owned(),
+                self.root.display().to_string(),
+            ),
+            (
+                "REXOMP_STATE".to_owned(),
+                self.dir.path().display().to_string(),
+            ),
+            ("REXOMP_SOURCE_PARAMS".to_owned(), "{}".to_owned()),
+        ];
+        if let Ok(worker) = self.worker() {
+            env.push(("REXOMP_WORKTREE_PATH".to_owned(), worker.worktree));
+            env.push(("REXOMP_SLUG".to_owned(), worker.slug));
+        }
+        env
+    }
+
+    fn look(&self) -> (Look, Option<String>) {
+        let Some(sources) = rexomp_config::Sources::from_process(Some(rexomp_config::Project {
+            root: self.root.clone(),
+            name: self.project.clone(),
+        })) else {
+            return (Look::default(), None);
+        };
+        let Ok(mut loader) = self.loader.lock() else {
+            return (Look::default(), None);
+        };
+        let loaded = loader.load(&sources, Duration::from_millis(500));
+        let tree = loaded.config.tree();
+        let style = match rexomp_config::get(tree, &["ui", "button_style"]).map(|n| &n.value) {
+            Some(rexomp_config::Value::String(style)) => Some(style.as_str()),
+            _ => None,
+        };
+        let icons = match rexomp_config::get(tree, &["ui", "icons"]).map(|n| &n.value) {
+            Some(rexomp_config::Value::Boolean(icons)) => Some(*icons),
+            _ => None,
+        };
+        let (look, warning) = Look::from_config(style, icons);
+        // The loader drops a value its schema refuses: say so rather than silently use the default.
+        let refused = loaded
+            .diagnostics
+            .iter()
+            .find(|d| {
+                d.severity != rexomp_config::Severity::Note
+                    && (d.message.contains("button_style") || d.message.contains("ui.icons"))
+            })
+            .map(|d| format!("{}; buttons use {}", d.message, look.style.name()));
+        (look, warning.or(refused))
+    }
+
+    fn plugins(&self) -> Vec<String> {
+        let enabled = rexomp_config::Sources::from_process(Some(rexomp_config::Project {
+            root: self.root.clone(),
+            name: self.project.clone(),
+        }))
+        .and_then(|sources| {
+            let mut loader = self.loader.lock().ok()?;
+            Some(loader.load(&sources, Duration::from_millis(500)).config)
+        });
+        let Some(config) = enabled else {
+            return self
+                .plugins
+                .lock()
+                .map(|p| p.enabled.clone())
+                .unwrap_or_default();
+        };
+        let enabled = config.plugins_enabled();
+        if let Ok(mut current) = self.plugins.lock()
+            && current.enabled != enabled
+        {
+            // `plugin enable|disable`: the plugins this band runs follow the config.
+            let (plugins, services) = ClientPlugins::open(
+                &Where {
+                    dir: &self.dir,
+                    root: &self.root,
+                    project: &self.project,
+                    config_dir: &self.config_dir,
+                    config: &config,
+                },
+                Arc::new(SystemClock),
+            );
+            self.forward(&services);
+            let old = std::mem::replace(
+                &mut *current,
+                DashPlugins {
+                    enabled: enabled.clone(),
+                    plugins,
+                },
+            );
+            std::thread::spawn(move || old.plugins.shutdown(Duration::from_secs(1)));
+        }
+        enabled
+    }
+
+    fn watch(&self, refetch: Box<dyn Fn(String) + Send + Sync>) {
+        if self.refetch.set(refetch).is_ok() {
+            Self::follow_core(self.dir.clone(), Arc::clone(&self.refetch));
+        }
+    }
+
+    fn cwd(&self, kind: &str) -> PathBuf {
+        match kind {
+            "worktree" => self
+                .worker()
+                .map_or_else(|_| self.root.clone(), |w| PathBuf::from(w.worktree)),
+            "config" => self.config_dir.clone(),
+            _ => self.root.clone(),
+        }
+    }
+}

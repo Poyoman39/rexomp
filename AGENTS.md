@@ -8,6 +8,7 @@ Update it in the same change whenever a decision is made or changed, a requireme
 
 - `src/` is rexomp 0.x, which keeps shipping until the cutover.
 - `crates/` is the workspace of the next architecture, [`docs/architecture.md`](docs/architecture.md), built as `rexomp-next`. Read the architecture before changing it; `crates/rexomp/tests/dependency_rules.rs` enforces which crate may depend on which.
+- Every omp slash command and skill rexomp-next ships (`omp-extension/`, plugin commands) is named `rx-…` (`/rx-spawn`, `rx-config`), so omp's built-ins never shadow it; check new names against omp's built-ins. `rexomp-next` CLI subcommands stay unprefixed.
 
 ## Testing
 

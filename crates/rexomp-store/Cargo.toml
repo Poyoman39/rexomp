@@ -6,6 +6,25 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+fastrand.workspace = true
+rexomp-domain = { path = "../rexomp-domain" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rexomp-git = { path = "../rexomp-git" }
+rexomp-memory = { path = "../rexomp-memory" }
+tempfile.workspace = true
+
+[features]
+# Tests of dependent crates only: never in a shipped build.
+test-no-fsync = []

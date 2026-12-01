@@ -1,0 +1,110 @@
+// The master's inbox (§6.4): files moved by rename between `new/`, `claimed/<block>/`,
+// `held/<block>/` and `done/`, so each ping reaches exactly one master exactly once.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { type InboxMessage, pingText } from "./lib.ts";
+
+/** How a ping reaches the agent. */
+export interface PingSink {
+	/** As a user-turn message: starts a turn when `start`, else queued behind the running one. */
+	send(text: string, start: boolean): void;
+	/** Into the context, without starting a turn: the next turn sees it. */
+	hold(text: string): void;
+}
+
+/** The file `rexomp-next dashboard deliver-inbox` drops to hand held pings over now. */
+export const DELIVER = ".deliver";
+
+export class MasterInbox {
+	constructor(
+		private readonly root: string,
+		private readonly block: string,
+		private readonly memory: string,
+	) {}
+
+	private dir(name: string): string {
+		return name === "claimed" || name === "held" ? join(this.root, name, this.block) : join(this.root, name);
+	}
+
+	private names(name: string): string[] {
+		try {
+			return readdirSync(this.dir(name))
+				.filter(n => n.endsWith(".json"))
+				.sort();
+		} catch {
+			return [];
+		}
+	}
+
+	private move(from: string, to: string, name: string): boolean {
+		try {
+			mkdirSync(this.dir(to), { recursive: true });
+			renameSync(join(this.dir(from), name), join(this.dir(to), name));
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** Claims each new message by rename and hands its text to `put`; a failure puts it back. */
+	private take(put: (text: string) => void, to: string): number {
+		let count = 0;
+		for (const name of this.names("new")) {
+			if (!this.move("new", "claimed", name)) continue;
+			let message: InboxMessage;
+			try {
+				message = JSON.parse(readFileSync(join(this.dir("claimed"), name), "utf8"));
+				put(pingText(message, this.memory));
+			} catch {
+				this.move("claimed", "new", name);
+				continue;
+			}
+			this.move("claimed", to, name);
+			count++;
+		}
+		return count;
+	}
+
+	/** Live delivery: when idle, the first ping starts a turn and the rest queue behind it. */
+	deliver(sink: PingSink, idle: boolean): number {
+		let start = idle;
+		return this.take(text => {
+			sink.send(text, start);
+			start = false;
+		}, "done");
+	}
+
+	/** At open: pending pings go into the context without a turn and wait in `held/` until one starts. */
+	hold(sink: PingSink): number {
+		return this.take(text => sink.hold(text), "held");
+	}
+
+	/** A turn started: the held pings are in it. */
+	release(): number {
+		let count = 0;
+		for (const name of this.names("held")) if (this.move("held", "done", name)) count++;
+		return count;
+	}
+
+	held(): number {
+		return this.names("held").length;
+	}
+
+	/** Whether the user asked to hand the held pings over now; the request is used up. */
+	deliverRequested(): boolean {
+		const file = join(this.dir("held"), DELIVER);
+		if (!existsSync(file)) return false;
+		rmSync(file, { force: true });
+		return true;
+	}
+
+	/**
+	 * What a previous master in this block left (it died): a claimed ping is done when the
+	 * transcript has it, else new again; a held one stays held when the resumed context has it.
+	 */
+	recover(transcript: string) {
+		const has = (name: string) => transcript.includes(`REXOMP-PING ${name.slice(0, -".json".length)}`);
+		for (const name of this.names("claimed")) this.move("claimed", has(name) ? "done" : "new", name);
+		for (const name of this.names("held")) if (!has(name)) this.move("held", "new", name);
+	}
+}

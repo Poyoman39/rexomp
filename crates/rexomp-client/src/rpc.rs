@@ -1,0 +1,160 @@
+//! The client side of the core's socket (§12.7). Every call is short and optional: a core that
+//! is down, slow or of another protocol major is treated as absent, and the caller goes on with
+//! intents and the overlay.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+use rexomp_proto::rpc::{
+    AgentReport, ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe,
+    Version, method,
+};
+use rexomp_store::paths::StateDir;
+
+/// Connecting gives up after this (§5.1).
+const CONNECT: Duration = Duration::from_millis(50);
+/// A reply this late is no reply.
+const REPLY: Duration = Duration::from_millis(500);
+
+pub struct CoreLink {
+    stream: UnixStream,
+    reader: BufReader<UnixStream>,
+    next_id: u64,
+}
+
+impl CoreLink {
+    /// Connects and says hello; `None` when there is no compatible core.
+    pub fn connect(dir: &StateDir, client: ClientHello) -> Option<CoreLink> {
+        Self::connect_at(&dir.socket(), client)
+    }
+
+    pub fn connect_at(socket: &Path, client: ClientHello) -> Option<CoreLink> {
+        let stream = UnixStream::connect(socket).ok()?;
+        stream.set_write_timeout(Some(CONNECT)).ok()?;
+        stream.set_read_timeout(Some(REPLY)).ok()?;
+        let reader = BufReader::new(stream.try_clone().ok()?);
+        let mut link = CoreLink {
+            stream,
+            reader,
+            next_id: 1,
+        };
+        let hello: HelloResult = link.call(
+            method::HELLO,
+            Hello {
+                protocol: Version::CURRENT,
+                client,
+            },
+        )?;
+        (hello.protocol.major == Version::CURRENT.major).then_some(link)
+    }
+
+    pub fn call<T: for<'de> serde::Deserialize<'de>>(
+        &mut self,
+        method: &str,
+        params: impl serde::Serialize,
+    ) -> Option<T> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.stream
+            .write_all(Message::request(id, method, params).line().as_bytes())
+            .ok()?;
+        loop {
+            let message = self.read()?;
+            if message.id == Some(id) {
+                return message.result();
+            }
+        }
+    }
+
+    pub fn notify(&mut self, method: &str, params: impl serde::Serialize) -> bool {
+        self.stream
+            .write_all(Message::notification(method, params).line().as_bytes())
+            .is_ok()
+    }
+
+    /// The next message from the core, within the reply timeout.
+    pub fn read(&mut self) -> Option<Message> {
+        let mut line = String::new();
+        match self.reader.read_line(&mut line) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => serde_json::from_str(&line).ok(),
+        }
+    }
+
+    /// The next message within `timeout`: `Ok(None)` on timeout, `Err(())` once the core is gone.
+    #[allow(clippy::result_unit_err)]
+    pub fn next(&mut self, timeout: Duration) -> Result<Option<Message>, ()> {
+        self.stream
+            .set_read_timeout(Some(timeout))
+            .map_err(|_| ())?;
+        let mut line = String::new();
+        match self.reader.read_line(&mut line) {
+            Ok(0) => Err(()),
+            Ok(_) => Ok(serde_json::from_str(&line).ok()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(_) => Err(()),
+        }
+    }
+
+    /// Waits for notifications without a deadline (subscribers).
+    pub fn subscribe(mut self, topics: &[&str], master: Option<String>) -> Option<CoreLink> {
+        let _: serde_json::Value = self.call(
+            method::SUBSCRIBE,
+            Subscribe {
+                topics: topics.iter().map(|t| (*t).to_owned()).collect(),
+                master,
+            },
+        )?;
+        self.stream.set_read_timeout(None).ok()?;
+        Some(self)
+    }
+}
+
+pub struct Core;
+
+impl Core {
+    fn hello(kind: &str) -> ClientHello {
+        let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
+        ClientHello {
+            kind: kind.to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            pid: std::process::id(),
+            role: var("REXOMP_ROLE"),
+            block: var("REX_BLOCK"),
+        }
+    }
+
+    /// `intents.kick`: apply now. `false` when no core answered.
+    pub fn kick(dir: &StateDir) -> bool {
+        CoreLink::connect(dir, Self::hello("cli"))
+            .is_some_and(|mut link| link.notify(method::INTENTS_KICK, ()))
+    }
+
+    pub fn status(dir: &StateDir) -> Option<CoreStatus> {
+        CoreLink::connect(dir, Self::hello("cli"))?.call(method::CORE_STATUS, ())
+    }
+
+    /// The agents' last reports and Rex program states, by block (`agent.status`).
+    pub fn agent_status(dir: &StateDir) -> Option<serde_json::Value> {
+        CoreLink::connect(dir, Self::hello("cli"))?.call(method::AGENT_STATUS, ())
+    }
+
+    pub fn register_master(dir: &StateDir, register: MasterRegister) -> bool {
+        CoreLink::connect(dir, Self::hello("ext"))
+            .is_some_and(|mut link| link.notify(method::MASTER_REGISTER, register))
+    }
+
+    pub fn report(dir: &StateDir, report: AgentReport) -> bool {
+        CoreLink::connect(dir, Self::hello("ext"))
+            .is_some_and(|mut link| link.notify(method::AGENT_REPORT, report))
+    }
+}

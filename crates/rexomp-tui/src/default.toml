@@ -1,0 +1,197 @@
+# rexomp's built-in dashboard (§18.5): eclips' panels, rexomp 0.15's grouping by state, and the
+# Work pane. Every line here can be overridden, removed or extended in
+# ~/.config/rexomp/dashboard/dashboard.toml (or projects/<project>.toml): `/rx-dashboard` does it.
+version = 1
+
+# The focused row: a dark tint and bold, each span keeping its own color (rexomp 0.16);
+# a row selected in a zone without the keyboard focus is bold only.
+[styles]
+selected = "bold bg:#282c38"
+selected_inactive = "bold"
+
+[views.master]
+frame = "rounded"
+# Pings held when the master opened (inbox.on_open = "hold"): i hands them over now.
+keys = { i = { action = "run", command = ["rexomp-next", "dashboard", "deliver-inbox"] } }
+header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:sync_main/meta.line}{source:sync_main/meta.line|  }{source:core.health/meta.held|{source:core.health/meta.held} pending · i deliver  }{now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done · {source:prs/meta.open} PR open " }
+
+[[views.master.layouts]]
+when = "width >= 130"
+root = { row = [ { col = ["active", "done", "deploy"], size = "fill" },
+                 { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["active", "done", "deploy", "usage"] }
+
+[panels.active]
+title = "¹ active"
+widget = "table"
+source = "builtin:workers.active"
+sort = [{ field = "created_at", order = "asc" }]
+group_by = "group"
+groups = ["Working", "Waiting", "Finished", "Open", "No tab", "Removing"]
+number_rows = true
+row_keys = "digits"
+# A worker being removed ignores actions (rexomp 0.16).
+row_action = { action = "jump", target = "{worker}", when = "status != 'removing'" }
+height = { min = 2, max = "rows", priority = 3 }
+header_row = true
+hint = "¹⁻⁹ jump"
+columns = [
+  { field = "dot", format = "icon", style = { by = "status", map = { working = "green", idle = "blue", waiting = "yellow", init = "magenta", init_failed = "red", removing = "dim" }, default = "blue" } },
+  { field = "name", label = "worker", style = "bold", flex = 1, max = "content", protect = 16, min = 6 },
+  { field = "pr_state", label = "pr", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
+  { field = "tab", width = 6, style = { by = "tab", map = { closed = "dim" } }, drop = 2 },
+  { field = "age", format = "age", width = 5, align = "right" },
+  { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
+  { field = "activity", flex = 1, max = 40, hide_below = 12 },
+]
+
+[panels.done]
+title = "² done · this week"
+widget = "table"
+source = "builtin:workers.done_week"
+sort = [{ field = "wrapped_at", order = "desc" }]
+number_rows = true
+row_keys = "digits"
+row_action = { action = "jump", target = "{worker}" }
+height = { min = 1, max = "rows", priority = 2 }
+header_row = true
+hint = "¹⁻⁹ jump"
+columns = [
+  { field = "dot", format = "icon", style = "dim" },
+  { field = "name", label = "worker", style = "bold", flex = 1, protect = 16, min = 6 },
+  { field = "pr_state", label = "pr", format = "pr_state", min = 2, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
+  { field = "result", min = 6, style = { by = "result", map = { success = "green", cancelled = "yellow", error = "red" } } },
+  { field = "tab", width = 6, style = { by = "tab", map = { closed = "dim" } }, drop = 2 },
+  { field = "age", format = "age", width = 5, align = "right" },
+  { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
+]
+
+[panels.deploy]
+title = "⁴ next deploy"
+widget = "list"
+# The `scripts` plugin runs the project's deploy.sh (eclips' contract); d1-d9 mark a todo done.
+source = "plugin:scripts/deploy"
+hide_when = "source_missing"
+header = " prod {meta.prod.sha} · deployed {meta.deployed_ms|ago} ago · {meta.base} +{meta.ahead}"
+line = "{prefix}{text}"
+style = { by = "kind", map = { section = "bold", empty = "dim", ok = "green", running = "yellow", failed = "red", todo = "yellow", done_key = "cyan" } }
+row_keys = "d"
+row_action = { action = "plugin:scripts/done", when = "todo_id != null" }
+height = { min = 4, max = "rows+2", priority = 1 }
+keys = { p = { action = "refresh" } }
+footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 done"
+hint = "¹⁻⁹ jump"
+
+[panels.usage]
+title = "³ claude"
+widget = "meter"
+source = "plugin:usage/claude"
+hide_when = "source_missing"
+header = " {meta.account}"
+# eclips gives the claude panel its full height first.
+height = { min = 2, max = "rows+2", priority = 4 }
+keys = { c = { action = "refresh" } }
+footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"
+
+# The Work pane (§17.3): rexomp 0.x's, in every worker tab. A tall column right of the agent
+# while nothing else runs there; an equal share of the height once panes open below it.
+[views.worker]
+frame = "rounded"
+footer = "{keys} · / filter tasks · q quit"
+keys = { q = { action = "quit" } }
+
+[views.worker.header]
+left = [
+  { text = "{source:worker.upstream/meta.branch}", style = "bold light-green" },
+  { text = "{source:worker.upstream/meta.upstream| → {source:worker.upstream/meta.upstream} ↑{source:worker.upstream/meta.ahead} ↓{source:worker.upstream/meta.behind}| · no upstream}", style = "default" },
+  { text = "{source:git.commits/meta.behind| · ↓{source:git.commits/meta.behind}}", style = "bold yellow" },
+  { text = "{source:worker.pr/meta.summary| · {source:worker.pr/meta.summary}}", style = "cyan" },
+]
+
+[[views.worker.layouts]]
+when = "true"
+root = { col = ["work_buttons", "work"] }
+
+# Buttons above the box: the editor, the PR, Rebase when the base moved on, then the pinned tasks.
+[panels.work_buttons]
+widget = "buttons"
+frame = "none"
+source = "builtin:worker.pr"
+height = { min = 3, max = 9, priority = 5 }
+buttons = [
+  { key = "e", label = "{source:worker.task/meta.editor_label}", kind = "{source:worker.task/meta.editor_kind}", action = "open_editor", target = "{source:worker.task/meta.worktree}", enabled = "{source:worker.task/meta.editor_ready}" },
+  { key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
+  { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
+  { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
+  { key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
+  { key = "f", label = "Finish", kind = "finish", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap", confirm = "Finish this worker? (/rx-wrap)" },
+  # The wrap itself writes the summary and refuses or asks on uncommitted or unpushed work.
+  { key = "d", label = "Delete", kind = "remove", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap cancelled", confirm = "Wrap this worker as cancelled?" },
+]
+button_items = { source = "builtin:worker.tasks", filter = "pin != null", key = "{pin}", label = "{label}", kind = "task", action = "run", command = ["sh", "-c", "{command}"], text = "{label}", pane = true }
+
+[panels.work]
+title = "Work"
+widget = "sections"
+border = "cyan"
+title_style = "bold light-magenta"
+sections = ["work_task", "work_progress", "work_screenshots", "work_done", "work_changes", "work_tasks"]
+height = { min = 4, fill = true, priority = 1 }
+
+[panels.work_task]
+title = "Task"
+icon = "\U000F0A38"
+widget = "list"
+source = "builtin:worker.task"
+line = " {line}"
+empty = " No task recorded"
+
+[panels.work_progress]
+title = "Progress{meta.usage| · {meta.usage}}"
+icon = "\U000F0756"
+widget = "list"
+source = "builtin:agent.todo"
+line = " {mark} {content}"
+style = { by = "status", map = { completed = "green", in_progress = "bold yellow", abandoned = "dark-gray" } }
+empty = " No todo list yet"
+
+[panels.work_screenshots]
+title = "Screenshots"
+icon = "\U000F0EB9"
+widget = "list"
+source = "builtin:worker.screenshots"
+line = " ▸ {name}"
+hide_when = "empty"
+row_action = { action = "open_url", target = "{path}" }
+
+[panels.work_done]
+title = "Done · {meta.count} commits{meta.stat| · {meta.stat}}"
+icon = "\U000F0718"
+widget = "list"
+source = "builtin:git.commits"
+line = " {line}"
+style = "dark-gray"
+empty = ""
+
+[panels.work_changes]
+title = "In progress"
+icon = "\U000F0CB6"
+widget = "list"
+source = "builtin:git.status"
+line = "{text}"
+style = { by = "kind", map = { heading = "bold", staged = "green", unstaged = "yellow", untracked = "dark-gray" } }
+empty = " Working tree clean"
+row_action = { action = "open_editor", target = "{file}", when = "file != null" }
+
+[panels.work_tasks]
+title = "Tasks{filter| · /{filter}}"
+icon = "\U000F040D"
+widget = "list"
+source = "builtin:worker.tasks"
+filterable = true
+line = " ▸ {label}"
+empty = "{filter| No task matches| No tasks: add [worktree.tasks] to the Rexomp config}"
+row_action = { action = "run", command = ["sh", "-c", "{command}"], text = "{label}", pane = true }

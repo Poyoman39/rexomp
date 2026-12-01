@@ -1,0 +1,539 @@
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use serde_json::{Value, json};
+
+use super::{Dashboard, Request};
+use crate::data::SourceData;
+use crate::def::{DEFAULT, Definitions, LayerText};
+use crate::text::{self, plain};
+
+const NOW: u64 = 1_764_590_400_000;
+
+fn records(value: Value) -> SourceData {
+    serde_json::from_value(json!({ "items": value })).unwrap()
+}
+
+fn master() -> Dashboard {
+    let def = Definitions::load(&[LayerText {
+        file: None,
+        text: DEFAULT.to_owned(),
+    }])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data(
+        "builtin:workers.active",
+        records(json!([
+            {"slug": "fix-login", "name": "fix-login", "status": "working", "group": "Working", "dot": "●",
+             "pr_state": "OPEN", "tab": "open", "age": 754, "model": "anthropic/claude-opus-4-5-20251101",
+             "activity": "Running the tests", "worker": "session:s|window:1", "created_at": 1},
+            {"slug": "add-export", "name": "add-export", "status": "waiting", "group": "Waiting", "dot": "●",
+             "pr_state": null, "tab": "closed", "age": 8040, "model": "sonnet-4-5", "activity": "Waits for your answer",
+             "worker": "session:s|window:2", "created_at": 2},
+        ])),
+    );
+    dash.set_data(
+        "builtin:workers.done_week",
+        records(json!([
+            {"slug": "bump-deps", "name": "bump-deps", "dot": "●", "pr_state": "MERGED", "result": "success",
+             "age": 3600, "model": "opus-4-5", "worker": "session:s|window:3", "wrapped_at": 5},
+        ])),
+    );
+    let mut usage: SourceData = serde_json::from_value(json!({
+        "items": [
+            {"label": "Session 5h", "pct": 42, "resets_at": NOW + 3_600_000},
+            {"label": "Week all", "pct": 87},
+        ],
+        "meta": {"account": "jo… · max · 1 reset available"},
+        "fetched_at": NOW - 120_000,
+    }))
+    .unwrap();
+    usage.stale = false;
+    dash.set_data("plugin:usage/claude", usage);
+    dash.set_data(
+        "builtin:prs",
+        serde_json::from_value(json!({"meta": {"open": 1}})).unwrap(),
+    );
+    dash
+}
+
+fn render(dash: &mut Dashboard, width: u16, height: u16) -> String {
+    let area = Rect::new(0, 0, width, height);
+    let mut buf = Buffer::empty(area);
+    dash.render(area, &mut buf, NOW);
+    for y in 0..height {
+        let line: String = (0..width)
+            .map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol()))
+            .collect();
+        assert!(
+            text::width(&line) <= usize::from(width),
+            "row {y} too wide: {line:?}"
+        );
+    }
+    plain(&buf)
+}
+
+#[test]
+fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
+    let mut dash = master();
+    let narrow = render(&mut dash, 80, 22);
+    let lines: Vec<&str> = narrow.lines().collect();
+    assert!(lines[0].starts_with(" rexomp · demo"), "{narrow}");
+    assert!(
+        lines[0].ends_with("2 active · 1 done · 1 PR open"),
+        "{narrow}"
+    );
+    // eclips' btop boxes: every framed line is exactly the pane width, right border included.
+    assert_eq!(
+        lines[1..=7],
+        [
+            "╭─¹ active ────────────────────────────────────────────────────────────────────╮",
+            "│     worker     pr   tab      age model      activity                         │",
+            "│   Working                                                                    │",
+            "│ 1 ● fix-login  open open     12m opus-4-5   Running the tests                │",
+            "│   Waiting                                                                    │",
+            "│ 2 ● add-export -    closed  2h14 sonnet-4-5 Waits for your answer            │",
+            "╰──────────────────────────────────────────────────────────────────────────────╯",
+        ],
+        "{narrow}"
+    );
+    assert_eq!(
+        lines[9..=11],
+        [
+            "│     worker                              pr     result  tab      age model    │",
+            "│ 3 ● bump-deps                           merged success         1h00 opus-4-5 │",
+            "╰──────────────────────────────────────────────────────────────────────────────╯",
+        ],
+        "{narrow}"
+    );
+    assert_eq!(
+        [lines[13], lines[15], lines[16]],
+        [
+            "│ jo… · max · 1 reset available                                                │",
+            "│ Week all     ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  87%              │",
+            "╰─ updated 2m ago · c refresh ─────────────────────────────────────────────────╯",
+        ],
+        "{narrow}"
+    );
+    // The reset time is local, so only its place is pinned.
+    assert!(
+        lines[14]
+            .starts_with("│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ ")
+            && lines[14].ends_with("      │"),
+        "{narrow}"
+    );
+    for line in &lines[1..=16] {
+        assert_eq!(text::width(line), 80, "{line:?}");
+    }
+    // No deploy.sh: its panel is hidden.
+    assert!(!narrow.contains("next deploy"), "{narrow}");
+
+    // Wide: claude is the right column, and the jump hint goes to the last left panel.
+    let wide = render(&mut dash, 140, 14);
+    let lines: Vec<&str> = wide.lines().collect();
+    assert!(lines[1].starts_with("╭─¹ active ─"), "{wide}");
+    let claude_at = lines[1].find("╭─³ claude").unwrap();
+    // eclips: claude takes 38% of 140 = 53 columns.
+    assert_eq!(text::width(&lines[1][..claude_at]), 87, "{wide}");
+    assert!(lines[1].ends_with('╮'), "{wide}");
+    assert_eq!(text::width(lines[1]), 140, "{wide}");
+    assert!(lines[11].starts_with("╰─ ¹⁻⁹ jump ─"), "{wide}");
+}
+
+#[test]
+fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
+    let mut dash = master();
+    render(&mut dash, 80, 22);
+    assert_eq!(
+        dash.key("1"),
+        Some(Request::Jump("session:s|window:1".to_owned()))
+    );
+    assert_eq!(
+        dash.key("3"),
+        Some(Request::Jump("session:s|window:3".to_owned()))
+    );
+    assert_eq!(dash.key("9"), None);
+    assert_eq!(
+        dash.click(10, 6),
+        Some(Request::Jump("session:s|window:2".to_owned()))
+    );
+    assert_eq!(
+        dash.key("c"),
+        Some(Request::Refresh(vec!["plugin:usage/claude".to_owned()]))
+    );
+    assert_eq!(dash.key("e"), Some(Request::EditDashboard));
+    assert_eq!(dash.key("?"), None);
+    assert!(dash.help);
+}
+
+#[test]
+fn a_definition_problem_shows_in_the_corner_while_the_last_good_one_renders() {
+    let mut dash = master();
+    let broken = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        LayerText {
+            file: Some("/c/dashboard.toml".into()),
+            text: "[panels.active]\nwidget = \"tabel\"\n".to_owned(),
+        },
+    ])
+    .unwrap_err();
+    dash.badge = Some(broken[0].to_string());
+    let screen = render(&mut dash, 120, 16);
+    assert!(
+        screen
+            .lines()
+            .next()
+            .unwrap()
+            .contains("⚠ dashboard.toml:2: panels.active: unknown widget"),
+        "{screen}"
+    );
+    assert!(screen.contains("fix-login"), "{screen}");
+}
+
+fn work_pane() -> Dashboard {
+    let def = Definitions::load(&[LayerText {
+        file: None,
+        text: DEFAULT.to_owned(),
+    }])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "worker", "demo");
+    let data = |value: Value| -> SourceData { serde_json::from_value(value).unwrap() };
+    dash.set_data(
+        "builtin:worker.task",
+        data(json!({"items": [{"line": "Fix the login redirect loop on expired sessions."}],
+            "meta": {"kind": "[Fix]", "title": "Fix login", "branch": "fix-login", "slug": "fix-login",
+                "block": "block:w", "worktree": "/w/fix-login", "base": "origin/main",
+                "editor_label": "Open in Zed", "editor_kind": "editor", "editor_ready": true}})),
+    );
+    dash.set_data(
+        "builtin:worker.upstream",
+        data(json!({"meta": {"branch": "fix-login", "upstream": "origin/fix-login", "ahead": 2, "behind": 0}})),
+    );
+    dash.set_data(
+        "builtin:worker.pr",
+        data(
+            json!({"meta": {"checked": true, "url": "https://github.com/o/r/pull/7", "number": 7,
+            "summary": "PR #7 open · checks ✔", "threads": 0}}),
+        ),
+    );
+    dash.set_data(
+        "builtin:agent.todo",
+        data(json!({"items": [
+            {"mark": "✔", "content": "Reproduce", "status": "completed"},
+            {"mark": "▶", "content": "Fix the redirect", "status": "in_progress"},
+            {"mark": "○", "content": "Report", "status": "pending"}],
+            "meta": {"usage": "5.4M tokens · $4.58"}})),
+    );
+    dash.set_data(
+        "builtin:git.commits",
+        data(json!({"items": [{"line": "acf5e3e fix(auth): keep the session"}, {"line": "5b58c0e test(auth): expired sessions"}],
+            "meta": {"count": 2, "stat": "3 files changed, 40 insertions(+), 2 deletions(-)", "behind": 3, "base": "origin/main"}})),
+    );
+    dash.set_data("builtin:git.status", data(json!({"items": []})));
+    dash.set_data(
+        "builtin:worker.tasks",
+        data(json!({"items": [{"label": "dev", "command": "npm run dev", "pin": 1, "cwd": "/w/fix-login"},
+            {"label": "test", "command": "npm test", "pin": null, "cwd": "/w/fix-login"}]})),
+    );
+    dash
+}
+
+#[test]
+fn the_work_pane_reproduces_rexomp_0x() {
+    let mut dash = work_pane();
+    let screen = render(&mut dash, 80, 30);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert_eq!(
+        lines[0], "fix-login → origin/fix-login ↑2 ↓0 · ↓3 · PR #7 open · checks ✔",
+        "{screen}"
+    );
+    // Buttons: the editor, Open PR, Rebase (3 behind), Finish, Delete, then pinned task 1.
+    for label in [
+        "Open in Zed e",
+        "Open PR p",
+        "Rebase b",
+        "Finish f",
+        "Delete d",
+        "dev 1",
+    ] {
+        assert!(
+            lines[1..=6].iter().any(|l| l.contains(label)),
+            "{label}\n{screen}"
+        );
+    }
+    let work = lines.iter().position(|l| l.starts_with("╭─Work ")).unwrap();
+    let body: Vec<String> = lines[work + 1..]
+        .iter()
+        .take_while(|l| !l.starts_with('╰'))
+        .map(|l| {
+            l.trim_start_matches('│')
+                .trim_end_matches('│')
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        body[..17],
+        [
+            "\u{f0a38} Task",
+            " Fix the login redirect loop on expired sessions.",
+            "",
+            "\u{f0756} Progress · 5.4M tokens · $4.58",
+            " ✔ Reproduce",
+            " ▶ Fix the redirect",
+            " ○ Report",
+            "",
+            "\u{f0718} Done · 2 commits · 3 files changed, 40 insertions(+), 2 deletions(-)",
+            " acf5e3e fix(auth): keep the session",
+            " 5b58c0e test(auth): expired sessions",
+            "",
+            "\u{f0cb6} In progress",
+            " Working tree clean",
+            "",
+            "\u{f040d} Tasks",
+            " ▸ dev",
+        ],
+        "{screen}"
+    );
+    assert_eq!(
+        lines[29], "←→ choose · ⏎ press · Tab next · / filter tasks · q quit",
+        "{screen}"
+    );
+    // The box runs to the footer, every line at the pane's width.
+    assert!(
+        lines[28].starts_with('╰') && text::width(lines[28]) == 80,
+        "{screen}"
+    );
+}
+
+#[test]
+fn the_work_pane_keys_buttons_rows_filter_and_quit() {
+    let mut dash = work_pane();
+    render(&mut dash, 80, 30);
+    // The first button has the focus; Enter presses it, ←→ choose.
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::OpenEditor("/w/fix-login".to_owned()))
+    );
+    assert_eq!(dash.key("Right"), None);
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
+    );
+    assert_eq!(dash.key("b"), None, "Rebase asks first");
+    assert!(
+        dash.confirm
+            .as_ref()
+            .unwrap()
+            .question
+            .contains("3 commits behind")
+    );
+    assert_eq!(
+        dash.key("y"),
+        Some(Request::SendToAgent {
+            block: "block:w".to_owned(),
+            text: "Rebase this branch on origin/main and resolve any conflicts.".to_owned()
+        })
+    );
+    // Tab moves to the rows: the tasks run in a service pane named after them.
+    assert_eq!(dash.key("Tab"), None);
+    render(&mut dash, 80, 30);
+    let run = |label: &str, command: &str| Request::Run {
+        argv: ["sh", "-c", command].map(String::from).to_vec(),
+        pane: true,
+        label: Some(label.to_owned()),
+    };
+    assert_eq!(dash.key("Down"), None);
+    assert_eq!(dash.key("Enter"), Some(run("test", "npm test")));
+    assert_eq!(dash.key("1"), Some(run("dev", "npm run dev")));
+    // `/` filters the tasks.
+    assert_eq!(dash.key("/"), None);
+    for c in ["x", "y"] {
+        dash.key(c);
+    }
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Tasks · /xy"), "{screen}");
+    assert!(screen.contains(" No task matches"), "{screen}");
+    assert!(screen.contains("type to filter: xy"), "{screen}");
+    dash.key("Esc");
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains(" ▸ test"), "{screen}");
+    assert_eq!(dash.key("q"), Some(Request::Quit));
+}
+
+#[test]
+fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
+    let mut dash = work_pane();
+    let finish = Request::SendToAgent {
+        block: "block:w".to_owned(),
+        text: "/rx-wrap".to_owned(),
+    };
+    let screen = render(&mut dash, 80, 30);
+    let lines: Vec<&str> = screen.lines().collect();
+    let row = lines.iter().position(|l| l.contains("Finish f")).unwrap() as u16;
+    let x = lines[row as usize]
+        .find("Finish")
+        .map(|b| lines[row as usize][..b].chars().count())
+        .unwrap() as u16;
+    // The top edge of the pill is part of the button; Finish asks first.
+    dash.press(x, row - 1);
+    assert_eq!(dash.release(x, row - 1), None);
+    assert_eq!(
+        dash.confirm.as_ref().unwrap().question,
+        "Finish this worker? (/rx-wrap)"
+    );
+    assert_eq!(dash.key("y"), Some(finish.clone()));
+    dash.press(x, row);
+    assert_eq!(
+        dash.release(0, row),
+        None,
+        "down on one button, up on another"
+    );
+    dash.hover = Some((x, row));
+    let mut hovered = Buffer::empty(Rect::new(0, 0, 80, 30));
+    dash.render(hovered.area, &mut hovered, NOW);
+    dash.hover = None;
+    let mut still = Buffer::empty(Rect::new(0, 0, 80, 30));
+    dash.render(still.area, &mut still, NOW);
+    assert_eq!(plain(&hovered), plain(&still));
+    assert_ne!(hovered, still);
+    // Delete is a wrap with the result forced: `n` or Esc sends nothing, `y` sends it.
+    for no in ["n", "Esc"] {
+        assert_eq!(dash.key("d"), None);
+        assert_eq!(
+            dash.confirm.as_ref().unwrap().question,
+            "Wrap this worker as cancelled?"
+        );
+        assert_eq!(dash.key(no), None);
+        assert!(dash.confirm.is_none());
+    }
+    assert_eq!(dash.key("f"), None);
+    assert_eq!(dash.key("y"), Some(finish));
+    assert_eq!(dash.key("d"), None);
+    assert_eq!(
+        dash.key("y"),
+        Some(Request::SendToAgent {
+            block: "block:w".to_owned(),
+            text: "/rx-wrap cancelled".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn table_columns_drop_by_order_before_the_name_falls_under_its_protection() {
+    let mut dash = master();
+    let narrow = render(&mut dash, 40, 16);
+    let row = narrow.lines().find(|l| l.contains("fix-login")).unwrap();
+    // Model (drop 1) and tab (drop 2) went; the name is whole.
+    assert!(!row.contains("opus"), "{narrow}");
+    assert!(!row.contains("open   open"), "{narrow}");
+    assert!(row.contains("fix-login"), "{narrow}");
+}
+
+#[test]
+fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
+    let mut dash = work_pane();
+    let mut task = dash.data("builtin:worker.task").cloned().unwrap();
+    task.meta
+        .insert("editor_label".to_owned(), json!("Set editor.command"));
+    task.meta.insert("editor_ready".to_owned(), json!(false));
+    dash.set_data("builtin:worker.task", task);
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Set editor.command e"), "{screen}");
+    assert_eq!(dash.key("e"), None);
+    // The focus starts on the first button that works.
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
+    );
+}
+
+#[test]
+fn the_selected_row_is_tinted_and_bold_keeping_its_colors_and_bold_only_when_unfocused() {
+    use ratatui::style::{Color, Modifier};
+    let mut dash = work_pane();
+    render(&mut dash, 80, 30);
+    let cell_of = |dash: &mut Dashboard, text: &str| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 30));
+        dash.render(buf.area, &mut buf, NOW);
+        let screen = plain(&buf);
+        let y = screen.lines().position(|l| l.contains(text)).unwrap() as u16;
+        let x = screen
+            .lines()
+            .nth(y as usize)
+            .unwrap()
+            .find('▸')
+            .map(|b| screen.lines().nth(y as usize).unwrap()[..b].chars().count())
+            .unwrap() as u16;
+        buf[(x + 2, y)].clone()
+    };
+    assert_eq!(dash.key("Tab"), None);
+    let focused = cell_of(&mut dash, "▸ dev");
+    assert_eq!(focused.bg, Color::Rgb(40, 44, 56));
+    assert!(focused.modifier.contains(Modifier::BOLD));
+    assert!(!focused.modifier.contains(Modifier::REVERSED));
+    let other = cell_of(&mut dash, "▸ test");
+    assert_eq!(other.bg, Color::Reset);
+    // Back on the buttons: the row stays selected, bold only.
+    assert_eq!(dash.key("Tab"), None);
+    let unfocused = cell_of(&mut dash, "▸ dev");
+    assert_eq!(unfocused.bg, Color::Reset);
+    assert!(unfocused.modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn a_definition_can_restyle_the_selection() {
+    use ratatui::style::{Color, Modifier};
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        LayerText {
+            file: None,
+            text: "version = 1\n[styles]\nselected = \"reverse\"\n".to_owned(),
+        },
+    ])
+    .unwrap();
+    assert_eq!(def.styles["selected"], "reverse");
+    assert_eq!(def.styles["selected_inactive"], "bold");
+    let broken = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        LayerText {
+            file: None,
+            text: "version = 1\n[styles]\nselected = \"bg:#zz0000\"\n".to_owned(),
+        },
+    ])
+    .unwrap_err();
+    assert!(
+        broken[0]
+            .to_string()
+            .contains("styles.selected: unknown style \"bg:#zz0000\""),
+        "{broken:?}"
+    );
+    let style = crate::theme::Theme::get("bold bg:#282c38 #ff0000");
+    assert_eq!(style.bg, Some(Color::Rgb(40, 44, 56)));
+    assert_eq!(style.fg, Some(Color::Rgb(255, 0, 0)));
+    assert!(style.add_modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn a_worker_being_removed_says_so_and_ignores_actions() {
+    let mut dash = master();
+    dash.set_data(
+        "builtin:workers.active",
+        records(json!([
+            {"slug": "old", "name": "old", "status": "removing", "group": "Removing", "dot": "●",
+             "tab": "open", "age": 60, "activity": "removing…", "worker": "session:s|window:9", "created_at": 1},
+        ])),
+    );
+    let screen = render(&mut dash, 80, 22);
+    assert!(screen.contains("removing…"), "{screen}");
+    assert_eq!(dash.key("1"), None);
+    assert_eq!(dash.click(10, 4), None);
+}

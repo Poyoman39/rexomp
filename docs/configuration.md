@@ -91,7 +91,7 @@ Tunable values, with their defaults.
 | `assistant.notion_seconds` | `5` | Notion poll interval |
 | `assistant.slack_seconds` | `60` | Slack poll interval |
 | `screensaver.idle_minutes` | `10` | Idle time before the screensaver (`0` = off) |
-| `ui.button_style` | `"two-tone"` | Button style, or `"outline"` |
+| `ui.button_style` | `"two-tone"` | Button design: `"top-icon"`, `"outline"`, `"pill"`, `"notch"` or `"two-tone"`; `rexomp-next dashboard demo buttons` shows them all. Applies live; an unknown name warns and uses `"two-tone"` |
 | `ui.icons` | `true` | Nerd Font icons on buttons and Work sections; `false` shows the key letter instead |
 | `ui.main_tab_prefix` | `""` | Text put before the project name in the main tab's name |
 

@@ -1,0 +1,1440 @@
+//! The dashboard definition (§18.2, §18.3): TOML layers merged by id, validated with errors that
+//! name the file and line, and compiled once for rendering. A definition is data only: no
+//! recompilation is ever needed to change what the dashboard shows (P11).
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use rexomp_domain::expr::Expr;
+use serde::Deserialize;
+use toml::{Table, Value};
+
+use crate::format::{Format, Template};
+use crate::theme::Theme;
+
+/// The embedded default: eclips' dashboard and the Work pane (§18.5).
+pub const DEFAULT: &str = include_str!("default.toml");
+
+/// Built-in sources (§18.4), computed by the host from rexomp's state.
+pub const BUILTINS: [&str; 18] = [
+    "workers.active",
+    "workers.done_week",
+    "prs",
+    "memory.index",
+    "memory.open_questions",
+    "memory.recent",
+    "inbox.pending",
+    "core.health",
+    "masters",
+    "sync_main",
+    "worker.task",
+    "agent.todo",
+    "git.status",
+    "git.commits",
+    "worker.pr",
+    "worker.tasks",
+    "worker.upstream",
+    "worker.screenshots",
+];
+
+pub const WIDGETS: [&str; 10] = [
+    "table",
+    "list",
+    "kv",
+    "meter",
+    "sparkline",
+    "text",
+    "log",
+    "badges",
+    "buttons",
+    "sections",
+];
+
+pub const ACTIONS: [&str; 12] = [
+    "refresh",
+    "jump",
+    "open_url",
+    "run",
+    "send_to_master",
+    "send_to_agent",
+    "copy",
+    "edit_dashboard",
+    "open_editor",
+    "quit",
+    "plugin",
+    "none",
+];
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub version: u32,
+    #[serde(default)]
+    pub views: BTreeMap<String, View>,
+    #[serde(default)]
+    pub panels: BTreeMap<String, Panel>,
+    #[serde(default)]
+    pub sources: BTreeMap<String, CommandSource>,
+    /// Named styles the renderer uses: `selected` (the focused row), `selected_inactive`.
+    #[serde(default)]
+    pub styles: BTreeMap<String, String>,
+}
+
+impl Definition {
+    /// The plugin a source belongs to, for `plugin:<plugin>/<source>`.
+    pub fn plugin_of(source: &str) -> Option<&str> {
+        source
+            .strip_prefix("plugin:")?
+            .split_once('/')
+            .map(|(p, _)| p)
+    }
+
+    /// Drops the panels of plugins that are not enabled, and every mention of them in layouts
+    /// and sections: a disabled plugin's panels disappear (§16.7).
+    pub fn retain_plugins(&mut self, enabled: &[String]) {
+        let off =
+            |source: &str| Self::plugin_of(source).is_some_and(|p| !enabled.iter().any(|e| e == p));
+        let gone: std::collections::BTreeSet<String> = self
+            .panels
+            .iter()
+            .filter(|(_, panel)| {
+                panel.source.as_deref().is_some_and(off)
+                    || panel.button_items.as_ref().is_some_and(|b| off(&b.source))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        self.panels.retain(|id, _| !gone.contains(id));
+        for panel in self.panels.values_mut() {
+            panel.sections.retain(|id| !gone.contains(id));
+        }
+        for view in self.views.values_mut() {
+            for layout in &mut view.layouts {
+                if let Some(root) = layout.root.without(&gone) {
+                    layout.root = root;
+                }
+            }
+        }
+    }
+}
+
+impl Node {
+    /// This node without the `gone` panels; `None` when nothing is left.
+    fn without(&self, gone: &std::collections::BTreeSet<String>) -> Option<Node> {
+        match self {
+            Node::Panel(id) => (!gone.contains(id)).then(|| self.clone()),
+            Node::Row { row, size } => {
+                let row: Vec<Node> = row.iter().filter_map(|n| n.without(gone)).collect();
+                (!row.is_empty()).then(|| Node::Row {
+                    row,
+                    size: size.clone(),
+                })
+            }
+            Node::Col { col, size } => {
+                let col: Vec<Node> = col.iter().filter_map(|n| n.without(gone)).collect();
+                (!col.is_empty()).then(|| Node::Col {
+                    col,
+                    size: size.clone(),
+                })
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct View {
+    #[serde(default)]
+    pub header: Header,
+    /// The last line: key hints; `{keys}` is what the focused zone's keys do.
+    #[serde(default)]
+    pub footer: Option<Segments>,
+    /// Keys of the whole view (`q = { action = "quit" }`).
+    #[serde(default)]
+    pub keys: BTreeMap<String, ActionSpec>,
+    /// `rounded` draws btop-style boxes (titles in the top border, footers in the bottom one);
+    /// otherwise a title rule.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub layouts: Vec<LayoutRule>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Header {
+    #[serde(default)]
+    pub left: Segments,
+    #[serde(default)]
+    pub right: Segments,
+}
+
+/// A line of text: one template, or styled parts (`[{ text = "{branch}", style = "bold green" }]`).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Segments {
+    Text(String),
+    Parts(Vec<Segment>),
+}
+
+impl Default for Segments {
+    fn default() -> Segments {
+        Segments::Text(String::new())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Segment {
+    pub text: String,
+    #[serde(default)]
+    pub style: Option<String>,
+}
+
+impl Segments {
+    /// Each part's template and style.
+    pub fn parts(&self) -> Vec<(&str, Option<&str>)> {
+        match self {
+            Segments::Text(text) => vec![(text.as_str(), None)],
+            Segments::Parts(parts) => parts
+                .iter()
+                .map(|p| (p.text.as_str(), p.style.as_deref()))
+                .collect(),
+        }
+    }
+}
+
+/// An expression may hold templates (`"{source:git.commits/meta.behind|0} > 0"`), filled
+/// before it is parsed; this checks both.
+pub fn check_expr(text: &str) -> Result<(), String> {
+    Template::check(text)?;
+    let mut plain = String::new();
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '{' => {
+                if depth == 0 {
+                    plain.push('0');
+                }
+                depth += 1;
+            }
+            '}' => depth = depth.saturating_sub(1),
+            c if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    Expr::parse(&plain).map(drop).map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutRule {
+    pub when: String,
+    pub root: Node,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Node {
+    Panel(String),
+    Row {
+        row: Vec<Node>,
+        #[serde(default)]
+        size: Option<Size>,
+    },
+    Col {
+        col: Vec<Node>,
+        #[serde(default)]
+        size: Option<Size>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Size {
+    Columns(u16),
+    Fill(String),
+    Pct {
+        pct: u16,
+        #[serde(default)]
+        min: Option<u16>,
+        #[serde(default)]
+        max: Option<u16>,
+        /// An expression over `width` and `need` (the other columns' content width) capping it.
+        #[serde(default)]
+        fit: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Panel {
+    #[serde(default)]
+    pub title: String,
+    pub widget: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub params: Table,
+    #[serde(default)]
+    pub filter: Option<String>,
+    #[serde(default)]
+    pub sort: Vec<SortKey>,
+    #[serde(default)]
+    pub height: Height,
+    #[serde(default)]
+    pub number_rows: bool,
+    #[serde(default = "Panel::none")]
+    pub empty: String,
+    #[serde(default)]
+    pub hide_when: Option<String>,
+    #[serde(default = "Panel::overflow")]
+    pub overflow: String,
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default)]
+    pub footer: Option<String>,
+    /// `rounded`, `rule` or `none` (no title, no border), else the view's frame.
+    #[serde(default)]
+    pub frame: Option<String>,
+    /// The frame's style (`cyan`).
+    #[serde(default)]
+    pub border: Option<String>,
+    /// The title's style in a frame (`bold cyan`).
+    #[serde(default)]
+    pub title_style: Option<String>,
+    /// A Nerd Font icon before the title, unless `ui.icons = false`.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// `sections`: the panels drawn one after the other inside this one, each under its title.
+    #[serde(default)]
+    pub sections: Vec<String>,
+    /// `/` types a filter over the rows; `{filter}` in templates.
+    #[serde(default)]
+    pub filterable: bool,
+    /// `buttons`: one more button per row of a source.
+    #[serde(default)]
+    pub button_items: Option<ButtonItems>,
+    /// Key hints, shown before the footer when the panel is the last of its column.
+    #[serde(default)]
+    pub hint: Option<String>,
+    /// `table`: a dim underlined row of column labels.
+    #[serde(default)]
+    pub header_row: bool,
+    #[serde(default)]
+    pub columns: Vec<Column>,
+    /// `list`: one template per item.
+    #[serde(default)]
+    pub line: Option<String>,
+    /// `list`, `badges`, `kv`: style of each item.
+    #[serde(default)]
+    pub style: Option<StyleRule>,
+    #[serde(default)]
+    pub keys: BTreeMap<String, ActionSpec>,
+    #[serde(default)]
+    pub row_action: Option<ActionSpec>,
+    /// `digits` (1–9, numbered across panels), `d` (d1–d9) or `none`.
+    #[serde(default)]
+    pub row_keys: Option<String>,
+    /// Rows grouped under headings by this field, in `groups` order; empty groups are hidden.
+    #[serde(default)]
+    pub group_by: Option<String>,
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub buttons: Vec<Button>,
+    /// `meter`, `sparkline`: the numeric field.
+    #[serde(default)]
+    pub field: Option<String>,
+    /// `log`: lines kept; `sparkline`: points.
+    #[serde(default)]
+    pub window: Option<u16>,
+    /// `log`: a substring shown in the warn style.
+    #[serde(default)]
+    pub highlight: Option<String>,
+    #[serde(default)]
+    pub remove: bool,
+}
+
+impl Panel {
+    fn none() -> String {
+        "none".to_owned()
+    }
+
+    fn overflow() -> String {
+        "… {hidden} more".to_owned()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SortKey {
+    pub field: String,
+    #[serde(default)]
+    pub order: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Height {
+    #[serde(default = "Height::one")]
+    pub min: u16,
+    /// A number of lines, or `rows` / `rows+N` (the content, plus N).
+    #[serde(default)]
+    pub max: Option<Value>,
+    #[serde(default = "Height::one_i")]
+    pub priority: i64,
+    /// Takes the room left in its column, whatever its content.
+    #[serde(default)]
+    pub fill: bool,
+}
+
+impl Default for Height {
+    fn default() -> Height {
+        Height {
+            min: 1,
+            max: None,
+            priority: 1,
+            fill: false,
+        }
+    }
+}
+
+impl Height {
+    fn one() -> u16 {
+        1
+    }
+
+    fn one_i() -> i64 {
+        1
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Column {
+    pub field: String,
+    /// The header row's label; the field name by default.
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub style: Option<StyleRule>,
+    #[serde(default)]
+    pub flex: Option<u16>,
+    /// Columns, or `content` (the longest value).
+    #[serde(default)]
+    pub max: Option<Value>,
+    #[serde(default)]
+    pub min: Option<u16>,
+    #[serde(default)]
+    pub width: Option<u16>,
+    /// Other columns are dropped (lowest `drop` first) before this one falls under it.
+    #[serde(default)]
+    pub protect: Option<u16>,
+    #[serde(default)]
+    pub drop: Option<u16>,
+    #[serde(default)]
+    pub hide_below: Option<u16>,
+    #[serde(default)]
+    pub align: Option<String>,
+    /// Value → glyph, for `format = "icon"`.
+    #[serde(default)]
+    pub icons: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum StyleRule {
+    Token(String),
+    By {
+        by: String,
+        map: BTreeMap<String, String>,
+        #[serde(default)]
+        default: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ActionSpec {
+    pub action: String,
+    /// Templated: a worker for `jump`, a URL for `open_url`, a block for `send_to_agent`.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// Templated text for `send_to_master`, `send_to_agent`, `copy`.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// `run`: argv, each item templated; no shell unless you write `sh -c`.
+    #[serde(default)]
+    pub command: Vec<String>,
+    /// `run`: in a service pane instead of a toast.
+    #[serde(default)]
+    pub pane: bool,
+    /// Asks first, with this templated question (`true` asks "Run it?").
+    #[serde(default)]
+    pub confirm: Option<Value>,
+    /// Shown only when this expression holds (buttons).
+    #[serde(default)]
+    pub when: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Button {
+    pub key: String,
+    pub label: String,
+    pub action: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub pane: bool,
+    #[serde(default)]
+    pub confirm: Option<Value>,
+    #[serde(default)]
+    pub when: Option<String>,
+    /// Its color and icon (`editor`, `pr`, `remove`, …); `action` by default.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Drawn but inactive while this expression does not hold.
+    #[serde(default)]
+    pub enabled: Option<String>,
+}
+
+/// Buttons made from a source's rows: every field is a template over the row.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ButtonItems {
+    pub source: String,
+    #[serde(default)]
+    pub filter: Option<String>,
+    pub key: String,
+    pub label: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    pub action: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub pane: bool,
+    #[serde(default)]
+    pub confirm: Option<Value>,
+}
+
+impl ButtonItems {
+    pub fn spec(&self) -> ActionSpec {
+        ActionSpec {
+            action: self.action.clone(),
+            target: self.target.clone(),
+            text: self.text.clone(),
+            command: self.command.clone(),
+            pane: self.pane,
+            confirm: self.confirm.clone(),
+            when: None,
+        }
+    }
+}
+
+impl Button {
+    pub fn spec(&self) -> ActionSpec {
+        ActionSpec {
+            action: self.action.clone(),
+            target: self.target.clone(),
+            text: self.text.clone(),
+            command: self.command.clone(),
+            pane: self.pane,
+            confirm: self.confirm.clone(),
+            when: self.when.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CommandSource {
+    pub command: Vec<String>,
+    /// `root` (the main checkout), `worktree` (a worker's) or `config`.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub every: Option<String>,
+    #[serde(default)]
+    pub on: Vec<String>,
+    #[serde(default)]
+    pub timeout: Option<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
+    #[serde(default)]
+    pub shape: Option<String>,
+    #[serde(default)]
+    pub remove: bool,
+}
+
+/// `10s`, `2m`, `1h`, or plain seconds.
+pub fn duration(text: &str) -> Option<std::time::Duration> {
+    let text = text.trim();
+    let (number, unit) = text.split_at(
+        text.find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len()),
+    );
+    let n: u64 = number.parse().ok()?;
+    let secs = match unit {
+        "" | "s" => n,
+        "m" => n * 60,
+        "h" => n * 3600,
+        "ms" => return Some(std::time::Duration::from_millis(n)),
+        _ => return None,
+    };
+    Some(std::time::Duration::from_secs(secs))
+}
+
+/// One problem, located when possible.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefError {
+    pub file: Option<PathBuf>,
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+impl fmt::Display for DefError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.file, self.line) {
+            (Some(file), Some(line)) => write!(
+                f,
+                "{}:{line}: {}",
+                file.file_name().map_or_else(
+                    || file.display().to_string(),
+                    |n| n.to_string_lossy().into_owned()
+                ),
+                self.message
+            ),
+            (Some(file), None) => write!(f, "{}: {}", file.display(), self.message),
+            _ => write!(f, "{}", self.message),
+        }
+    }
+}
+
+/// One file of the merge, in order (§18.2).
+#[derive(Clone, Debug)]
+pub struct LayerText {
+    pub file: Option<PathBuf>,
+    pub text: String,
+}
+
+pub struct Definitions;
+
+impl Definitions {
+    /// The default, then each layer that exists; a missing file is no layer.
+    pub fn layers(files: &[PathBuf]) -> Vec<LayerText> {
+        let mut layers = vec![LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        }];
+        for file in files {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                layers.push(LayerText {
+                    file: Some(file.clone()),
+                    text,
+                });
+            }
+        }
+        layers
+    }
+
+    /// Merges and validates; every problem is reported, none is applied.
+    pub fn load(layers: &[LayerText]) -> Result<Definition, Vec<DefError>> {
+        let mut merged = Table::new();
+        let mut errors = Vec::new();
+        let mut parsed = Vec::new();
+        for layer in layers {
+            match layer.text.parse::<Table>() {
+                Ok(table) => parsed.push((layer, table)),
+                Err(error) => errors.push(DefError {
+                    file: layer.file.clone(),
+                    line: error.span().map(|span| line_of(&layer.text, span.start)),
+                    message: format!("invalid TOML: {}", error.message().trim()),
+                }),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        for (_, table) in &parsed {
+            Self::merge(&mut merged, table.clone());
+        }
+        // Where each entry was last set, to locate errors.
+        let locate =
+            |section: &str, id: &str, needle: Option<&str>| -> (Option<PathBuf>, Option<usize>) {
+                for (layer, table) in parsed.iter().rev() {
+                    if table
+                        .get(section)
+                        .and_then(Value::as_table)
+                        .is_some_and(|t| t.contains_key(id))
+                    {
+                        return (
+                            layer.file.clone(),
+                            find_line(&layer.text, section, id, needle),
+                        );
+                    }
+                }
+                (None, None)
+            };
+        let mut error = |section: &str, id: &str, needle: Option<&str>, message: String| {
+            let (file, line) = locate(section, id, needle);
+            errors.push(DefError {
+                file,
+                line,
+                message,
+            });
+        };
+        let version = merged
+            .get("version")
+            .and_then(Value::as_integer)
+            .unwrap_or(1);
+        if version != 1 {
+            error(
+                "",
+                "",
+                Some("version"),
+                format!("unsupported version {version} (this rexomp reads version 1)"),
+            );
+        }
+        let mut panels = BTreeMap::new();
+        for (id, value) in merged
+            .get("panels")
+            .and_then(Value::as_table)
+            .cloned()
+            .unwrap_or_default()
+        {
+            match Panel::deserialize(value) {
+                Ok(panel) => {
+                    panels.insert(id, panel);
+                }
+                Err(e) => {
+                    let message = e.to_string();
+                    let needle = message.split('`').nth(1).map(str::to_owned);
+                    error(
+                        "panels",
+                        &id,
+                        needle.as_deref(),
+                        format!("panels.{id}: {}", first_line(&message)),
+                    );
+                }
+            }
+        }
+        let mut sources = BTreeMap::new();
+        for (id, value) in merged
+            .get("sources")
+            .and_then(Value::as_table)
+            .cloned()
+            .unwrap_or_default()
+        {
+            match CommandSource::deserialize(value) {
+                Ok(source) => {
+                    sources.insert(id, source);
+                }
+                Err(e) => {
+                    let message = e.to_string();
+                    error(
+                        "sources",
+                        &id,
+                        None,
+                        format!("sources.{id}: {}", first_line(&message)),
+                    );
+                }
+            }
+        }
+        let mut views = BTreeMap::new();
+        for (id, value) in merged
+            .get("views")
+            .and_then(Value::as_table)
+            .cloned()
+            .unwrap_or_default()
+        {
+            match View::deserialize(value) {
+                Ok(view) => {
+                    views.insert(id, view);
+                }
+                Err(e) => error(
+                    "views",
+                    &id,
+                    None,
+                    format!("views.{id}: {}", first_line(&e.to_string())),
+                ),
+            }
+        }
+        let mut styles = BTreeMap::new();
+        for (name, value) in merged
+            .get("styles")
+            .and_then(Value::as_table)
+            .cloned()
+            .unwrap_or_default()
+        {
+            match value.as_str() {
+                Some(style) => {
+                    styles.insert(name, style.to_owned());
+                }
+                None => error(
+                    "styles",
+                    &name,
+                    None,
+                    format!("styles.{name}: expected a style string like \"bold bg:#282c38\""),
+                ),
+            }
+        }
+        for key in merged
+            .keys()
+            .filter(|k| !["version", "views", "panels", "sources", "styles"].contains(&k.as_str()))
+        {
+            error(
+                "",
+                "",
+                Some(key),
+                format!("unknown key `{key}` (expected version, views, panels, sources, styles)"),
+            );
+        }
+        let definition = Definition {
+            version: 1,
+            views,
+            panels,
+            sources,
+            styles,
+        };
+        for (section, id, needle, message) in Self::check(&definition) {
+            error(section, &id, needle.as_deref(), message);
+        }
+        if errors.is_empty() {
+            Ok(definition)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Tables merge by key; `remove = true` deletes a panel or source; `layouts` replace whole.
+    fn merge(base: &mut Table, over: Table) {
+        for (key, value) in over {
+            match (base.get_mut(&key), value) {
+                (Some(Value::Table(base_table)), Value::Table(over_table)) => {
+                    if over_table.get("remove").and_then(Value::as_bool) == Some(true) {
+                        base.remove(&key);
+                        continue;
+                    }
+                    Self::merge(base_table, over_table);
+                }
+                (_, Value::Table(over_table))
+                    if over_table.get("remove").and_then(Value::as_bool) == Some(true) =>
+                {
+                    base.remove(&key);
+                }
+                (_, value) => {
+                    base.insert(key, value);
+                }
+            }
+        }
+    }
+
+    /// Semantic checks: widgets, sources, expressions, templates, formats, styles, actions,
+    /// and layouts naming panels that exist.
+    fn check(def: &Definition) -> Vec<(&'static str, String, Option<String>, String)> {
+        let mut out = Vec::new();
+        for (name, style) in &def.styles {
+            if let Err(token) = crate::theme::Theme::style(style) {
+                out.push((
+                    "styles",
+                    name.clone(),
+                    None,
+                    format!("styles.{name}: unknown style \"{token}\""),
+                ));
+            }
+        }
+        for (id, panel) in &def.panels {
+            let mut bad = |needle: &str, message: String| {
+                out.push((
+                    "panels",
+                    id.clone(),
+                    Some(needle.to_owned()),
+                    format!("panels.{id}: {message}"),
+                ));
+            };
+            if !WIDGETS.contains(&panel.widget.as_str()) {
+                bad(
+                    &panel.widget,
+                    format!(
+                        "unknown widget \"{}\" (one of {})",
+                        panel.widget,
+                        WIDGETS.join(", ")
+                    ),
+                );
+            }
+            match panel.source.as_deref() {
+                None if !["buttons", "text", "sections"].contains(&panel.widget.as_str()) => {
+                    bad("widget", "needs a source".to_owned());
+                }
+                Some(source) => {
+                    if let Err(message) = Self::source_ok(def, source) {
+                        bad(source, message);
+                    }
+                }
+                None => {}
+            }
+            for section in &panel.sections {
+                if !def.panels.contains_key(section) {
+                    bad(section, format!("section \"{section}\" is not a panel"));
+                }
+            }
+            if let Some(frame) = &panel.frame
+                && !["rounded", "rule", "none"].contains(&frame.as_str())
+            {
+                bad(
+                    frame,
+                    format!("unknown frame \"{frame}\" (rounded, rule or none)"),
+                );
+            }
+            for style in panel.border.iter().chain(panel.title_style.iter()) {
+                if let Err(token) = crate::theme::Theme::style(style) {
+                    bad(style, format!("unknown style \"{token}\""));
+                }
+            }
+            if let Some(items) = &panel.button_items {
+                if let Err(message) = Self::source_ok(def, &items.source) {
+                    bad(&items.source, message);
+                }
+                for text in [&items.key, &items.label]
+                    .into_iter()
+                    .chain(items.kind.iter())
+                {
+                    if let Err(e) = Template::check(text) {
+                        bad(text, e);
+                    }
+                }
+                if let Some(filter) = &items.filter
+                    && let Err(e) = check_expr(filter)
+                {
+                    bad(filter, format!("filter: {e}"));
+                }
+                if let Err(message) = Self::action_ok(&items.spec()) {
+                    bad(&items.action, message);
+                }
+            }
+            for (name, text) in [("filter", &panel.filter), ("hide_when", &None)] {
+                if let Some(text) = text
+                    && let Err(e) = Expr::parse(text)
+                {
+                    bad(name, format!("{name}: {e}"));
+                }
+            }
+            if let Some(hide) = &panel.hide_when
+                && !["empty", "source_missing", "never"].contains(&hide.as_str())
+                && let Err(e) = Expr::parse(hide)
+            {
+                bad("hide_when", format!("hide_when: {e}"));
+            }
+            for (name, text) in [
+                ("title", Some(&panel.title)),
+                ("header", panel.header.as_ref()),
+                ("footer", panel.footer.as_ref()),
+                ("hint", panel.hint.as_ref()),
+                ("line", panel.line.as_ref()),
+                ("overflow", Some(&panel.overflow)),
+            ] {
+                if let Some(text) = text
+                    && let Err(e) = Template::check(text)
+                {
+                    bad(name, format!("{name}: {e}"));
+                }
+            }
+            for column in &panel.columns {
+                if let Some(format) = &column.format
+                    && !Format::known(format)
+                {
+                    bad(
+                        format,
+                        format!("column {}: unknown format \"{format}\"", column.field),
+                    );
+                }
+                if let Some(align) = &column.align
+                    && align != "left"
+                    && align != "right"
+                {
+                    bad(
+                        align,
+                        format!("column {}: align is left or right", column.field),
+                    );
+                }
+                if let Some(Value::String(max)) = &column.max
+                    && max != "content"
+                {
+                    bad(
+                        max,
+                        format!("column {}: max is a number or \"content\"", column.field),
+                    );
+                }
+                if let Some(message) = Self::style_ok(column.style.as_ref()) {
+                    bad("style", format!("column {}: {message}", column.field));
+                }
+            }
+            if let Some(message) = Self::style_ok(panel.style.as_ref()) {
+                bad("style", message);
+            }
+            if let Some(max) = &panel.height.max {
+                let ok = match max {
+                    Value::Integer(n) => *n >= 0,
+                    Value::String(s) => {
+                        s == "rows"
+                            || s.strip_prefix("rows+")
+                                .is_some_and(|n| n.parse::<u16>().is_ok())
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    bad(
+                        "max",
+                        "height.max is a number, \"rows\" or \"rows+N\"".to_owned(),
+                    );
+                }
+            }
+            if let Some(keys) = &panel.row_keys
+                && !["digits", "d", "none"].contains(&keys.as_str())
+            {
+                bad(keys, "row_keys is digits, d or none".to_owned());
+            }
+            for button in &panel.buttons {
+                if let Some(kind) = &button.kind
+                    && !kind.contains('{')
+                    && crate::theme::Theme::button_kind(kind).is_none()
+                {
+                    let known: Vec<&str> =
+                        crate::theme::BUTTON_KINDS.iter().map(|(n, _)| *n).collect();
+                    bad(
+                        kind,
+                        format!(
+                            "unknown button kind \"{kind}\" (one of {})",
+                            known.join(", ")
+                        ),
+                    );
+                }
+                if let Some(enabled) = &button.enabled
+                    && let Err(e) = check_expr(enabled)
+                {
+                    bad(enabled, format!("enabled: {e}"));
+                }
+            }
+            let buttons: Vec<ActionSpec> = panel.buttons.iter().map(Button::spec).collect();
+            let actions = panel
+                .keys
+                .values()
+                .chain(panel.row_action.iter())
+                .chain(buttons.iter());
+            for action in actions {
+                if let Err(message) = Self::action_ok(action) {
+                    bad(&action.action, message);
+                }
+            }
+        }
+        for (id, source) in &def.sources {
+            let mut bad = |message: String| {
+                out.push((
+                    "sources",
+                    id.clone(),
+                    None,
+                    format!("sources.{id}: {message}"),
+                ))
+            };
+            if source.command.is_empty() {
+                bad("command is empty".to_owned());
+            }
+            for (name, value) in [("every", &source.every), ("timeout", &source.timeout)] {
+                if let Some(value) = value
+                    && duration(value).is_none()
+                {
+                    bad(format!("{name}: {value:?} is not a duration (10s, 2m, 1h)"));
+                }
+            }
+            if let Some(shape) = &source.shape
+                && !["records", "meters", "text", "lines"].contains(&shape.as_str())
+            {
+                bad(format!("shape {shape:?}: records, meters, text or lines"));
+            }
+            if let Some(cwd) = &source.cwd
+                && !["root", "worktree", "config"].contains(&cwd.as_str())
+            {
+                bad(format!("cwd {cwd:?}: root, worktree or config"));
+            }
+        }
+        for (name, view) in &def.views {
+            let footer = view.footer.clone().unwrap_or_default();
+            for (text, style) in [&view.header.left, &view.header.right, &footer]
+                .into_iter()
+                .flat_map(Segments::parts)
+            {
+                if let Some(style) = style
+                    && let Err(token) = crate::theme::Theme::style(style)
+                {
+                    out.push((
+                        "views",
+                        name.clone(),
+                        None,
+                        format!("views.{name}: unknown style \"{token}\""),
+                    ));
+                }
+                if let Err(e) = Template::check(text) {
+                    out.push((
+                        "views",
+                        name.clone(),
+                        None,
+                        format!("views.{name}.header: {e}"),
+                    ));
+                }
+            }
+            for (key, action) in &view.keys {
+                if let Err(message) = Self::action_ok(action) {
+                    out.push((
+                        "views",
+                        name.clone(),
+                        Some(key.clone()),
+                        format!("views.{name}.keys.{key}: {message}"),
+                    ));
+                }
+            }
+            if let Some(frame) = &view.frame
+                && !["rounded", "rule"].contains(&frame.as_str())
+            {
+                out.push((
+                    "views",
+                    name.clone(),
+                    None,
+                    format!("views.{name}: unknown frame \"{frame}\" (rounded or rule)"),
+                ));
+            }
+            for rule in &view.layouts {
+                if let Err(e) = Expr::parse(&rule.when) {
+                    out.push((
+                        "views",
+                        name.clone(),
+                        Some(rule.when.clone()),
+                        format!("views.{name}: when: {e}"),
+                    ));
+                }
+                let mut ids = Vec::new();
+                Self::panel_ids(&rule.root, &mut ids);
+                for id in ids {
+                    if !def.panels.contains_key(&id) {
+                        out.push((
+                            "views",
+                            name.clone(),
+                            Some(id.clone()),
+                            format!(
+                                "views.{name}: layout names panel \"{id}\", which does not exist"
+                            ),
+                        ));
+                    }
+                }
+                Self::size_ok(&rule.root, name, &mut out);
+            }
+        }
+        out
+    }
+
+    fn size_ok(
+        node: &Node,
+        view: &str,
+        out: &mut Vec<(&'static str, String, Option<String>, String)>,
+    ) {
+        if let Node::Row {
+            row: children,
+            size,
+        }
+        | Node::Col {
+            col: children,
+            size,
+        } = node
+        {
+            match size {
+                Some(Size::Fill(text)) if text != "fill" => out.push((
+                    "views",
+                    view.to_owned(),
+                    Some(text.clone()),
+                    format!("views.{view}: size {text:?}: \"fill\", a number or {{ pct = … }}"),
+                )),
+                Some(Size::Pct { fit: Some(fit), .. }) => {
+                    if let Err(e) = Expr::parse(fit) {
+                        out.push((
+                            "views",
+                            view.to_owned(),
+                            Some(fit.clone()),
+                            format!("views.{view}: fit: {e}"),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            for child in children {
+                Self::size_ok(child, view, out);
+            }
+        }
+    }
+
+    pub fn panel_ids(node: &Node, out: &mut Vec<String>) {
+        match node {
+            Node::Panel(id) => out.push(id.clone()),
+            Node::Row { row: children, .. } | Node::Col { col: children, .. } => {
+                for child in children {
+                    Self::panel_ids(child, out);
+                }
+            }
+        }
+    }
+
+    fn source_ok(def: &Definition, source: &str) -> Result<(), String> {
+        match source.split_once(':') {
+            Some(("builtin", id)) if BUILTINS.contains(&id) => Ok(()),
+            Some(("builtin", id)) => Err(format!(
+                "unknown built-in source \"{id}\" (see `rexomp-next dashboard sources`)"
+            )),
+            Some(("command", id)) if def.sources.contains_key(id) => Ok(()),
+            Some(("command", id)) => Err(format!("source command:{id} has no [sources.{id}]")),
+            Some(("plugin", id))
+                if id
+                    .split_once('/')
+                    .is_some_and(|(p, s)| !p.is_empty() && !s.is_empty()) =>
+            {
+                Ok(())
+            }
+            _ => Err(format!(
+                "source \"{source}\": builtin:<id>, command:<id> or plugin:<plugin>/<id>"
+            )),
+        }
+    }
+
+    fn style_ok(rule: Option<&StyleRule>) -> Option<String> {
+        let tokens: Vec<&String> = match rule? {
+            StyleRule::Token(token) => vec![token],
+            StyleRule::By { map, default, .. } => map.values().chain(default.iter()).collect(),
+        };
+        tokens
+            .into_iter()
+            .find_map(|spec| Theme::style(spec).err())
+            .map(|token| {
+                format!(
+                    "unknown style \"{token}\" (one of {})",
+                    Theme::TOKENS.join(", ")
+                )
+            })
+    }
+
+    fn action_ok(action: &ActionSpec) -> Result<(), String> {
+        let name = action.action.split(':').next().unwrap_or_default();
+        if name == "plugin" && !action.action.contains('/') {
+            return Err(format!(
+                "action \"{}\": plugin:<plugin>/<action>",
+                action.action
+            ));
+        }
+        if !ACTIONS.contains(&name) {
+            return Err(format!(
+                "unknown action \"{}\" (one of {})",
+                action.action,
+                ACTIONS.join(", ")
+            ));
+        }
+        if name == "run" && action.command.is_empty() {
+            return Err("action run needs a command".to_owned());
+        }
+        for text in action
+            .target
+            .iter()
+            .chain(action.text.iter())
+            .chain(action.command.iter())
+        {
+            Template::check(text)?;
+        }
+        if let Some(when) = &action.when {
+            check_expr(when).map_err(|e| format!("when: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or(text).trim()
+}
+
+fn line_of(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())].matches('\n').count() + 1
+}
+
+/// The line of `[section.id]` (or `section.id` keys), then of `needle` after it when given.
+fn find_line(text: &str, section: &str, id: &str, needle: Option<&str>) -> Option<usize> {
+    let lines: Vec<&str> = text.lines().collect();
+    let header = if section.is_empty() {
+        None
+    } else {
+        lines.iter().position(|line| {
+            let line = line.trim();
+            line.starts_with('[')
+                && (line.contains(&format!("{section}.{id}]"))
+                    || line.contains(&format!("{section}.{id}.")))
+                || line.starts_with(&format!("{section}.{id}"))
+        })
+    };
+    let start = header.unwrap_or(0);
+    if let Some(needle) = needle.filter(|n| !n.is_empty()) {
+        let end = lines
+            .iter()
+            .enumerate()
+            .skip(start + 1)
+            .find(|(_, line)| {
+                line.trim_start().starts_with('[') && !line.trim_start().starts_with("[[")
+            })
+            .map_or(lines.len(), |(i, _)| i);
+        if let Some(i) = (start..end).find(|i| lines[*i].contains(needle)) {
+            return Some(i + 1);
+        }
+    }
+    header.map(|i| i + 1)
+}
+
+/// `dashboard.toml` and `projects/<project>.toml` under `dir` (§18.2).
+pub fn files(dir: &Path, project: &str) -> Vec<PathBuf> {
+    vec![
+        dir.join("dashboard.toml"),
+        dir.join("projects").join(format!("{project}.toml")),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{DEFAULT, Definitions, LayerText};
+
+    fn layer(name: &str, text: &str) -> LayerText {
+        LayerText {
+            file: Some(PathBuf::from(format!("/c/{name}"))),
+            text: text.to_owned(),
+        }
+    }
+
+    fn default() -> LayerText {
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_default_definition_is_valid() {
+        let def = Definitions::load(&[default()]).unwrap();
+        assert!(def.panels.contains_key("active"));
+        assert!(def.views.contains_key("master") && def.views.contains_key("worker"));
+    }
+
+    #[test]
+    fn a_disabled_plugin_takes_its_panels_out_of_layouts() {
+        let mut def = Definitions::load(&[default()]).unwrap();
+        def.retain_plugins(&["usage".to_owned()]);
+        assert!(!def.panels.contains_key("deploy") && def.panels.contains_key("usage"));
+        let mut ids = Vec::new();
+        for layout in &def.views["master"].layouts {
+            Definitions::panel_ids(&layout.root, &mut ids);
+        }
+        assert!(!ids.contains(&"deploy".to_owned()) && ids.contains(&"usage".to_owned()));
+        assert!(
+            Definitions::check(&def).is_empty(),
+            "{:?}",
+            Definitions::check(&def)
+        );
+        def.retain_plugins(&[]);
+        assert!(!def.panels.contains_key("usage"));
+    }
+
+    #[test]
+    fn layers_merge_by_id_remove_entries_and_replace_layouts() {
+        let user = layer(
+            "dashboard.toml",
+            r#"
+[panels.usage]
+remove = true
+
+[panels.active]
+title = "running"
+
+[panels.mine]
+title = "mine"
+widget = "list"
+source = "command:mine"
+line = "{title}"
+
+[sources.mine]
+command = ["sh", "-c", "echo []"]
+every = "5m"
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["active", "mine"] }
+"#,
+        );
+        let def = Definitions::load(&[default(), user]).unwrap();
+        assert!(!def.panels.contains_key("usage"));
+        assert_eq!(def.panels["active"].title, "running");
+        assert_eq!(def.panels["active"].widget, "table");
+        assert_eq!(def.views["master"].layouts.len(), 1);
+        assert!(def.sources.contains_key("mine"));
+    }
+
+    #[test]
+    fn errors_name_the_file_line_and_problem() {
+        let broken = layer(
+            "dashboard.toml",
+            "[panels.prs]\ntitle = \"PRs\"\nwidget = \"tabel\"\nsource = \"command:prs\"\n\n[panels.x]\nwidget = \"list\"\nsource = \"builtin:workers.active\"\nfilter = \"status ==\"\ncolor = \"red\"\n",
+        );
+        let errors = Definitions::load(&[default(), broken]).unwrap_err();
+        let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
+        assert!(
+            text.iter()
+                .any(|e| e.starts_with("dashboard.toml:3: panels.prs: unknown widget \"tabel\"")),
+            "{text:#?}"
+        );
+        assert!(
+            text.iter().any(|e| e.starts_with(
+                "dashboard.toml:4: panels.prs: source command:prs has no [sources.prs]"
+            )),
+            "{text:#?}"
+        );
+        let syntax =
+            Definitions::load(&[default(), layer("dashboard.toml", "[panels.a\n")]).unwrap_err();
+        assert_eq!(syntax[0].line, Some(1));
+        let layout = Definitions::load(&[
+            default(),
+            layer(
+                "dashboard.toml",
+                "[[views.master.layouts]]\nwhen = \"width >\"\nroot = { col = [\"nope\"] }\n",
+            ),
+        ])
+        .unwrap_err();
+        let text: Vec<String> = layout.iter().map(ToString::to_string).collect();
+        assert!(
+            text.iter()
+                .any(|e| e.contains("when: expression ends too early")),
+            "{text:#?}"
+        );
+        assert!(
+            text.iter()
+                .any(|e| e.contains("layout names panel \"nope\"")),
+            "{text:#?}"
+        );
+    }
+}

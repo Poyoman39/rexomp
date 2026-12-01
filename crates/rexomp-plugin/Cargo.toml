@@ -6,6 +6,21 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+jiff.workspace = true
+json5.workspace = true
+rexomp-domain = { path = "../rexomp-domain" }
+rexomp-exec = { path = "../rexomp-exec" }
+rexomp-proto = { path = "../rexomp-proto" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

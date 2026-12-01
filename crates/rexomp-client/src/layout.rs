@@ -1,0 +1,336 @@
+//! Layout executor (§13.4–§13.5): applies the planner's ops through the Rex port and records
+//! panes as intents. Every pane starts as `<bin> _pane <pane_id>`; its real command waits in its
+//! spec file (§15.1), so reuse and first start are the same handoff.
+
+#[cfg(test)]
+mod tests;
+
+use std::fs::{self, File, OpenOptions};
+use std::os::fd::AsRawFd;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rexomp_domain::layout::{Layout, LayoutOp, OpenReq, RexView};
+use rexomp_domain::ops::Op;
+use rexomp_domain::ports::{PortError, Terminal};
+use rexomp_domain::state::{Pane, PaneKind, PaneState};
+use rexomp_store::paths::StateDir;
+
+use crate::lifecycle::{Ctx, Failure};
+use crate::pane::{PaneFiles, PaneSpec};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    /// A new block.
+    Opened,
+    /// A done pane took the command over.
+    Reused,
+    /// The same key's pane still runs it.
+    Running,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Opened {
+    pub pane_id: String,
+    pub block: String,
+    pub how: How,
+}
+
+pub struct LayoutExec;
+
+impl LayoutExec {
+    /// After a split, the next view may lag the answer by a moment (§13.4).
+    const VIEW_RETRY: Duration = Duration::from_millis(300);
+
+    /// Opens `spec` beside its anchor (or reuses a pane), then equalizes the columns.
+    pub fn open(ctx: &Ctx<'_>, spec: &PaneSpec) -> Result<Opened, Failure> {
+        let session = Self::session(ctx, &spec.anchor)?;
+        let _lock = LayoutLock::acquire(ctx.dir, &session);
+        // A refused split names a block or split that just went away: plan once more on a
+        // fresh view.
+        let opened = match Self::place(ctx, &session, spec)? {
+            Attempt::Done(opened) => opened,
+            Attempt::Stale(_) => match Self::place(ctx, &session, spec)? {
+                Attempt::Done(opened) => opened,
+                Attempt::Stale(error) => return Err(error.into()),
+            },
+        };
+        if opened.how == How::Opened {
+            Self::equalize_in(ctx, &session, &spec.anchor, Some(&opened.block));
+        }
+        Ok(opened)
+    }
+
+    /// The session holding `block`, asked of Rex every time (P3); `session inspect` resolves a
+    /// block of any session.
+    fn session(ctx: &Ctx<'_>, block: &str) -> Result<String, Failure> {
+        Ok(ctx.rex.session_inspect(block)?.session_id)
+    }
+
+    /// Equal heights per column beside `anchor`, against a fresh view. Nothing when the
+    /// anchor is gone.
+    pub fn equalize(ctx: &Ctx<'_>, anchor: &str) -> Result<(), Failure> {
+        let Ok(session) = Self::session(ctx, anchor) else {
+            return Ok(());
+        };
+        let _lock = LayoutLock::acquire(ctx.dir, &session);
+        Self::equalize_in(ctx, &session, anchor, None);
+        Ok(())
+    }
+
+    /// The planner's view of the tab holding `anchor`: what opening each kind would do, and the
+    /// pending resizes (`debug layout plan`).
+    pub fn plan(ctx: &Ctx<'_>, anchor: &str) -> Result<Vec<(String, Vec<LayoutOp>)>, Failure> {
+        let session = Self::session(ctx, anchor)?;
+        let view = ctx.rex.session_view(&session)?;
+        let panes = Self::live(ctx, &view)?;
+        let mut plans = Vec::new();
+        for kind in [
+            PaneKind::Agent,
+            PaneKind::Ask,
+            PaneKind::Service,
+            PaneKind::Init,
+            PaneKind::Band,
+        ] {
+            let req = OpenReq {
+                anchor: anchor.to_owned(),
+                kind,
+                key: None,
+            };
+            let ops = Layout::plan_open(&view, &panes, &req, ctx.now())
+                .map_err(|e| Failure::new(1, e.to_string()))?;
+            plans.push((format!("open {kind:?}").to_lowercase(), ops));
+        }
+        plans.push((
+            "equalize".to_owned(),
+            Layout::plan_equalize(&view, &panes, anchor),
+        ));
+        Ok(plans)
+    }
+
+    fn place(ctx: &Ctx<'_>, session: &str, spec: &PaneSpec) -> Result<Attempt, Failure> {
+        let view = ctx.rex.session_view(session)?;
+        let panes = Self::live(ctx, &view)?;
+        let req = OpenReq {
+            anchor: spec.anchor.clone(),
+            kind: spec.kind,
+            key: spec.key.clone(),
+        };
+        let ops = Layout::plan_open(&view, &panes, &req, ctx.now())
+            .map_err(|e| Failure::new(1, e.to_string()))?;
+        let row = |pane_id: &str| {
+            panes
+                .iter()
+                .find(|p| p.pane_id == pane_id)
+                .cloned()
+                .ok_or_else(|| Failure::new(1, format!("no pane {pane_id}")))
+        };
+        let op = match ops.into_iter().next() {
+            Some(op) => op,
+            // The band is already there.
+            None => {
+                let band = panes
+                    .iter()
+                    .find(|p| p.anchor == spec.anchor && p.kind == PaneKind::Band)
+                    .ok_or_else(|| Failure::new(1, "the planner returned nothing"))?;
+                return Ok(Attempt::Done(Opened {
+                    pane_id: band.pane_id.clone(),
+                    block: band.block.clone(),
+                    how: How::Running,
+                }));
+            }
+        };
+        match op {
+            LayoutOp::Noop { pane } => {
+                let pane = row(&pane)?;
+                Ok(Attempt::Done(Opened {
+                    pane_id: pane.pane_id,
+                    block: pane.block,
+                    how: How::Running,
+                }))
+            }
+            LayoutOp::Handoff { pane } => {
+                let mut pane = row(&pane)?;
+                PaneFiles::put(ctx.dir, &pane.pane_id, spec).map_err(Self::io)?;
+                let _ = ctx.rex.block_rename(&pane.block, &spec.label);
+                pane.kind = spec.kind;
+                pane.label = spec.label.clone();
+                pane.key = spec.key.clone();
+                pane.state = PaneState::Running;
+                pane.done_at = None;
+                ctx.queue(Op::PaneOpened { pane: pane.clone() })?;
+                Ok(Attempt::Done(Opened {
+                    pane_id: pane.pane_id,
+                    block: pane.block,
+                    how: How::Reused,
+                }))
+            }
+            LayoutOp::Resize { .. } => Err(Failure::new(1, "the planner returned a resize")),
+            placement @ (LayoutOp::Split { .. } | LayoutOp::NewSplit { .. }) => {
+                let pane_id = Self::new_id(ctx);
+                PaneFiles::put(ctx.dir, &pane_id, spec).map_err(Self::io)?;
+                let terminal = Terminal {
+                    label: spec.label.clone(),
+                    cwd: spec.cwd.clone(),
+                    argv: ctx.pane_argv(&[], &["_pane", &pane_id]),
+                    focus: false,
+                };
+                let created = match placement {
+                    LayoutOp::Split {
+                        target,
+                        side,
+                        ratio,
+                    } => ctx.rex.split(session, &target, side, ratio, &terminal),
+                    LayoutOp::NewSplit {
+                        anchor,
+                        dir,
+                        side,
+                        ratio,
+                    } => ctx
+                        .rex
+                        .new_split(session, &anchor, dir, side, ratio, &terminal),
+                    _ => return Err(Failure::new(1, "not a placement")),
+                };
+                let block = match created {
+                    Ok(block) => block,
+                    Err(error) => {
+                        PaneFiles::discard(ctx.dir, &pane_id);
+                        return match error {
+                            PortError::Failed { .. } => Ok(Attempt::Stale(error)),
+                            other => Err(other.into()),
+                        };
+                    }
+                };
+                ctx.queue(Op::PaneOpened {
+                    pane: Pane {
+                        pane_id: pane_id.clone(),
+                        block: block.clone(),
+                        anchor: spec.anchor.clone(),
+                        col: Layout::column(spec.kind),
+                        kind: spec.kind,
+                        label: spec.label.clone(),
+                        key: spec.key.clone(),
+                        state: PaneState::Running,
+                        done_at: None,
+                        host_pid: None,
+                        runner_pid: None,
+                        child_pgid: None,
+                        owner_pid: None,
+                        created_at: ctx.now(),
+                    },
+                })?;
+                Ok(Attempt::Done(Opened {
+                    pane_id,
+                    block,
+                    how: How::Opened,
+                }))
+            }
+        }
+    }
+
+    /// Resizes are best effort: equalize is idempotent and the next one catches up.
+    fn equalize_in(ctx: &Ctx<'_>, session: &str, anchor: &str, expect: Option<&str>) {
+        let mut view = ctx.rex.session_view(session);
+        if let (Ok(seen), Some(block)) = (&view, expect)
+            && !seen.alive(block)
+        {
+            thread::sleep(Self::VIEW_RETRY);
+            view = ctx.rex.session_view(session);
+        }
+        let Ok(view) = view else {
+            return;
+        };
+        let Ok(panes) = Self::live(ctx, &view) else {
+            return;
+        };
+        for op in Layout::plan_equalize(&view, &panes, anchor) {
+            if let LayoutOp::Resize {
+                before,
+                after,
+                dir,
+                ratio,
+            } = op
+            {
+                let _ = ctx.rex.resize_pane(session, &before, &after, dir, ratio);
+            }
+        }
+    }
+
+    /// The pane rows, minus those whose block closed in this session (queued as closed).
+    fn live(ctx: &Ctx<'_>, view: &RexView) -> Result<Vec<Pane>, Failure> {
+        let mut panes = ctx.state()?.panes;
+        let gone = Layout::prune(view, &panes);
+        for pane_id in &gone {
+            ctx.queue(Op::PaneClosed {
+                pane_id: pane_id.clone(),
+            })?;
+        }
+        panes.retain(|p| !gone.contains(&p.pane_id));
+        Ok(panes)
+    }
+
+    fn new_id(ctx: &Ctx<'_>) -> String {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        format!("pane-{:x}-{}-{n}", ctx.now(), std::process::id())
+    }
+
+    fn io(error: std::io::Error) -> Failure {
+        Failure::new(1, format!("pane spec: {error}"))
+    }
+}
+
+enum Attempt {
+    Done(Opened),
+    Stale(PortError),
+}
+
+/// Advisory `flock` serializing one session's layout effects when no core does it (§13.5).
+/// It covers Rex calls only, never state, and gives up after 1 s: equalize is idempotent.
+pub struct LayoutLock(Option<File>);
+
+impl LayoutLock {
+    const WAIT: Duration = Duration::from_secs(1);
+    const RETRY: Duration = Duration::from_millis(20);
+
+    pub fn acquire(dir: &StateDir, session: &str) -> LayoutLock {
+        let name: String = session
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let path: PathBuf = dir.path().join("locks").join(format!("layout-{name}.lock"));
+        let file = path
+            .parent()
+            .map(fs::create_dir_all)
+            .transpose()
+            .ok()
+            .and_then(|_| {
+                OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&path)
+                    .ok()
+            });
+        let Some(file) = file else {
+            return LayoutLock(None);
+        };
+        let start = Instant::now();
+        loop {
+            // SAFETY: flock(2) on a descriptor this function owns.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return LayoutLock(Some(file));
+            }
+            if start.elapsed() >= Self::WAIT {
+                return LayoutLock(None);
+            }
+            thread::sleep(Self::RETRY);
+        }
+    }
+
+    pub fn held(&self) -> bool {
+        self.0.is_some()
+    }
+}

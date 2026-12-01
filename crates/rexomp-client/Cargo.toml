@@ -6,6 +6,26 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+json5.workspace = true
+libc.workspace = true
+rexomp-config = { path = "../rexomp-config" }
+rexomp-domain = { path = "../rexomp-domain" }
+rexomp-exec = { path = "../rexomp-exec" }
+rexomp-memory = { path = "../rexomp-memory" }
+rexomp-plugin = { path = "../rexomp-plugin" }
+rexomp-proto = { path = "../rexomp-proto" }
+rexomp-store = { path = "../rexomp-store" }
+serde.workspace = true
+serde_json.workspace = true
+signal-hook.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rexomp-store = { path = "../rexomp-store", features = ["test-no-fsync"] }
+tempfile.workspace = true

@@ -1,7 +1,226 @@
-//! Subprocesses of rexomp-next (architecture §12.1).
+//! Subprocesses of rexomp-next (architecture §11, §12.1): deadlines, process groups and detached
+//! spawn.
 
-/// Commands with deadlines, capped output and process-group kill.
-pub mod cmd {}
+pub mod cmd;
 
-/// Detached spawn of background children.
-pub mod detached {}
+pub use cmd::{Cmd, ExecError, Output, Runner, System};
+
+use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+pub struct Process;
+
+impl Process {
+    /// Whether `pid` names a live process (zombies included).
+    pub fn alive(pid: u32) -> bool {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only checks that the pid exists and may be signaled.
+        let result = unsafe { libc::kill(pid, 0) };
+        result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+
+    pub fn terminate(pid: u32) -> io::Result<()> {
+        let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+        // SAFETY: plain kill(2) on a pid we were given; no memory is shared.
+        if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    /// Whether any process of group `pgid` is alive.
+    pub fn group_alive(pgid: u32) -> bool {
+        let Ok(pgid) = libc::pid_t::try_from(pgid) else {
+            return false;
+        };
+        // SAFETY: signal 0 to a process group only checks it exists.
+        let result = unsafe { libc::kill(-pgid, 0) };
+        result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+
+    /// Sends `signal` (`libc::SIGINT`, …) to every process of group `pgid`.
+    pub fn signal_group(pgid: u32, signal: i32) -> io::Result<()> {
+        let pgid = libc::pid_t::try_from(pgid).map_err(io::Error::other)?;
+        // SAFETY: plain kill(2) on a process group we were given; no memory is shared.
+        if unsafe { libc::kill(-pgid, signal) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    /// Sends `signal` to the process `pid`.
+    pub fn signal(pid: u32, signal: i32) -> io::Result<()> {
+        let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
+        // SAFETY: plain kill(2) on a pid we were given; no memory is shared.
+        if unsafe { libc::kill(pid, signal) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+/// A child that owns the terminal while it runs, as a shell's foreground job: Ctrl-C reaches it
+/// and not its parent, and its whole process group can be signalled.
+pub struct Foreground;
+
+impl Foreground {
+    /// Spawns `command` in a new process group, given the terminal when stdin is one, with SIGINT
+    /// and SIGQUIT back at their defaults (a parent may have ignored them).
+    pub fn spawn(command: &mut Command) -> io::Result<std::process::Child> {
+        // SAFETY: only async-signal-safe calls (setpgid, isatty, signal, tcsetpgrp, getpid) run
+        // between fork and exec, and they touch no memory of the parent.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setpgid(0, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::isatty(0) == 1 {
+                    libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+                    libc::tcsetpgrp(0, libc::getpid());
+                    libc::signal(libc::SIGTTOU, libc::SIG_DFL);
+                }
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                libc::signal(libc::SIGQUIT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        command.spawn()
+    }
+
+    /// Takes the terminal back for this process's group once the child is done.
+    pub fn reclaim() {
+        // SAFETY: plain libc calls on this process's own terminal and signal disposition.
+        unsafe {
+            if libc::isatty(0) == 1 {
+                let previous = libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+                libc::tcsetpgrp(0, libc::getpgrp());
+                libc::signal(libc::SIGTTOU, previous);
+            }
+        }
+    }
+}
+
+pub struct Detached;
+
+impl Detached {
+    /// Starts `program` in its own session with stdin closed and stdout and stderr appended to
+    /// `log`, and returns its pid without waiting for it. It is forked twice, so init adopts it:
+    /// a caller that then execs (the master becomes omp) would never reap it, and a zombie
+    /// still answers `kill -0`.
+    pub fn spawn<I, S>(
+        program: &Path,
+        args: I,
+        envs: &[(&str, &OsStr)],
+        cwd: &Path,
+        log: &Path,
+    ) -> io::Result<u32>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let out = Self::log(log)?;
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out);
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        let mut fds = [0; 2];
+        // SAFETY: pipe(2) writes two fds into the array we own.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        let [read, write] = fds;
+        // Both ends close on exec: the grandchild keeps neither.
+        for fd in fds {
+            // SAFETY: fcntl on fds we just created.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        // SAFETY: only async-signal-safe calls between fork and exec: fork, write, _exit, setsid.
+        unsafe {
+            command.pre_exec(move || {
+                match libc::fork() {
+                    -1 => return Err(io::Error::last_os_error()),
+                    0 => {}
+                    pid => {
+                        let bytes = pid.to_ne_bytes();
+                        libc::write(write, bytes.as_ptr().cast(), bytes.len());
+                        libc::_exit(0);
+                    }
+                }
+                if libc::setsid() == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let spawned = command.spawn();
+        // SAFETY: closing our copy of the write end; the read end is read below, then closed.
+        unsafe { libc::close(write) };
+        let result = spawned.and_then(|mut middle| {
+            // The middle process exits as soon as it has forked.
+            middle.wait()?;
+            let mut bytes = [0u8; std::mem::size_of::<libc::pid_t>()];
+            // SAFETY: reading into a buffer we own, from the pipe's read end.
+            let n = unsafe { libc::read(read, bytes.as_mut_ptr().cast(), bytes.len()) };
+            if n != bytes.len() as isize {
+                return Err(io::Error::other("the detached process did not start"));
+            }
+            u32::try_from(libc::pid_t::from_ne_bytes(bytes)).map_err(io::Error::other)
+        });
+        // SAFETY: closing the read end we own.
+        unsafe { libc::close(read) };
+        result
+    }
+
+    fn log(path: &Path) -> io::Result<File> {
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Process;
+
+    #[test]
+    fn a_detached_process_is_not_our_child() {
+        let tmp = std::env::temp_dir().join(format!("rexomp-detached-{}", std::process::id()));
+        let pid = super::Detached::spawn(
+            std::path::Path::new("/bin/sleep"),
+            ["0"],
+            &[],
+            std::path::Path::new("/"),
+            &tmp,
+        )
+        .unwrap();
+        // SAFETY: waitpid on a pid that is not our child fails with ECHILD.
+        let status =
+            unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+        assert_eq!(status, -1, "the grandchild belongs to init, not to us");
+        let _ = std::fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn this_process_is_alive_and_a_huge_pid_is_not() {
+        assert!(Process::alive(std::process::id()));
+        assert!(!Process::alive(u32::MAX));
+    }
+}

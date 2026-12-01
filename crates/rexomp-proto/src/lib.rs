@@ -3,10 +3,7 @@
 //! Serde types only; this crate does no IO.
 
 /// Client-core JSON-RPC methods and notifications (§12.7).
-pub mod rpc {}
-
-/// Core-plugin JSON-RPC methods and notifications (§16.3).
-pub mod plugin {}
+pub mod rpc;
 
 /// Major version of the client-core protocol; clients with another major stop using RPC (§12.7).
 pub const PROTOCOL_MAJOR: u32 = 1;
