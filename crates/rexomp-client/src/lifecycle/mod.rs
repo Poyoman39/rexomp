@@ -97,6 +97,7 @@ pub struct Ctx<'a> {
     pub clock: &'a dyn Clock,
     pub client: ClientInfo,
     pub env: Env,
+    pub subagent_pane_percent: u8,
     /// The enabled plugins: hooks and init sources (§16).
     pub plugins: &'a Plugins,
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rexomp_domain::layout::sim::Sim;
-use rexomp_domain::layout::{Dir, Place, RexView};
+use rexomp_domain::layout::{Dir, Layout, Place, RexView};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_domain::ports::{
     AppClient, Block, BlockPlace, Change, Created, FetchOutcome, Gh, Git, PortError, PortResult,
@@ -26,6 +26,7 @@ use super::{Console, Ctx, Env};
 pub const SESSION: &str = "session:s";
 pub const MASTER: &str = "block:master";
 pub const CLOCK: FixedClock = FixedClock(1_764_547_200_000);
+const TAB_COLUMNS: u16 = 240;
 
 #[derive(Default, Debug)]
 pub struct Lines {
@@ -307,6 +308,15 @@ impl Rex for FakeRex {
         } else {
             Err(Self::missing(block))
         }
+    }
+    fn block_columns(&self, block: &str) -> PortResult<u16> {
+        self.up()?;
+        let rect = self
+            .view()
+            .tree_of(block)
+            .and_then(|tree| tree.rect(block))
+            .ok_or_else(|| Self::missing(block))?;
+        Ok((rect.w * f64::from(TAB_COLUMNS)).round() as u16)
     }
     fn apps(&self) -> PortResult<Vec<AppClient>> {
         self.up()?;
@@ -643,6 +653,7 @@ impl Scratch {
                 block: None,
             },
             env,
+            subagent_pane_percent: Layout::DEFAULT_AGENT_COLUMN_PERCENT,
             plugins: &self.plugins,
         }
     }

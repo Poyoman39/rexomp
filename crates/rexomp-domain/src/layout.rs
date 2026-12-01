@@ -249,8 +249,20 @@ impl Layout {
     pub const EQUALIZE_DELAY_MS: u64 = 1_000;
     /// Resizes closer than this to the target are skipped.
     const TOLERANCE: f64 = 0.005;
-    pub const AGENT_COLUMN_PERCENT: u8 = 25;
-    const AREA_SHARE: f64 = 1.0 - Self::AGENT_COLUMN_PERCENT as f64 / 100.0;
+    pub const DEFAULT_AGENT_COLUMN_PERCENT: u8 = 18;
+    const MAX_AGENT_COLUMN_PERCENT: u8 = 50;
+    const MIN_AGENT_COLUMNS: u16 = 30;
+
+    pub fn fit_agent_column_percent(configured: u8, tab_columns: Option<u16>) -> u8 {
+        tab_columns
+            .filter(|columns| *columns > 0)
+            .map_or(configured, |columns| {
+                let least = (u32::from(Self::MIN_AGENT_COLUMNS) * 100).div_ceil(u32::from(columns));
+                configured
+                    .max(u8::try_from(least).unwrap_or(u8::MAX))
+                    .min(Self::MAX_AGENT_COLUMN_PERCENT)
+            })
+    }
 
     /// The column of a kind; the band has none. Asks join the subagents next to the agent.
     pub fn column(kind: PaneKind) -> Option<Column> {
@@ -332,6 +344,7 @@ impl Layout {
         panes: &[Pane],
         req: &OpenReq,
         now: u64,
+        percent: u8,
     ) -> Result<Vec<LayoutOp>, PlanError> {
         let Some(column) = Self::column(req.kind) else {
             return Self::plan_band(view, panes, &req.anchor);
@@ -355,7 +368,7 @@ impl Layout {
                 target: req.anchor.clone(),
                 side: Side::Right,
                 ratio: if band.is_none() && children.r.is_empty() {
-                    Self::AGENT_COLUMN_PERCENT
+                    percent
                 } else {
                     50
                 },
@@ -398,11 +411,16 @@ impl Layout {
     }
 
     /// Equal shares (Spec §4.2 rule 5, simplified): the agent column sits right of the anchor
-    /// with [`Self::AGENT_COLUMN_PERCENT`] of the width, the anchor and the right area share the
-    /// rest equally, and every pane of a column the same height, the band counting as one pane
-    /// on top of the right column. Ratios are the before part's leaf count over all leaves, so
-    /// Rex's rounding leaves any spare cell to the first pane.
-    pub fn plan_equalize(view: &RexView, panes: &[Pane], anchor: &str) -> Vec<LayoutOp> {
+    /// with `percent` of the width, the anchor and the right area share the rest equally, and
+    /// every pane of a column the same height, the band counting as one pane on top of the right
+    /// column. Ratios are the before part's leaf count over all leaves, so Rex's rounding leaves
+    /// any spare cell to the first pane.
+    pub fn plan_equalize(
+        view: &RexView,
+        panes: &[Pane],
+        anchor: &str,
+        percent: u8,
+    ) -> Vec<LayoutOp> {
         let Some(tree) = view.tree_of(anchor) else {
             return Vec::new();
         };
@@ -411,7 +429,11 @@ impl Layout {
         let r: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
         let band = children.band.map(|p| p.block.as_str());
         let right: Vec<&str> = r.iter().copied().chain(band).collect();
-        let area = if l.is_empty() { 1.0 } else { Self::AREA_SHARE };
+        let area = if l.is_empty() {
+            1.0
+        } else {
+            1.0 - f64::from(percent) / 100.0
+        };
         let inside = |set: &[&str], side: &[&str]| side.iter().all(|b| set.contains(b));
         let mut splits = Vec::new();
         tree.splits(&mut splits);

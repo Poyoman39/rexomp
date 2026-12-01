@@ -7,6 +7,7 @@ use crate::state::{Column, Pane, PaneKind, PaneState};
 
 const ANCHOR: &str = "block:agent";
 const EPS: f64 = 1e-6;
+const PERCENT: u8 = Layout::DEFAULT_AGENT_COLUMN_PERCENT;
 
 fn row(pane_id: &str, block: &str, kind: PaneKind) -> Pane {
     Pane {
@@ -56,14 +57,14 @@ impl World {
     fn open(&mut self, kind: PaneKind, key: Option<&str>) -> LayoutOp {
         let view = self.sim.view();
         let request = req(kind, key);
-        let ops = Layout::plan_open(&view, &self.panes, &request, self.now).unwrap();
+        let ops = Layout::plan_open(&view, &self.panes, &request, self.now, PERCENT).unwrap();
         // P3: the plan never depends on labels.
         let mut relabelled = self.panes.clone();
         for pane in &mut relabelled {
             pane.label = format!("Agent {} service init ask band", pane.pane_id.len());
         }
         assert_eq!(
-            Layout::plan_open(&view, &relabelled, &request, self.now).unwrap(),
+            Layout::plan_open(&view, &relabelled, &request, self.now, PERCENT).unwrap(),
             ops
         );
         assert_eq!(ops.len(), 1);
@@ -106,11 +107,11 @@ impl World {
     }
 
     fn equalize(&mut self) {
-        for op in Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR) {
+        for op in Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR, PERCENT) {
             self.sim.apply(&op).unwrap();
         }
         assert_eq!(
-            Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR),
+            Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR, PERCENT),
             Vec::new(),
             "equalize is idempotent"
         );
@@ -196,7 +197,7 @@ impl World {
         let area = if l.is_empty() {
             1.0
         } else {
-            Layout::AREA_SHARE
+            1.0 - f64::from(PERCENT) / 100.0
         };
         let width = if r.is_empty() && band.is_none() {
             area
@@ -241,20 +242,20 @@ impl World {
 }
 
 #[test]
-fn the_first_agent_opens_a_quarter_wide_column_right_of_the_anchor() {
+fn the_first_agent_opens_a_narrow_column_right_of_the_anchor() {
     let mut world = World::new();
     assert_eq!(
         world.open(PaneKind::Agent, None),
         LayoutOp::Split {
             target: ANCHOR.to_owned(),
             side: Side::Right,
-            ratio: Layout::AGENT_COLUMN_PERCENT,
+            ratio: PERCENT,
         }
     );
     world.check();
     let agent = world.rect(&world.panes[0].block);
-    assert!((agent.x - 0.75).abs() < EPS && (agent.w - 0.25).abs() < EPS);
-    assert!((world.rect(ANCHOR).w - 0.75).abs() < EPS);
+    assert!((agent.x - 0.82).abs() < EPS && (agent.w - 0.18).abs() < EPS);
+    assert!((world.rect(ANCHOR).w - 0.82).abs() < EPS);
     assert!((agent.h - 1.0).abs() < EPS);
 }
 
@@ -278,7 +279,7 @@ fn next_agents_stack_in_the_agent_column() {
         world
             .column(Column::L)
             .iter()
-            .all(|rect| (rect.w - 0.25).abs() < EPS && (rect.h - 0.25).abs() < EPS)
+            .all(|rect| (rect.w - 0.18).abs() < EPS && (rect.h - 0.25).abs() < EPS)
     );
 }
 
@@ -295,8 +296,8 @@ fn closing_an_agent_keeps_the_column_for_the_others() {
         world
             .column(Column::L)
             .iter()
-            .all(|rect| (rect.x - 0.375).abs() < EPS
-                && (rect.w - 0.25).abs() < EPS
+            .all(|rect| (rect.x - 0.41).abs() < EPS
+                && (rect.w - 0.18).abs() < EPS
                 && (rect.h - 0.5).abs() < EPS)
     );
     world.close("p1");
@@ -331,7 +332,7 @@ fn odd_counts_split_by_leaves_so_rounding_favors_the_first_pane() {
         world.open(PaneKind::Agent, None);
     }
     world.check();
-    let ops = Layout::plan_equalize(&world.sim.view(), &world.panes, ANCHOR);
+    let ops = Layout::plan_equalize(&world.sim.view(), &world.panes, ANCHOR, PERCENT);
     assert!(ops.is_empty());
     for rect in world.column(Column::L) {
         assert!((rect.h - 1.0 / 3.0).abs() < EPS);
@@ -383,9 +384,9 @@ fn with_a_band_or_r_panes_the_agent_column_opens_right_of_the_anchor() {
         }
     );
     world.check();
-    assert!((world.rect(ANCHOR).w - 0.375).abs() < EPS);
+    assert!((world.rect(ANCHOR).w - 0.41).abs() < EPS);
     let agent = world.rect(&world.panes[3].block);
-    assert!((agent.x - 0.375).abs() < EPS && (agent.w - 0.25).abs() < EPS);
+    assert!((agent.x - 0.41).abs() < EPS && (agent.w - 0.18).abs() < EPS);
 }
 
 #[test]
@@ -402,24 +403,24 @@ fn an_r_pane_opened_after_agents_goes_right_of_the_agent_column() {
     assert_eq!((dir, side, ratio), (Dir::Horizontal, Place::After, None));
     world.check();
     let service = world.rect(&world.panes[2].block);
-    assert!((service.x - 0.625).abs() < EPS && (service.w - 0.375).abs() < EPS);
+    assert!((service.x - 0.59).abs() < EPS && (service.w - 0.41).abs() < EPS);
     assert!((service.h - 1.0).abs() < EPS);
 }
 
 #[test]
-fn an_ask_alone_opens_the_quarter_wide_column_next_to_the_agent() {
+fn an_ask_alone_opens_the_narrow_column_next_to_the_agent() {
     let mut world = World::new();
     assert_eq!(
         world.open(PaneKind::Ask, None),
         LayoutOp::Split {
             target: ANCHOR.to_owned(),
             side: Side::Right,
-            ratio: Layout::AGENT_COLUMN_PERCENT,
+            ratio: PERCENT,
         }
     );
     world.check();
     let ask = world.rect(&world.panes[0].block);
-    assert!((ask.x - 0.75).abs() < EPS && (ask.w - 0.25).abs() < EPS);
+    assert!((ask.x - 0.82).abs() < EPS && (ask.w - 0.18).abs() < EPS);
 }
 
 #[test]
@@ -434,12 +435,23 @@ fn asks_and_subagents_share_the_column_and_services_stay_under_the_band() {
     world.check();
     let l = world.column(Column::L);
     assert_eq!(l.len(), 3);
-    assert!(l.iter().all(|rect| (rect.x - 0.375).abs() < EPS
-        && (rect.w - 0.25).abs() < EPS
+    assert!(l.iter().all(|rect| (rect.x - 0.41).abs() < EPS
+        && (rect.w - 0.18).abs() < EPS
         && (rect.h - 1.0 / 3.0).abs() < 0.01));
     let r = world.column(Column::R);
     assert_eq!(r.len(), 2);
-    assert!(r.iter().all(|rect| (rect.x - 0.625).abs() < EPS));
+    assert!(r.iter().all(|rect| (rect.x - 0.59).abs() < EPS));
+}
+
+#[test]
+fn the_agent_column_widens_to_30_columns_up_to_half_the_tab() {
+    assert_eq!(Layout::fit_agent_column_percent(18, Some(240)), 18);
+    assert_eq!(Layout::fit_agent_column_percent(18, Some(120)), 25);
+    assert_eq!(Layout::fit_agent_column_percent(18, Some(119)), 26);
+    assert_eq!(Layout::fit_agent_column_percent(18, Some(40)), 50);
+    assert_eq!(Layout::fit_agent_column_percent(18, Some(0)), 18);
+    assert_eq!(Layout::fit_agent_column_percent(18, None), 18);
+    assert_eq!(Layout::fit_agent_column_percent(40, Some(120)), 40);
 }
 
 #[test]

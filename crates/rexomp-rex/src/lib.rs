@@ -243,6 +243,13 @@ impl Rex for RexCli {
         self.run(&self.cmd(["block", "close", block])).map(drop)
     }
 
+    fn block_columns(&self, block: &str) -> PortResult<u16> {
+        self.json(
+            &self.cmd(["block", "call", "-b", block, "size"]),
+            Parse::columns,
+        )
+    }
+
     fn apps(&self) -> PortResult<Vec<AppClient>> {
         self.json(
             &self.cmd(["client", "ls", "--json", "--short=false"]),

@@ -36,7 +36,7 @@ fn rect(scratch: &Scratch, block: &str) -> Rect {
 }
 
 #[test]
-fn agents_stack_in_a_quarter_wide_column_between_the_anchor_and_the_services() {
+fn agents_stack_in_a_narrow_column_between_the_anchor_and_the_services() {
     let scratch = Scratch::new();
     let ctx = scratch.master();
     let agents: Vec<Opened> = (0..3)
@@ -47,17 +47,17 @@ fn agents_stack_in_a_quarter_wide_column_between_the_anchor_and_the_services() {
         .collect();
     assert!(agents.iter().all(|o| o.how == How::Opened));
     let anchor = rect(&scratch, MASTER);
-    assert!((anchor.w - 0.375).abs() < 1e-9 && (anchor.h - 1.0).abs() < 1e-9);
+    assert!((anchor.w - 0.41).abs() < 1e-9 && (anchor.h - 1.0).abs() < 1e-9);
     let l: Vec<Rect> = agents.iter().map(|o| rect(&scratch, &o.block)).collect();
     let r: Vec<Rect> = services.iter().map(|o| rect(&scratch, &o.block)).collect();
     assert!(l.iter().all(|rect| {
         (rect.h - 1.0 / 3.0).abs() < 1e-9
-            && (rect.w - 0.25).abs() < 1e-9
-            && (rect.x - 0.375).abs() < 1e-9
+            && (rect.w - 0.18).abs() < 1e-9
+            && (rect.x - 0.41).abs() < 1e-9
     }));
     assert!(r.iter().all(|rect| {
         (rect.h - 0.5).abs() < 1e-9
-            && (rect.x - 0.625).abs() < 1e-9
+            && (rect.x - 0.59).abs() < 1e-9
             && (rect.x + rect.w - 1.0).abs() < 1e-9
     }));
     // Each pane starts as the host, its command waiting in its spec.
@@ -143,13 +143,13 @@ fn with_services_first_the_agent_column_opens_right_of_the_anchor() {
     let agents: Vec<Opened> = (0..2)
         .map(|n| open(&ctx, PaneKind::Agent, &format!("Agent {n}"), None))
         .collect();
-    assert!((rect(&scratch, MASTER).w - 0.375).abs() < 1e-9);
+    assert!((rect(&scratch, MASTER).w - 0.41).abs() < 1e-9);
     let dev = rect(&scratch, &service.block);
     assert!(
-        (dev.x - 0.625).abs() < 1e-9 && (dev.w - 0.375).abs() < 1e-9 && (dev.h - 1.0).abs() < 1e-9
+        (dev.x - 0.59).abs() < 1e-9 && (dev.w - 0.41).abs() < 1e-9 && (dev.h - 1.0).abs() < 1e-9
     );
     assert!(agents.iter().map(|o| rect(&scratch, &o.block)).all(|rect| {
-        (rect.x - 0.375).abs() < 1e-9 && (rect.w - 0.25).abs() < 1e-9 && (rect.h - 0.5).abs() < 1e-9
+        (rect.x - 0.41).abs() < 1e-9 && (rect.w - 0.18).abs() < 1e-9 && (rect.h - 0.5).abs() < 1e-9
     }));
 }
 
@@ -163,9 +163,9 @@ fn closing_an_agent_keeps_the_column_for_the_others() {
     scratch.rex.block_close(&agents[1].block).unwrap();
     LayoutExec::equalize(&ctx, MASTER).unwrap();
     let anchor = rect(&scratch, MASTER);
-    assert!((anchor.w - 0.75).abs() < 1e-9 && (anchor.h - 1.0).abs() < 1e-9);
+    assert!((anchor.w - 0.82).abs() < 1e-9 && (anchor.h - 1.0).abs() < 1e-9);
     assert!([&agents[0], &agents[2]].iter().all(|o| {
         let rect = rect(&scratch, &o.block);
-        (rect.x - 0.75).abs() < 1e-9 && (rect.w - 0.25).abs() < 1e-9 && (rect.h - 0.5).abs() < 1e-9
+        (rect.x - 0.82).abs() < 1e-9 && (rect.w - 0.18).abs() < 1e-9 && (rect.h - 0.5).abs() < 1e-9
     }));
 }
