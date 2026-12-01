@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 
 [ -z "$(git status --porcelain)" ] || { echo "the working tree is not clean" >&2; exit 1; }
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || { echo "not on main" >&2; exit 1; }
-current=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+current=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 [ "$current" = "$version" ] || { echo "Cargo.toml is at $current, not $version" >&2; exit 1; }
 git fetch -q origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "main is not in sync with origin/main" >&2; exit 1; }
@@ -53,8 +53,18 @@ trap 'rm -f "$body"' EXIT
 
 git tag "$tag"
 git push -q origin "$tag"
-gh release create "$tag" --title "$tag" --notes-file "$body" $files
+# A version with a `-` (1.0.0-rc.1) is a pre-release: never "latest", so 0.x users are not moved.
+case "$version" in
+*-*)
+  gh release create "$tag" --title "$tag" --notes-file "$body" --prerelease $files
+  installer="https://github.com/Poyoman39/rexomp/releases/download/$tag/rexomp-installer.sh"
+  ;;
+*)
+  gh release create "$tag" --title "$tag" --notes-file "$body" $files
+  installer="https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh"
+  ;;
+esac
 
-status=$(curl -sIL -o /dev/null -w '%{http_code}' https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh)
+status=$(curl -sIL -o /dev/null -w '%{http_code}' "$installer")
 echo "Released $tag; installer URL status: $status"
 [ "$status" = 200 ]
