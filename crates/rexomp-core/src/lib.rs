@@ -1,4 +1,4 @@
-//! rexomp core daemon of rexomp-next (architecture §4.1, §5, §10.8).
+//! rexomp core daemon of rexomp (architecture §4.1, §5, §10.8).
 //!
 //! It speeds clients up but is never a gate: clients keep working when it is down.
 

@@ -1,261 +1,50 @@
-mod assistant;
-mod button;
-mod config;
-mod eclips_demo;
-mod first_start;
-mod git;
-mod github;
-mod issue;
-mod loading;
-mod loading_demo;
-mod notion;
-mod persona;
-mod plugin;
-mod preview;
-mod process;
-mod project;
-mod prompt;
-mod prompts;
-mod rex;
-mod screensaver;
-mod session;
-mod setup;
-mod startup;
-mod tasks;
-mod ticket;
-mod ui;
-mod update;
-mod view;
-mod whats_new;
-mod work;
-mod worktree;
-mod zed;
-
-use clap::{Parser, Subcommand};
-use std::error::Error;
 use std::process::ExitCode;
 
-type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
+use clap::{Parser, Subcommand};
 
+mod cli;
+
+/// Development build of rexomp's next architecture (docs/architecture.md).
 #[derive(Parser)]
-#[command(version, about)]
+#[command(name = "rexomp", version)]
 struct Cli {
+    /// Without a command: show this project's master, or start one in this Rex pane.
     #[command(subcommand)]
-    action: Option<Action>,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
-enum Action {
-    #[command(about = "Show the issues and the worktrees")]
-    Preview,
-    #[command(about = "Manage worktrees")]
-    Worktree {
-        #[command(subcommand)]
-        action: WorktreeAction,
-    },
-    #[command(about = "Print the director's omp agent address")]
-    Report,
-    #[command(
-        about = "Let an agent set up Notion (or Slack with `setup slack`) and write the config"
-    )]
-    Setup {
-        #[arg(value_parser = ["slack"])]
-        target: Option<String>,
-    },
-    #[command(about = "Show a live summary of the work in this worktree")]
-    Status,
-    #[command(about = "Print what is wrong with this Rexomp session, if anything")]
-    Doctor,
-    #[command(about = "Set the director up again in this pane, when it was closed")]
-    Repair,
-    #[command(about = "Remove the links to worktree tabs closed outside Rexomp")]
-    Clean,
-    #[command(
-        about = "Update rexomp to the latest release now",
-        visible_alias = "upgrade"
-    )]
-    Update,
-    #[command(about = "Read and update the Notion ticket of this worktree")]
-    Ticket {
-        #[command(subcommand)]
-        action: TicketAction,
-    },
-    #[command(about = "Start this worktree's project or print its url")]
-    Project {
-        #[command(subcommand)]
-        action: ProjectAction,
-    },
-    #[command(about = "Follow an omp session transcript live")]
-    View { transcript: std::path::PathBuf },
-    #[command(hide = true)]
-    LoadingDemo,
-    #[command(hide = true)]
-    EclipsDemo,
-}
-
-#[derive(Subcommand)]
-enum ProjectAction {
-    #[command(about = "Run the project in a Project pane and wait until its port answers")]
-    Start,
-    #[command(about = "Print the url of this worktree's project")]
-    Open,
-}
-
-#[derive(Subcommand)]
-enum TicketAction {
-    #[command(about = "Print the ticket's properties and its finish workflow as JSON")]
-    Show,
-    #[command(about = "Set one property to a Notion API value, after a confirmation")]
-    Set {
-        property: String,
-        value: String,
-        #[arg(long, help = "Write without asking: the user already confirmed")]
-        yes: bool,
-    },
-    #[command(about = "Check the required properties, then apply the finish workflow")]
-    Finish {
-        #[arg(long, help = "Write without asking: the user already confirmed")]
-        yes: bool,
-    },
-    #[command(about = "Post a comment on the ticket, after a confirmation")]
-    Comment {
-        #[arg(required = true)]
-        text: Vec<String>,
-        #[arg(long, help = "Post without asking: the user already confirmed")]
-        yes: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum WorktreeAction {
-    #[command(
-        about = "Create a worktree on the branch (new from main if it doesn't exist) and open it in a new tab"
-    )]
-    New {
-        branch: String,
-        #[arg(long, help = "First message for the new tab's omp")]
-        task: Option<String>,
-        #[arg(long, help = "Notion ticket URL of this work")]
-        ticket: Option<String>,
-        #[arg(long, help = "Apply the ticket's start workflow without asking")]
-        yes: bool,
-        #[arg(
-            long,
-            help = "Prepared by the assistant: no Notion write, the agent never commits"
-        )]
-        prepare: bool,
-    },
-}
-
-fn execute(action: Option<Action>) -> Result<()> {
-    let config = config::load()?;
-    persona::select(config.as_ref().and_then(|config| config.persona.as_ref()));
-    let editor = config
-        .as_ref()
-        .map_or_else(|| "zed".to_owned(), config::Config::editor);
-    let zed_tasks = config
-        .as_ref()
-        .and_then(|config| config.worktree.as_ref()?.init.as_ref()?.zed_tasks.clone());
-    let tasks = config
-        .as_ref()
-        .and_then(|config| config.worktree.as_ref()?.tasks.clone());
-    config::tune(config.as_ref());
-    let assistant = config.as_ref().and_then(|config| config.assistant.clone());
-    let max_prepared = config::tuning().assistant.max_prepared;
-    let config_found = config.is_some();
-    let theme = button::Theme::from_config(config.as_ref().and_then(|config| config.ui.as_ref()));
-    let idle_minutes = config::tuning().screensaver.idle_minutes;
-    let templates = config
-        .as_ref()
-        .and_then(|config| config.templates.clone())
-        .unwrap_or_default();
-    let github = config.as_ref().and_then(|config| config.github.clone());
-    let notion = config.and_then(|config| config.notion);
-    let active = notion.as_ref().filter(|notion| !notion.is_off());
-    let notion_required =
-        || active.ok_or("No Notion settings for this project in the Rexomp config");
-    match action {
-        None => startup::run(config_found),
-        Some(Action::Preview) => preview::run(
-            notion, github, zed_tasks, editor, templates, theme, assistant,
-        ),
-        Some(Action::Status) => work::run(editor, tasks, theme, idle_minutes),
-        Some(Action::Worktree {
-            action:
-                WorktreeAction::New {
-                    branch,
-                    task,
-                    ticket,
-                    yes,
-                    prepare,
-                },
-        }) => {
-            if prepare && worktree::prepared_count()? >= max_prepared {
-                return Err(format!(
-                    "{max_prepared} prepared worktrees already exist (assistant.max_prepared): list this one as pending"
-                )
-                .into());
-            }
-            worktree::new(
-                &worktree::Request {
-                    branch: &branch,
-                    zed_tasks: zed_tasks.as_deref(),
-                    task: task.as_deref(),
-                    ticket: ticket.as_deref(),
-                    prepare,
-                    existing: git::branch_exists(&branch),
-                },
-                active,
-                yes,
-            )
-        }
-        Some(Action::Ticket { action }) => match action {
-            TicketAction::Show => ticket::show(notion_required()?),
-            TicketAction::Set {
-                property,
-                value,
-                yes,
-            } => ticket::set(notion_required()?, &property, &value, yes),
-            TicketAction::Finish { yes } => ticket::finish(notion_required()?, yes),
-            TicketAction::Comment { text, yes } => {
-                ticket::comment(notion_required()?, &text.join(" "), yes)
-            }
-        },
-        Some(Action::Report) => {
-            println!(
-                "agent://{}",
-                rex::foreground_pid(&rex::director()?.ok_or(rex::NO_DIRECTOR)?.block_id)?
-            );
-            Ok(())
-        }
-        Some(Action::Setup { target }) => setup::run(target.is_some()),
-        Some(Action::Doctor) => startup::doctor(),
-        Some(Action::Repair) => startup::run(config_found),
-        Some(Action::Clean) => startup::clean(),
-        Some(Action::Update) => update::now(),
-        Some(Action::Project { action }) => match action {
-            ProjectAction::Start => project::start(),
-            ProjectAction::Open => project::open(),
-        },
-        Some(Action::LoadingDemo) => loading_demo::run(),
-        Some(Action::EclipsDemo) => eclips_demo::run(),
-        Some(Action::View { transcript }) => view::run(&transcript),
-    }
+enum Command {
+    Config(cli::config::Args),
+    Core(cli::core::Args),
+    Debug(cli::debug::Args),
+    Memory(cli::memory::Args),
+    Import(cli::import::Args),
+    Project(cli::project::Args),
+    Plugin(cli::plugin::Args),
+    #[command(flatten)]
+    Lifecycle(cli::lifecycle::LifecycleCommand),
+    #[command(flatten)]
+    Panes(cli::panes::PaneCommand),
+    /// `rexomp <plugin> <command>`: a command an enabled plugin contributes.
+    #[command(external_subcommand)]
+    External(Vec<String>),
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    if !matches!(
-        cli.action,
-        Some(Action::Preview | Action::Status | Action::Update | Action::View { .. })
-    ) {
-        update::run();
+    let Some(command) = Cli::parse().command else {
+        return cli::lifecycle::launch();
+    };
+    match command {
+        Command::Config(args) => cli::config::run(args),
+        Command::Core(args) => cli::core::run(args),
+        Command::Debug(args) => cli::debug::run(args),
+        Command::Memory(args) => cli::memory::run(args),
+        Command::Import(args) => cli::import::run(args),
+        Command::Project(args) => cli::project::run(args),
+        Command::Plugin(args) => cli::plugin::run(args),
+        Command::Lifecycle(command) => cli::lifecycle::run(command),
+        Command::Panes(command) => cli::panes::run(command),
+        Command::External(args) => cli::plugin::PluginCli::external(args),
     }
-    execute(cli.action).map_or_else(
-        |error| {
-            eprintln!("rexomp: {error}");
-            ExitCode::FAILURE
-        },
-        |()| ExitCode::SUCCESS,
-    )
 }

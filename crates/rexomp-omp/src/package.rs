@@ -72,7 +72,7 @@ impl LaunchPackage {
         format!("{}-{:08x}", env!("CARGO_PKG_VERSION"), hash >> 32)
     }
 
-    /// The package dir under `root` (`$XDG_DATA_HOME/rexomp-next/omp`), written only when missing:
+    /// The package dir under `root` (`$XDG_DATA_HOME/rexomp/omp`), written only when missing:
     /// files go to a temporary dir renamed into place, so readers never see half a package.
     pub fn ensure(root: &Path) -> io::Result<PathBuf> {
         let dir = root.join(Self::name());

@@ -116,7 +116,7 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
     ("plugins", Kind::Plugins),
 ];
 
-/// Settings of rexomp 0.x that share its config file; rexomp-next ignores them without a warning.
+/// Settings of rexomp 0.x that share its config file; rexomp ignores them without a warning.
 const LEGACY: &[&str] = &[
     "notion",
     "assistant",

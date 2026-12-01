@@ -339,7 +339,7 @@ impl Plugins {
         )
     }
 
-    /// `rexomp-next <plugin> <command>`: only the commands its manifest declares.
+    /// `rexomp <plugin> <command>`: only the commands its manifest declares.
     pub fn command(
         &self,
         name: &str,

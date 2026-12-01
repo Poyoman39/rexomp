@@ -4,7 +4,7 @@
 # Everything lives under a scratch dir and a scratch Rex session, both deleted at the end.
 # Usage: scripts/chaos-core.sh [workers=6] [notes=150] [pings=80]
 set -u
-BIN=${REXOMP_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/rexomp-next}
+BIN=${REXOMP_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/rexomp}
 WORKERS=${1:-6} NOTES=${2:-150} PINGS=${3:-80}
 T=$(mktemp -d /tmp/rexomp-chaos.XXXXXX)
 export REXOMP_STATE="$T/state" XDG_CONFIG_HOME="$T/config" REXOMP_BIN="$BIN"
@@ -35,7 +35,7 @@ trap cleanup EXIT
 ( while :; do
     sleep "0.$(( (RANDOM % 9) + 3 ))"
     pid=$(cat "$REXOMP_STATE/core.lock" 2>/dev/null)
-    [ -n "$pid" ] && ps -p "$pid" -o command= | grep -q 'rexomp-next core' && kill -9 "$pid" && echo kill >> "$T/kills"
+    [ -n "$pid" ] && ps -p "$pid" -o command= | grep -q 'rexomp core' && kill -9 "$pid" && echo kill >> "$T/kills"
   done ) & KILLER=$!
 
 cd "$T/repo"

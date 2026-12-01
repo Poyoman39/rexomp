@@ -992,7 +992,7 @@ plugins/examples/         deploy-panel (python), hello (bash) — docs/tests onl
 4. project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`, `<project>` being the display name (§12.4);
 5. env `REXOMP_<SECTION>__<KEY>`.
 
-There is no config file in the repo: settings are the user's, never the team's. rexomp 0.x's `<root>/.rexomp.toml` is ignored by rexomp-next.
+There is no config file in the repo: settings are the user's, never the team's. rexomp 0.x's `<root>/.rexomp.toml` is ignored by rexomp.
 
 **Merge rules:**
 
@@ -1011,7 +1011,7 @@ There is no config file in the repo: settings are the user's, never the team's. 
 **Coexistence with rexomp 0.x** until the cutover: the global file is the one rexomp 0.x reads too.
 
 - Its 0.x settings (`notion`, `assistant`, `screensaver`, `work`, `preview`, `worktree.init`, `worktree.tasks`, `worktree.init_pane_percent`, `ui.icons`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command`, `ui.button_style` and `persona.name` mean the same in both.
-- 0.x per-project tables (`[projects."<root>"]`) replace whole tables; rexomp-next deep-merges them, so an empty table no longer turns a 0.x feature off there.
+- 0.x per-project tables (`[projects."<root>"]`) replace whole tables; rexomp deep-merges them, so an empty table no longer turns a 0.x feature off there.
 
 ```toml
 [user]
@@ -1241,7 +1241,7 @@ impl Layout {                                  // times are Unix ms from the `Cl
    - A resumed subagent reclaims its view by key (rule 1).
    - A worker whose tab died gets fresh panes in the new tab.
 
-**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp-next keeps the rules above: agent views go to column L, services and init to column R, each column equalized, with the band on top. Why: with several subagents, services and the init at once, two equalized columns stay readable and are planned from IDs by tested pure code, where 0.x's fixed percentage stacks under one pane (rexomp-next has no percentages at all: every share is equal); and the Work pane is the band (§13.3), above both columns. A per-kind size override can come later as configuration (`configurable-values.md`) if the equalized split proves too small.
+**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp keeps the rules above: agent views go to column L, services and init to column R, each column equalized, with the band on top. Why: with several subagents, services and the init at once, two equalized columns stay readable and are planned from IDs by tested pure code, where 0.x's fixed percentage stacks under one pane (rexomp has no percentages at all: every share is equal); and the Work pane is the band (§13.3), above both columns. A per-kind size override can come later as configuration (`configurable-values.md`) if the equalized split proves too small.
 
 ### 13.3 Band (dashboard or Work pane)
 
@@ -1296,7 +1296,7 @@ The validated decision said to load the extension with `--plugin-dir`. A probe o
 - `-e <pkg dir>` (an explicit extension package) **loaded the extension and its sibling `commands/`**, un-namespaced (`/probemd`).
 - `extension-loading.md` confirms that explicit package dirs authorize sibling commands, skills, rules, prompts and hooks. `cli-reference.md` documents `--plugin-dir` only as "local plugin directory to discovery". `--no-extensions` still honors `-e`.
 
-**Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**. Until cutover, `rexomp-next` writes it under `$XDG_DATA_HOME/rexomp-next/omp/`, beside its install, so 0.x's `~/.local/share/rexomp` is never touched.
+**Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**. Until cutover, `rexomp` writes it under `$XDG_DATA_HOME/rexomp/omp/`, beside its install, so 0.x's `~/.local/share/rexomp` is never touched.
 
 - The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `commands/rx-{spawn,wrap,ask,respawn,reinit,config,dashboard}.md` and the skills `skills/rx-cli/` and `skills/rx-config/`.
 - **Every slash command and skill rexomp ships is prefixed `rx-`**, including plugin-contributed ones (§14.3). omp's built-in commands are dispatched before extension commands, so an unprefixed name can be shadowed: omp 19.4's built-in `/setup [providers]` hid a rexomp `/setup` **[verified]**. No omp 19.4 built-in starts with `rx-`.
@@ -1431,9 +1431,9 @@ flowchart LR
 - One `Plugin` trait whose methods are the JSON-RPC calls (`call(method, params, deadline)`, `command`, `notify`): built-ins and external processes are routed the same way, and the manifest's `contributes` says which calls apply. Calls are synchronous with a deadline each (the workspace has no async runtime; P1 holds through threads and deadlines).
 - No `LayoutPolicy` and no `layout` contribution: the layout gives every pane an equal share (§13.2), so there is no ratio to override.
 - Plugins come only from `$XDG_CONFIG_HOME/rexomp/plugins/<name>/`: there is no repo config (§12.3), so no repo search path either.
-- The built-ins `personas`, `scripts`, `usage` and `zed` are on by default (`plugins.enabled` default); `rexomp-next plugin enable|disable` rewrites the list through the config history.
+- The built-ins `personas`, `scripts`, `usage` and `zed` are on by default (`plugins.enabled` default); `rexomp plugin enable|disable` rewrites the list through the config history.
 - The core hosts the external plugins, one process per plugin per project, for every dashboard and CLI; it caches each `data/fetch` 5 s and fans `data/invalidate` out to subscribed dashboards (`plugin.invalidate`). A client whose core is unreachable runs the plugin itself, and stops it once the core answers again. Built-ins run in-process where they are used.
-- `/rx-<plugin>-<name>`: the omp extension registers them at load from `$STATE/plugins/omp-commands.json`, then refreshes that cache with `rexomp-next plugin omp-commands` in the background.
+- `/rx-<plugin>-<name>`: the omp extension registers them at load from `$STATE/plugins/omp-commands.json`, then refreshes that cache with `rexomp plugin omp-commands` in the background.
 - `hook/deploy` fires when the deploy source sees `prod.sha` change; `hook/masterStart` when a master registers with the core.
 - `WorkSource` has its RPC mapping but no consumer yet: the assistant policy is deferred with the Notion and Slack plugins (§16.8).
 - Built-ins keep their own deadlines (`deploy.sh` 60 s as in eclips, `omp usage` 20 s) on background threads; external plugins are capped at 30 s.
@@ -1650,10 +1650,10 @@ description = "Refresh the deploy panels"
 [[omp_commands]]
 name = "deploy-status"
 description = "Summarize the next deploy"
-template = "Run `rexomp-next deploy-panel status` and summarize it in 3 lines."
+template = "Run `rexomp deploy-panel status` and summarize it in 3 lines."
 ```
 
-Enabled with `rexomp-next plugin enable deploy-panel`, and configured with `rexomp-next config set plugins.deploy-panel.script ~/bin/deploy-status` (any command printing the eclips deploy JSON). The config then holds:
+Enabled with `rexomp plugin enable deploy-panel`, and configured with `rexomp config set plugins.deploy-panel.script ~/bin/deploy-status` (any command printing the eclips deploy JSON). The config then holds:
 
 ```toml
 [plugins]
@@ -1777,7 +1777,7 @@ End to end:
 2. Its `default_panels` land in `$STATE/cache/plugins/deploy-panel.panels.toml`, merged **below** the user's files (§18.2): here it replaces the built-in deploy panel, and the user can still move, restyle or remove it.
 3. Every dashboard (the master band, a second one, any Work pane) fetches `plugin:deploy-panel/pending` through the core: one process for all, each answer cached 5 s, refetched every `refresh_every` and on `data/invalidate`.
 4. `d1` on the todos panel calls `action/invoke` with the row; the plugin marks it done and sends `data/invalidate`, which the core fans out, so every dashboard showing the todos refetches.
-5. `rexomp-next deploy-panel status` runs `command/run` through the core and prints its `command/output` lines; `/rx-deploy-panel-deploy-status` in omp sends the template, and the agent runs that command and summarizes it.
+5. `rexomp deploy-panel status` runs `command/run` through the core and prints its `command/output` lines; `/rx-deploy-panel-deploy-status` in omp sends the template, and the agent runs that command and summarizes it.
 6. If the script hangs, the call times out after 5 s, the panel shows its last data with `stale`, and nothing else waits. If the plugin crashes, the backoff and circuit breaker of §16.6 apply. If the core goes down, each dashboard runs the plugin itself until the core answers again. If the plugin is disabled, it costs nothing and its panels disappear from the effective definition.
 
 ### 16.8 Notion and Slack plugins (deferred)
@@ -2311,7 +2311,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 ### 21.1 Strategy
 
 - The new crates land in the same repo as a workspace beside the current `src/`.
-- The new CLI builds as `rexomp-next` (`publish = false`, excluded from dist) until cutover. Each phase is one or a few reviewable PRs to `Poyoman39/rexomp`, and 0.x releases (0.10.0 already shipped) keep shipping from `src/` until then.
+- The new CLI builds as `rexomp` (`publish = false`, excluded from dist) until cutover. Each phase is one or a few reviewable PRs to `Poyoman39/rexomp`, and 0.x releases (0.10.0 already shipped) keep shipping from `src/` until then.
 - Memory decisions in `.agents/memory/` are updated in the PR that changes them (AGENTS.md):
   - `language` (workspace);
   - `director-reports` (inbox);
@@ -2327,7 +2327,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 
 | Phase | PRs | Content | Acceptance criteria | Parity rows |
 |---|---|---|---|---|
-| **0. Prerequisites** | 0a license, 0b skeleton | **License stays LGPL v3** (Apache-2.0 was tried, then reverted at the owner's request; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp-next` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.x behavior unchanged | E-T1 |
+| **0. Prerequisites** | 0a license, 0b skeleton | **License stays LGPL v3** (Apache-2.0 was tried, then reverted at the owner's request; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.x behavior unchanged | E-T1 |
 | **1. Memory + store + config + minimal core** | 1a domain + reducer (idempotent ops), 1b store: intents, overlay reads, apply loop, journal, applied index, leader lock, autostart, 1c memory, 1d config, 1e imports | §6, §12.3–§12.6, §5.1 | Overlay read-your-writes tests; fault injection at each apply step (crash → replay → identical state); dup and late intents; rejected-op path; `memory get/put` concurrent-merge tests; eclips import of a real state dir copy produces the tree; config layering tests | E-M1…E-M4, E-C1, R-C1, R-C2 |
 | **2. Spawn + wrap (+ init, sync-main, respawn, reinit, init-wait, rename, ls)** | 2a exec + git + gh + minimal rex (window, split, block close, inspect), 2b spawn + init, 2c wrap, 2d the rest | §7–§9, hooks surface (Rust only), ping written to `inbox/new/` | Every refusal of Spec §1.1 and §2.4 reproduced by tests; interrupted wrap resumable at each step (fault injection); wrap never hangs with gh blackholed; spawn returns ≤500 ms + git; **with the core killed**: spawn, `ls` and wrap still work through intents and the overlay, and apply in order on restart | E-W1…E-W10, R-W1, R-W2 |
 | **3. Layout, pty, panes** | 3a full rex port + events + fixtures, 3b layout planner, 3c pane host + runner + term + view | §13, §15; confirm the `program_status` event name | Property tests green; in a scratch session: open L/R/band, reuse within 12 s, close at 15 s, equalize; service Ctrl-C exits 130; resize propagates; `kill -9` of term → pane HUP 129 | E-L1…E-L5, E-S1…E-S3 |
@@ -2335,7 +2335,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | **5. omp integration: master, ask, subagents** | 5a launch package + `-e`, 5b extension hooks, 5c launch/focus/multi-master, 5d ask + guards | §14, §5.4 | `rexomp` focuses an existing session; two masters receive disjoint pings; subagent panes open and close; named bash → service pane; ask guard blocks repo and memory writes; transcript and status pushed | E-R1…E-R6, R-D1, R-D2 |
 | **6. TUI** | 6a shell + generic widgets, 6b definition engine + default definition (dashboard + Work pane), 6c tasks runner, 6d `/rx-dashboard` agent role + `dashboard check/apply/undo/gap`, 6e screensaver + buttons | §17, §18 | Snapshot suite; key→frame ≤16 ms; no redraw while idle; offline header; the default definition reproduces eclips' dashboard exactly; the §18.7 request works end to end without rebuilding; an invalid edit never breaks a live dashboard | E-D1…E-D7, R-U1…R-U6 |
 | **7. Plugins** | 7a host + manifest + supervision, 7b scripts/zed/usage/personas built-ins as plugins, 7c CLI/omp command contribution, setup steps, assistant policy | §16, §19 | The deploy-panel example works end to end; crash/timeout tests; disabled plugin = no process; deploy JSON contract parity | E-P1, E-D4, R-X1…R-X4 |
-| **8. Cutover + release** | 8a remove `src/`, rename bin, 8b self-update policy + what's new, 8c docs | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 1.0.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
+| **8. Cutover + release** | 8a remove `src/`, rename bin (**done**: 1.0.0-rc.1, a pre-release without self-update), 8b self-update policy + what's new, 8c docs | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 1.0.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
 
 ### 21.3 Parity checklist
 
@@ -2470,7 +2470,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | Rex preview API churn (`REX_SESSION` removal precedent) | layout, events | All Rex access in `rexomp-rex` with JSON fixtures; schema-tolerant parsing (`#[serde(default)]`); integration suite run on each Rex update |
 | omp extension API churn | pings, panes, status | One extension file, version-pinned launch packages, `bun build` in CI against the installed omp types; Rex `program_status` fallback |
 | pty edge cases (job control, full-screen apps, raw mode left on after a crash) | service UX | termios restore guards plus the `rexomp doctor --reset-tty` hint; real-pty tests |
-| Scope: 9 phases, rewrite of both tools | delay | Core loop first (phases 1–3 need only the minimal core, which clients never wait on); `rexomp-next` lets Jonas dog-food from phase 2 |
+| Scope: 9 phases, rewrite of both tools | delay | Core loop first (phases 1–3 need only the minimal core, which clients never wait on); `rexomp` lets Jonas dog-food from phase 2 |
 | 0.x users lose Notion features at cutover | regression for Notion users | Keep 0.x installable; ship the Notion plugin before or with the cutover if the colleague needs it (the colleague decides) |
 | Intent backlog grows while the core keeps crashing | state applies late | Overlay reads keep everything correct; `core offline · N pending` and `rexomp core status` make it visible; idempotent ops, applied index and journal; fault-injection tests in phases 1 and 4 |
 | Memory merge conflicts confusing agents | stale memory | Conflicts are rare (per-file, small files); exit 2 with markers and a prompt rule to resolve them |

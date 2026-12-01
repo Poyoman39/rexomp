@@ -1,10 +1,10 @@
 # Relaunch guard
 
-Decided for rexomp-next (`docs/architecture.md` §5.4): `rexomp` with no arguments means "take me to my project" and never refuses. With a live master, it focuses the most recently active one and exits. Otherwise, inside Rex it turns the current pane into a master, resuming the last master omp session; outside Rex it creates a session running one. `rexomp master` starts another master on purpose.
+Decided for rexomp (`docs/architecture.md` §5.4): `rexomp` with no arguments means "take me to my project" and never refuses. With a live master, it focuses the most recently active one and exits. Otherwise, inside Rex it turns the current pane into a master, resuming the last master omp session; outside Rex it creates a session running one. `rexomp master` starts another master on purpose.
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp-next.
+Still how rexomp 0.x works, until the cutover to rexomp.
 
 Launching `rexomp` in a Rex session it already set up creates nothing. It focuses the existing main tab and exits. It never duplicates the director, the preview or the session rename.
 

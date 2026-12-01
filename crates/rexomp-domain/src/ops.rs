@@ -116,7 +116,7 @@ pub enum Op {
     PaneClosed {
         pane_id: String,
     },
-    /// Debug only: a harmless keyed note to watch intents flow (`rexomp-next debug note`).
+    /// Debug only: a harmless keyed note to watch intents flow (`rexomp debug note`).
     DebugNoteSet {
         key: String,
         text: String,

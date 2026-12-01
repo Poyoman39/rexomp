@@ -1,10 +1,12 @@
 # Subagent panes
 
-Decided for rexomp-next (`docs/architecture.md` §13.2): subagent views go to the agent's left column and services and the init to the right one, both equalized, with the band (dashboard or Work pane) on top; the panes are planned from block IDs by the layout planner, reused within 12 s and closed 15 s after done.
+Status in rexomp 1.0: the 0.x extension and `omp-plugin/` dir are gone; the 1.0 extension is `omp-extension/`, written to `$XDG_DATA_HOME/rexomp/omp/`.
+
+Decided for rexomp (`docs/architecture.md` §13.2): subagent views go to the agent's left column and services and the init to the right one, both equalized, with the band (dashboard or Work pane) on top; the panes are planned from block IDs by the layout planner, reused within 12 s and closed 15 s after done.
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp-next.
+Still how rexomp 0.x works, until the cutover to rexomp.
 
 Decided for rexomp 0.x: every omp that rexomp launches (the director tab, worktree tabs, setup) loads a small omp extension, embedded in the binary, written next to the plugin folder (`omp-plugin/rexomp-extension`) at each launch and passed with `-e <dir>`. Its hooks act only in subagent sessions (`ctx.agent.kind === "sub"`, not the `advisor`) when `REX_BLOCK` is set, so they cover task subagents and `/vibe` worker sessions alike.
 

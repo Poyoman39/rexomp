@@ -90,7 +90,7 @@ mod tests {
         project: "demo",
         root: "/r",
         memory: "/s/memory",
-        bin: "rexomp-next",
+        bin: "rexomp",
         slug: "fix-x",
     };
 

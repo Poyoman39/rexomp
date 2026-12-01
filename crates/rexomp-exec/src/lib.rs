@@ -1,4 +1,4 @@
-//! Subprocesses of rexomp-next (architecture §11, §12.1): deadlines, process groups and detached
+//! Subprocesses of rexomp (architecture §11, §12.1): deadlines, process groups and detached
 //! spawn.
 
 pub mod cmd;

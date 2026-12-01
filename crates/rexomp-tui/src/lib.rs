@@ -1,4 +1,4 @@
-//! Terminal UI of rexomp-next (architecture §17, §18): one app shell for the dashboard and the
+//! Terminal UI of rexomp (architecture §17, §18): one app shell for the dashboard and the
 //! Work pane, generic widgets over data sources, and the definition engine that makes both
 //! user-editable without recompiling.
 

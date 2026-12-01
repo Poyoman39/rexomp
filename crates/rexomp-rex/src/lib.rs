@@ -1,4 +1,4 @@
-//! Rex port of rexomp-next (architecture §7.4, §12.1): the domain's [`Rex`] over the `rex` CLI.
+//! Rex port of rexomp (architecture §7.4, §12.1): the domain's [`Rex`] over the `rex` CLI.
 //! Every call passes `--timeout` and has its own 3 s deadline, and is retried once after 200 ms when
 //! Rex is replacing itself (`cannot execute`, Spec lesson 20).
 

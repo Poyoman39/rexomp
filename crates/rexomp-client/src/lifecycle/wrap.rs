@@ -116,7 +116,7 @@ impl WrapCommand {
                 "summary",
                 1,
                 format!(
-                    "write {summary_path} first: `rexomp-next memory put {summary_path} --base none`"
+                    "write {summary_path} first: `rexomp memory put {summary_path} --base none`"
                 ),
             )));
         };
@@ -283,7 +283,7 @@ impl WrapCommand {
         } else {
             let names: Vec<&str> = failed.iter().map(|step| step.name()).collect();
             console.out(&format!(
-                "wrapped {slug} ({result}), but these steps failed: {}; run `rexomp-next wrap --slug {slug}` to retry them",
+                "wrapped {slug} ({result}), but these steps failed: {}; run `rexomp wrap --slug {slug}` to retry them",
                 names.join(", ")
             ));
             WrapOutcome::Partial(failed)

@@ -1,4 +1,4 @@
-//! Extension API of rexomp-next (architecture §16).
+//! Extension API of rexomp (architecture §16).
 //!
 //! Built-in modules and external plugins answer the same calls; only enabled plugins exist.
 

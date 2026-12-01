@@ -568,7 +568,7 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
     }
 }
 
-/// `rexomp-next dashboard demo buttons`: every design in every state, side by side.
+/// `rexomp dashboard demo buttons`: every design in every state, side by side.
 pub fn demo(icons: bool, current: Option<ButtonStyle>) -> Buffer {
     let faces = [
         ("e", "Open in Zed", "editor"),

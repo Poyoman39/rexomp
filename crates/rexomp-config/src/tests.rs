@@ -40,7 +40,7 @@ impl Files for MemFiles {
 
 const GLOBAL: &str = "/home/u/.config/rexomp/config.toml";
 const PROJECT_DIR: &str = "/home/u/.config/rexomp/projects/app/config.toml";
-/// rexomp 0.x's repo file: rexomp-next reads no config from the repo.
+/// rexomp 0.x's repo file: rexomp reads no config from the repo.
 const REPO: &str = "/code/app/.rexomp.toml";
 
 fn sources(env: &[(&str, &str)]) -> Sources {

@@ -1,4 +1,4 @@
-//! State dir of rexomp-next (architecture §12.4–§12.6).
+//! State dir of rexomp (architecture §12.4–§12.6).
 //!
 //! Clients only append intents and read the overlay; the core is the only committer.
 

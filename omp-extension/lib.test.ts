@@ -84,7 +84,7 @@ describe("setup guard", () => {
 	const scope = { root, memory, cwd: root, config, ompDir };
 	test("the setup agent writes config only through the CLI, never the repo, memory or omp's config", () => {
 		const setup = { ...scope, role: "setup" };
-		expect(guard("write", { path: join(config, "config.toml") }, setup)).toContain("rexomp-next config set");
+		expect(guard("write", { path: join(config, "config.toml") }, setup)).toContain("rexomp config set");
 		expect(guard("write", { path: join(config, "projects", "demo", "init.sh") }, setup)).toContain("project script set");
 		expect(guard("write", { path: join(ompDir, "agent", "config.yml") }, setup)).toContain("never edit omp's own config");
 		expect(guard("write", { path: "package.json" }, setup)).toContain("rexomp setup: never write the repository");

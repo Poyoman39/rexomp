@@ -1,10 +1,10 @@
 # Reports to the director
 
-Decided for rexomp-next (`docs/architecture.md` §6.4): reports go through the project inbox instead of being typed into a pane. A writer (wrap, the assistant, a plugin) creates a message file; the omp extension of a master claims it with an atomic rename and delivers it as a user message. Exactly one master gets each report, even with several masters or the core down, and a report never mixes with what the user is typing.
+Decided for rexomp (`docs/architecture.md` §6.4): reports go through the project inbox instead of being typed into a pane. A writer (wrap, the assistant, a plugin) creates a message file; the omp extension of a master claims it with an atomic rename and delivers it as a user message. Exactly one master gets each report, even with several masters or the core down, and a report never mixes with what the user is typing.
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp-next.
+Still how rexomp 0.x works, until the cutover to rexomp.
 
 Reports are omp agent-to-agent messages that the work tab's agent sends to `agent://<pid>` with `write`. The director is the foreground process of the Rex block labelled Director (`rex block call -b <block> process`), looked up on each `rexomp report`, so it survives a director restart. `rexomp report` only prints the address, because omp offers no CLI to send a message from outside an omp agent.
 

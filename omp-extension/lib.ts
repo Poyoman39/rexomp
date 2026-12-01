@@ -141,12 +141,12 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 			return `rexomp dashboard: cannot tell which files this ${tool} writes; refused.`;
 		}
 		return outside.length
-			? `rexomp dashboard: only the staged definition (${allowed[0] ?? "dashboard/.staging"}) and source scripts (${allowed[1] ?? "sources/"}) may be written; refused: ${outside.join(", ")}. Run rexomp-next dashboard check, then apply.`
+			? `rexomp dashboard: only the staged definition (${allowed[0] ?? "dashboard/.staging"}) and source scripts (${allowed[1] ?? "sources/"}) may be written; refused: ${outside.join(", ")}. Run rexomp dashboard check, then apply.`
 			: undefined;
 	}
 	const config = scope.config ? targets.filter(t => insideRoot(t, scope.config!, scope.cwd)) : [];
 	if (config.length) {
-		return `rexomp: rexomp's config and project scripts change only through rexomp-next config set|unset and project script set|rm (validated, with history; /rx-config does it): ${config.join(", ")}`;
+		return `rexomp: rexomp's config and project scripts change only through rexomp config set|unset and project script set|rm (validated, with history; /rx-config does it): ${config.join(", ")}`;
 	}
 	if (scope.role === "setup" && scope.ompDir) {
 		const omp = targets.filter(t => insideRoot(t, scope.ompDir!, scope.cwd));
@@ -161,7 +161,7 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 		case "master":
 			return `rexomp master: no changes in the main checkout (${inside.join(", ")}); code changes go to a worker (/rx-spawn).`;
 		case "setup":
-			return `rexomp setup: never write the repository (${inside.join(", ")}); rexomp's settings live in its config dir, changed with rexomp-next config set and project script set.`;
+			return `rexomp setup: never write the repository (${inside.join(", ")}); rexomp's settings live in its config dir, changed with rexomp config set and project script set.`;
 		default:
 			return `rexomp ask: no code changes in the main checkout (${inside.join(", ")}). Write scratch files under /tmp; a code change needs a worker (/rx-spawn).`;
 	}
@@ -186,7 +186,7 @@ export function termRewrite(
 	return `env ${assignments.join(" ")} ${quote(bin)} term --label ${quote(input.name)} -- ${quote(input.command)}`;
 }
 
-/** A plugin's omp command (`[[omp_commands]]`), as `rexomp-next plugin omp-commands` lists it. */
+/** A plugin's omp command (`[[omp_commands]]`), as `rexomp plugin omp-commands` lists it. */
 export interface PluginCommand {
 	plugin: string;
 	name: string;

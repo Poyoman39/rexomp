@@ -73,7 +73,7 @@ fn unset_takes_zed_on_path_else_the_app_cli_else_says_how_to_set_it() {
     let nothing = fs(&[], &[]);
     let error = resolve("", "", &nothing).unwrap_err();
     assert!(
-        error.contains("rexomp-next config set editor.command"),
+        error.contains("rexomp config set editor.command"),
         "{error}"
     );
 }

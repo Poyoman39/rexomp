@@ -3,47 +3,29 @@
 </p>
 
 <p align="center">
-  <b>Your AI dev workspace in the terminal: tickets, worktrees and agents, side by side.</b>
+  <b>Your AI dev workspace in the terminal: a master agent per project, workers in their own worktrees, one shared memory.</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Poyoman39/rexomp/releases/latest"><img src="https://img.shields.io/github/v/release/Poyoman39/rexomp" alt="Latest release"></a>
+  <a href="https://github.com/Poyoman39/rexomp/releases"><img src="https://img.shields.io/github/v/release/Poyoman39/rexomp?include_prereleases" alt="Release"></a>
   <a href="COPYING.LESSER"><img src="https://img.shields.io/badge/license-LGPL--3.0-blue" alt="License: LGPL v3"></a>
 </p>
 
-## Install
+Rexomp runs on [Rex](https://www.superlogical.com/rex/docs) and [omp](https://github.com/can1357/oh-my-pi). In each project you talk to a master agent; it spawns workers, each in its own git worktree and Rex tab, keeps the project's memory, and wraps them up when they are done. A dashboard beside the master and a Work pane in each worker tab show where everything stands, and both are yours to reshape.
+
+## Install the release candidate
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/download/v1.0.0-rc.1/rexomp-installer.sh | sh
 ```
 
-The installer also installs [omp](https://github.com/can1357/oh-my-pi) if it is missing, installs [Rex](https://www.superlogical.com/rex/docs) on Linux or gives its download link on macOS, and recommends [Ardia](https://ardia.dev) for features that need a browser.
-
-## What it looks like
-
-![The main tab: the director agent on the left, your tickets and worktrees on the right](assets/screenshots/main-tab.png)
-*The main tab: talk to the director on the left, pick a ticket or a worktree on the right.*
-
-![A worktree tab: an agent working on its task, with a live summary of the work](assets/screenshots/worktree-tab.png)
-*A worktree tab: one agent on one task, and a live summary of its progress.*
-
-## What it does
-
-- **Start work from a ticket in one click.** Your Notion tickets are listed next to your worktrees; `Start work` creates a branch and gets going. → [Notion](docs/notion.md)
-- **One tab and one agent per piece of work.** Each worktree opens in its own tab with its own AI agent, so tasks never get mixed up. → [Worktrees](docs/worktrees.md)
-- **See where each task stands.** The `Work` pane shows the agent's todo list, the latest commits, the changed files and the pull request, live. → [The Work pane](docs/worktrees.md#the-work-pane)
-- **Your project's tasks one key away.** Run the dev server or the tests with a click or a number key. → [Tasks](docs/worktrees.md#tasks)
-- **An assistant that prepares fixes ahead.** New tickets and Slack mentions can start a prepared worktree; you review before anything leaves your machine. → [Assistant](docs/assistant.md)
-- **Mouse or keyboard, your choice.** Everything clickable is reachable with `Tab`, the arrows and `Enter`. → [Configuration](docs/configuration.md#keyboard)
-- **Keeps itself up to date.** Rexomp updates when it starts; `rexomp update` does it right now. → [Commands](docs/configuration.md#commands)
+1.0.0-rc.1 is a pre-release: it does not update itself, and rexomp 0.x installs keep updating within 0.x. Install a later candidate with its own line. The installer also installs omp if it is missing, and Rex on Linux.
 
 ## Quick start
 
-1. Install Rexomp with the line above.
-2. Open a Rex terminal and `cd` into your git repository.
-3. Run `rexomp`.
-
-The first start helps you connect Notion. You can skip it and add it later with `rexomp setup`.
+1. Open a Rex terminal and `cd` into your git repository.
+2. Run `rexomp`: a master agent opens with its dashboard.
+3. Ask it for work (`/rx-spawn`), talk to a worker in its tab, and `/rx-wrap` when it is done. `/rx-config` changes settings, `/rx-dashboard` reshapes the dashboard.
 
 ## Meet Pistache
 
