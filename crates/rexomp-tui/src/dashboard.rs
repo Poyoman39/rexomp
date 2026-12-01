@@ -5,8 +5,9 @@
 use std::collections::HashMap;
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
 use serde_json::{Map, Value};
 
@@ -190,6 +191,7 @@ pub struct Dashboard {
     inert: Vec<String>,
     bindings: HashMap<String, Bound>,
     hits: Vec<Hit>,
+    choices: [Rect; 2],
 }
 
 impl Dashboard {
@@ -220,6 +222,7 @@ impl Dashboard {
             inert: Vec::new(),
             bindings: HashMap::new(),
             hits: Vec::new(),
+            choices: [Rect::default(); 2],
         }
     }
 
@@ -372,7 +375,7 @@ impl Dashboard {
             self.draw_panel(built, *rect, buf, &mut number, &mut d_number, now);
         }
         if let Some(confirm) = &self.confirm {
-            Self::modal(&[confirm.question.as_str(), "[y]es / [n]o"], area, buf);
+            self.choices = Self::draw_confirm(&confirm.question, self.hover, area, buf);
         } else if self.help {
             let keys: Vec<String> = {
                 let mut keys: Vec<&String> = self.bindings.keys().collect();
@@ -1807,6 +1810,46 @@ impl Dashboard {
         bottom.draw(buf, x, last_y, rect.width, Style::default());
     }
 
+    fn draw_confirm(
+        question: &str,
+        hover: Option<(u16, u16)>,
+        area: Rect,
+        buf: &mut Buffer,
+    ) -> [Rect; 2] {
+        let [row] = Layout::vertical([Constraint::Length(6)])
+            .flex(Flex::Center)
+            .areas(area);
+        let [modal] = Layout::horizontal([Constraint::Percentage(80)])
+            .flex(Flex::Center)
+            .areas(row);
+        Clear.render(modal, buf);
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Theme::warn())
+            .title(" Confirm ");
+        let inner = block.inner(modal);
+        Paragraph::new(format!("{question} [y/N]"))
+            .wrap(Wrap { trim: true })
+            .block(block)
+            .render(modal, buf);
+        let y = inner.bottom().saturating_sub(1);
+        let yes = Rect::new(inner.x, y, 7, 1).intersection(inner);
+        let no = Rect::new(inner.x + 10, y, 6, 1).intersection(inner);
+        let yes_style = if covers(yes, hover) {
+            Theme::get("ok reverse bold")
+        } else {
+            Theme::get("ok")
+        };
+        let no_style = if covers(no, hover) {
+            Theme::get("error bold reverse")
+        } else {
+            Theme::get("error bold")
+        };
+        buf.set_stringn(yes.x, yes.y, "[ Yes ]", usize::from(yes.width), yes_style);
+        buf.set_stringn(no.x, no.y, "[ No ]", usize::from(no.width), no_style);
+        [yes, no]
+    }
+
     /// A centered box; long lines wrap to the area's width.
     fn modal(lines: &[&str], area: Rect, buf: &mut Buffer) {
         let room = usize::from(area.width.saturating_sub(4)).max(1);
@@ -1835,7 +1878,14 @@ impl Dashboard {
     pub fn key(&mut self, key: &str) -> Option<Request> {
         self.toast = None;
         if let Some(confirm) = self.confirm.take() {
-            return (key == "y" || key == "Enter").then_some(confirm.bound.request);
+            return match key {
+                "y" | "Y" => Some(confirm.bound.request),
+                "n" | "N" | "Esc" | "Enter" => None,
+                _ => {
+                    self.confirm = Some(confirm);
+                    None
+                }
+            };
         }
         if self.help {
             self.help = false;
@@ -1959,15 +2009,12 @@ impl Dashboard {
     /// The left button comes up: a click when it is still on what it went down on.
     pub fn release(&mut self, x: u16, y: u16, now: u64) -> Option<Request> {
         let down = self.pressed.take()?;
-        let same = self.hits.iter().any(|hit| {
-            let inside = |(px, py): (u16, u16)| {
-                px >= hit.area.x
-                    && px < hit.area.right()
-                    && py >= hit.area.y
-                    && py < hit.area.bottom()
-            };
-            inside(down) && inside((x, y))
-        });
+        let is_held_on = |area: Rect| covers(area, Some(down)) && covers(area, Some((x, y)));
+        let same = if self.confirm.is_some() {
+            self.choices.iter().copied().any(is_held_on)
+        } else {
+            self.hits.iter().any(|hit| is_held_on(hit.area))
+        };
         if same { self.click(x, y, now) } else { None }
     }
 
@@ -1975,6 +2022,13 @@ impl Dashboard {
     pub fn click(&mut self, x: u16, y: u16, now: u64) -> Option<Request> {
         self.toast = None;
         if self.confirm.is_some() {
+            let [yes, no] = self.choices;
+            if covers(yes, Some((x, y))) {
+                return self.confirm.take().map(|confirm| confirm.bound.request);
+            }
+            if covers(no, Some((x, y))) {
+                self.confirm = None;
+            }
             return None;
         }
         let zone = self
@@ -2021,6 +2075,9 @@ impl Dashboard {
     }
 
     pub fn has_pointer_target(&self) -> bool {
+        if self.confirm.is_some() {
+            return self.choices.iter().any(|area| covers(*area, self.hover));
+        }
         !self.covered() && self.hits.iter().any(|zone| covers(zone.area, self.hover))
     }
 
