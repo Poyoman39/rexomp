@@ -1,5 +1,4 @@
-use super::app::{App, Entry, Modal, Panel, Row};
-use crate::session::State;
+use super::app::{App, Entry, Modal, Panel, Row, WorktreeRow};
 use crate::{button, loading, ui};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -8,16 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, Paragraph, Wrap};
 use std::iter;
 
-fn to_state_span(entry: &Entry) -> Option<Span<'static>> {
-    match (&entry.worktree, &entry.tab, entry.state) {
-        (None, _, _) => Some("worktree removed".dark_gray()),
-        (Some(_), None, _) => Some("no tab".dark_gray()),
-        (Some(_), Some(_), Some(State::Working)) => Some("working".light_yellow()),
-        (Some(_), Some(_), Some(State::Waiting)) => Some("waiting".light_cyan()),
-        (Some(_), Some(_), Some(State::Finished)) => Some("finished".light_green()),
-        (Some(_), Some(_), None) => None,
-    }
-}
+const INDENT: &str = "  ";
 
 fn build_entry_item(entry: &Entry, width: usize) -> ListItem<'static> {
     let branch = if entry.worktree.is_some() {
@@ -25,13 +15,7 @@ fn build_entry_item(entry: &Entry, width: usize) -> ListItem<'static> {
     } else {
         entry.branch.clone().dark_gray()
     };
-    let head: Vec<Span<'static>> = iter::once(branch)
-        .chain(
-            to_state_span(entry)
-                .into_iter()
-                .flat_map(|state| [Span::from("  "), state]),
-        )
-        .collect();
+    let head = [Span::raw(INDENT), branch];
     let tail: Vec<Span<'static>> = entry
         .diffstat
         .iter()
@@ -96,10 +80,15 @@ fn to_fitted(text: &str, room: usize) -> String {
         .collect()
 }
 
+fn build_heading_item(title: &str, width: usize) -> ListItem<'static> {
+    ListItem::new(Line::from(to_fitted(title, width)).bold().light_yellow())
+}
+
 fn build_row_item(title: &str, suffix: Option<Span<'static>>, width: usize) -> ListItem<'static> {
-    let room = width.saturating_sub(2 + suffix.as_ref().map_or(0, Span::width));
+    let room =
+        width.saturating_sub(Span::raw(INDENT).width() + suffix.as_ref().map_or(0, Span::width));
     ListItem::new(Line::from(
-        [Span::raw("  "), Span::raw(to_fitted(title, room))]
+        [Span::raw(INDENT), Span::raw(to_fitted(title, room))]
             .into_iter()
             .chain(suffix)
             .collect::<Vec<_>>(),
@@ -269,11 +258,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         .rows
         .iter()
         .map(|row| match row {
-            Row::Heading(title) => {
-                ListItem::new(Line::from(to_fitted(title, width)).bold().light_yellow())
-            }
+            Row::Heading(title) => build_heading_item(title, width),
             Row::Error(error) => ListItem::new(Line::from(to_fitted(error, width)).red()),
-            Row::Empty(text) => ListItem::new(Line::from(format!("  {text}")).dark_gray()),
+            Row::Empty(text) => ListItem::new(Line::from(format!("{INDENT}{text}")).dark_gray()),
             Row::Issue(issue, linked) => build_row_item(
                 &issue.title,
                 linked
@@ -288,13 +275,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             ),
         })
         .collect();
-    let worktree_items = app.entries.as_ref().map_or_else(
+    let worktree_width = usize::from(worktrees.width.saturating_sub(2));
+    let worktree_items = app.worktree_rows.as_ref().map_or_else(
         |error| vec![ListItem::new(Line::from(error.clone()).red())],
-        |entries| {
-            entries
-                .iter()
-                .map(|entry| {
-                    build_entry_item(entry, usize::from(worktrees.width.saturating_sub(2)))
+        |rows| {
+            rows.iter()
+                .map(|row| match row {
+                    WorktreeRow::Heading(title) => build_heading_item(title, worktree_width),
+                    WorktreeRow::Entry(entry) => build_entry_item(entry, worktree_width),
                 })
                 .collect()
         },

@@ -1,4 +1,4 @@
-use super::app::{Entry, Row};
+use super::app::{Row, WorktreeRow};
 use crate::git::Worktree;
 use crate::github::{Pr, Thread};
 use crate::notion::Ticket;
@@ -10,7 +10,7 @@ pub enum Message {
     Refreshed {
         titles: Vec<String>,
         rows: Vec<Row>,
-        entries: Result<Vec<Entry>, String>,
+        worktree_rows: Result<Vec<WorktreeRow>, String>,
     },
     Extras {
         path: String,

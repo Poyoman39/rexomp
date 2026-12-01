@@ -1,8 +1,60 @@
-use super::Entry;
 use super::actions;
+use super::{Entry, WorktreeRow};
 use crate::rex::{self, Window};
+use crate::session::State;
 use crate::{git, session, worktree};
+use std::collections::BTreeMap;
+use std::iter;
 use std::path::Path;
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Working,
+    Waiting,
+    Finished,
+    Open,
+    NoTab,
+    Removed,
+}
+
+impl Group {
+    fn of(entry: &Entry) -> Group {
+        match (&entry.worktree, &entry.tab, entry.state) {
+            (None, _, _) => Group::Removed,
+            (Some(_), None, _) => Group::NoTab,
+            (Some(_), Some(_), Some(State::Working)) => Group::Working,
+            (Some(_), Some(_), Some(State::Waiting)) => Group::Waiting,
+            (Some(_), Some(_), Some(State::Finished)) => Group::Finished,
+            (Some(_), Some(_), None) => Group::Open,
+        }
+    }
+
+    fn get_heading(&self) -> &'static str {
+        match self {
+            Group::Working => "Working",
+            Group::Waiting => "Waiting",
+            Group::Finished => "Finished",
+            Group::Open => "Open",
+            Group::NoTab => "No tab",
+            Group::Removed => "Removed",
+        }
+    }
+}
+
+pub(super) fn group(entries: Vec<Entry>) -> Vec<WorktreeRow> {
+    entries
+        .into_iter()
+        .fold(BTreeMap::<Group, Vec<Entry>>::new(), |mut groups, entry| {
+            groups.entry(Group::of(&entry)).or_default().push(entry);
+            groups
+        })
+        .into_iter()
+        .flat_map(|(group, entries)| {
+            iter::once(WorktreeRow::Heading(group.get_heading()))
+                .chain(entries.into_iter().map(WorktreeRow::Entry))
+        })
+        .collect()
+}
 
 fn has_work_block(window: &Window, blocks: &[rex::Block]) -> bool {
     blocks
@@ -42,7 +94,7 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
                 .as_deref()
                 .and_then(|main| git::behind(&worktree.path, main))
                 .unwrap_or(0);
-            let task = matches!(state, Some(session::State::Working))
+            let task = matches!(state, Some(State::Working))
                 .then(|| session::read_todo(Path::new(&worktree.path)))
                 .flatten()
                 .and_then(|items| {

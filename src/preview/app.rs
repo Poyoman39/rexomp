@@ -71,6 +71,20 @@ pub struct Entry {
     pub task: Option<String>,
 }
 
+pub enum WorktreeRow {
+    Heading(&'static str),
+    Entry(Entry),
+}
+
+impl WorktreeRow {
+    fn get_entry(&self) -> Option<&Entry> {
+        match self {
+            WorktreeRow::Entry(entry) => Some(entry),
+            WorktreeRow::Heading(_) => None,
+        }
+    }
+}
+
 pub enum Confirmed {
     Remove { worktree: Worktree, force: bool },
     Write(ticket::Plan),
@@ -128,7 +142,7 @@ pub struct App {
     pub assistant: Option<Vec<String>>,
     pub panel: Panel,
     pub rows: Vec<Row>,
-    pub entries: Result<Vec<Entry>, String>,
+    pub worktree_rows: Result<Vec<WorktreeRow>, String>,
     pub states: [ListState; 2],
     pub modal: Option<Modal>,
     pub status: Option<(String, bool)>,
@@ -174,7 +188,7 @@ impl App {
             assistant: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
-            entries: Ok(Vec::new()),
+            worktree_rows: Ok(Vec::new()),
             states: Default::default(),
             modal: None,
             status: None,
@@ -218,7 +232,7 @@ impl App {
             };
             Message::Refreshed {
                 rows: issues::rows(notion.as_ref(), github.as_ref(), &titles, &linked),
-                entries: entries::read_entries(),
+                worktree_rows: entries::read_entries().map(entries::group),
                 titles,
             }
         });
@@ -239,12 +253,12 @@ impl App {
             Message::Refreshed {
                 titles,
                 rows,
-                entries,
+                worktree_rows,
             } => {
                 self.refreshing = false;
                 self.loaded = true;
                 self.titles = titles;
-                self.refreshed(rows, entries);
+                self.refreshed(rows, worktree_rows);
             }
             Message::Extras {
                 path,
@@ -338,7 +352,7 @@ impl App {
         }
     }
 
-    fn refreshed(&mut self, rows: Vec<Row>, entries: Result<Vec<Entry>, String>) {
+    fn refreshed(&mut self, rows: Vec<Row>, worktree_rows: Result<Vec<WorktreeRow>, String>) {
         let selected = self
             .get_selected_row()
             .and_then(Row::get_id)
@@ -346,7 +360,7 @@ impl App {
         let branch = self.entry().map(|entry| entry.branch.clone());
         let previous = self.states.each_ref().map(ListState::selected);
         self.rows = rows;
-        self.entries = entries;
+        self.worktree_rows = worktree_rows;
         let ticket_index = selected
             .and_then(|id| {
                 self.rows
@@ -356,11 +370,11 @@ impl App {
             .or_else(|| self.nearest(Panel::Issues, previous[0]));
         let worktree_index = branch
             .and_then(|branch| {
-                self.entries
+                self.worktree_rows
                     .as_ref()
                     .ok()?
                     .iter()
-                    .position(|found| found.branch == branch)
+                    .position(|row| row.get_entry().is_some_and(|found| found.branch == branch))
             })
             .or_else(|| self.nearest(Panel::Worktrees, previous[1]));
         self.states[0].select(ticket_index);
@@ -547,7 +561,11 @@ impl App {
     }
 
     pub fn entry(&self) -> Option<&Entry> {
-        self.entries.as_ref().ok()?.get(self.states[1].selected()?)
+        self.worktree_rows
+            .as_ref()
+            .ok()?
+            .get(self.states[1].selected()?)?
+            .get_entry()
     }
 
     pub fn worktree(&self) -> Option<&Worktree> {
@@ -563,7 +581,17 @@ impl App {
                 .filter(|(_, row)| row.get_id().is_some())
                 .map(|(index, _)| index)
                 .collect(),
-            Panel::Worktrees => (0..self.entries.as_ref().map_or(0, Vec::len)).collect(),
+            Panel::Worktrees => self
+                .worktree_rows
+                .as_ref()
+                .map(|rows| {
+                    rows.iter()
+                        .enumerate()
+                        .filter(|(_, row)| row.get_entry().is_some())
+                        .map(|(index, _)| index)
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
