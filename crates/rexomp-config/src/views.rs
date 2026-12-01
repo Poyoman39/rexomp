@@ -32,6 +32,8 @@ pub struct Models {
     pub master: String,
     pub worker: String,
     pub ask: String,
+    /// The setup agent; falls back to the ask model when omp lacks this role.
+    pub setup: String,
 }
 
 /// Deadlines of §12.1.
@@ -106,6 +108,7 @@ impl Config {
             master: self.string(&["models", "master"]),
             worker: self.string(&["models", "worker"]),
             ask: self.string(&["models", "ask"]),
+            setup: self.string(&["models", "setup"]),
         }
     }
 

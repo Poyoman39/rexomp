@@ -38,6 +38,7 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
             ("master", Kind::Str),
             ("worker", Kind::Str),
             ("ask", Kind::Str),
+            ("setup", Kind::Str),
         ]),
     ),
     ("spawn", Kind::Table(&[("branch_template", Kind::Str)])),

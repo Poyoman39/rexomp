@@ -120,6 +120,7 @@ fn later_layers_win_and_record_their_origin() {
             master: "env".into(),
             worker: "repo".into(),
             ask: "local".into(),
+            setup: "@rexomp-setup".into(),
         }
     );
     assert_eq!(origin(&loaded, &["user", "name"]), format!("{GLOBAL}:6:13"));

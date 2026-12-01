@@ -6,6 +6,7 @@ language = "English"
 master = "@rexomp"
 worker = "@rexomp-worker"
 ask = "@rexomp-ask"
+setup = "@rexomp-setup"
 
 [spawn]
 branch_template = "{slug}"

@@ -2307,7 +2307,10 @@ version = "0.0.0"
 dependencies = [
  "json5",
  "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3175,6 +3178,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

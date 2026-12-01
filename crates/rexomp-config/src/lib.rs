@@ -2,12 +2,16 @@
 //!
 //! Layers merge in order, later wins: defaults, the global file, its `[projects."<root>"]` tables,
 //! the project dir file, the repo's `.rexomp.toml` and `.rexomp.local.toml`, then `REXOMP_*__*`
-//! variables. Files are only read, never written. The global file is shared with rexomp 0.x, whose
-//! own settings are ignored with a note.
+//! variables. The loader only reads; `config set` and `project script set` write the user's own
+//! files through [`edit`] and [`scripts`], keeping history. The global file is shared with rexomp
+//! 0.x, whose own settings are ignored with a note and kept by every edit.
 
+pub mod edit;
+pub mod history;
 mod load;
 mod render;
 mod schema;
+pub mod scripts;
 mod tree;
 mod views;
 
