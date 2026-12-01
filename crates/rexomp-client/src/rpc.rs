@@ -143,6 +143,11 @@ impl Core {
         CoreLink::connect(dir, Self::hello("cli"))?.call(method::CORE_STATUS, ())
     }
 
+    /// The agents' last reports and Rex program states, by block (`agent.status`).
+    pub fn agent_status(dir: &StateDir) -> Option<serde_json::Value> {
+        CoreLink::connect(dir, Self::hello("cli"))?.call(method::AGENT_STATUS, ())
+    }
+
     pub fn register_master(dir: &StateDir, register: MasterRegister) -> bool {
         CoreLink::connect(dir, Self::hello("ext"))
             .is_some_and(|mut link| link.notify(method::MASTER_REGISTER, register))
