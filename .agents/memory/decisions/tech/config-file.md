@@ -1,6 +1,6 @@
 # Configuration file
 
-Decided for rexomp-next (`docs/architecture.md` §12.3): configuration is layered TOML, merged in order, later wins: built-in defaults; `$XDG_CONFIG_HOME/rexomp/config.toml`; its `[projects."<root>"]` table; `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`; the repo's committed `.rexomp.toml`; the repo's git-ignored `.rexomp.local.toml`; environment variables `REXOMP_<SECTION>__<KEY>`. Tables deep-merge, scalars and arrays replace, unknown keys warn once. The repo layers may not enable plugins or set plugin commands, and a missing file is never an error.
+Decided for rexomp-next (`docs/architecture.md` §12.3): configuration is layered TOML, merged in order, later wins: built-in defaults; `$XDG_CONFIG_HOME/rexomp/config.toml`; its `[projects."<root>"]` table; `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`; environment variables `REXOMP_<SECTION>__<KEY>`. Tables deep-merge, scalars and arrays replace, unknown keys warn once, and a missing file is never an error. Jonas decided there is no config file in the repo: no layer can come from a repository, and 0.x's `.rexomp.toml` is ignored by rexomp-next.
 
 An invalid value or file never blocks: the value or file is ignored with its location, and the lower layers apply. Rexomp-next never writes a config file. Until the cutover it shares the global file with rexomp 0.x and ignores the 0.x settings with a note.
 

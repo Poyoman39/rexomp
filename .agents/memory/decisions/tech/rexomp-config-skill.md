@@ -13,7 +13,7 @@ Decided: Create an omp skill `rexomp-config` that allows agents (director or wor
 The skill lives in `plugin/skills/rexomp-config/SKILL.md` with:
 - Frontmatter: name `rexomp-config`, description of when to use it
 - Short intro explaining the purpose
-- Rules section: guidance on editing (never create .rexomp.toml in repos without user request, keep TOML valid, don't write secrets, tell user which file changed)
+- Rules section: guidance on editing (rexomp-next reads no config from repos, keep TOML valid, don't write secrets, tell user which file changed)
 
 The full configuration documentation is not duplicated in SKILL.md. Instead, `src/plugin.rs` dynamically builds the skill at runtime by concatenating:
 1. The SKILL.md file (frontmatter, intro, rules)
