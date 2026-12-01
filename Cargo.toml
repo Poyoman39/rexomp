@@ -20,7 +20,7 @@ expect_used = "deny"
 
 [package]
 name = "rexomp"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 rust-version.workspace = true
 description = "Lightweight Rust workflow hub on top of Rex and omp: worktrees, quick tasks and Notion tickets."
