@@ -321,6 +321,20 @@ refresh_seconds = 3
 [preview]
 width_percent = 35
 
+[run]
+command = "npm run dev"
+url = "http://localhost:3000"
+
+[github]
+repo = "acme/app"
+
+[prompts]
+finish = "Wrap up"
+
+[[templates]]
+label = "Fix"
+task = "Fix the failing test"
+
 [projects."/code/app"]
 notion = {}
 editor = { command = "nvim" }
@@ -337,7 +351,7 @@ fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
     assert_eq!(loaded.warnings(), 0, "{:?}", loaded.diagnostics);
     assert_eq!(
         messages(&loaded, Severity::Note).len(),
-        9,
+        13,
         "{:?}",
         loaded.diagnostics
     );

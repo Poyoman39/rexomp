@@ -4,6 +4,6 @@ Decided for rexomp (`docs/architecture.md` §5.4, §12.4): a project may have se
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp.
+Still how rexomp 0.x works.
 
 Each Rex session maps to exactly one project, the repository rexomp was launched from (for example `my-app`), and each project to exactly one session. This is why the session is named `<project> - rexomp`.

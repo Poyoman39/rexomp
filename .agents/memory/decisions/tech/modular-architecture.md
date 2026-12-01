@@ -4,7 +4,7 @@ Decided for rexomp (`docs/architecture.md` §11, §16): modularity goes through 
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp.
+Still how rexomp 0.x works.
 
 Modularity is the guiding principle of the code. Each source or integration (Notion, git, Rex, omp) lives in its own module behind a small interface, so a source can be added, replaced or offered as a choice (for example Notion through its API or its MCP server) without touching the others.
 

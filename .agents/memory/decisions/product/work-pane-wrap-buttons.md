@@ -1,5 +1,11 @@
 # Wrap, Create PR and Delete in the Work pane
 
+Decided for rexomp 1.0: the Work pane's `Wrap` (`w`) sends `/rx-wrap` and `Delete` (`d`) sends `/rx-wrap cancelled` to the worker's agent, each after a confirmation, so wrap's own checks guard the removal. `Create PR` (`p`) replaces `Open PR` once the lookup has found no pull request.
+
+## Superseded: rexomp 0.x
+
+Still how rexomp 0.x works.
+
 Decided: the Work pane of a worktree tab has three more buttons, next to `Rebase`.
 
 - `Wrap` (`w`), always shown: sends `/rx-wrap` to the tab's `Agent` pane, the same way `Rebase` sends its prompt (same lookup, same "No agent pane in this tab" error).

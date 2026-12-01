@@ -24,7 +24,7 @@ pub(crate) enum Kind {
     Plugins,
 }
 
-type Fields = &'static [(&'static str, Kind, &'static str, &'static str)];
+pub(crate) type Fields = &'static [(&'static str, Kind, &'static str, &'static str)];
 
 const RC1: &str = "1.0.0-rc.1";
 const RC2: &str = "1.0.0-rc.2";
@@ -381,6 +381,10 @@ const LEGACY: &[&str] = &[
     "worktree.init",
     "worktree.init_pane_percent",
     "ui.main_tab_prefix",
+    "run",
+    "github",
+    "templates",
+    "prompts",
 ];
 
 /// The kind at a dotted path, for env values (`plugins.<name>.*` is free-form, so unknown).

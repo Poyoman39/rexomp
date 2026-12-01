@@ -116,10 +116,18 @@ fn detects_eclips_settings_zed_tasks_package_files_env_files_and_roles() {
         .omp_roles
         .unwrap()
         .iter()
-        .filter(|r| r.present)
-        .map(|r| r.role)
+        .map(|r| (r.role, r.present))
         .collect();
-    assert_eq!(roles, ["rexomp-worker"]);
+    assert_eq!(
+        roles,
+        [
+            ("rexomp", false),
+            ("rexomp-worker", true),
+            ("rexomp-ask", false),
+            ("rexomp-setup", false),
+            ("rexomp-dashboard", false),
+        ]
+    );
 }
 
 #[test]

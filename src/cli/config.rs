@@ -1,5 +1,6 @@
 //! `rexomp config`: inspect the layered config (§12.3), and change the user's own files
-//! (`set`, `unset`, `undo`) the way the setup agent does: validated first, with history.
+//! (`set`, `unset`, `add`, `remove`, `undo`) the way the setup agent does: validated first, with
+//! history.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Subcommand;
-use rexomp_config::edit::{ConfigEdit, Scope};
+use rexomp_config::edit::{ConfigEdit, Scope, Selector};
 use rexomp_config::{
     Diagnostic, LayerState, Loaded, Loader, Placement, Project, Severity, Sources, render,
 };
@@ -57,7 +58,29 @@ enum Command {
         #[arg(long)]
         project: bool,
     },
-    /// The previous versions kept by `set`, `unset` and `undo`.
+    /// Append an entry to a list of tables (e.g. `worktree.tasks.list`); refused if invalid.
+    Add {
+        key: String,
+        /// The entry as a JSON object: `{"label":"dev","command":"bun","args":["run","dev"]}`.
+        #[arg(long)]
+        json: String,
+        #[arg(long)]
+        project: bool,
+    },
+    /// Remove one entry from a list of tables, picked by `--match field=value` or `--index`.
+    #[command(group = clap::ArgGroup::new("pick").required(true).args(["matching", "index"]))]
+    Remove {
+        key: String,
+        /// `field=value`, e.g. `label=dev`; it must match exactly one entry.
+        #[arg(long = "match", value_name = "FIELD=VALUE")]
+        matching: Option<String>,
+        /// The entry's position, 0 for the first.
+        #[arg(long)]
+        index: Option<usize>,
+        #[arg(long)]
+        project: bool,
+    },
+    /// The previous versions kept by `set`, `unset`, `add`, `remove` and `undo`.
     EditHistory {
         #[arg(long)]
         project: bool,
@@ -95,6 +118,8 @@ pub fn run(args: Args) -> ExitCode {
 fn edit(command: Command) -> ExitCode {
     let (Command::Set { project, .. }
     | Command::Unset { project, .. }
+    | Command::Add { project, .. }
+    | Command::Remove { project, .. }
     | Command::EditHistory { project }
     | Command::Undo { project }) = &command
     else {
@@ -122,6 +147,27 @@ fn edit(command: Command) -> ExitCode {
         Command::Unset { key, .. } => edit
             .unset(&key)
             .map(|_| format!("removed {key} from {file}")),
+        Command::Add { key, json, .. } => edit
+            .add(&key, &json)
+            .map(|_| format!("added an entry to {key} in {file}")),
+        Command::Remove {
+            key,
+            matching,
+            index,
+            ..
+        } => {
+            let selector = match (matching, index) {
+                (Some(text), _) => Selector::matching(&text),
+                (None, Some(index)) => Some(Selector::Index(index)),
+                (None, None) => None,
+            };
+            let Some(selector) = selector else {
+                eprintln!("rexomp: --match takes field=value");
+                return ExitCode::from(2);
+            };
+            edit.remove_entry(&key, &selector)
+                .map(|_| format!("removed an entry from {key} in {file}"))
+        }
         Command::Undo { .. } => edit
             .undo()
             .map(|version| format!("restored {file} as it was before {}", stamp(version.at))),

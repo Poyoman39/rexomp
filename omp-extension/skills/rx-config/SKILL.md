@@ -11,7 +11,7 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 - Global by default (`~/.config/rexomp/config.toml`, shared with rexomp 0.x, whose tables are kept); `--project` for this project only (`~/.config/rexomp/projects/<project>/config.toml`). rexomp reads no config from the repo: never create a `.rexomp.toml` there (rexomp 0.x's file is ignored).
 - Never write secrets: reference environment variables or files.
 - Tell the user which file changed. New settings apply to agents and panes started afterwards; a running master keeps its prompt until it restarts.
-- omp's own config (`~/.omp`, model roles) is never edited: print the exact YAML lines for the user to add under `modelRoles:` (roles `rexomp`, `rexomp-worker`, `rexomp-ask`, `rexomp-setup`), or set `models.<role>` to a model omp knows.
+- omp's own config (`~/.omp`, model roles) is never edited: print the exact YAML lines for the user to add under `modelRoles:` (roles `rexomp`, `rexomp-worker`, `rexomp-ask`, `rexomp-setup`, `rexomp-dashboard`), or set `models.<role>` to a model omp knows.
 
 ## Look
 - `rexomp config show --origin`: the merged config and where each value comes from; `rexomp config check`; `rexomp config path`: the layers.
@@ -19,7 +19,8 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 - `rexomp setup detect --json`: current values and scripts; eclips' `user_name`, `language` and scripts (`same_as_rexomp`); Zed `create_worktree` tasks; package manager files with their install command; untracked `.env*` files a new worktree lacks; omp model roles present or missing; the editor the Work pane opens (`editor.resolved`, or `editor.problem`).
 
 ## Change (each keeps the previous version)
-- `rexomp config set <key> <value> [--project]`, `config unset <key> [--project]`. Keys: `user.name`, `user.language`, `models.master|worker|ask|setup`, `spawn.branch_template`, `worktree.location` (`auto|sibling|zed`), `worktree.dir`, `editor.command`, `editor.name`, `inbox.on_open` (`hold|deliver`), `worker.respawn_note` (`silent|message`), `update.auto` (`true|false`: background self-update at launch), `worktree.tasks.zed_tasks|pinned`, `timeouts.<name>_ms`, `ui.*`, `plugins.*`. An invalid change is refused and nothing is written.
+- `rexomp config set <key> <value> [--project]`, `config unset <key> [--project]`. Keys: `user.name`, `user.language`, `models.master|worker|ask|setup|dashboard`, `spawn.branch_template`, `worktree.location` (`auto|sibling|zed`), `worktree.dir`, `editor.command`, `editor.name`, `inbox.on_open` (`hold|deliver`), `worker.respawn_note` (`silent|message`), `update.auto` (`true|false`: background self-update at launch), `worktree.tasks.zed_tasks|pinned`, `timeouts.<name>_ms`, `ui.*`, `plugins.*`. An invalid change is refused and nothing is written.
+- `rexomp config add <key> --json '<object>' [--project]`, `config remove <key> --match <field>=<value>|--index <n> [--project]`: one entry of a list of tables, the only way to change one (`config set` refuses them). Key: `worktree.tasks.list`, the Work pane's tasks, fields `label`, `command`, `args` (list of strings), `cwd`; for example `config add worktree.tasks.list --json '{"label":"dev","command":"bun","args":["run","dev"]}'`. To change an entry, remove it, then add the new one.
 - `rexomp config edit-history [--project]`, `config undo [--project]`.
 - `rexomp project script set <name> [--from <file>]` (or the script on stdin), `project script rm|history|undo <name>`. Scripts get +x.
 

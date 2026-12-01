@@ -1,12 +1,12 @@
 # Configuration
 
-You never edit rexomp's files by hand: ask any rexomp agent, or open `/rx-config`, and it changes them with `rexomp config set|unset|undo` and `rexomp project script set`, validated and with history.
+You never edit rexomp's files by hand: ask any rexomp agent, or open `/rx-config`, and it changes them with `rexomp config set|unset|add|remove|undo`, `rexomp plugin enable|disable` and `rexomp project script set`, validated and with history.
 
 ## Where settings live
 
 Layers, later wins (architecture §12.3):
 
-1. built-in defaults (`rexomp config show --origin` lists every key);
+1. built-in defaults (`rexomp config show --origin` prints every key that has a value, with its layer);
 2. `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME`);
 3. its `[projects."<root path>"]` table;
 4. `~/.config/rexomp/projects/<project>/config.toml`;
@@ -18,7 +18,12 @@ Nothing is read from the repository. Project scripts (`init.sh`, `init-cleanup.s
 
 - `rexomp config show [--origin]`, `config check`, `config path`.
 - `rexomp config set <key> <value> [--project]`, `config unset`, `config edit-history`, `config undo`.
+- `rexomp config add <key> --json '<object>'` and `config remove <key> --match <field>=<value>|--index <n>` change one entry of a list of tables, such as `worktree.tasks.list`.
 - `rexomp project script show|set|rm|history|undo|test <name>`.
+
+## Updates
+
+Rexomp updates itself in the background at launch. `update.auto = false`, or `REXOMP_NO_UPDATE=1` in the environment, turns that off; see [Updates](updates.md).
 
 ## Dashboard
 

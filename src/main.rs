@@ -6,7 +6,8 @@ mod cli;
 
 use cli::legacy::Legacy;
 
-/// Development build of rexomp's next architecture (docs/architecture.md).
+/// Your AI dev workspace in Rex: a master agent per project, workers in their own worktrees,
+/// one shared memory and a dashboard you can reshape.
 #[derive(Parser)]
 #[command(name = "rexomp", version)]
 struct Cli {
