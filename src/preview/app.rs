@@ -66,6 +66,7 @@ pub struct Entry {
     pub tab: Option<String>,
     pub state: Option<State>,
     pub diffstat: Option<String>,
+    pub usage: Option<String>,
 }
 
 pub enum Confirmed {

@@ -36,12 +36,15 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
             let diffstat = main
                 .as_deref()
                 .and_then(|main| git::diffstat(&worktree.path, main));
+            let usage = session::read_usage(Path::new(&worktree.path))
+                .map(|usage| session::to_usage_text(&usage));
             Entry {
                 branch,
                 worktree: Some(worktree),
                 tab,
                 state,
                 diffstat,
+                usage,
             }
         })
         .collect();
@@ -59,6 +62,7 @@ pub(super) fn read_entries() -> Result<Vec<Entry>, String> {
             tab: Some(window.window_id.clone()),
             state: None,
             diffstat: None,
+            usage: None,
         })
         .collect();
     Ok(opened.into_iter().chain(removed).collect())

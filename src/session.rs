@@ -248,3 +248,79 @@ pub fn read_screenshots(worktree: &Path) -> Vec<PathBuf> {
         })
         .unwrap_or_default()
 }
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cost {
+    #[serde(default)]
+    total: f64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Counts {
+    #[serde(default)]
+    total_tokens: u64,
+    #[serde(default)]
+    cost: Cost,
+}
+
+#[derive(Deserialize)]
+struct UsageMessage {
+    usage: Option<Counts>,
+}
+
+#[derive(Deserialize)]
+struct UsageLine {
+    usage: Option<Counts>,
+    message: Option<UsageMessage>,
+}
+
+pub struct Usage {
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+fn read_counts(path: &Path) -> Vec<Counts> {
+    fs::read_to_string(path)
+        .map(|text| {
+            text.lines()
+                .filter_map(|line| serde_json::from_str::<UsageLine>(line).ok())
+                .filter_map(|line| {
+                    line.usage
+                        .or(line.message.and_then(|message| message.usage))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn read_usage(worktree: &Path) -> Option<Usage> {
+    let newest = get_newest(worktree)?;
+    let subagents = fs::read_dir(newest.with_extension(""))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+        });
+    let counts: Vec<Counts> = iter::once(newest)
+        .chain(subagents)
+        .flat_map(|path| read_counts(&path))
+        .collect();
+    let usage = Usage {
+        tokens: counts.iter().map(|counts| counts.total_tokens).sum(),
+        cost: counts.iter().map(|counts| counts.cost.total).sum(),
+    };
+    (usage.tokens > 0).then_some(usage)
+}
+
+pub fn to_usage_text(usage: &Usage) -> String {
+    let tokens = match usage.tokens {
+        tokens if tokens >= 1_000_000 => format!("{:.1}M", tokens as f64 / 1_000_000.0),
+        tokens if tokens >= 1_000 => format!("{:.1}k", tokens as f64 / 1_000.0),
+        tokens => tokens.to_string(),
+    };
+    format!("{tokens} tokens · ${:.2}", usage.cost)
+}
