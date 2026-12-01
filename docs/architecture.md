@@ -2289,7 +2289,7 @@ All unit tests are fast: no sleeps, a `Clock` trait, no real subprocesses.
 
 ### 20.2 CI
 
-GitHub Actions on `macos-latest` (arm64) and `ubuntu-latest`:
+CI is a GitHub Actions workflow run by hand only (`workflow_dispatch`, see [`ci-manual-only.md`](../.agents/memory/decisions/tech/ci-manual-only.md)), on `macos-latest` (arm64) and `ubuntu-latest`; the same checks run locally before merging:
 
 - `cargo fmt --check`;
 - `cargo clippy --workspace --all-targets -- -D warnings`;
