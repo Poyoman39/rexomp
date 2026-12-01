@@ -91,7 +91,7 @@ fn step(terminal: &mut DemoTerminal, dash: &mut Dashboard) -> io::Result<bool> {
 fn build_definition(index: usize) -> io::Result<Definition> {
     let preset = &PRESETS[index];
     let layer = format!(
-        "[styles]\nselected = \"{selected}\"\nselected_inactive = \"{inactive}\"\n\n[views.master.header]\nleft = \" rexomp · theme {number} {name} · 1-9 0 switch · q quit\"\n",
+        "[styles]\nselected = \"{selected}\"\nselected_inactive = \"{inactive}\"\n\n[views.master.header]\nleft = \" theme {number} {name}\"\nright = \"1-9 0 theme · ↑↓ row · q quit \"\n",
         selected = preset.selected,
         inactive = preset.selected_inactive,
         number = (index + 1) % 10,
