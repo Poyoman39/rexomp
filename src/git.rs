@@ -58,6 +58,7 @@ pub fn add_existing_worktree(path: &str, branch: &str) -> Result<()> {
     run("git", &["fetch", "origin", branch])?;
     run("git", &["worktree", "add", path, branch]).map(drop)
 }
+
 pub fn branch_exists(branch: &str) -> bool {
     run(
         "git",

@@ -48,6 +48,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`clean-merged-worktrees.md`](decisions/product/clean-merged-worktrees.md)
   - [`loading-spinner.md`](decisions/product/loading-spinner.md)
   - [`worktree-current-task.md`](decisions/product/worktree-current-task.md)
+  - [`worktree-existing-branch.md`](decisions/product/worktree-existing-branch.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
