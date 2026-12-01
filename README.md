@@ -7,49 +7,37 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Poyoman39/rexomp/releases"><img src="https://img.shields.io/github/v/release/Poyoman39/rexomp?include_prereleases" alt="Release"></a>
+  <a href="https://github.com/Poyoman39/rexomp/releases/latest"><img src="https://img.shields.io/github/v/release/Poyoman39/rexomp" alt="Latest release"></a>
   <a href="COPYING.LESSER"><img src="https://img.shields.io/badge/license-LGPL--3.0-blue" alt="License: LGPL v3"></a>
 </p>
 
-Rexomp runs on [Rex](https://www.superlogical.com/rex/docs) and [omp](https://github.com/can1357/oh-my-pi). In each project you talk to a master agent; it spawns workers, each in its own git worktree and Rex tab, keeps the project's memory, and wraps them up when they are done. A dashboard beside the master and a Work pane in each worker tab show where everything stands, and both are yours to reshape.
-
 ## Install
-
-Stable release (until 1.0.0 is out, this is still rexomp 0.x):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh | sh
 ```
 
-Release candidate, from its tag:
+The installer puts `rexomp` in `~/.cargo/bin`, and also installs [omp](https://github.com/can1357/oh-my-pi) if it is missing, and [Rex](https://www.superlogical.com/rex/docs) on Linux. Rexomp then keeps itself up to date: see [Updates](docs/updates.md).
 
-```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/download/v1.0.0-rc.2/rexomp-installer.sh | sh
-```
+Installing from a checkout: [Development](docs/development.md).
 
-The installer puts `rexomp` in `~/.cargo/bin`, and also installs omp if it is missing, and Rex on Linux. From 1.0.0-rc.2 on, every launch checks for a new release in the background, never making you wait, and the new version runs from the next launch: a release candidate follows later candidates, a stable install stays on stable releases. 1.0.0-rc.1 itself does not update: install the next candidate with its own line. See [Updates](docs/updates.md), including how to turn it off (`update.auto = false` or `REXOMP_NO_UPDATE=1`).
+## What it looks like
 
-### Dev install
+![The main tab: the master agent on the left, its dashboard on the right](assets/screenshots/main-tab.png)
+*The main tab: talk to the master agent on the left, see where every worker stands on the right.*
 
-From a checkout, with Rust installed ([rustup](https://rustup.rs)):
+![A worker tab: an agent working on its task, with its Work pane](assets/screenshots/worktree-tab.png)
+*A worker tab: one agent on one task, and a Work pane with its buttons and live progress.*
 
-```sh
-scripts/install-dev.sh              # build this checkout into ~/.local/bin/rexomp
-scripts/install-dev.sh --uninstall  # remove it
-```
+## What it does
 
-The script tells you which `rexomp` your PATH runs: the dev build when `~/.local/bin` comes before `~/.cargo/bin`, the release otherwise.
-
-### "shadowed by other commands in your PATH"
-
-The release installer prints this warning when another `rexomp` comes first in your PATH, usually a dev install in `~/.local/bin`: `rexomp` keeps running that one. Run `scripts/install-dev.sh --uninstall`, or put `~/.cargo/bin` before `~/.local/bin` in your PATH. `command -v rexomp` shows which one runs.
-
-### Switching between dev and release
-
-- Release → dev: `scripts/install-dev.sh`, with `~/.local/bin` first in your PATH.
-- Dev → release: `scripts/install-dev.sh --uninstall`; the release in `~/.cargo/bin` runs again (if you never installed it, run an install line above).
-
-Both share the same settings, state and memory.
+- **One master agent per project.** It spawns workers, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
+- **One tab and one worktree per worker.** Each worker gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits and pull request, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
+- **Start work from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Start work` asks the master for a worker.
+- **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
+- **Guided first run.** Onboarding walks you through settings and dashboard templates, and a what's new panel shows what a new version added.
+- **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
+- **Pistache keeps watch.** Leave rexomp idle and the screensaver starts; any key brings your screen back.
 
 ## Quick start
 
@@ -61,9 +49,9 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 ## Coming from 0.x
 
-- 0.x installs move to 1.0.0 by themselves once it is released. The first 1.0 launch goes through onboarding (settings and dashboard templates), as a fresh install does, and 0.x commands run their 1.0 equivalent or say what replaces them ([Updates](docs/updates.md)).
-- `~/.config/rexomp/config.toml` is shared: settings only 0.x used (`notion`, `assistant`, `screensaver`, `work`, `preview`, `run`, `github`, `templates`, `prompts`, `worktree.init`, `worktree.init_pane_percent`, `ui.main_tab_prefix`) are kept and ignored with a note. The repository's `.rexomp.toml` is no longer read; ask `/rx-config` to set those values.
-- `rexomp import rexomp09` turns the worktrees 0.x tagged into workers; `rexomp import eclips` brings over an eclips project.
+- 0.x installs update to 1.x by themselves; the first launch goes through onboarding ([Updates](docs/updates.md#coming-from-rexomp-0x)).
+- Your `config.toml` is kept; the repository's `.rexomp.toml` is no longer read, ask `/rx-config` instead.
+- `rexomp import rexomp09` turns 0.x worktrees into workers.
 
 ## Meet Pistache
 
