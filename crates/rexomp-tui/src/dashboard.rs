@@ -10,11 +10,12 @@ use ratatui::style::{Color, Style};
 use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
 use serde_json::{Map, Value};
 
+use crate::button::{self, Face, Look, State};
 use crate::data::{Record, SourceData, lookup};
 use crate::def::{ActionSpec, Column, Definition, Definitions, Node, Panel, Size, StyleRule};
 use crate::format::{Format, Template, Vars};
 use crate::text::{self, Line, fit};
-use crate::theme::Theme;
+use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
 
 /// What an action asks the host to do (§18.3), resolved from the row it was taken on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +61,15 @@ struct Row {
 }
 
 #[derive(Clone, Debug)]
+struct BuiltButton {
+    key: String,
+    label: String,
+    kind: ButtonKind,
+    bound: Bound,
+    enabled: bool,
+}
+
+#[derive(Clone, Debug)]
 struct Built {
     id: String,
     title: Line,
@@ -77,7 +87,9 @@ struct Built {
     need: u16,
     rows: Vec<Row>,
     footer: Option<Line>,
-    buttons: Vec<(String, String, Bound)>,
+    buttons: Vec<BuiltButton>,
+    /// Rows of buttons at this width.
+    button_rows: u16,
     keys: Vec<(String, Bound)>,
     row_keys: String,
     number: bool,
@@ -94,7 +106,7 @@ impl Built {
         1 + u16::from(self.header.is_some())
             + u16::from(self.labels.is_some())
             + u16::from(self.frame || self.footer.is_some())
-            + u16::from(!self.buttons.is_empty())
+            + self.button_rows * button::HEIGHT
     }
 
     fn want(&self) -> u16 {
@@ -123,7 +135,18 @@ pub struct Dashboard {
     pub confirm: Option<Confirm>,
     pub toast: Option<String>,
     pub help: bool,
-    pub outline_buttons: bool,
+    /// The button design in use (`ui.button_style`, `ui.icons`).
+    pub look: Look,
+    /// A config problem shown in the corner when no definition problem is.
+    pub warning: Option<String>,
+    /// The mouse position, for hover.
+    pub hover: Option<(u16, u16)>,
+    /// Where the left button went down, until it comes up.
+    pressed: Option<(u16, u16)>,
+    /// The keyboard-focused button, by drawing order.
+    focus: Option<usize>,
+    /// The enabled buttons of the last frame, in drawing order.
+    focusable: Vec<Bound>,
     pending_d: bool,
     bindings: HashMap<String, Bound>,
     hits: Vec<Hit>,
@@ -140,7 +163,12 @@ impl Dashboard {
             confirm: None,
             toast: None,
             help: false,
-            outline_buttons: false,
+            look: Look::default(),
+            warning: None,
+            hover: None,
+            pressed: None,
+            focus: None,
+            focusable: Vec::new(),
             pending_d: false,
             bindings: HashMap::new(),
             hits: Vec::new(),
@@ -216,6 +244,7 @@ impl Dashboard {
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
         self.bindings.clear();
         self.hits.clear();
+        self.focusable.clear();
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -266,7 +295,7 @@ impl Dashboard {
         let vars = self.vars(None, None, now, width);
         let left = Template::render(&view.header.left, &vars);
         let mut right = Template::render(&view.header.right, &vars);
-        if let Some(badge) = &self.badge {
+        if let Some(badge) = self.badge.as_ref().or(self.warning.as_ref()) {
             right = format!("⚠ {badge}  {right}");
         }
         let mut line = Line::new();
@@ -277,7 +306,7 @@ impl Dashboard {
         let gap = room.saturating_sub(text::width(&left) + text::width(&right));
         line.push(left, Theme::title())
             .push(" ".repeat(gap), Style::default());
-        let badge_style = if self.badge.is_some() {
+        let badge_style = if self.badge.is_some() || self.warning.is_some() {
             Theme::warn()
         } else {
             Theme::dim()
@@ -590,10 +619,26 @@ impl Dashboard {
                 })
             })
             .filter_map(|button| {
+                let enabled = button.enabled.as_deref().is_none_or(|e| {
+                    Expr::parse(e).is_ok_and(|e| e.eval(&PanelScope { data: source }).truthy())
+                });
+                let kind = button
+                    .kind
+                    .as_deref()
+                    .and_then(Theme::button_kind)
+                    .unwrap_or(BUTTON_KINDS[0].1);
                 self.bind(&button.spec(), None, source, now)
-                    .map(|bound| (button.key.clone(), button.label.clone(), bound))
+                    .map(|bound| BuiltButton {
+                        key: button.key.clone(),
+                        label: button.label.clone(),
+                        kind,
+                        bound,
+                        enabled,
+                    })
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
+        let button_rows = button::rows(width, &widths);
         let max = match &panel.height.max {
             Some(toml::Value::Integer(n)) => (*n).clamp(1, i64::from(u16::MAX)) as u16,
             Some(toml::Value::String(s)) if s.starts_with("rows+") => {
@@ -614,6 +659,7 @@ impl Dashboard {
             rows,
             footer,
             buttons,
+            button_rows,
             keys,
             row_keys,
             number,
@@ -1197,7 +1243,7 @@ impl Dashboard {
             y += 1;
         }
         let indent = "   ";
-        let tail = u16::from(footer.is_some()) + u16::from(!built.buttons.is_empty());
+        let tail = u16::from(footer.is_some()) + built.button_rows * button::HEIGHT;
         let room = bottom.saturating_sub(y).saturating_sub(tail);
         let rows = &built.rows;
         if rows.is_empty() && built.buttons.is_empty() && room > 0 {
@@ -1272,27 +1318,41 @@ impl Dashboard {
             y += 1;
         }
         if !built.buttons.is_empty() && y < bottom {
-            let (cap, body) = Theme::button(self.outline_buttons);
-            let mut line = Line::new();
-            let mut col = x;
-            for (key, label, bound) in &built.buttons {
-                let pill_cap = format!(" {key} ");
-                let pill_body = format!(" {label} ");
-                let pill = text::width(&pill_cap) + text::width(&pill_body);
-                if usize::from(col - x) + pill > usize::from(w) {
-                    break;
+            let area = Rect::new(x, y, w, bottom - y);
+            let widths: Vec<u16> = built
+                .buttons
+                .iter()
+                .map(|b| button::width(&b.label))
+                .collect();
+            let inside = |rect: Rect, at: Option<(u16, u16)>| {
+                at.is_some_and(|(px, py)| {
+                    px >= rect.x && px < rect.right() && py >= rect.y && py < rect.bottom()
+                })
+            };
+            for (b, rect) in built.buttons.iter().zip(button::place(area, &widths)) {
+                let Some(rect) = rect else { continue };
+                let index = self.focusable.len();
+                let state = State {
+                    hover: b.enabled && inside(rect, self.hover),
+                    selected: b.enabled && self.focus == Some(index),
+                    pressed: b.enabled && inside(rect, self.pressed),
+                    disabled: !b.enabled,
+                };
+                let face = Face {
+                    key: &b.key,
+                    label: &b.label,
+                    kind: b.kind,
+                };
+                button::draw(buf, rect, &face, self.look, state);
+                if b.enabled {
+                    self.focusable.push(b.bound.clone());
+                    self.hits.push(Hit {
+                        area: rect,
+                        bound: b.bound.clone(),
+                    });
+                    self.bindings.insert(b.key.clone(), b.bound.clone());
                 }
-                self.hits.push(Hit {
-                    area: Rect::new(col, y, pill as u16, 1),
-                    bound: bound.clone(),
-                });
-                self.bindings.insert(key.clone(), bound.clone());
-                line.push(pill_cap, cap)
-                    .push(pill_body, body)
-                    .push(" ", Style::default());
-                col += pill as u16 + 1;
             }
-            line.draw(buf, x, y, w, Style::default());
         }
         for (key, bound) in &built.keys {
             let bound = match &bound.request {
@@ -1414,6 +1474,22 @@ impl Dashboard {
             self.help = true;
             return None;
         }
+        if !self.focusable.is_empty() && matches!(key, "Tab" | "Right" | "BackTab" | "Left") {
+            let n = self.focusable.len();
+            let back = matches!(key, "BackTab" | "Left");
+            self.focus = Some(match self.focus {
+                None if back => n - 1,
+                None => 0,
+                Some(i) if back => (i + n - 1) % n,
+                Some(i) => (i + 1) % n,
+            });
+            return None;
+        }
+        if key == "Enter"
+            && let Some(bound) = self.focus.and_then(|i| self.focusable.get(i)).cloned()
+        {
+            return self.fire(bound);
+        }
         if key == "e" && !self.bindings.contains_key("e") {
             return Some(Request::EditDashboard);
         }
@@ -1433,6 +1509,26 @@ impl Dashboard {
         };
         let bound = self.bindings.get(&key)?.clone();
         self.fire(bound)
+    }
+
+    /// The left button goes down: the button under it shows pressed until it comes up.
+    pub fn press(&mut self, x: u16, y: u16) {
+        self.pressed = Some((x, y));
+    }
+
+    /// The left button comes up: a click when it is still on what it went down on.
+    pub fn release(&mut self, x: u16, y: u16) -> Option<Request> {
+        let down = self.pressed.take()?;
+        let same = self.hits.iter().any(|hit| {
+            let inside = |(px, py): (u16, u16)| {
+                px >= hit.area.x
+                    && px < hit.area.right()
+                    && py >= hit.area.y
+                    && py < hit.area.bottom()
+            };
+            inside(down) && inside((x, y))
+        });
+        if same { self.click(x, y) } else { None }
     }
 
     /// A left click at a cell.

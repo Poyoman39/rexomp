@@ -146,10 +146,10 @@ height = { min = 2, max = 10, priority = 1 }
 title = "actions"
 widget = "buttons"
 source = "builtin:worker.pr"
-height = { min = 2, max = 2, priority = 4 }
+height = { min = 5, max = 5, priority = 4 }
 buttons = [
-  { key = "f", label = "Finish", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap" },
-  { key = "o", label = "Open PR", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
-  { key = "p", label = "Create PR", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
-  { key = "d", label = "Delete", action = "run", command = ["rexomp-next", "wrap", "--slug", "{source:worker.task/meta.slug}", "--result", "cancelled"], confirm = "Delete this worker? Its worktree and local branch go (the remote branch stays).", pane = true },
+  { key = "f", label = "Finish", kind = "finish", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "/rx-wrap" },
+  { key = "o", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
+  { key = "p", label = "Create PR", kind = "new", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
+  { key = "d", label = "Delete", kind = "remove", action = "run", command = ["rexomp-next", "wrap", "--slug", "{source:worker.task/meta.slug}", "--result", "cancelled"], confirm = "Delete this worker? Its worktree and local branch go (the remote branch stays).", pane = true },
 ]

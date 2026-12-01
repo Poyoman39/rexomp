@@ -23,6 +23,7 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 
+use crate::button::Look;
 use crate::dashboard::{Dashboard, Request};
 use crate::data::SourceData;
 use crate::def::{self, CommandSource, Definition, Definitions};
@@ -46,6 +47,9 @@ pub trait Host: Send + Sync + 'static {
     fn source_env(&self) -> Vec<(String, String)>;
     /// The directory a command source runs in: `root`, `worktree` or `config`.
     fn cwd(&self, kind: &str) -> PathBuf;
+    /// The button design from the config, read again on every config change; a warning for a
+    /// value it could not use.
+    fn look(&self) -> (Look, Option<String>);
 }
 
 pub struct ShellConfig {
@@ -58,12 +62,12 @@ pub struct ShellConfig {
     pub cache: PathBuf,
     /// The screensaver starts after this many idle minutes; 0 never.
     pub idle_minutes: u64,
-    pub outline_buttons: bool,
 }
 
 enum Msg {
     Input(Event),
     Data(String, Result<SourceData, String>),
+    Look(Look, Option<String>),
     Reload,
     Definition(Result<Definition, String>),
 }
@@ -105,7 +109,7 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
     let (def, badge) = load(&config.files);
     let mut dash = Dashboard::new(def, &config.view, &config.project);
     dash.badge = badge;
-    dash.outline_buttons = config.outline_buttons;
+    (dash.look, dash.warning) = host.look();
     // The first frame comes from the caches.
     for id in dash.sources(u16::MAX, u16::MAX) {
         if let Ok(text) = std::fs::read_to_string(cache_file(&config.cache, &id))
@@ -241,10 +245,17 @@ impl Loop {
                     self.data(&id, result);
                     dirty = true;
                 }
+                Msg::Look(look, warning) => {
+                    dirty |= self.dash.look != look || self.dash.warning != warning;
+                    (self.dash.look, self.dash.warning) = (look, warning);
+                }
                 Msg::Reload => {
                     let tx = self.tx.clone();
+                    let host = Arc::clone(&self.host);
                     let files = self.config.files.clone();
                     thread::spawn(move || {
+                        let (look, warning) = host.look();
+                        let _ = tx.send(Msg::Look(look, warning));
                         let result =
                             Definitions::load(&Definitions::layers(&files)).map_err(|errors| {
                                 errors.first().map(ToString::to_string).unwrap_or_default()
@@ -279,14 +290,27 @@ impl Loop {
                 let name = match key.code {
                     KeyCode::Char(c) => c.to_string(),
                     KeyCode::Enter => "Enter".to_owned(),
+                    KeyCode::Tab => "Tab".to_owned(),
+                    KeyCode::BackTab => "BackTab".to_owned(),
+                    KeyCode::Left => "Left".to_owned(),
+                    KeyCode::Right => "Right".to_owned(),
                     KeyCode::Esc => "n".to_owned(),
                     _ => return false,
                 };
                 self.dash.key(&name)
             }
-            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                self.dash.click(mouse.column, mouse.row)
-            }
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::Down(MouseButton::Left) => {
+                    self.dash.press(mouse.column, mouse.row);
+                    None
+                }
+                MouseEventKind::Up(MouseButton::Left) => self.dash.release(mouse.column, mouse.row),
+                MouseEventKind::Moved | MouseEventKind::Drag(MouseButton::Left) => {
+                    self.dash.hover = Some((mouse.column, mouse.row));
+                    None
+                }
+                _ => None,
+            },
             _ => None,
         };
         if let Some(request) = request {
@@ -511,6 +535,7 @@ pub fn render_text(
     height: u16,
 ) -> String {
     let mut dash = Dashboard::new(def, view, project);
+    (dash.look, dash.warning) = host.look();
     for id in dash.sources(width, height) {
         let result = match id.strip_prefix("command:") {
             Some(name) => match dash.definition().sources.get(name).cloned() {
@@ -576,6 +601,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{CommandRunner, Host, base64};
+    use crate::button::Look;
     use crate::dashboard::Request;
     use crate::data::SourceData;
     use crate::def::CommandSource;
@@ -597,6 +623,9 @@ mod tests {
         }
         fn cwd(&self, _: &str) -> PathBuf {
             self.0.clone()
+        }
+        fn look(&self) -> (Look, Option<String>) {
+            (Look::default(), None)
         }
     }
 

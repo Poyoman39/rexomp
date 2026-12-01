@@ -2,6 +2,7 @@
 //! Work pane, generic widgets over data sources, and the definition engine that makes both
 //! user-editable without recompiling.
 
+pub mod button;
 pub mod dashboard;
 pub mod data;
 pub mod def;

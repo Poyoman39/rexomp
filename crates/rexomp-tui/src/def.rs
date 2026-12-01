@@ -344,6 +344,12 @@ pub struct Button {
     pub confirm: Option<Value>,
     #[serde(default)]
     pub when: Option<String>,
+    /// Its color and icon (`editor`, `pr`, `remove`, …); `action` by default.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Drawn but inactive while this expression does not hold.
+    #[serde(default)]
+    pub enabled: Option<String>,
 }
 
 impl Button {
@@ -739,6 +745,26 @@ impl Definitions {
                 && !["digits", "d", "none"].contains(&keys.as_str())
             {
                 bad(keys, "row_keys is digits, d or none".to_owned());
+            }
+            for button in &panel.buttons {
+                if let Some(kind) = &button.kind
+                    && crate::theme::Theme::button_kind(kind).is_none()
+                {
+                    let known: Vec<&str> =
+                        crate::theme::BUTTON_KINDS.iter().map(|(n, _)| *n).collect();
+                    bad(
+                        kind,
+                        format!(
+                            "unknown button kind \"{kind}\" (one of {})",
+                            known.join(", ")
+                        ),
+                    );
+                }
+                if let Some(enabled) = &button.enabled
+                    && let Err(e) = Expr::parse(enabled)
+                {
+                    bad(enabled, format!("enabled: {e}"));
+                }
             }
             let buttons: Vec<ActionSpec> = panel.buttons.iter().map(Button::spec).collect();
             let actions = panel

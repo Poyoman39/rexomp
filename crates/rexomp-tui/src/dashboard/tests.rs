@@ -116,9 +116,9 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     );
     // The reset time is local, so only its place is pinned.
     assert!(
-        lines[14].starts_with(
-            "│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ "
-        ) && lines[14].ends_with("      │"),
+        lines[14]
+            .starts_with("│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ ")
+            && lines[14].ends_with("      │"),
         "{narrow}"
     );
     for line in &lines[1..=16] {
@@ -217,11 +217,39 @@ fn the_work_pane_has_buttons_and_delete_asks_first() {
     let screen = render(&mut dash, 80, 20);
     assert!(screen.starts_with(" [Fix] Fix login"), "{screen}");
     assert!(screen.contains("✓ Reproduce"), "{screen}");
+    // The default design: rexomp 0.x's two-tone pills, 3 rows tall.
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(lines[15].starts_with("│▗▄▄▄"), "{screen}");
     assert!(
-        screen.contains(" f  Finish   p  Create PR   d  Delete"),
+        lines[16].contains("Finish f")
+            && lines[16].contains("Create PR p")
+            && lines[16].contains("Delete d"),
         "{screen}"
     );
     assert!(!screen.contains("Open PR"), "{screen}");
+    let finish = Request::SendToAgent {
+        block: "block:w".to_owned(),
+        text: "/rx-wrap".to_owned(),
+    };
+    // The hit-box is the whole drawn button, its top edge included.
+    dash.press(1, 15);
+    assert_eq!(dash.release(1, 15), Some(finish.clone()));
+    // Down on one button and up on another is no click.
+    dash.press(1, 16);
+    assert_eq!(dash.release(30, 16), None);
+    // Keyboard focus, then Enter.
+    assert_eq!(dash.key("Tab"), None);
+    assert_eq!(dash.key("Enter"), Some(finish));
+    // Hover redraws the button under the mouse.
+    let before = render(&mut dash, 80, 20);
+    dash.hover = Some((40, 16));
+    let mut hovered = Buffer::empty(Rect::new(0, 0, 80, 20));
+    dash.render(hovered.area, &mut hovered, NOW);
+    let mut plain_buf = Buffer::empty(Rect::new(0, 0, 80, 20));
+    dash.hover = None;
+    dash.render(plain_buf.area, &mut plain_buf, NOW);
+    assert_eq!(plain(&hovered), before);
+    assert_ne!(hovered, plain_buf);
     assert_eq!(
         dash.key("f"),
         Some(Request::SendToAgent {

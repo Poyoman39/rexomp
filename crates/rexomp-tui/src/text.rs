@@ -159,6 +159,56 @@ pub fn plain(buf: &Buffer) -> String {
     out
 }
 
+/// A buffer with its colors as ANSI escapes, for a terminal (`dashboard demo buttons`).
+pub fn ansi(buf: &Buffer) -> String {
+    use ratatui::style::{Color, Modifier};
+    let color = |color: Color, fg: bool| -> String {
+        let base = if fg { 30 } else { 40 };
+        match color {
+            Color::Rgb(r, g, b) => format!("{};2;{r};{g};{b}", base + 8),
+            Color::Black => base.to_string(),
+            Color::Red => (base + 1).to_string(),
+            Color::Green => (base + 2).to_string(),
+            Color::Yellow => (base + 3).to_string(),
+            Color::Blue => (base + 4).to_string(),
+            Color::Magenta => (base + 5).to_string(),
+            Color::Cyan => (base + 6).to_string(),
+            Color::Gray | Color::White => (base + 7).to_string(),
+            Color::DarkGray => (base + 60).to_string(),
+            _ => (base + 9).to_string(),
+        }
+    };
+    let area = buf.area;
+    let mut out = String::new();
+    for y in area.y..area.y + area.height {
+        let mut last = None;
+        for x in area.x..area.x + area.width {
+            let Some(cell) = buf.cell((x, y)) else {
+                continue;
+            };
+            let style = (cell.fg, cell.bg, cell.modifier);
+            if last != Some(style) {
+                let mut codes = vec!["0".to_owned(), color(cell.fg, true), color(cell.bg, false)];
+                for (flag, code) in [
+                    (Modifier::BOLD, "1"),
+                    (Modifier::DIM, "2"),
+                    (Modifier::UNDERLINED, "4"),
+                    (Modifier::REVERSED, "7"),
+                ] {
+                    if cell.modifier.contains(flag) {
+                        codes.push(code.to_owned());
+                    }
+                }
+                out.push_str(&format!("\u{1b}[{}m", codes.join(";")));
+                last = Some(style);
+            }
+            out.push_str(cell.symbol());
+        }
+        out.push_str("\u{1b}[0m\n");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use ratatui::buffer::Buffer;

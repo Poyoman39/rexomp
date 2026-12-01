@@ -75,18 +75,113 @@ impl Theme {
             .add_modifier(Modifier::BOLD)
     }
 
-    /// A pill button: two-tone (key cap on accent) or outline (`ui.button_style`).
-    pub fn button(outline: bool) -> (Style, Style) {
-        if outline {
-            (Theme::key(), Style::default())
-        } else {
-            (
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-                Style::default().fg(Color::White).bg(Color::DarkGray),
-            )
-        }
+    /// A button kind's icon and color, by name.
+    pub fn button_kind(name: &str) -> Option<ButtonKind> {
+        BUTTON_KINDS
+            .iter()
+            .find(|(kind, _)| *kind == name)
+            .map(|(_, kind)| *kind)
     }
 }
+
+/// A button kind: its Nerd Font icon and its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonKind {
+    pub icon: char,
+    pub rgb: (u8, u8, u8),
+}
+
+/// Johan's rexomp 0.x palette (`src/button.rs`), plus `action` for buttons of no particular kind.
+pub const BUTTON_KINDS: [(&str, ButtonKind); 13] = [
+    (
+        "action",
+        ButtonKind {
+            icon: '\u{f0e7}',
+            rgb: (88, 88, 96),
+        },
+    ),
+    (
+        "editor",
+        ButtonKind {
+            icon: '\u{f0c36}',
+            rgb: (34, 98, 214),
+        },
+    ),
+    (
+        "vscode",
+        ButtonKind {
+            icon: '\u{f0a1e}',
+            rgb: (34, 98, 214),
+        },
+    ),
+    (
+        "ticket",
+        ButtonKind {
+            icon: '\u{e848}',
+            rgb: (88, 88, 96),
+        },
+    ),
+    (
+        "browser",
+        ButtonKind {
+            icon: '\u{f03cc}',
+            rgb: (88, 88, 96),
+        },
+    ),
+    (
+        "pr",
+        ButtonKind {
+            icon: '\u{f408}',
+            rgb: (38, 134, 62),
+        },
+    ),
+    (
+        "tab",
+        ButtonKind {
+            icon: '\u{f04e9}',
+            rgb: (110, 84, 196),
+        },
+    ),
+    (
+        "new",
+        ButtonKind {
+            icon: '\u{f0415}',
+            rgb: (32, 128, 150),
+        },
+    ),
+    (
+        "remove",
+        ButtonKind {
+            icon: '\u{f01b4}',
+            rgb: (184, 48, 48),
+        },
+    ),
+    (
+        "task",
+        ButtonKind {
+            icon: '\u{f040a}',
+            rgb: (196, 124, 32),
+        },
+    ),
+    (
+        "start",
+        ButtonKind {
+            icon: '\u{f14de}',
+            rgb: (150, 70, 172),
+        },
+    ),
+    (
+        "rebase",
+        ButtonKind {
+            icon: '\u{f419}',
+            rgb: (190, 70, 120),
+        },
+    ),
+    (
+        "finish",
+        ButtonKind {
+            icon: '\u{f0211}',
+            rgb: (36, 140, 110),
+        },
+    ),
+];
