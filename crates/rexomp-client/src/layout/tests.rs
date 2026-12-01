@@ -36,7 +36,7 @@ fn rect(scratch: &Scratch, block: &str) -> Rect {
 }
 
 #[test]
-fn agents_stack_in_a_quarter_wide_edge_column_right_of_the_services() {
+fn agents_stack_in_a_quarter_wide_column_between_the_anchor_and_the_services() {
     let scratch = Scratch::new();
     let ctx = scratch.master();
     let agents: Vec<Opened> = (0..3)
@@ -53,12 +53,13 @@ fn agents_stack_in_a_quarter_wide_edge_column_right_of_the_services() {
     assert!(l.iter().all(|rect| {
         (rect.h - 1.0 / 3.0).abs() < 1e-9
             && (rect.w - 0.25).abs() < 1e-9
+            && (rect.x - 0.375).abs() < 1e-9
+    }));
+    assert!(r.iter().all(|rect| {
+        (rect.h - 0.5).abs() < 1e-9
+            && (rect.x - 0.625).abs() < 1e-9
             && (rect.x + rect.w - 1.0).abs() < 1e-9
     }));
-    assert!(
-        r.iter()
-            .all(|rect| (rect.h - 0.5).abs() < 1e-9 && rect.x + rect.w <= l[0].x + 1e-9)
-    );
     // Each pane starts as the host, its command waiting in its spec.
     let opened = scratch.rex.opened.lock().unwrap();
     assert!(
@@ -135,7 +136,7 @@ fn a_closed_block_is_pruned_and_the_column_equalized() {
 }
 
 #[test]
-fn with_services_first_the_agent_column_still_takes_the_right_edge() {
+fn with_services_first_the_agent_column_opens_right_of_the_anchor() {
     let scratch = Scratch::new();
     let ctx = scratch.master();
     let service = open(&ctx, PaneKind::Service, "dev", None);
@@ -144,9 +145,11 @@ fn with_services_first_the_agent_column_still_takes_the_right_edge() {
         .collect();
     assert!((rect(&scratch, MASTER).w - 0.375).abs() < 1e-9);
     let dev = rect(&scratch, &service.block);
-    assert!((dev.w - 0.375).abs() < 1e-9 && (dev.h - 1.0).abs() < 1e-9);
+    assert!(
+        (dev.x - 0.625).abs() < 1e-9 && (dev.w - 0.375).abs() < 1e-9 && (dev.h - 1.0).abs() < 1e-9
+    );
     assert!(agents.iter().map(|o| rect(&scratch, &o.block)).all(|rect| {
-        (rect.x - 0.75).abs() < 1e-9 && (rect.w - 0.25).abs() < 1e-9 && (rect.h - 0.5).abs() < 1e-9
+        (rect.x - 0.375).abs() < 1e-9 && (rect.w - 0.25).abs() < 1e-9 && (rect.h - 0.5).abs() < 1e-9
     }));
 }
 

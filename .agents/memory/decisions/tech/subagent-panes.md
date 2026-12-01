@@ -2,7 +2,7 @@
 
 Status in rexomp 1.0: the 0.x extension and `omp-plugin/` dir are gone; the 1.0 extension is `omp-extension/`, written to `$XDG_DATA_HOME/rexomp/omp/`.
 
-Decided for rexomp (`docs/architecture.md` §13.2): subagent views stack in one narrow column at the right edge of the tab, 25% of its width (`Layout::AGENT_COLUMN_PERCENT`), in master and worker tabs alike; the anchor agent pane and the band (dashboard or Work pane) keep their full height, with services, the init and asks below the band, between the anchor and the agent column. The panes are planned from block IDs by the layout planner, reused within 12 s and closed 15 s after done; closing one keeps the column for the others.
+Decided for rexomp (`docs/architecture.md` §13.2): subagent views stack in one narrow column right next to the anchor agent pane, 25% of the tab width (`Layout::AGENT_COLUMN_PERCENT`), in master and worker tabs alike, left of the band (dashboard or Work pane); the anchor and the band keep their full height, with services, the init and asks below the band, right of the agent column. The panes are planned from block IDs by the layout planner, reused within 12 s and closed 15 s after done; closing one keeps the column for the others.
 
 ## Superseded: rexomp 0.x
 
