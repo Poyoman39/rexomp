@@ -17,7 +17,7 @@ pub struct PanelTemplate {
     sample: &'static str,
 }
 
-pub const TEMPLATES: [PanelTemplate; 2] = [
+pub const TEMPLATES: [PanelTemplate; 3] = [
     PanelTemplate {
         name: "issues",
         description: "Your Notion tickets (Stories, Feature feedback) and the GitHub PRs awaiting your review",
@@ -33,6 +33,14 @@ pub const TEMPLATES: [PanelTemplate; 2] = [
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
         sample: include_str!("templates/worktrees.json"),
+    },
+    PanelTemplate {
+        name: "actions",
+        description: "A buttons bar for the top of the master dashboard: Ask (/rx-ask), Customize (/rx-dashboard) and Settings (/rx-config)",
+        toml: include_str!("templates/actions.toml"),
+        panels: &["actions"],
+        since: "1.0.0-rc.2",
+        sample: include_str!("templates/actions.json"),
     },
 ];
 
@@ -110,7 +118,11 @@ impl PanelTemplate {
 
 #[cfg(test)]
 mod tests {
-    use super::{TEMPLATES, get_template};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    use super::{PREVIEW_VIEW, TEMPLATES, get_template};
+    use crate::dashboard::{Dashboard, Request};
     use crate::text::{plain, width};
 
     const NOW: u64 = 1_764_590_400_000;
@@ -140,7 +152,7 @@ mod tests {
                     "{}:\n{text}",
                     template.name
                 );
-                assert!(text.lines().count() > 4, "{}:\n{text}", template.name);
+                assert!(text.lines().count() > 3, "{}:\n{text}", template.name);
             })
         });
     }
@@ -193,5 +205,66 @@ mod tests {
         );
         assert!(row("fix/login-redirect").contains("↓25"), "{text}");
         assert!(!row("feat/csv-import").contains('↓'), "{text}");
+    }
+
+    fn build_preview(name: &str) -> Dashboard {
+        let template = get_template(name).unwrap();
+        let mut dash = Dashboard::new(template.load().unwrap(), PREVIEW_VIEW, "demo");
+        template
+            .get_samples()
+            .into_iter()
+            .for_each(|(id, sample)| dash.set_data(&id, sample));
+        dash
+    }
+
+    fn render_screen(dash: &mut Dashboard) -> String {
+        let area = Rect::new(0, 0, 130, 40);
+        let mut buf = Buffer::empty(area);
+        dash.render(area, &mut buf, NOW);
+        plain(&buf)
+    }
+
+    #[test]
+    fn the_actions_bar_sends_ask_and_settings_to_the_master_and_opens_the_dashboard_agent() {
+        let text = plain(
+            &get_template("actions")
+                .unwrap()
+                .render_preview(100, 20, NOW)
+                .unwrap(),
+        );
+        ["Ask a", "Customize e", "Settings s"]
+            .iter()
+            .for_each(|label| assert!(text.contains(label), "{label}\n{text}"));
+        let mut dash = build_preview("actions");
+        render_screen(&mut dash);
+        let send = |text: &str| Request::SendToAgent {
+            block: "b-1".to_owned(),
+            text: text.to_owned(),
+        };
+        assert_eq!(dash.key("a"), Some(send("/rx-ask")));
+        assert_eq!(dash.key("e"), Some(Request::EditDashboard));
+        assert_eq!(dash.key("s"), Some(send("/rx-config")));
+    }
+
+    #[test]
+    fn a_worktree_without_a_tab_offers_respawn_instead_of_open_tab() {
+        let mut dash = build_preview("worktrees");
+        render_screen(&mut dash);
+        dash.key("Tab");
+        let screen = render_screen(&mut dash);
+        assert!(screen.contains("Open tab t"), "{screen}");
+        assert!(!screen.contains("Respawn"), "{screen}");
+        assert_eq!(dash.key("t"), Some(Request::Jump("rexomp|2".to_owned())));
+        (0..4).for_each(|_| {
+            dash.key("Down");
+            render_screen(&mut dash);
+        });
+        let screen = render_screen(&mut dash);
+        assert!(screen.contains("Respawn t"), "{screen}");
+        assert!(!screen.contains("Open tab"), "{screen}");
+        assert!(matches!(
+            dash.key("t"),
+            Some(Request::Run { argv, pane: false, .. }) if argv == ["rexomp", "respawn", "v2-page-mode"]
+        ));
     }
 }

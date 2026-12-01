@@ -17,7 +17,8 @@ columns = [
   { field = "behind", parts = [{ text = "{behind|↓{behind}}", style = "yellow" }] },
 ]
 buttons = [
-  { key = "t", label = "Open tab", kind = "tab", row = true, action = "jump", target = "{worker}", when = "status != 'removing'" },
+  { key = "t", label = "Open tab", kind = "tab", row = true, action = "jump", target = "{worker}", when = "status != 'removing' && tab != 'closed'" },
+  { key = "t", label = "Respawn", kind = "tab", row = true, action = "run", command = ["rexomp", "respawn", "{slug}"], when = "status != 'removing' && tab == 'closed'" },
   { key = "z", label = "Open in Zed", kind = "editor", row = true, action = "open_editor", target = "{worktree}" },
   { key = "b", label = "Rebase", kind = "rebase", row = true, action = "send_to_agent", target = "{block}", text = "Rebase this branch on {base} and resolve any conflicts.", when = "behind > 0", confirm = "Ask the agent of {branch} to rebase on {base} ({behind} commits behind)?" },
   { key = "n", label = "New worktree", kind = "new", action = "send_to_master", text = "The user wants a new worker: ask them what it should do, then spawn it." },

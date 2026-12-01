@@ -1652,9 +1652,9 @@ impl Dashboard {
         let buttons: Vec<BuiltButton> = built
             .buttons
             .iter()
-            .map(|b| match &b.row {
+            .filter_map(|b| match &b.row {
                 Some(button) => self.bind_row_button(b, button, focused, &data, now),
-                None => b.clone(),
+                None => Some(b.clone()),
             })
             .collect();
         if !buttons.is_empty() && y < bottom {
@@ -1719,38 +1719,31 @@ impl Dashboard {
         row: Option<&Record>,
         data: &SourceData,
         now: u64,
-    ) -> BuiltButton {
-        let inactive = || BuiltButton {
+    ) -> Option<BuiltButton> {
+        let vars = self.vars(Some(data), row, now, 0);
+        let holds = |expr: Option<&str>| {
+            expr.is_none_or(|e| {
+                Expr::parse(&Template::render(e, &vars))
+                    .is_ok_and(|parsed| parsed.eval(&Either { row, data }).truthy())
+            })
+        };
+        let inactive = BuiltButton {
             enabled: false,
             ..built.clone()
         };
-        let Some(row) = row else {
-            return inactive();
-        };
-        let vars = self.vars(Some(data), Some(row), now, 0);
-        let holds = |expr: Option<&str>| {
-            expr.is_none_or(|e| {
-                Expr::parse(&Template::render(e, &vars)).is_ok_and(|parsed| {
-                    parsed
-                        .eval(&Either {
-                            row: Some(row),
-                            data,
-                        })
-                        .truthy()
+        holds(button.when.as_deref()).then(|| {
+            let spec = ActionSpec {
+                when: None,
+                ..button.spec()
+            };
+            row.and_then(|row| self.bind(&spec, Some(row), data, now))
+                .map_or(inactive, |bound| BuiltButton {
+                    label: Template::render(&button.label, &vars),
+                    bound,
+                    enabled: holds(button.enabled.as_deref()),
+                    ..built.clone()
                 })
-            })
-        };
-        let spec = ActionSpec {
-            when: None,
-            ..button.spec()
-        };
-        self.bind(&spec, Some(row), data, now)
-            .map_or_else(inactive, |bound| BuiltButton {
-                label: Template::render(&button.label, &vars),
-                bound,
-                enabled: holds(button.when.as_deref()) && holds(button.enabled.as_deref()),
-                ..built.clone()
-            })
+        })
     }
 
     /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯` (eclips).
