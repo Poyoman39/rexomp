@@ -617,3 +617,63 @@ root = { col = ["tickets"] }
     render(&mut dash, 60, 14);
     assert_eq!(dash.key("o"), None);
 }
+
+#[test]
+fn a_clicked_table_row_is_tinted_and_bold_and_each_column_keeps_its_color() {
+    use ratatui::style::{Color, Modifier};
+    let panel = r#"version = 1
+[[views.master.layouts]]
+when = "true"
+root = { col = ["worktrees"] }
+
+[sources.worktrees]
+command = ["true"]
+
+[panels.worktrees]
+title = "Worktrees"
+widget = "table"
+source = "command:worktrees"
+row_action = { action = "open_url", target = "{url}" }
+columns = [
+  { field = "branch", format = "  {}", style = "bold light-green" },
+  { field = "usage", format = " {}", style = "dark-gray" },
+  { field = "behind", format = " ↓{}", style = "yellow" },
+]
+"#;
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        LayerText {
+            file: None,
+            text: panel.to_owned(),
+        },
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data(
+        "command:worktrees",
+        records(json!([
+            {"branch": "feat/one", "usage": "1.2M tokens", "behind": 4, "url": "https://x/1"},
+            {"branch": "feat/two", "usage": "3.4M tokens", "behind": 2, "url": "https://x/2"},
+        ])),
+    );
+    let screen = render(&mut dash, 60, 10);
+    let y = screen.lines().position(|l| l.contains("feat/two")).unwrap();
+    let line = screen.lines().nth(y).unwrap().to_owned();
+    let y = y as u16;
+    assert_eq!(dash.click(10, y, NOW), None);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 60, 10));
+    dash.render(buf.area, &mut buf, NOW);
+    let column_of = |text: &str| line[..line.find(text).unwrap()].chars().count() as u16;
+    let inner: Vec<_> = (1..59).map(|x| buf[(x, y)].clone()).collect();
+    assert!(inner.iter().all(|cell| cell.bg == Color::Rgb(40, 44, 56)
+        && cell.modifier.contains(Modifier::BOLD)
+        && !cell.modifier.contains(Modifier::REVERSED)));
+    assert_eq!(buf[(column_of("feat/two"), y)].fg, Color::LightGreen);
+    assert_eq!(buf[(column_of("3.4M"), y)].fg, Color::DarkGray);
+    assert_eq!(buf[(column_of("↓2"), y)].fg, Color::Yellow);
+    let other = y - 1;
+    assert_eq!(buf[(column_of("feat/two"), other)].bg, Color::Reset);
+}
