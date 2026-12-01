@@ -80,6 +80,9 @@ impl Shared {
                 None => "core not running, not started".to_owned(),
             };
         }
+        if rexomp_client::rpc::Core::kick(dir) {
+            return "core running, kicked".to_owned();
+        }
         let started = CoreProcess::binary()
             .map_err(|error| error.to_string())
             .and_then(|exe| {

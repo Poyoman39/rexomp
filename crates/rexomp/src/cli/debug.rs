@@ -10,6 +10,7 @@ use rexomp_store::intents::Intents;
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
 
+use super::inbox::{InboxCommand, InboxDebug};
 use super::probe::{GhCommand, GitCommand, Probe, RexCommand};
 use super::shared::Shared;
 
@@ -42,6 +43,11 @@ enum DebugCommand {
         #[command(subcommand)]
         command: RexCommand,
     },
+    /// [debug] Post pings and deliver them like a master's extension.
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCommand,
+    },
 }
 
 #[derive(Subcommand)]
@@ -72,6 +78,7 @@ pub fn run(args: Args) -> ExitCode {
         DebugCommand::Git { command } => return Probe::git(command),
         DebugCommand::Gh { command } => return Probe::gh(command),
         DebugCommand::Rex { command } => return Probe::rex(command),
+        DebugCommand::Inbox { command } => return InboxDebug::run(command),
     };
     let dir = match Shared::state_dir() {
         Ok(dir) => dir,

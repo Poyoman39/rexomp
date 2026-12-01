@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 use rexomp_client::core::{CoreProcess, Stopped};
+use rexomp_client::health::CoreHealth;
 use rexomp_core::actor::{Core, Exit};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::paths::StateDir;
@@ -100,9 +101,19 @@ fn status(dir: &StateDir) -> ExitCode {
         Err(error) => return Shared::fail(error),
     };
     let now = SystemClock.millis();
-    match CoreProcess::running(dir) {
-        Some(pid) => println!("core        running (pid {pid})"),
-        None => println!("core        not running"),
+    let health = CoreHealth::read(dir);
+    match (&health.live, CoreProcess::running(dir)) {
+        (Some(live), _) => println!(
+            "core        running (pid {}, v{}, {} subscribers, {} masters)",
+            live.pid, live.version, live.subscribers, live.masters
+        ),
+        (None, Some(pid)) => {
+            println!("core        running (pid {pid}) but not answering on its socket")
+        }
+        (None, None) => println!("core        not running"),
+    }
+    if let Some(banner) = health.banner() {
+        println!("dashboard   {banner}");
     }
     println!("state       {}", dir.path().display());
     match report.oldest_pending {

@@ -2292,6 +2292,7 @@ dependencies = [
  "rexomp-domain",
  "rexomp-exec",
  "rexomp-memory",
+ "rexomp-proto",
  "rexomp-store",
  "serde",
  "serde_json",
@@ -2312,10 +2313,15 @@ dependencies = [
 name = "rexomp-core"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "notify",
  "rexomp-domain",
+ "rexomp-exec",
  "rexomp-memory",
+ "rexomp-proto",
+ "rexomp-rex",
  "rexomp-store",
+ "serde_json",
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
@@ -2372,6 +2378,7 @@ name = "rexomp-next"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "fastrand",
  "rexomp-client",
  "rexomp-config",
  "rexomp-core",
@@ -2381,6 +2388,7 @@ dependencies = [
  "rexomp-git",
  "rexomp-memory",
  "rexomp-omp",
+ "rexomp-proto",
  "rexomp-rex",
  "rexomp-store",
  "serde_json",
@@ -2403,6 +2411,10 @@ version = "0.0.0"
 [[package]]
 name = "rexomp-proto"
 version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rexomp-pty"
