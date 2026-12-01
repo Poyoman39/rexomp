@@ -96,7 +96,6 @@ pub fn run(
     templates: Vec<config::Template>,
     (theme, warning): (Theme, Option<String>),
     assistant: Option<config::Assistant>,
-    idle_minutes: u64,
 ) -> Result<()> {
     let watching = assistant
         .as_ref()
@@ -118,5 +117,5 @@ pub fn run(
             let _ = sender.send(Message::Notice(text));
         }
     });
-    ui::run_screen(&mut app, idle_minutes)
+    ui::run_screen(&mut app, config::tuning().screensaver.idle_minutes)
 }

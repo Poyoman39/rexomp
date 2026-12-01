@@ -168,14 +168,7 @@ fn execute(action: Option<Action>) -> Result<()> {
     match action {
         None => startup::run(config_found),
         Some(Action::Preview) => preview::run(
-            notion,
-            github,
-            zed_tasks,
-            editor,
-            templates,
-            theme,
-            assistant,
-            idle_minutes,
+            notion, github, zed_tasks, editor, templates, theme, assistant,
         ),
         Some(Action::Status) => work::run(editor, tasks, theme, idle_minutes),
         Some(Action::Worktree {
