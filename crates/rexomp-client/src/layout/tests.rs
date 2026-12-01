@@ -1,0 +1,131 @@
+use rexomp_domain::layout::Rect;
+use rexomp_domain::ops::Op;
+use rexomp_domain::ports::Rex;
+use rexomp_domain::state::{PaneKind, PaneState};
+use rexomp_memory::Kit;
+use rexomp_store::overlay::Overlay;
+
+use super::{How, LayoutExec, LayoutLock, Opened};
+use crate::lifecycle::Ctx;
+use crate::lifecycle::fakes::{MASTER, SESSION, Scratch};
+use crate::pane::{PaneFiles, PaneSpec};
+
+fn spec(kind: PaneKind, label: &str, key: Option<&str>) -> PaneSpec {
+    PaneSpec {
+        anchor: MASTER.to_owned(),
+        kind,
+        label: label.to_owned(),
+        key: key.map(str::to_owned),
+        argv: vec!["sleep".to_owned(), "1".to_owned()],
+        cwd: "/".into(),
+    }
+}
+
+fn open(ctx: &Ctx<'_>, kind: PaneKind, label: &str, key: Option<&str>) -> Opened {
+    LayoutExec::open(ctx, &spec(kind, label, key)).unwrap()
+}
+
+fn rect(scratch: &Scratch, block: &str) -> Rect {
+    scratch
+        .rex
+        .view()
+        .tree_of(MASTER)
+        .unwrap()
+        .rect(block)
+        .unwrap()
+}
+
+#[test]
+fn agents_and_services_get_two_equal_columns_right_of_a_60_percent_agent() {
+    let scratch = Scratch::new();
+    let ctx = scratch.master();
+    let agents: Vec<Opened> = (0..3)
+        .map(|n| open(&ctx, PaneKind::Agent, &format!("Agent {n}"), None))
+        .collect();
+    let services: Vec<Opened> = (0..2)
+        .map(|n| open(&ctx, PaneKind::Service, &format!("dev {n}"), None))
+        .collect();
+    assert!(agents.iter().all(|o| o.how == How::Opened));
+    assert!((rect(&scratch, MASTER).w - 0.6).abs() < 1e-9);
+    let l: Vec<Rect> = agents.iter().map(|o| rect(&scratch, &o.block)).collect();
+    let r: Vec<Rect> = services.iter().map(|o| rect(&scratch, &o.block)).collect();
+    for rect in &l {
+        assert!((rect.h - 1.0 / 3.0).abs() < 1e-9 && rect.x + rect.w <= r[0].x + 1e-9);
+    }
+    for rect in &r {
+        assert!((rect.h - 0.5).abs() < 1e-9);
+    }
+    // Each pane starts as the host, its command waiting in its spec.
+    let opened = scratch.rex.opened.lock().unwrap();
+    assert!(
+        opened[0]
+            .argv
+            .join(" ")
+            .ends_with(&format!("_pane {}", agents[0].pane_id))
+    );
+    assert_eq!(opened[0].label, "Agent 0");
+    assert_eq!(
+        PaneFiles::take(&scratch.dir, &agents[0].pane_id)
+            .unwrap()
+            .argv,
+        ["sleep", "1"]
+    );
+    let state = Overlay::read(&scratch.dir, &Kit).unwrap().state;
+    assert_eq!(state.panes.len(), 5);
+}
+
+#[test]
+fn a_done_agent_pane_is_handed_over_and_its_key_reclaimed() {
+    let scratch = Scratch::new();
+    let ctx = scratch.master();
+    let first = open(&ctx, PaneKind::Agent, "Explore", Some("s1"));
+    assert_eq!(
+        open(&ctx, PaneKind::Agent, "Explore", Some("s1")).how,
+        How::Running
+    );
+    ctx.queue(Op::PaneStateSet {
+        pane_id: first.pane_id.clone(),
+        state: PaneState::Idle,
+        done_at: Some(ctx.now()),
+    })
+    .unwrap();
+    let reused = open(&ctx, PaneKind::Agent, "Review", Some("s2"));
+    assert_eq!(
+        (reused.how, reused.block.as_str()),
+        (How::Reused, first.block.as_str())
+    );
+    assert_eq!(
+        PaneFiles::take(&scratch.dir, &first.pane_id).unwrap().label,
+        "Review"
+    );
+    let state = Overlay::read(&scratch.dir, &Kit).unwrap().state;
+    let row = &state.panes[0];
+    assert_eq!(
+        (row.state, row.key.as_deref(), row.label.as_str()),
+        (PaneState::Running, Some("s2"), "Review")
+    );
+    assert!(
+        scratch
+            .rex
+            .renamed
+            .lock()
+            .unwrap()
+            .contains(&(first.block.clone(), "Review".to_owned()))
+    );
+}
+
+#[test]
+fn a_closed_block_is_pruned_and_the_column_equalized() {
+    let scratch = Scratch::new();
+    let ctx = scratch.master();
+    let a = open(&ctx, PaneKind::Service, "a", None);
+    let b = open(&ctx, PaneKind::Service, "b", None);
+    let c = open(&ctx, PaneKind::Service, "c", None);
+    scratch.rex.block_close(&b.block).unwrap();
+    LayoutExec::equalize(&ctx, MASTER).unwrap();
+    assert!((rect(&scratch, &a.block).h - 0.5).abs() < 1e-9);
+    assert!((rect(&scratch, &c.block).h - 0.5).abs() < 1e-9);
+    let state = Overlay::read(&scratch.dir, &Kit).unwrap().state;
+    assert!(state.panes.iter().all(|p| p.pane_id != b.pane_id));
+    assert!(LayoutLock::acquire(&scratch.dir, SESSION).held());
+}

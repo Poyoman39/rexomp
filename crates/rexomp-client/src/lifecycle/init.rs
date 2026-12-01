@@ -1,26 +1,25 @@
 //! The project's init script beside a new worker (§7.5, E-W3, E-P1).
 //!
-//! Until the pty runner (phase 3), the Init pane runs the script as the terminal's foreground
-//! job: stdin is the pane's tty, so Ctrl-C reaches it, and its own process group lets reinit stop
-//! it whole. Its output goes through a pipe to the pane and to `log`, so programs see no tty on
-//! stdout (no colors). State lives in `inits/<slug>/`: `meta.json`, `log`, `log.1`, `exit`.
+//! The Init pane opens in the terminals column through the layout engine, and runs the script
+//! on the pty runner: a real tty (colors), Ctrl-C reaches it, and its own session lets reinit stop
+//! it whole. State lives in `inits/<slug>/`: `meta.json`, `log`, `log.1`, `exit`.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rexomp_domain::ops::Op;
-use rexomp_domain::ports::{Side, Terminal};
-use rexomp_domain::state::{Column, Pane, PaneKind, PaneState, Worker, WorkerStatus};
-use rexomp_exec::{Foreground, Process};
+use rexomp_domain::state::{PaneKind, Worker, WorkerStatus};
+use rexomp_exec::Process;
 use rexomp_store::atomic::Atomic;
 use serde::{Deserialize, Serialize};
 
 use super::{Console, Ctx, Failure};
+use crate::layout::LayoutExec;
+use crate::pane::PaneSpec;
 
 pub const SCRIPT: &str = "init.sh";
 pub const CLEANUP: &str = "init-cleanup.sh";
@@ -146,7 +145,8 @@ impl InitFiles {
 pub struct Init;
 
 impl Init {
-    /// Opens the Init pane right of the worker's block and records its row. No script, no pane.
+    /// Opens the Init pane in the worker's terminals column and records its row. No script, no
+    /// pane. Returns the pane's block.
     pub fn open(
         ctx: &Ctx<'_>,
         worker: &Worker,
@@ -156,7 +156,6 @@ impl Init {
         if ctx.script(SCRIPT).is_none() {
             return Ok(None);
         }
-        let worktree = PathBuf::from(&worker.worktree);
         let argv = ctx.pane_argv(
             &[
                 ("REXOMP_SLUG", worker.slug.clone()),
@@ -164,32 +163,15 @@ impl Init {
             ],
             &["_init-run", &worker.slug],
         );
-        let terminal = Terminal {
+        let spec = PaneSpec {
+            anchor: block.to_owned(),
+            kind: PaneKind::Init,
             label: label.to_owned(),
-            cwd: worktree,
+            key: None,
             argv,
-            focus: false,
+            cwd: PathBuf::from(&worker.worktree),
         };
-        let pane = ctx.rex.split(block, Side::Right, 40, &terminal)?;
-        ctx.queue(Op::PaneOpened {
-            pane: Pane {
-                pane_id: pane.clone(),
-                block: pane.clone(),
-                anchor: block.to_owned(),
-                col: Some(Column::R),
-                kind: PaneKind::Init,
-                label: label.to_owned(),
-                key: None,
-                state: PaneState::Running,
-                done_at: None,
-                host_pid: None,
-                runner_pid: None,
-                child_pgid: None,
-                owner_pid: None,
-                created_at: ctx.now(),
-            },
-        })?;
-        Ok(Some(pane))
+        Ok(Some(LayoutExec::open(ctx, &spec)?.block))
     }
 
     /// `init-wait` (§7.5): waits for the init's exit while no restart is under way, then prints
@@ -362,6 +344,20 @@ impl Init {
     }
 }
 
+/// Runs a command on a pty (the bin's `rexomp-pty`, which this crate may not depend on, §11).
+pub trait PtyRun {
+    /// Returns the exit code and whether the pane hung up; `started` gets the child's pid, its
+    /// process group.
+    fn run(
+        &self,
+        argv: &[String],
+        cwd: &Path,
+        env: &[(String, String)],
+        log: &Path,
+        started: &mut dyn FnMut(u32),
+    ) -> io::Result<(i32, bool)>;
+}
+
 /// The Init pane's process (`_init-run <slug>`): runs the script, records its exit, restarts it
 /// on reinit, and closes 15 s after a success.
 pub struct InitRunner;
@@ -372,7 +368,10 @@ impl InitRunner {
         script: &Path,
         worktree: &Path,
         env: &[(String, String)],
+        pty: &dyn PtyRun,
     ) -> io::Result<()> {
+        // SAFETY: getppid(2) cannot fail.
+        let parent = unsafe { libc::getppid() };
         loop {
             let meta = files.update(|meta| {
                 meta.runner_pid = Some(std::process::id());
@@ -384,108 +383,52 @@ impl InitRunner {
                 format!(" (retry {})", meta.retries)
             };
             println!("\x1b[1m$ {}{label}\x1b[0m", script.display());
-            let code = Self::once(files, script, worktree, env)?;
-            if files.meta().restarting {
-                println!("── init stopped (exit {code}), restarting ──");
-                Self::wait_restart(files, None);
-                continue;
+            let argv: Vec<String> = if Self::executable(script) {
+                vec![script.display().to_string()]
+            } else {
+                vec!["/bin/sh".to_owned(), script.display().to_string()]
+            };
+            let mut started = |pgid| {
+                let _ = files.update(|meta| meta.child_pgid = Some(pgid));
+            };
+            let (code, hung_up) = match pty.run(&argv, worktree, env, &files.log(), &mut started) {
+                Ok(ran) => ran,
+                Err(error) => {
+                    println!("rexomp: cannot run {}: {error}", script.display());
+                    (127, false)
+                }
+            };
+            let restarting = files.meta().restarting;
+            if hung_up {
+                if !restarting {
+                    files.set_exit(code)?;
+                }
+                return Ok(());
             }
-            files.set_exit(code)?;
-            if code == 0 {
-                println!("── init done (exit 0) ── closing in 15 s");
-                if Self::wait_restart(files, Some(CLOSE_AFTER_SUCCESS)) {
+            if restarting {
+                println!("── init stopped (exit {code}), restarting ──");
+                if Self::wait_restart(files, None, parent) {
                     continue;
                 }
                 return Ok(());
             }
-            println!("── init done (exit {code}) ── reinit runs it again");
-            Self::wait_restart(files, None);
-        }
-    }
-
-    fn once(
-        files: &InitFiles,
-        script: &Path,
-        worktree: &Path,
-        env: &[(String, String)],
-    ) -> io::Result<i32> {
-        let log = Arc::new(Mutex::new(
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(files.log())?,
-        ));
-        let mut command = if Self::executable(script) {
-            Command::new(script)
-        } else {
-            let mut sh = Command::new("/bin/sh");
-            sh.arg(script);
-            sh
-        };
-        command
-            .current_dir(worktree)
-            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match Foreground::spawn(&mut command) {
-            Ok(child) => child,
-            Err(error) => {
-                println!("rexomp: cannot run {}: {error}", script.display());
-                return Ok(127);
+            files.set_exit(code)?;
+            let limit = if code == 0 {
+                println!("── init done (exit 0) ── closing in 15 s");
+                Some(CLOSE_AFTER_SUCCESS)
+            } else {
+                println!("── init done (exit {code}) ── reinit runs it again");
+                None
+            };
+            if !Self::wait_restart(files, limit, parent) {
+                return Ok(());
             }
-        };
-        files.update(|meta| meta.child_pgid = Some(child.id()))?;
-        let copies: Vec<_> = [
-            child
-                .stdout
-                .take()
-                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|pipe| {
-            let log = Arc::clone(&log);
-            thread::spawn(move || Self::copy(pipe, &log))
-        })
-        .collect();
-        let status = child.wait();
-        Foreground::reclaim();
-        for copy in copies {
-            let _ = copy.join();
-        }
-        let code = status.map_or(127, |status| {
-            use std::os::unix::process::ExitStatusExt;
-            status
-                .code()
-                .or_else(|| status.signal().map(|signal| 128 + signal))
-                .unwrap_or(1)
-        });
-        Ok(code)
-    }
-
-    fn copy(pipe: Box<dyn Read + Send>, log: &Mutex<File>) {
-        let mut reader = BufReader::new(pipe);
-        let mut line = Vec::new();
-        while reader
-            .read_until(b'\n', &mut line)
-            .is_ok_and(|read| read > 0)
-        {
-            let mut stdout = io::stdout().lock();
-            let _ = stdout.write_all(&line);
-            let _ = stdout.flush();
-            if let Ok(mut log) = log.lock() {
-                let _ = log.write_all(&line);
-            }
-            line.clear();
         }
     }
 
-    /// Waits until reinit is done with a restart; `false` when `limit` passed with none asked.
-    fn wait_restart(files: &InitFiles, limit: Option<Duration>) -> bool {
+    /// Waits until reinit is done with a restart; `false` when `limit` passed with none asked,
+    /// or when the pane host is gone (the pane was closed).
+    fn wait_restart(files: &InitFiles, limit: Option<Duration>, parent: libc::pid_t) -> bool {
         let start = Instant::now();
         loop {
             let meta = files.meta();
@@ -497,6 +440,10 @@ impl InitRunner {
                 return true;
             }
             if !meta.restarting && limit.is_some_and(|limit| start.elapsed() >= limit) {
+                return false;
+            }
+            // SAFETY: getppid(2) cannot fail.
+            if unsafe { libc::getppid() } != parent {
                 return false;
             }
             thread::sleep(POLL);

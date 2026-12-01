@@ -20,6 +20,7 @@ rexomp-proto = { path = "../rexomp-proto" }
 rexomp-store = { path = "../rexomp-store" }
 serde.workspace = true
 serde_json.workspace = true
+signal-hook.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

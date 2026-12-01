@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use rexomp_domain::layout::sim::Sim;
+use rexomp_domain::layout::{Dir, Place, RexView};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_domain::ports::{
     AppClient, Block, BlockPlace, Change, Created, FetchOutcome, Gh, Git, PortError, PortResult,
@@ -73,12 +75,15 @@ impl Gh for FakeGh {
     }
 }
 
-/// One Rex session holding live blocks; records every terminal it was asked to open.
+/// One Rex session holding live blocks, each window's layout simulated by [`Sim`]; records
+/// every terminal it was asked to open and every resize.
 #[derive(Default)]
 pub struct FakeRex {
     pub blocks: Mutex<BTreeSet<String>>,
     pub opened: Mutex<Vec<Terminal>>,
     pub renamed: Mutex<Vec<(String, String)>>,
+    pub resized: Mutex<Vec<(String, String, f64)>>,
+    windows: Mutex<Vec<Sim>>,
     next: Mutex<u32>,
     pub down: Mutex<bool>,
     /// Rex up, but opening windows fails.
@@ -89,7 +94,39 @@ impl FakeRex {
     pub fn new() -> FakeRex {
         let rex = FakeRex::default();
         rex.blocks.lock().unwrap().insert(MASTER.to_owned());
+        rex.windows
+            .lock()
+            .unwrap()
+            .push(Sim::new(SESSION, "window:master", MASTER));
         rex
+    }
+
+    /// Runs `change` on the window holding `block` (or the split `block`).
+    fn in_window<T>(
+        &self,
+        block: &str,
+        change: impl Fn(&mut Sim) -> Result<T, String>,
+    ) -> PortResult<T> {
+        let mut windows = self.windows.lock().unwrap();
+        let mut last = Self::missing(block);
+        for sim in windows.iter_mut() {
+            match change(sim) {
+                Ok(value) => return Ok(value),
+                Err(error) => {
+                    last = PortError::Failed {
+                        cmd: "rex".to_owned(),
+                        code: 1,
+                        stderr: error,
+                    }
+                }
+            }
+        }
+        Err(last)
+    }
+
+    /// The layout as Rex would show it, for assertions.
+    pub fn view(&self) -> RexView {
+        self.session_view(SESSION).unwrap()
     }
 
     pub fn alive(&self, block: &str) -> bool {
@@ -136,9 +173,11 @@ impl Rex for FakeRex {
             },
         })
     }
-    fn session_inspect(&self, session: &str) -> PortResult<SessionInfo> {
+    /// One session: every block and session id resolves to it.
+    fn session_inspect(&self, _: &str) -> PortResult<SessionInfo> {
+        self.up()?;
         Ok(SessionInfo {
-            session_id: session.to_owned(),
+            session_id: SESSION.to_owned(),
             label: "scratch".to_owned(),
             active_window_id: None,
             windows: Vec::new(),
@@ -167,10 +206,15 @@ impl Rex for FakeRex {
             });
         }
         let block = self.id("block");
+        let window = self.id("window");
         self.blocks.lock().unwrap().insert(block.clone());
+        self.windows
+            .lock()
+            .unwrap()
+            .push(Sim::new(SESSION, &window, &block));
         self.opened.lock().unwrap().push(terminal.clone());
         Ok(Created {
-            window_id: Some(self.id("window")),
+            window_id: Some(window),
             block_ids: vec![block],
         })
     }
@@ -184,15 +228,63 @@ impl Rex for FakeRex {
     fn window_close(&self, _: &str, _: &str) -> PortResult<()> {
         Ok(())
     }
-    fn split(&self, anchor: &str, _: Side, _: u8, terminal: &Terminal) -> PortResult<String> {
+    fn split(
+        &self,
+        _: &str,
+        anchor: &str,
+        side: Side,
+        ratio: u8,
+        terminal: &Terminal,
+    ) -> PortResult<String> {
         self.up()?;
         if !self.alive(anchor) {
             return Err(Self::missing(anchor));
         }
-        let block = self.id("block");
+        let block = self.in_window(anchor, |sim| sim.split(anchor, side, ratio))?;
         self.blocks.lock().unwrap().insert(block.clone());
         self.opened.lock().unwrap().push(terminal.clone());
         Ok(block)
+    }
+    fn session_view(&self, _: &str) -> PortResult<RexView> {
+        self.up()?;
+        let windows = self.windows.lock().unwrap();
+        Ok(RexView {
+            session_id: SESSION.to_owned(),
+            revision: windows.iter().map(|sim| sim.revision).sum(),
+            windows: windows.iter().flat_map(|sim| sim.view().windows).collect(),
+        })
+    }
+    fn new_split(
+        &self,
+        _: &str,
+        anchor: &str,
+        dir: Dir,
+        side: Place,
+        ratio: Option<f64>,
+        terminal: &Terminal,
+    ) -> PortResult<String> {
+        self.up()?;
+        let block = self.in_window(anchor, |sim| {
+            sim.new_split(anchor, dir, side, ratio.unwrap_or(0.5))
+        })?;
+        self.blocks.lock().unwrap().insert(block.clone());
+        self.opened.lock().unwrap().push(terminal.clone());
+        Ok(block)
+    }
+    fn resize_pane(
+        &self,
+        _: &str,
+        before: &str,
+        after: &str,
+        dir: Dir,
+        ratio: f64,
+    ) -> PortResult<()> {
+        self.in_window(before, |sim| sim.resize(before, after, dir, ratio))?;
+        self.resized
+            .lock()
+            .unwrap()
+            .push((before.to_owned(), after.to_owned(), ratio));
+        Ok(())
     }
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()> {
         self.renamed
@@ -203,6 +295,7 @@ impl Rex for FakeRex {
     }
     fn block_close(&self, block: &str) -> PortResult<()> {
         if self.blocks.lock().unwrap().remove(block) {
+            let _ = self.in_window(block, |sim| sim.close(block));
             Ok(())
         } else {
             Err(Self::missing(block))

@@ -144,7 +144,15 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
         argv.ends_with("/usr/bin/true _run worker add-export"),
         "{argv}"
     );
-    assert!(opened[1].argv.join(" ").ends_with("_init-run add-export"));
+    assert!(
+        opened[1]
+            .argv
+            .join(" ")
+            .ends_with(&format!("_pane {}", init.pane_id))
+    );
+    let spec = crate::pane::PaneFiles::take(&scratch.dir, &init.pane_id).unwrap();
+    assert!(spec.argv.join(" ").ends_with("_init-run add-export"));
+    assert_eq!((spec.kind, spec.cwd), (PaneKind::Init, worktree));
     assert!(InitFiles::new(&scratch.master(), "add-export").exists());
 }
 
