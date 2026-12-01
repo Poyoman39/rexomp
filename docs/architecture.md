@@ -729,7 +729,7 @@ sequenceDiagram
   participant H as pane host
   Ext->>Ext: agent_start, ctx.agent.kind=="sub", name≠advisor
   Ext--)Core: pane.open{kind:agent,key:sessionId,label,argv:[rexomp view file --done-key sid]} (fire-and-forget, fallback detached CLI)
-  Core->>L: plan_open(view, panes, anchor, req, now)
+  Core->>L: plan_open(view, panes, anchor, req, now, percent)
   alt same key alive & running
     L-->>Core: noop
   else reusable (same key or oldest agent pane done_at > now-12s)
@@ -1038,6 +1038,7 @@ button_style = "two-tone"       # top-icon | outline | pill | notch | two-tone
 icons = true
 screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
+subagent_pane_percent = 18      # agent column width, % of the tab (10–50); never under 30 columns
 
 [editor]
 # command = "/Applications/Zed.app/Contents/MacOS/cli"   # run directly (no shell, so no aliases);
@@ -1209,17 +1210,18 @@ pub enum LayoutOp {                            // geometry only: the executor ad
     Noop { pane: String },
 }
 impl Layout {                                  // times are Unix ms from the `Clock`
-    pub fn plan_open(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64) -> Result<Vec<LayoutOp>, PlanError>; // band kind → plan_band
-    pub fn plan_equalize(v: &RexView, panes: &[Pane], anchor: &str) -> Vec<LayoutOp>;
+    pub fn plan_open(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64, percent: u8) -> Result<Vec<LayoutOp>, PlanError>; // band kind → plan_band
+    pub fn plan_equalize(v: &RexView, panes: &[Pane], anchor: &str, percent: u8) -> Vec<LayoutOp>;
+    pub fn fit_agent_column_percent(configured: u8, tab_columns: Option<u16>) -> u8; // ≥ 30 columns, ≤ 50%
     pub fn plan_band(v: &RexView, panes: &[Pane], anchor: &str) -> Result<Vec<LayoutOp>, PlanError>;
     pub fn prune(v: &RexView, panes: &[Pane]) -> Vec<String>; // rows of this session (anchor alive) whose block is gone
     pub fn reusable(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64) -> Option<LayoutOp>;
 }
 ```
 
-### 13.2 Rules (Spec §4.2, kept except the sizes: the agent column is 25% wide, every other share is equal)
+### 13.2 Rules (Spec §4.2, kept except the sizes: the agent column is 18% wide by default, every other share is equal)
 
-A tab is laid out as `[ anchor | agent column | right area (band on top, column R below) ]`. The anchor and the band keep the full height; subagent views and ask panes (column L: `/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column directly right of the anchor, `Layout::AGENT_COLUMN_PERCENT` (25%) of the tab width.
+A tab is laid out as `[ anchor | agent column | right area (band on top, column R below) ]`. The anchor and the band keep the full height; subagent views and ask panes (column L: `/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. The executor measures the tab once per open, equalize or plan: the anchor's columns (`rex block call size`) over its width fraction in `session.view`; when that fails, the configured percent applies.
 
 1. **Agent reuse**, only for `kind=agent`:
    - Same key, block alive and running → `Noop`.
@@ -1227,13 +1229,13 @@ A tab is laid out as `[ anchor | agent column | right area (band on top, column 
    - Else the oldest agent pane of this anchor with `done_at > now−12 s` → `Handoff`.
    - Other kinds always get a new pane.
 2. **Own column exists** → `Split{target: last block of the column by rect.y, side: below, ratio: 50}`.
-3. **No agent column yet** (agent, ask) → `Split{target: anchor, side: right}`, with ratio 25 when the anchor has no band and no R panes, else 50 (equalize then sets the exact widths).
+3. **No agent column yet** (agent, ask) → `Split{target: anchor, side: right}`, with ratio `percent` when the anchor has no band and no R panes, else 50 (equalize then sets the exact widths).
 4. **No R column yet** (service, init):
    - The anchor has a live band → `Split{target: band, side: below, ratio: 50}`.
    - Else, with agent panes, the split whose leaves are exactly the anchor and the agent column → `NewSplit{anchor: split, direction: horizontal, side: After}`, right of the agent column; if no such split exists, `Split{target: first agent pane, side: right, ratio: 50}`.
    - Else → `Split{target: anchor, side: right, ratio: 50}`.
 5. **Equalize** after every open or close:
-   - Width: the agent column keeps 25% of the tab; the anchor and the right area share the rest equally. The split between the anchor and the agent column gets 0.75 alone, 0.6 with a right area; the split between them and the right area gets 0.625 (0.5 without agents).
+   - Width: the agent column keeps `percent` of the tab; the anchor and the right area share the rest equally. At 18%, the split between the anchor and the agent column gets 0.82 alone, about 0.695 with a right area; the split between them and the right area gets 0.59 (0.5 without agents).
    - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of column R (`1 / (1 + its panes)`). Rex rounds to whole cells; any spare cell goes to the first pane.
    - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
 6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).
@@ -1242,7 +1244,7 @@ A tab is laid out as `[ anchor | agent column | right area (band on top, column 
    - A resumed subagent reclaims its view by key (rule 1).
    - A worker whose tab died gets fresh panes in the new tab.
 
-**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views and ask panes their own column right next to the anchor, 25% of the tab, stacked and equalized; services and the init go to column R under the band, right of the agent column. Why: the anchor and the Work pane (the band) keep their full height however many subagents run, the subagent views stay together beside the agent that runs them instead of stacking under one pane, and the panes are planned from IDs by tested pure code. The 25% width is a constant (`Layout::AGENT_COLUMN_PERCENT`); a size override can come later as configuration (`configurable-values.md`) if it proves too small.
+**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views and ask panes their own column right next to the anchor, 18% of the tab by default (`ui.subagent_pane_percent`), never under 30 columns, capped at 50%, stacked and equalized; services and the init go to column R under the band, right of the agent column. Why: the anchor and the Work pane (the band) keep their full height however many subagents run, the subagent views stay together beside the agent that runs them instead of stacking under one pane, and the panes are planned from IDs by tested pure code.
 
 ### 13.3 Band (dashboard or Work pane)
 
