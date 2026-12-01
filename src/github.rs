@@ -186,6 +186,10 @@ impl PanelSource for ReviewRequests<'_> {
 }
 
 impl Pr {
+    pub fn is_merged(&self) -> bool {
+        self.state == "MERGED"
+    }
+
     pub fn to_compact(&self) -> String {
         let review = match self.review_decision.as_deref() {
             Some("APPROVED") => " · review ✓",

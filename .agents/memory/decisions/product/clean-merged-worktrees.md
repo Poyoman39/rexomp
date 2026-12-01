@@ -1,0 +1,9 @@
+# Clean merged worktrees
+
+Decided: `rexomp clean` also offers to remove worktrees whose pull request is merged.
+
+- Trigger: `rexomp clean`, after forgetting stale tab links.
+- Merged: `gh` reports the pull request of the branch with state `MERGED`.
+- Each worktree asks its own y/N confirmation.
+- Removes its Rex tab, the worktree and the local branch; the remote branch is untouched.
+- Kept, with the reason printed, when it has uncommitted files, unpushed commits, or no upstream.
