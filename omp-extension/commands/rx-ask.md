@@ -8,7 +8,7 @@ Open a rexomp ask pane for this:
 $ARGUMENTS
 </question>
 
-Make exactly one bash call and nothing else: no reading, no research, no rewriting of the text. If `$REXOMP_ROLE` is not `master`, `rexomp ask` refuses; just report it.
+Make exactly one bash call and nothing else: no reading, no research, no rewriting of the text. If `$REXOMP_ROLE` is not `master`, `rexomp ask` refuses; just report it. If the question is empty, make no call: ask the user what to ask, then open the pane with their answer.
 
 The pane uses omp's `rexomp-ask` model role (or omp's default model if that role is not set). If the text ends with `--model <model>`, remove that from the text and add `--model <model>` after `rexomp ask`. Pass the text verbatim through a quoted heredoc so no character is interpreted. Its delimiter must not appear anywhere in the text: use `REXOMP_ASK`, or if the text contains it, `REXOMP_ASK_` followed by random letters.
 

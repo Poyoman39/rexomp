@@ -1,0 +1,10 @@
+[panels.actions]
+widget = "buttons"
+frame = "none"
+source = "builtin:master"
+height = { min = 3, max = 6, priority = 5 }
+buttons = [
+  { key = "a", label = "Ask", kind = "new", action = "send_to_agent", target = "{meta.block}", text = "/rx-ask" },
+  { key = "e", label = "Customize", kind = "action", action = "edit_dashboard" },
+  { key = "s", label = "Settings", kind = "action", action = "send_to_agent", target = "{meta.block}", text = "/rx-config" },
+]

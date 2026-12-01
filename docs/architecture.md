@@ -1880,7 +1880,7 @@ Kept from rexomp (Study §5). It is the `views.worker` part of the same definiti
 
 - It reproduces rexomp 0.x's Work pane:
   - header `<branch> → <upstream> ↑a ↓b · ↓<behind base> · <PR summary with CI checks>`;
-  - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Wrap, Delete, then the pinned tasks 1–9;
+  - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Reinit (`/rx-reinit`, when the worktree's init failed), Wrap, Delete, then the pinned tasks 1–9;
   - one `Work` box of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
 - Every part is a built-in source (`worker.task`, `worker.upstream`, `agent.todo`, `git.commits`, `git.status`, `worker.tasks`, `worker.pr`, `worker.screenshots`) and a panel of the default definition; the box is the generic `sections` widget.
@@ -2039,11 +2039,12 @@ shape = "records"                             # records | meters | text | lines 
 
 - `workers.active`, `workers.done_week` (fields: `slug name type title branch status dot pr pr_state result tab age model activity worker created_at wrapped_at`);
 - `masters`, `inbox.pending`, `sync_main`;
+- `master` (meta `block`: the master agent's block, set in the master view only; buttons send slash commands to it with `send_to_agent`);
 - `usage.claude` (meters, from `omp usage --json -p anthropic` every 10 min, Spec §7.3);
 - `prs` (cached gh by branch);
 - `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
 - `rex.panes`;
-- worker view: `worker.task`, `agent.todo`, `git.status`, `git.commits`, `worker.links`, `tasks.zed`;
+- worker view: `worker.task` (meta `init_failed`: the worktree's init script exited non-zero), `agent.todo`, `git.status`, `git.commits`, `worker.links`, `tasks.zed`;
 - `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin);
 - `setup.new` (config keys and built-in templates new since the last version the user went through, §19; records `kind` = `setting`|`template`, `name`, `since`, `description`; meta `count`, `seen`).
 
@@ -2175,7 +2176,7 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 7. `rexomp dashboard undo` restores the previous version of the most recently changed file, and re-seeds staging from it; `rexomp dashboard history` lists versions; `rexomp dashboard diff` shows the last change.
 8. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
 
-**Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts, then runs `check` and `apply`. First templates: `issues` and `worktrees`.
+**Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts, then runs `check` and `apply`. Templates: `actions` (a buttons bar for the top of the master view: Ask sends `/rx-ask` and Settings `/rx-config` to the master agent, Customize opens the dashboard agent like `e`), `issues`, and `worktrees` (a row without a tab offers Respawn, `rexomp respawn <slug>`, instead of Open tab on the same key `t`).
 
 Manual editing is first-class too: users may edit `dashboard.toml` directly. The same validation guards the live view (§18.1 invariant 3).
 

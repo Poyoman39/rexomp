@@ -17,7 +17,7 @@ use crate::theme::Theme;
 pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
-pub const BUILTINS: [&str; 20] = [
+pub const BUILTINS: [&str; 21] = [
     "workers.active",
     "workers.worktrees",
     "workers.done_week",
@@ -27,6 +27,7 @@ pub const BUILTINS: [&str; 20] = [
     "memory.recent",
     "inbox.pending",
     "core.health",
+    "master",
     "masters",
     "sync_main",
     "setup.new",

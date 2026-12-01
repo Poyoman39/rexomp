@@ -479,6 +479,28 @@ fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
 }
 
 #[test]
+fn reinit_shows_only_when_the_init_failed_and_asks_the_agent_for_rx_reinit() {
+    let mut dash = work_pane();
+    let screen = render(&mut dash, 80, 30);
+    assert!(!screen.contains("Reinit"), "{screen}");
+    assert_eq!(dash.key("i"), None);
+    assert!(dash.confirm.is_none());
+    let mut task = dash.data("builtin:worker.task").cloned().unwrap();
+    task.meta.insert("init_failed".to_owned(), json!(true));
+    dash.set_data("builtin:worker.task", task);
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Reinit i"), "{screen}");
+    assert_eq!(dash.key("i"), None, "Reinit asks first");
+    assert_eq!(
+        dash.key("y"),
+        Some(Request::SendToAgent {
+            block: "block:w".to_owned(),
+            text: "/rx-reinit".to_owned()
+        })
+    );
+}
+
+#[test]
 fn the_selected_row_is_tinted_and_bold_keeping_its_colors_and_bold_only_when_unfocused() {
     use ratatui::style::{Color, Modifier};
     let mut dash = work_pane();

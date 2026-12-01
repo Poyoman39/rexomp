@@ -815,7 +815,7 @@ overflow, header, footer, hint (templates), group_by + groups, frame = rounded|r
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
 filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \
 (label, kind, when and enabled are templates over the panel's source; row = true: the button acts on the focused row, its templates and \
-when see that row's fields, and it is inactive while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
+when see that row's fields, a false `when` hides it (two buttons may share a key with exclusive `when`s), and it is inactive while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
 start, rebase, finish, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
 Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|\"content\", min, width, protect, drop, hide_below, align = left|right, icons, \
 parts = [{{ text = \"<template over the row>\", style }}] (one cell of differently styled parts, e.g. \"{{task|· }}\" then \"{{task}}\") }}]\n  \
@@ -1235,6 +1235,19 @@ impl DashHost {
             .map_or(Value::Null, |s| Value::String(s.to_owned()))
     }
 
+    /// An init dir without a log is a project without an init script.
+    fn read_init_state(&self, slug: &str) -> Option<&'static str> {
+        let init = InitFiles::at(self.dir.path(), slug);
+        init.log()
+            .exists()
+            .then(|| init.exit())
+            .and_then(|exit| match exit {
+                None => Some("init"),
+                Some(0) => None,
+                Some(_) => Some("init_failed"),
+            })
+    }
+
     fn workers_active(&self) -> Result<SourceData, String> {
         let state = self.state()?;
         let prs = self.prs();
@@ -1248,17 +1261,7 @@ impl DashHost {
                 let block = w.block.clone().unwrap_or_default();
                 let report = &status["reports"][&block];
                 let rex = status["statuses"][&block]["record"]["state"].as_str().unwrap_or_default().to_owned();
-                let init = InitFiles::at(self.dir.path(), &w.slug);
-                // An init dir without a log is a project without an init script.
-                let init_state = if !init.log().exists() {
-                    None
-                } else {
-                    match init.exit() {
-                        None => Some("init"),
-                        Some(0) => None,
-                        Some(_) => Some("init_failed"),
-                    }
-                };
+                let init_state = self.read_init_state(&w.slug);
                 let agent = report["state"].as_str().unwrap_or_default();
                 let waiting = agent == "waiting" || rex == "blocked" || rex == "question";
                 let removing = w.wrap.is_some();
@@ -1518,6 +1521,7 @@ impl DashHost {
             "slug": worker.slug, "block": worker.block, "worktree": worker.worktree,
             "base": worker.base, "editor_label": editor_label, "editor_kind": editor_kind,
             "editor_ready": editor_ready, "editor_problem": self.editor.as_ref().err(),
+            "init_failed": self.read_init_state(&worker.slug) == Some("init_failed"),
         }));
         if !task.is_empty() {
             data.items.push(
@@ -2082,6 +2086,9 @@ impl Host for DashHost {
                     "held": Self::held(&self.dir).len(),
                 })))
             }
+            "master" => Ok(Self::meta(json!({
+                "block": self.anchor.as_ref().filter(|_| self.view == "master"),
+            }))),
             "masters" => {
                 let items = self.state()?.masters.iter().map(|m| json!({"id": m.id, "window": m.window, "last_active_at": m.last_active_at})).collect();
                 Ok(Self::records(items))
