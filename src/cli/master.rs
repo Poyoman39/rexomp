@@ -226,21 +226,30 @@ impl Launch {
 pub(super) struct MasterCli;
 
 impl MasterCli {
-    /// `rexomp` with no arguments: always starts a master (§5.4).
+    /// `rexomp` with no arguments starts a fresh master, `rexomp resume` resumes the latest one
+    /// (§5.4).
     pub(super) fn launch(
         session: &Session,
         ctx: &Ctx<'_>,
+        resume: bool,
+        model: Option<&str>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         Self::first_launch(session, ctx, console);
         if ctx.env.rex_block.is_some() {
-            return Self::master(session, ctx, false, None, console);
+            return Self::master(session, ctx, resume, model, console);
         }
-        Self::open_session(ctx, console)
+        Self::open_session(ctx, resume, model, console)
     }
 
-    /// Outside Rex: a new session for the project whose pane runs `master`, then shown in the app.
-    fn open_session(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<ExitCode, Failure> {
+    /// Outside Rex: a new session for the project whose pane runs `master` (or `resume`), then
+    /// shown in the app.
+    fn open_session(
+        ctx: &Ctx<'_>,
+        resume: bool,
+        model: Option<&str>,
+        console: &mut dyn Console,
+    ) -> Result<ExitCode, Failure> {
         let mut args = vec![
             "new".to_owned(),
             ctx.project.clone(),
@@ -257,7 +266,16 @@ impl MasterCli {
                 .map(|(key, value)| format!("{key}={value}")),
         );
         args.push(format!("REXOMP_STATE={}", ctx.dir.path().display()));
-        args.extend([ctx.env.bin.display().to_string(), "master".to_owned()]);
+        args.extend([
+            ctx.env.bin.display().to_string(),
+            if resume { "resume" } else { "master" }.to_owned(),
+        ]);
+        args.extend(
+            model
+                .map(|m| ["--model".to_owned(), m.to_owned()])
+                .into_iter()
+                .flatten(),
+        );
         let cmd = Cmd::new("rex", PANE_DEADLINE).args(args);
         let output = System
             .run(&cmd)
@@ -316,11 +334,12 @@ impl MasterCli {
         }
     }
 
-    /// Turns this pane into a master: silent start, resuming the latest master session (§10.1).
+    /// Turns this pane into a master: silent start, fresh unless `resume` asks for the latest
+    /// master session (§10.1).
     pub(super) fn master(
         session: &Session,
         ctx: &Ctx<'_>,
-        new: bool,
+        resume: bool,
         model: Option<&str>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
@@ -331,7 +350,7 @@ impl MasterCli {
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
         Self::first_launch(session, ctx, console);
         let state = ctx.state()?;
-        let resume = (!new)
+        let resume = resume
             .then(|| MasterCommand::resume_file(&state, &block))
             .flatten();
         let master = MasterCommand::register(ctx, &block, resume.clone())?;

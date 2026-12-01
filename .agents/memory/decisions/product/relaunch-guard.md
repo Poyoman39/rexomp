@@ -1,6 +1,6 @@
 # Relaunch guard
 
-Decided for rexomp (`docs/architecture.md` §5.4): `rexomp` with no arguments always starts a master and never refuses, even when another master of the project is live. Inside Rex it turns the current pane into a master, resuming the latest master omp session no live process holds; outside Rex it creates a session running one.
+Decided for rexomp (`docs/architecture.md` §5.4): `rexomp` with no arguments always starts a master and never refuses, even when another master of the project is live. Inside Rex it turns the current pane into a master with a fresh omp session (`rexomp resume` resumes the latest one no live process holds); outside Rex it creates a session running one.
 
 ## Superseded: rexomp 0.x
 

@@ -1,4 +1,4 @@
-//! `rexomp` and `rexomp master` (§5.4, §10.1): make this pane a master. Everything here is
+//! `rexomp`, `rexomp master` and `rexomp resume` (§5.4, §10.1): make this pane a master. Everything here is
 //! local or a short Rex call; exec'ing omp is the caller's job.
 
 use std::path::Path;

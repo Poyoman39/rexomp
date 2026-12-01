@@ -326,10 +326,11 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
   - There is no exclusive ownership of the master role and no "already running" refusal.
 - **`rexomp` with no arguments always starts a master.** It never refuses and never focuses an existing one.
   1. Inside a Rex pane: turn this pane into a master.
-     - It resumes the most recent master omp session whose file exists and is not leased by a live process, else starts a fresh one.
+     - It starts a fresh omp session, like omp.
      - omp's session lease moves a second writer to a sibling file anyway (`session.md`).
   2. Outside Rex: run `rex new <project> -c <root> --json -- rexomp master`, then select it in the app.
-- **`rexomp master [--new] [--model m]`** always starts a master in the current pane. This is how to open a second master on purpose. `--new` starts a fresh omp session.
+- **`rexomp master [--model m]`** always starts a fresh master in the current pane. This is how to open a second master on purpose.
+- **`rexomp resume [--model m]`** is `rexomp` resuming instead: it resumes the most recent master omp session whose file exists and is not leased by a live process, else starts a fresh one (outside Rex the new session runs `rexomp resume`).
 - Each master tab gets its own dashboard band (§13.3).
 - Subagent, ask and service panes anchor at the master that opened them.
 - Pings go to exactly one master (§6.4).
@@ -2301,7 +2302,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 
 - Keep cargo-dist and the shell installer: same targets, `install-path = CARGO_HOME`. The installer writes its receipt to `$XDG_CONFIG_HOME/rexomp/rexomp-receipt.json`; self-update needs it. User guide: [`updates.md`](updates.md).
 - **Policy** (pure, `rexomp_domain::update`, behind the `Updater` port; only the bin wires axoupdater):
-  - **Never blocks (P1).** No network at launch. Every interactive `rexomp` or `rexomp master` launch (TTY on stdin, no `REXOMP_ROLE`), like 0.x, reads the receipt (a local file), then starts a detached `rexomp update --background` and goes on. One runs at a time: it holds `$XDG_STATE_HOME/rexomp/updates/update.lock` (flock) for its whole run, a launch skips while it is held, and a second child that loses the race leaves at once. The child logs to `updates/update.log`, gives up after 5 min and always exits 0. Agent-invoked commands (`spawn`, `wrap`, `memory`, `term`, …) never check.
+  - **Never blocks (P1).** No network at launch. Every interactive `rexomp`, `rexomp master` or `rexomp resume` launch (TTY on stdin, no `REXOMP_ROLE`), like 0.x, reads the receipt (a local file), then starts a detached `rexomp update --background` and goes on. One runs at a time: it holds `$XDG_STATE_HOME/rexomp/updates/update.lock` (flock) for its whole run, a launch skips while it is held, and a second child that loses the race leaves at once. The child logs to `updates/update.log`, gives up after 5 min and always exits 0. Agent-invoked commands (`spawn`, `wrap`, `memory`, `term`, …) never check.
   - **The new version runs from the next launch.** Running cores of older versions restart when idle at the next handshake (§12.7). Launch packages are version-hashed dirs, so a live omp keeps its own copy.
   - **Channel.** A pre-release (`-rc.N`) follows pre-releases (`LatestMaybePrerelease`: rc.2, rc.3, then 1.0.0); a release follows releases only (`Latest`). A candidate installs only when it is newer than the running version: never a downgrade or a reinstall.
   - **Receipt.** None (a cargo or dev install): no auto-update, and `rexomp update` explains and prints the installer line. A receipt for another copy: one warning (stderr, or the master's notice), never an update. A reinstall line names a pre-release's own tag (`/releases/download/v<version>/`), since GitHub's `latest` never points at a pre-release.

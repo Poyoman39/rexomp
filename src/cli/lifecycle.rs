@@ -86,10 +86,13 @@ pub enum LifecycleCommand {
     Reinit { slug: Option<String> },
     /// Fetch, then fast-forward the main checkout if it is clean and on the default branch.
     SyncMain,
-    /// Start a master in this Rex pane, resuming the latest master session (`--new`: a fresh one).
+    /// Start a fresh master in this Rex pane.
     Master {
         #[arg(long)]
-        new: bool,
+        model: Option<String>,
+    },
+    /// Start a master resuming the latest master session (a new Rex session outside Rex).
+    Resume {
         #[arg(long)]
         model: Option<String>,
     },
@@ -308,7 +311,7 @@ impl Session {
 pub fn launch() -> ExitCode {
     let result = Session::open().and_then(|session| {
         let ctx = session.ctx()?;
-        MasterCli::launch(&session, &ctx, &mut Terminal)
+        MasterCli::launch(&session, &ctx, false, None, &mut Terminal)
     });
     match result {
         Ok(code) => code,
@@ -410,8 +413,11 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             respawn,
         } => run_worker(&session, &ctx, &role, &slug, model.as_deref(), respawn),
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
-        LifecycleCommand::Master { new, model } => {
-            MasterCli::master(&session, &ctx, new, model.as_deref(), console)
+        LifecycleCommand::Master { model } => {
+            MasterCli::master(&session, &ctx, false, model.as_deref(), console)
+        }
+        LifecycleCommand::Resume { model } => {
+            MasterCli::launch(&session, &ctx, true, model.as_deref(), console)
         }
         LifecycleCommand::Ask { model, text } => {
             MasterCli::ask(&session, &ctx, model.as_deref(), text, console)
