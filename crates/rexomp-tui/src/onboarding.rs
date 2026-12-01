@@ -13,7 +13,7 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use semver::Version;
 
 use crate::button::{self, Face, Look, State};
@@ -196,6 +196,70 @@ struct Wizard {
     pointing: bool,
     look: Look,
     continue_area: Option<Rect>,
+    current: String,
+    mode: Mode,
+}
+
+enum Mode {
+    FirstRun,
+    Upgrade { seen: String },
+    Rerun,
+}
+
+const FONT: [(char, [&str; 3]); 18] = [
+    ('A', ["▄▀▄", "█▀█", "▀ ▀"]),
+    ('B', ["█▀▄", "█▀▄", "▀▀ "]),
+    ('C', ["█▀▀", "█  ", "▀▀▀"]),
+    ('D', ["█▀▄", "█ █", "▀▀ "]),
+    ('E', ["█▀▀", "█▀ ", "▀▀▀"]),
+    ('G', ["█▀▀", "█ █", "▀▀▀"]),
+    ('H', ["█ █", "█▀█", "▀ ▀"]),
+    ('I', ["▀█▀", " █ ", "▀▀▀"]),
+    ('L', ["█  ", "█  ", "▀▀▀"]),
+    ('M', ["█▄ ▄█", "█ ▀ █", "▀   ▀"]),
+    ('N', ["█▄ █", "█ ▀█", "▀  ▀"]),
+    ('O', ["█▀█", "█ █", "▀▀▀"]),
+    ('R', ["█▀▄", "█▀▄", "▀ ▀"]),
+    ('S', ["█▀▀", "▀▀█", "▀▀▀"]),
+    ('T', ["▀█▀", " █ ", " ▀ "]),
+    ('W', ["█   █", "█▄▀▄█", "▀   ▀"]),
+    ('\'', ["█", " ", " "]),
+    (' ', ["  ", "  ", "  "]),
+];
+
+fn build_big_rows(text: &str) -> Vec<String> {
+    let glyphs: Vec<&[&str; 3]> = text
+        .chars()
+        .filter_map(|letter| {
+            FONT.iter()
+                .find(|(glyph, _)| *glyph == letter)
+                .map(|(_, rows)| rows)
+        })
+        .collect();
+    (0..3)
+        .map(|row| {
+            glyphs
+                .iter()
+                .map(|rows| rows[row])
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+fn get_mode(seen: Option<String>, current: &str) -> Mode {
+    match seen {
+        None => Mode::FirstRun,
+        Some(seen)
+            if Version::parse(&seen)
+                .ok()
+                .zip(Version::parse(current).ok())
+                .is_some_and(|(seen, current)| seen < current) =>
+        {
+            Mode::Upgrade { seen }
+        }
+        Some(_) => Mode::Rerun,
+    }
 }
 
 fn has_point(area: Rect, at: Option<(u16, u16)>) -> bool {
@@ -285,6 +349,8 @@ impl Wizard {
             pointing: false,
             look: input.look,
             continue_area: None,
+            mode: get_mode(input.seen, &input.current),
+            current: input.current,
         };
         let step = wizard.get_next_step(0);
         Wizard { step, ..wizard }
@@ -516,9 +582,57 @@ impl Wizard {
         }
     }
 
-    fn render(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
+    fn get_title_texts(&self) -> [String; 2] {
+        let current = &self.current;
+        match &self.mode {
+            Mode::FirstRun => [
+                "WELCOME".to_owned(),
+                format!("rexomp {current} · first-time setup"),
+            ],
+            Mode::Upgrade { seen } => [
+                "WHAT'S NEW".to_owned(),
+                format!("rexomp {seen} → {current}"),
+            ],
+            Mode::Rerun => [
+                "ONBOARDING".to_owned(),
+                format!("rexomp {current} · review your settings and templates"),
+            ],
+        }
+    }
+
+    fn draw_title(&self, area: Rect, buf: &mut Buffer) -> u16 {
+        let [word, caption] = self.get_title_texts();
+        let big = build_big_rows(&word);
+        let fits = big
+            .first()
+            .is_some_and(|row| row.chars().count() < usize::from(area.width));
+        let lines: Vec<String> = big
+            .into_iter()
+            .filter(|_| fits)
+            .chain(iter::once(caption))
+            .collect();
+        let style = Theme::title().add_modifier(Modifier::BOLD);
+        lines
+            .iter()
+            .zip(area.y..area.y + area.height)
+            .for_each(|(text, y)| {
+                Line {
+                    spans: vec![(format!(" {text}"), style)],
+                }
+                .draw(buf, area.x, y, area.width, Style::default())
+            });
+        u16::try_from(lines.len()).unwrap_or(area.height)
+    }
+
+    fn render(&mut self, screen: Rect, buf: &mut Buffer, now: u64) {
         let Some(step) = STEPS.get(self.step) else {
             return;
+        };
+        let offset = self.draw_title(screen, buf) + 1;
+        let area = Rect {
+            y: screen.y + offset,
+            height: screen.height.saturating_sub(offset),
+            ..screen
         };
         let bottom = area.y + area.height;
         let track = Line {
