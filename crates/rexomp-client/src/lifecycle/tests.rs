@@ -1,0 +1,605 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use rexomp_domain::ports::{Git, PrState, Rex};
+use rexomp_domain::state::{PaneKind, State, WorkerStatus};
+use rexomp_domain::wrap::{WrapResult, WrapStep};
+use rexomp_memory::Kit;
+use rexomp_store::apply::Applier;
+use rexomp_store::intents::Intents;
+use rexomp_store::overlay::Overlay;
+
+use super::fakes::{CLOCK, Lines, Scratch};
+use super::init::{Init, InitFiles};
+use super::ls::LsCommand;
+use super::rename::RenameCommand;
+use super::respawn::RespawnCommand;
+use super::spawn::{SpawnArgs, SpawnCommand};
+use super::sync_main::SyncMainCommand;
+use super::wrap::{WrapArgs, WrapCommand, WrapOutcome};
+use super::{Ctx, Failure};
+
+const SUMMARY: &str = "Result: success\n\nAdded the export.\n\nomp session: abc\n";
+
+fn spawn_args<'a>(
+    slug: &'a str,
+    brief: &'a std::path::Path,
+    placement: &'a dyn Fn(&str, &str) -> PathBuf,
+) -> SpawnArgs<'a> {
+    SpawnArgs {
+        slug,
+        brief,
+        branch: None,
+        kind: None,
+        title: None,
+        model: None,
+        branch_template: "{slug}",
+        location_policy: "sibling",
+        placement,
+    }
+}
+
+fn spawn(scratch: &Scratch, slug: &str) -> Result<(), Failure> {
+    let brief = scratch.brief("# Brief\n\nAdd a CSV export.\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    SpawnCommand::run(
+        &scratch.master(),
+        &spawn_args(slug, &brief, &placement),
+        &mut Lines::default(),
+    )
+}
+
+fn state(scratch: &Scratch) -> State {
+    Overlay::read(&scratch.dir, &Kit).unwrap().state
+}
+
+fn block_of(scratch: &Scratch, slug: &str) -> String {
+    let state = state(scratch);
+    state
+        .workers
+        .iter()
+        .find(|w| w.slug == slug)
+        .unwrap()
+        .block
+        .clone()
+        .unwrap()
+}
+
+fn put_summary(ctx: &Ctx<'_>, slug: &str, text: &str) {
+    let path = format!("summaries/{slug}.md");
+    let base = crate::memory::MemoryClient::get(ctx.dir, &path, None)
+        .map(|(rev, _)| rev)
+        .unwrap_or_else(|_| "none".to_owned());
+    crate::memory::MemoryClient::put(ctx.dir, &CLOCK, ctx.client.clone(), &path, &base, text)
+        .unwrap();
+}
+
+/// The worker committed and pushed: nothing unpushed, the tree clean.
+fn commit_and_push(scratch: &Scratch, slug: &str) {
+    scratch.git.with(|git| git.unpushed.remove(slug));
+}
+
+fn wrap(scratch: &Scratch, slug: &str, result: WrapResult) -> Result<WrapOutcome, Failure> {
+    let block = block_of(scratch, slug);
+    let args = WrapArgs {
+        result: Some(result),
+        slug: None,
+    };
+    WrapCommand::run(&scratch.worker(slug, &block), &args, &mut Lines::default())
+}
+
+fn pings(scratch: &Scratch) -> usize {
+    fs::read_dir(scratch.dir.inbox_new()).map_or(0, |entries| entries.count())
+}
+
+#[test]
+fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
+    let scratch = Scratch::new().with_init("echo ready\n");
+    spawn(&scratch, "add-export").unwrap();
+
+    let worktree = scratch.worktree("add-export");
+    assert!(worktree.is_dir());
+    assert!(
+        scratch
+            .git
+            .branch_exists(&scratch.root, "add-export")
+            .unwrap()
+    );
+    let state = state(&scratch);
+    let worker = &state.workers[0];
+    assert_eq!(
+        (worker.kind.as_str(), worker.title.as_str()),
+        ("Chore", "Add export")
+    );
+    assert_eq!(worker.base, "origin/main");
+    assert_eq!(worker.status, WorkerStatus::Active);
+    let block = worker.block.clone().unwrap();
+    assert!(scratch.rex.alive(&block));
+    assert_eq!(
+        state.memory["briefs/add-export.md"],
+        "# Brief\n\nAdd a CSV export.\n"
+    );
+    assert_eq!(
+        state.project.as_ref().unwrap().root,
+        scratch.root.display().to_string()
+    );
+    let init = state
+        .panes
+        .iter()
+        .find(|pane| pane.kind == PaneKind::Init)
+        .unwrap();
+    assert_eq!(init.anchor, block);
+
+    let opened = scratch.rex.opened.lock().unwrap();
+    assert_eq!(opened[0].label, "[Chore] Add export");
+    assert_eq!(opened[0].cwd, worktree);
+    let argv = opened[0].argv.join(" ");
+    assert!(
+        argv.starts_with("env PATH=/usr/bin:/bin REXOMP_STATE="),
+        "{argv}"
+    );
+    assert!(
+        argv.ends_with("/usr/bin/true _run worker add-export"),
+        "{argv}"
+    );
+    assert!(opened[1].argv.join(" ").ends_with("_init-run add-export"));
+    assert!(InitFiles::new(&scratch.master(), "add-export").exists());
+}
+
+#[test]
+fn every_spawn_refusal_exits_1_and_creates_nothing() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "busy").unwrap();
+    scratch
+        .git
+        .with(|git| git.branches.insert("taken".to_owned()));
+    fs::create_dir(scratch.worktree("there")).unwrap();
+    let pending = Intents::list(&scratch.dir).unwrap().len();
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    let brief = scratch.brief("# Brief\n\nx\n");
+    let empty = scratch.base.join("empty.md");
+    fs::write(&empty, "  \n").unwrap();
+
+    let cases: Vec<(SpawnArgs<'_>, &str)> = vec![
+        (spawn_args("Bad", &brief, &placement), "invalid slug"),
+        (spawn_args("ok", &empty, &placement), "missing or empty"),
+        (
+            SpawnArgs {
+                kind: Some("feature"),
+                ..spawn_args("ok", &brief, &placement)
+            },
+            "invalid type",
+        ),
+        (
+            SpawnArgs {
+                branch: Some("bad..name"),
+                ..spawn_args("ok", &brief, &placement)
+            },
+            "invalid branch",
+        ),
+        (spawn_args("busy", &brief, &placement), "already active"),
+        (spawn_args("there", &brief, &placement), "already exists"),
+        (
+            SpawnArgs {
+                branch: Some("taken"),
+                ..spawn_args("ok", &brief, &placement)
+            },
+            "branch taken already exists",
+        ),
+    ];
+    for (args, expected) in cases {
+        let error = SpawnCommand::run(&scratch.master(), &args, &mut Lines::default()).unwrap_err();
+        assert_eq!(error.code, 1);
+        assert!(
+            error.message.contains(expected),
+            "{} / {expected}",
+            error.message
+        );
+    }
+    let outside = SpawnCommand::run(
+        &scratch.shell(),
+        &spawn_args("ok", &brief, &placement),
+        &mut Lines::default(),
+    );
+    assert!(outside.unwrap_err().message.contains("Rex pane"));
+    assert_eq!(Intents::list(&scratch.dir).unwrap().len(), pending);
+    assert!(!scratch.worktree("ok").exists());
+    assert!(!scratch.git.branch_exists(&scratch.root, "ok").unwrap());
+}
+
+#[test]
+fn a_failed_tab_keeps_the_worker_and_points_to_respawn() {
+    let scratch = Scratch::new();
+    let brief = scratch.brief("# B\n\nx\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    *scratch.rex.no_windows.lock().unwrap() = true;
+    let mut lines = Lines::default();
+    SpawnCommand::run(
+        &scratch.master(),
+        &spawn_args("x", &brief, &placement),
+        &mut lines,
+    )
+    .unwrap();
+    assert!(lines.warn[0].contains("respawn x"), "{lines:?}");
+    let worker = &state(&scratch).workers[0];
+    assert_eq!(
+        (worker.status, worker.block.as_deref()),
+        (WorkerStatus::Active, None)
+    );
+    assert!(scratch.worktree("x").is_dir());
+
+    // Rex down before any effect: refused, nothing created.
+    *scratch.rex.down.lock().unwrap() = true;
+    let error = SpawnCommand::run(
+        &scratch.master(),
+        &spawn_args("y", &brief, &placement),
+        &mut Lines::default(),
+    );
+    assert!(error.is_err());
+    assert!(!scratch.worktree("y").exists());
+}
+
+#[test]
+fn wrap_refusals_change_nothing_and_send_no_ping() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    let block = block_of(&scratch, "w");
+    let ctx = scratch.worker("w", &block);
+    let refused = |result: WrapResult| {
+        let args = WrapArgs {
+            result: Some(result),
+            slug: None,
+        };
+        WrapCommand::run(&ctx, &args, &mut Lines::default()).unwrap_err()
+    };
+    let unchanged = |scratch: &Scratch| {
+        let state = state(scratch);
+        assert_eq!(state.workers[0].status, WorkerStatus::Active);
+        assert!(scratch.worktree("w").is_dir());
+        assert!(scratch.rex.alive(&block));
+        assert_eq!(pings(scratch), 0);
+    };
+
+    assert!(
+        refused(WrapResult::Success)
+            .message
+            .contains("write summaries/w.md first")
+    );
+    put_summary(
+        &ctx,
+        "w",
+        "Result: cancelled\n\nStopped.\n\nomp session: a\n",
+    );
+    assert!(
+        refused(WrapResult::Success)
+            .message
+            .contains("says Result: cancelled")
+    );
+    put_summary(&ctx, "w", SUMMARY);
+    scratch.gh.set(super::fakes::FakeGh::pr(PrState::Open));
+    let open = refused(WrapResult::Success);
+    assert_eq!(open.code, 2);
+    assert!(open.message.contains("PR #9 is still open"));
+    scratch.gh.set(super::fakes::FakeGh::pr(PrState::Closed));
+    assert!(
+        refused(WrapResult::Success)
+            .message
+            .contains("closed without merge")
+    );
+    scratch.gh.set(Ok(None));
+
+    let worktree = scratch.worktree("w");
+    scratch.git.with(|git| git.dirty.insert(worktree.clone()));
+    let dirty = refused(WrapResult::Success);
+    assert_eq!(dirty.code, 2);
+    assert!(dirty.message.contains("?? dirty.txt"), "{}", dirty.message);
+    scratch.git.with(|git| git.dirty.remove(&worktree));
+
+    scratch.git.with(|git| {
+        git.unpushed
+            .insert("w".to_owned(), vec!["abc local only".to_owned()])
+    });
+    let unpushed = refused(WrapResult::Success);
+    assert_eq!(unpushed.code, 2);
+    assert!(
+        unpushed.message.contains("1 unpushed commit"),
+        "{}",
+        unpushed.message
+    );
+    scratch.gh.set(super::fakes::FakeGh::timeout());
+    assert!(
+        refused(WrapResult::Success)
+            .message
+            .contains("could not confirm the PR is merged")
+    );
+    unchanged(&scratch);
+
+    // A squash-merged PR leaves the branch's commits unpushed: gh's MERGED lets the wrap go on.
+    scratch.gh.set(super::fakes::FakeGh::pr(PrState::Merged));
+    let args = WrapArgs {
+        result: Some(WrapResult::Success),
+        slug: None,
+    };
+    assert_eq!(
+        WrapCommand::run(&ctx, &args, &mut Lines::default()).unwrap(),
+        WrapOutcome::Wrapped
+    );
+}
+
+#[test]
+fn a_wrap_from_elsewhere_needs_slug() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    let args = WrapArgs {
+        result: Some(WrapResult::Cancelled),
+        slug: None,
+    };
+    let error = WrapCommand::run(&scratch.shell(), &args, &mut Lines::default()).unwrap_err();
+    assert!(error.message.contains("--slug"));
+}
+
+/// Spawn, work, push, wrap with the core down; then the core applies everything in order.
+fn spawn_push_wrap(scratch: &Scratch) -> WrapOutcome {
+    spawn(scratch, "w").unwrap();
+    commit_and_push(scratch, "w");
+    put_summary(&scratch.master(), "w", SUMMARY);
+    // gh blackholed: the wrap warns and goes on, since nothing is unpushed.
+    scratch.gh.set(super::fakes::FakeGh::timeout());
+    wrap(scratch, "w", WrapResult::Success).unwrap()
+}
+
+fn assert_wrapped(scratch: &Scratch) {
+    let state = state(scratch);
+    let worker = &state.workers[0];
+    assert_eq!(worker.status, WorkerStatus::Wrapped);
+    assert_eq!(worker.result.as_deref(), Some("success"));
+    assert_eq!(
+        worker.wrap.as_ref().unwrap().steps_done.len(),
+        WrapStep::ALL.len()
+    );
+    assert!(!scratch.worktree("w").exists());
+    assert!(!scratch.git.branch_exists(&scratch.root, "w").unwrap());
+    assert!(state.memory.contains_key("summaries/w.md"));
+    assert!(state.memory.contains_key("summaries/archive/w.brief.md"));
+    assert!(!state.memory.contains_key("briefs/w.md"));
+    assert_eq!(
+        state.done.values().flat_map(|lines| lines.keys()).count(),
+        1
+    );
+    let line = state.done.values().next().unwrap().get("w").unwrap();
+    assert!(
+        line.ends_with("w [Chore] W — success — summaries/w.md"),
+        "{line}"
+    );
+    assert!(state.panes.is_empty());
+    assert_eq!(pings(scratch), 1);
+    assert!(!scratch.rex.alive(&worker.block.clone().unwrap()));
+}
+
+#[test]
+fn spawn_and_wrap_work_with_the_core_down_and_apply_in_order() {
+    let scratch = Scratch::new().with_init("true\n");
+    assert_eq!(spawn_push_wrap(&scratch), WrapOutcome::Wrapped);
+    assert_wrapped(&scratch);
+
+    let overlay = state(&scratch);
+    let drained = Applier::open(&scratch.dir, &CLOCK, &Kit)
+        .unwrap()
+        .drain()
+        .unwrap();
+    assert_eq!(drained.rejected, 0);
+    assert!(Intents::list(&scratch.dir).unwrap().is_empty());
+    assert_eq!(state(&scratch), overlay);
+}
+
+#[test]
+fn a_wrap_interrupted_before_any_step_resumes_from_the_main_checkout() {
+    let reference = Scratch::new();
+    spawn_push_wrap(&reference);
+    for (index, stop) in WrapStep::ALL.into_iter().enumerate() {
+        let scratch = Scratch::new();
+        spawn(&scratch, "w").unwrap();
+        commit_and_push(&scratch, "w");
+        put_summary(&scratch.master(), "w", SUMMARY);
+        let block = block_of(&scratch, "w");
+        let args = WrapArgs {
+            result: Some(WrapResult::Success),
+            slug: None,
+        };
+        let outcome = WrapCommand::run_until(
+            &scratch.worker("w", &block),
+            &args,
+            &mut Lines::default(),
+            &mut |step| step != stop,
+        );
+        assert_eq!(outcome.unwrap(), WrapOutcome::Interrupted(stop));
+        let status = state(&scratch).workers[0].status;
+        assert_ne!(status, WorkerStatus::Active, "stopped at {index}");
+
+        // The worker's pane and cwd are gone; resume from the main checkout.
+        let resume = WrapArgs {
+            result: None,
+            slug: Some("w"),
+        };
+        let mut lines = Lines::default();
+        let outcome = WrapCommand::run(&scratch.shell(), &resume, &mut lines).unwrap();
+        assert_eq!(outcome, WrapOutcome::Wrapped, "{lines:?}");
+        assert!(lines.out[0].starts_with("resuming the wrap of w (success)"));
+        assert_wrapped(&scratch);
+        let again = WrapCommand::run(&scratch.shell(), &resume, &mut Lines::default());
+        assert!(again.unwrap_err().message.contains("already wrapped"));
+    }
+}
+
+#[test]
+fn a_wrap_whose_worktree_is_already_gone_finishes() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    commit_and_push(&scratch, "w");
+    put_summary(&scratch.master(), "w", SUMMARY);
+    scratch
+        .git
+        .worktree_remove(&scratch.root, &scratch.worktree("w"))
+        .unwrap();
+    let mut lines = Lines::default();
+    let args = WrapArgs {
+        result: Some(WrapResult::Success),
+        slug: Some("w"),
+    };
+    assert_eq!(
+        WrapCommand::run(&scratch.shell(), &args, &mut lines).unwrap(),
+        WrapOutcome::Wrapped
+    );
+    assert!(lines.out.iter().any(|line| line.contains("already gone")));
+    assert_wrapped(&scratch);
+}
+
+#[test]
+fn respawn_refuses_live_inactive_and_gone_workers_and_reopens_the_others() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "a").unwrap();
+    spawn(&scratch, "b").unwrap();
+    spawn(&scratch, "c").unwrap();
+    let ctx = scratch.master();
+    let slugs = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let mut lines = Lines::default();
+    // a's pane is still open.
+    assert!(!RespawnCommand::run(&ctx, &slugs(&["a"]), None, &mut lines).unwrap());
+    assert!(lines.warn[0].contains("still open"));
+    // b's pane closed: reopened, resumed.
+    scratch.rex.block_close(&block_of(&scratch, "b")).unwrap();
+    let old = block_of(&scratch, "b");
+    assert!(RespawnCommand::run(&ctx, &slugs(&["b"]), None, &mut Lines::default()).unwrap());
+    assert_ne!(block_of(&scratch, "b"), old);
+    let last = scratch
+        .rex
+        .opened
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .argv
+        .join(" ");
+    assert!(last.ends_with("_run worker b --respawn"), "{last}");
+    // c's worktree is gone: refused with the wrap hint, and d is unknown; both reported.
+    scratch.rex.block_close(&block_of(&scratch, "c")).unwrap();
+    fs::remove_dir_all(scratch.worktree("c")).unwrap();
+    let mut lines = Lines::default();
+    assert!(!RespawnCommand::run(&ctx, &slugs(&["c", "d"]), None, &mut lines).unwrap());
+    assert!(lines.warn[0].contains("wrap --slug c"));
+    assert!(lines.warn[1].contains("no worker d"));
+}
+
+#[test]
+fn rename_only_from_a_worker_pane() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    let error = RenameCommand::run(&scratch.master(), Some("fix"), None, &mut Lines::default())
+        .unwrap_err();
+    assert!(error.message.contains("worker's pane"));
+    let block = block_of(&scratch, "w");
+    RenameCommand::run(
+        &scratch.worker("w", &block),
+        Some("fix"),
+        Some("login redirect"),
+        &mut Lines::default(),
+    )
+    .unwrap();
+    let worker = &state(&scratch).workers[0];
+    assert_eq!(
+        (worker.kind.as_str(), worker.title.as_str()),
+        ("Fix", "Login redirect")
+    );
+    assert_eq!(
+        scratch.rex.renamed.lock().unwrap().last().unwrap().1,
+        "[Fix] Login redirect"
+    );
+}
+
+#[test]
+fn ls_shows_panes_and_cached_prs() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "a").unwrap();
+    spawn(&scratch, "b").unwrap();
+    scratch.rex.block_close(&block_of(&scratch, "b")).unwrap();
+    let prs = BTreeMap::from([("a".to_owned(), "#3 OPEN".to_owned())]);
+    let mut lines = Lines::default();
+    LsCommand::run(&scratch.master(), &prs, &mut lines).unwrap();
+    assert!(lines.out[0].starts_with("SLUG  NAME"));
+    assert!(
+        lines.out[1].contains("alive") && lines.out[1].contains("#3 OPEN"),
+        "{}",
+        lines.out[1]
+    );
+    assert!(
+        lines.out[2].contains("closed") && lines.out[2].contains(" - "),
+        "{}",
+        lines.out[2]
+    );
+}
+
+#[test]
+fn sync_main_fast_forwards_only_a_clean_default_branch() {
+    let scratch = Scratch::new();
+    let run = || SyncMainCommand::run(&scratch.shell(), &mut Lines::default()).unwrap();
+    scratch.git.with(|git| {
+        git.behind = true;
+        git.root_dirty = true;
+    });
+    assert_eq!((run().result, run().reason.as_str()), ("skipped", "dirty"));
+    scratch.git.with(|git| {
+        git.root_dirty = false;
+        git.head = "topic".to_owned();
+    });
+    assert_eq!(run().reason, "on topic, not main");
+    scratch.git.with(|git| git.fetch_ok = false);
+    assert_eq!(
+        (run().result, run().reason.as_str()),
+        ("failed", "fetch failed")
+    );
+    scratch.git.with(|git| {
+        git.fetch_ok = true;
+        git.head = "main".to_owned();
+    });
+    let report = run();
+    assert_eq!(
+        (report.result, report.reason.as_str()),
+        ("ok", "fast-forwarded")
+    );
+    assert_ne!(report.old, report.new);
+    assert_eq!(run().reason, "up to date");
+    assert!(scratch.dir.path().join("sync-main.json").is_file());
+}
+
+#[test]
+fn init_wait_reports_the_exit_and_reinit_refuses_what_it_cannot_restart() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    let block = block_of(&scratch, "w");
+    let ctx = scratch.worker("w", &block);
+    let mut lines = Lines::default();
+    assert_eq!(Init::wait(&ctx, "w", &mut lines).unwrap(), 0);
+    assert_eq!(lines.out, ["rexomp: no init for demo"]);
+    assert!(
+        Init::restart(&ctx, "w", &mut Lines::default())
+            .unwrap_err()
+            .message
+            .contains("no init.sh")
+    );
+
+    let scratch = Scratch::new().with_init("exit 3\n");
+    spawn(&scratch, "w").unwrap();
+    let block = block_of(&scratch, "w");
+    let ctx = scratch.worker("w", &block);
+    let files = InitFiles::new(&ctx, "w");
+    fs::write(files.log(), "step 1\r\nfailed\n").unwrap();
+    fs::write(scratch.dir.path().join("inits/w/exit"), "3\n").unwrap();
+    let mut lines = Lines::default();
+    assert_eq!(Init::wait(&ctx, "w", &mut lines).unwrap(), 3);
+    assert_eq!(&lines.out[1..], ["step 1", "failed"]);
+    assert!(Init::restart(&ctx, "nope", &mut Lines::default()).is_err());
+}

@@ -1,0 +1,428 @@
+//! `wrap` (§8, E-W4…E-W6): refusals before the point of no return change nothing; `git worktree
+//! remove` is the point of no return; after it every step is best effort, recorded, and resumed
+//! by any later `wrap --slug`, from any directory.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rexomp_domain::calendar::Utc;
+use rexomp_domain::ids::OpId;
+use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::ops::Op;
+use rexomp_domain::ports::{PortResult, Pr};
+use rexomp_domain::state::{Worker, WorkerStatus};
+use rexomp_domain::wrap::{Wrap, WrapRefusal, WrapResult, WrapStep};
+use rexomp_exec::Detached;
+use rexomp_memory::format::Summary;
+use rexomp_store::atomic::Atomic;
+
+use super::init::InitFiles;
+use super::{Console, Ctx, Failure, exists};
+
+pub struct WrapArgs<'a> {
+    pub result: Option<WrapResult>,
+    /// Finish the wrap of this worker from anywhere, e.g. the main checkout.
+    pub slug: Option<&'a str>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum WrapOutcome {
+    Wrapped,
+    /// Past the point of no return, but these steps failed; a later wrap resumes them.
+    Partial(Vec<WrapStep>),
+    /// Tests only: stopped before this step, as if the process died.
+    Interrupted(WrapStep),
+}
+
+impl WrapOutcome {
+    pub fn code(&self) -> u8 {
+        match self {
+            WrapOutcome::Wrapped => 0,
+            WrapOutcome::Partial(_) | WrapOutcome::Interrupted(_) => 3,
+        }
+    }
+}
+
+pub struct WrapCommand;
+
+impl WrapCommand {
+    pub fn run(
+        ctx: &Ctx<'_>,
+        args: &WrapArgs<'_>,
+        console: &mut dyn Console,
+    ) -> Result<WrapOutcome, Failure> {
+        Self::run_until(ctx, args, console, &mut |_| true)
+    }
+
+    /// `proceed` is asked before each step after the point of no return; `false` stops there.
+    pub fn run_until(
+        ctx: &Ctx<'_>,
+        args: &WrapArgs<'_>,
+        console: &mut dyn Console,
+        proceed: &mut dyn FnMut(WrapStep) -> bool,
+    ) -> Result<WrapOutcome, Failure> {
+        let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
+        let slug = match (args.slug, ctx.env.slug.as_deref()) {
+            (Some(slug), _) => slug.to_owned(),
+            (None, Some(slug)) if ctx.env.role.as_deref() == Some("worker") => slug.to_owned(),
+            _ => {
+                return Err(refuse(WrapRefusal::new(
+                    "role",
+                    1,
+                    "wrap runs in a worker's pane; from elsewhere pass --slug",
+                )));
+            }
+        };
+        let state = ctx.state()?;
+        let worker = ctx.worker(&state, &slug)?;
+        let committed = worker
+            .wrap
+            .as_ref()
+            .filter(|wrap| wrap.committed_at.is_some());
+        let (result, pr) = match (worker.status, committed) {
+            (_, Some(wrap)) if !Wrap::pending(&wrap.steps_done).is_empty() => {
+                console.out(&format!("resuming the wrap of {slug} ({})", wrap.result));
+                (wrap.result, None)
+            }
+            (WorkerStatus::Active, None) => Self::before_ponr(ctx, &worker, args.result, console)?,
+            _ => return Err(Failure::new(1, format!("worker {slug} is already wrapped"))),
+        };
+        Self::after_ponr(ctx, &slug, result, pr, console, proceed)
+    }
+
+    /// §8.2: every check, then the point of no return. Returns the result and gh's PR, if known.
+    fn before_ponr(
+        ctx: &Ctx<'_>,
+        worker: &Worker,
+        result: Option<WrapResult>,
+        console: &mut dyn Console,
+    ) -> Result<(WrapResult, Option<Pr>), Failure> {
+        let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
+        let slug = &worker.slug;
+        let stored = worker.wrap.as_ref().map(|wrap| wrap.result);
+        let result = result.or(stored).ok_or_else(|| {
+            refuse(WrapRefusal::new(
+                "result",
+                1,
+                "pass --result success|cancelled|error",
+            ))
+        })?;
+
+        let summary_path = format!("summaries/{slug}.md");
+        let state = ctx.state()?;
+        let Some(text) = state.memory.get(&summary_path) else {
+            return Err(refuse(WrapRefusal::new(
+                "summary",
+                1,
+                format!(
+                    "write {summary_path} first: `rexomp-next memory put {summary_path} --base none`"
+                ),
+            )));
+        };
+        let summary = Summary::validate(text).map_err(|errors| {
+            refuse(WrapRefusal::new(
+                "summary",
+                1,
+                format!("{summary_path}: {}", errors.join("; ")),
+            ))
+        })?;
+        if summary.result != result {
+            return Err(refuse(WrapRefusal::new(
+                "summary",
+                1,
+                format!(
+                    "{summary_path} says Result: {}, not {result}",
+                    summary.result
+                ),
+            )));
+        }
+        if summary.omp_session.is_none() {
+            console.warn(&format!(
+                "rexomp: {summary_path} has no `omp session:` line"
+            ));
+        }
+
+        let pr: PortResult<Option<Pr>> = if result == WrapResult::Success {
+            ctx.gh.pr_for_branch(&ctx.root, &worker.branch)
+        } else {
+            Ok(None)
+        };
+        if let Some(warning) = Wrap::check_pr(result, &pr).map_err(refuse)? {
+            console.warn(&format!("rexomp: {warning}"));
+        }
+
+        let worktree = PathBuf::from(&worker.worktree);
+        let present = exists(&worktree);
+        let unpushed = if present {
+            let status = ctx.git.status(&worktree)?;
+            if !status.clean() {
+                let mut listing: Vec<String> = status
+                    .changes
+                    .iter()
+                    .map(|change| format!("{}{} {}", change.code[0], change.code[1], change.path))
+                    .collect();
+                listing.extend(status.conflicted.iter().map(|path| format!("UU {path}")));
+                listing.extend(status.untracked.iter().map(|path| format!("?? {path}")));
+                return Err(refuse(WrapRefusal::new(
+                    "status",
+                    2,
+                    format!(
+                        "uncommitted changes in {}:\n{}",
+                        worktree.display(),
+                        listing.join("\n")
+                    ),
+                )));
+            }
+            ctx.git.unpushed(&worktree, "HEAD", Some(&worker.base))?
+        } else {
+            console.out(&format!(
+                "{} is already gone; finishing the interrupted wrap",
+                worktree.display()
+            ));
+            if ctx.git.branch_exists(&ctx.root, &worker.branch)? {
+                ctx.git
+                    .unpushed(&ctx.root, &worker.branch, Some(&worker.base))?
+            } else {
+                Vec::new()
+            }
+        };
+        let known = pr.as_ref().ok().cloned();
+        Wrap::check_unpushed(&unpushed, || match &known {
+            Some(pr) => Ok(pr
+                .as_ref()
+                .is_some_and(|pr| pr.state == rexomp_domain::ports::PrState::Merged)),
+            None => Wrap::merged(ctx.gh.pr_for_branch(&ctx.root, &worker.branch)),
+        })
+        .map_err(refuse)?;
+
+        ctx.queue(Op::WrapStarted {
+            slug: slug.clone(),
+            result,
+            at: ctx.now(),
+        })?;
+        for pane in state
+            .panes
+            .iter()
+            .filter(|pane| Some(&pane.anchor) == worker.block.as_ref())
+        {
+            let _ = ctx.rex.block_close(&pane.block);
+        }
+        if present {
+            ctx.git
+                .worktree_remove(&ctx.root, &worktree)
+                .map_err(|error| {
+                    Failure::new(
+                        1,
+                        format!("worktree remove failed: {error}; no ping sent, pane left open"),
+                    )
+                })?;
+        }
+        ctx.queue(Op::WrapCommitted {
+            slug: slug.clone(),
+            result,
+            at: ctx.now(),
+        })?;
+        Ok((result, pr.ok().flatten()))
+    }
+
+    fn after_ponr(
+        ctx: &Ctx<'_>,
+        slug: &str,
+        result: WrapResult,
+        pr: Option<Pr>,
+        console: &mut dyn Console,
+        proceed: &mut dyn FnMut(WrapStep) -> bool,
+    ) -> Result<WrapOutcome, Failure> {
+        let state = ctx.state()?;
+        let worker = ctx.worker(&state, slug)?;
+        let done = worker
+            .wrap
+            .as_ref()
+            .map(|wrap| wrap.steps_done.clone())
+            .unwrap_or_default();
+        let committed_at = worker
+            .wrap
+            .as_ref()
+            .and_then(|wrap| wrap.committed_at)
+            .unwrap_or_else(|| ctx.now());
+        let mut failed = Vec::new();
+        for step in Wrap::pending(&done) {
+            if !proceed(step) {
+                return Ok(WrapOutcome::Interrupted(step));
+            }
+            match Self::step(ctx, &worker, step, result, pr.as_ref(), committed_at) {
+                Ok(()) => ctx.queue(Op::WrapStepDone {
+                    slug: slug.to_owned(),
+                    step,
+                })?,
+                Err(error) => {
+                    console.warn(&format!(
+                        "rexomp: wrap step failed: {}: {error} (continuing)",
+                        step.name()
+                    ));
+                    failed.push(step);
+                }
+            }
+        }
+        let outcome = if failed.is_empty() {
+            console.out(&format!("wrapped {slug} ({result})"));
+            WrapOutcome::Wrapped
+        } else {
+            let names: Vec<&str> = failed.iter().map(|step| step.name()).collect();
+            console.out(&format!(
+                "wrapped {slug} ({result}), but these steps failed: {}; run `rexomp-next wrap --slug {slug}` to retry them",
+                names.join(", ")
+            ));
+            WrapOutcome::Partial(failed)
+        };
+        // Last, since it may end this very process: the worker's own tab.
+        if let Some(block) = worker.block.as_deref() {
+            let _ = ctx.rex.block_close(block);
+        }
+        Ok(outcome)
+    }
+
+    fn step(
+        ctx: &Ctx<'_>,
+        worker: &Worker,
+        step: WrapStep,
+        result: WrapResult,
+        pr: Option<&Pr>,
+        committed_at: u64,
+    ) -> Result<(), Failure> {
+        let slug = &worker.slug;
+        match step {
+            WrapStep::Leftovers => {
+                let worktree = PathBuf::from(&worker.worktree);
+                if exists(&worktree) {
+                    Self::guard(&ctx.root, &worktree)?;
+                    fs::remove_dir_all(&worktree)
+                        .map_err(|e| Failure::new(1, format!("{}: {e}", worktree.display())))?;
+                }
+                ctx.git.worktree_prune(&ctx.root)?;
+            }
+            WrapStep::Branch => {
+                if ctx.git.branch_exists(&ctx.root, &worker.branch)? {
+                    ctx.git.branch_delete(&ctx.root, &worker.branch)?;
+                }
+            }
+            WrapStep::Cleanup => {
+                InitFiles::new(ctx, slug)
+                    .remove()
+                    .map_err(|e| Failure::new(1, e.to_string()))?;
+                let state = ctx.state()?;
+                for pane in state
+                    .panes
+                    .iter()
+                    .filter(|pane| Some(&pane.anchor) == worker.block.as_ref())
+                {
+                    ctx.queue(Op::PaneClosed {
+                        pane_id: pane.pane_id.clone(),
+                    })?;
+                }
+                let brief = format!("briefs/{slug}.md");
+                let archived = format!("summaries/archive/{slug}.brief.md");
+                if state.memory.contains_key(&brief) && !state.memory.contains_key(&archived) {
+                    ctx.queue(Op::MemoryMoved {
+                        from: brief,
+                        to: archived,
+                    })?;
+                }
+            }
+            WrapStep::Registry => ctx.queue(Op::WorkerWrapped {
+                slug: slug.clone(),
+                result,
+                at: committed_at,
+            })?,
+            WrapStep::DoneLog => {
+                let utc = Utc::from_millis(committed_at);
+                let date = format!("{:04}-{:02}-{:02}", utc.year, utc.month, utc.day);
+                ctx.queue(Op::DoneLogged {
+                    week: Utc::iso_week(committed_at),
+                    slug: slug.clone(),
+                    line: Wrap::done_line(
+                        &date,
+                        slug,
+                        &worker.kind,
+                        &worker.title,
+                        result,
+                        pr.map(|pr| pr.number),
+                    ),
+                })?;
+            }
+            WrapStep::Ping => Self::ping(ctx, worker, result, committed_at)?,
+            WrapStep::SyncMain => {
+                ctx.dir.create()?;
+                let log = ctx.dir.logs().join("sync-main.log");
+                let envs: Vec<(&str, &std::ffi::OsStr)> =
+                    vec![("REXOMP_STATE", ctx.dir.path().as_os_str())];
+                Detached::spawn(&ctx.env.bin, ["sync-main"], &envs, &ctx.root, &log)
+                    .map_err(|e| Failure::new(1, format!("starting sync-main: {e}")))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// §8.3 step 1: only the recorded worktree, never the main checkout or anything holding it.
+    fn guard(root: &Path, worktree: &Path) -> Result<(), Failure> {
+        let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let (root, worktree) = (real(root), real(worktree));
+        let shallow = worktree.components().count() < 3;
+        if worktree == root || root.starts_with(&worktree) || shallow || worktree.parent().is_none()
+        {
+            return Err(Failure::new(
+                1,
+                format!("refusing to remove {}", worktree.display()),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The wrap ping (§6.4): a create-only inbox message with an id fixed by the wrap, so a
+    /// resumed run never posts it twice, even after a master claimed it.
+    fn ping(
+        ctx: &Ctx<'_>,
+        worker: &Worker,
+        result: WrapResult,
+        committed_at: u64,
+    ) -> Result<(), Failure> {
+        let random = worker
+            .slug
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u128, |hash, byte| {
+                (hash ^ u128::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        let id = OpId::next(committed_at, random, None).to_string();
+        let name = format!("{id}.json");
+        let inbox = ctx.dir.path().join("inbox");
+        let claimed = fs::read_dir(inbox.join("claimed"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|master| master.path().join(&name).exists());
+        if claimed || inbox.join("done").join(&name).exists() {
+            return Ok(());
+        }
+        let message = InboxMessage {
+            id: id.clone(),
+            kind: MessageKind::Wrap,
+            from: worker.slug.clone(),
+            text: format!(
+                "{} wrapped ({result}): [{}] {}",
+                worker.slug, worker.kind, worker.title
+            ),
+            reference: Some(format!("summaries/{}.md", worker.slug)),
+        };
+        let new = ctx.dir.inbox_new();
+        fs::create_dir_all(&new).map_err(|e| Failure::new(1, format!("{}: {e}", new.display())))?;
+        let file = new.join(&name);
+        let bytes =
+            serde_json::to_vec_pretty(&message).map_err(|e| Failure::new(1, e.to_string()))?;
+        match Atomic::create_new(&ctx.dir.tmp(), &file, &bytes) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                Err(Failure::new(1, format!("{}: {error}", file.display())))
+            }
+            _ => Ok(()),
+        }
+    }
+}

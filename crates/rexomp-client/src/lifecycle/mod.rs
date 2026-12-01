@@ -1,0 +1,166 @@
+//! Worker lifecycle (§7–§9): spawn, wrap, respawn, rename, ls, init and sync-main.
+//!
+//! The client performs the effects itself (git, Rex) and records each one as an intent, so the
+//! lifecycle works the same whether the core is up, down or racing another core (§5.1).
+
+pub mod init;
+pub mod ls;
+pub mod rename;
+pub mod respawn;
+pub mod spawn;
+pub mod sync_main;
+pub mod wrap;
+
+#[cfg(test)]
+pub(crate) mod fakes;
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+use rexomp_domain::calendar::Utc;
+use rexomp_domain::clock::Clock;
+use rexomp_domain::memory::MemoryKit;
+use rexomp_domain::ops::{ClientInfo, Op};
+use rexomp_domain::ports::{Gh, Git, PortError, Rex};
+use rexomp_domain::state::{State, Worker};
+use rexomp_store::StoreError;
+use rexomp_store::clock::Millis;
+use rexomp_store::intents::Intents;
+use rexomp_store::overlay::Overlay;
+use rexomp_store::paths::StateDir;
+
+/// Where a command writes its lines: stdout and stderr in the CLI, a buffer in tests.
+pub trait Console {
+    fn out(&mut self, line: &str);
+    fn warn(&mut self, line: &str);
+}
+
+/// A command that stopped: `code` 1 is an error, 2 a refusal the agent resolves with the user.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct Failure {
+    pub message: String,
+    pub code: u8,
+}
+
+impl Failure {
+    pub fn new(code: u8, message: impl Into<String>) -> Failure {
+        Failure {
+            message: message.into(),
+            code,
+        }
+    }
+}
+
+impl From<StoreError> for Failure {
+    fn from(error: StoreError) -> Failure {
+        Failure::new(1, error.to_string())
+    }
+}
+
+impl From<PortError> for Failure {
+    fn from(error: PortError) -> Failure {
+        Failure::new(1, error.to_string())
+    }
+}
+
+/// What a pane process needs from the caller: who it is and what to forward.
+#[derive(Clone, Debug, Default)]
+pub struct Env {
+    /// `REX_BLOCK` of the calling pane.
+    pub rex_block: Option<String>,
+    /// `REXOMP_ROLE` and `REXOMP_SLUG` of the caller.
+    pub role: Option<String>,
+    pub slug: Option<String>,
+    /// The binary new panes run (`REXOMP_BIN` or this executable).
+    pub bin: PathBuf,
+    /// Variables new panes get on top of Rex's login env (§4.3): `PATH`, XDG dirs, `REXOMP_STATE`,
+    /// `REXOMP_TEST_AGENT_CMD`. Never secrets.
+    pub forward: Vec<(String, String)>,
+    /// `$XDG_CONFIG_HOME/rexomp`, home of the project scripts.
+    pub config_dir: PathBuf,
+}
+
+/// Everything a lifecycle command works with.
+pub struct Ctx<'a> {
+    pub dir: &'a StateDir,
+    pub root: PathBuf,
+    pub project: String,
+    pub git: &'a dyn Git,
+    pub gh: &'a dyn Gh,
+    pub rex: &'a dyn Rex,
+    pub kit: &'a dyn MemoryKit,
+    pub clock: &'a dyn Clock,
+    pub client: ClientInfo,
+    pub env: Env,
+}
+
+impl Ctx<'_> {
+    pub fn state(&self) -> Result<State, Failure> {
+        Ok(Overlay::read(self.dir, self.kit)?.state)
+    }
+
+    pub fn queue(&self, op: Op) -> Result<(), Failure> {
+        Intents::append(self.dir, self.clock, self.client.clone(), op)?;
+        Ok(())
+    }
+
+    pub fn now(&self) -> u64 {
+        self.clock.millis()
+    }
+
+    pub fn today(&self) -> String {
+        let utc = Utc::from_millis(self.now());
+        format!("{:04}-{:02}-{:02}", utc.year, utc.month, utc.day)
+    }
+
+    /// The registry entry of `slug`, from the overlay.
+    pub fn worker(&self, state: &State, slug: &str) -> Result<Worker, Failure> {
+        state
+            .workers
+            .iter()
+            .find(|w| w.slug == slug)
+            .cloned()
+            .ok_or_else(|| Failure::new(1, format!("no worker {slug}")))
+    }
+
+    /// The session holding `block`, asked of Rex every time (P3).
+    pub fn session_of(&self, block: &str) -> Result<String, PortError> {
+        Ok(self.rex.block_inspect(block)?.session_id)
+    }
+
+    /// `env K=V… <bin> <args…>`: a pane's command, with only the forwarded variables.
+    pub fn pane_argv(&self, extra: &[(&str, String)], args: &[&str]) -> Vec<String> {
+        let mut argv = vec!["env".to_owned()];
+        for (key, value) in &self.env.forward {
+            argv.push(format!("{key}={value}"));
+        }
+        argv.push(format!("REXOMP_STATE={}", self.dir.path().display()));
+        argv.push(format!("REXOMP_ROOT_PATH={}", self.root.display()));
+        argv.push(format!("REXOMP_PROJECT={}", self.project));
+        argv.push(format!("REXOMP_BIN={}", self.env.bin.display()));
+        for (key, value) in extra {
+            argv.push(format!("{key}={value}"));
+        }
+        argv.push(self.env.bin.display().to_string());
+        argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+        argv
+    }
+
+    /// `projects/<project>/<name>` in rexomp's config dir, when it exists.
+    pub fn script(&self, name: &str) -> Option<PathBuf> {
+        let path = self
+            .env
+            .config_dir
+            .join("projects")
+            .join(&self.project)
+            .join(name);
+        path.is_file().then_some(path)
+    }
+}
+
+/// Whether `path` exists; a path the OS cannot stat counts as present, so nothing overwrites it.
+pub fn exists(path: &Path) -> bool {
+    path.try_exists().unwrap_or(true)
+}
