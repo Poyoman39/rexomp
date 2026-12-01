@@ -81,8 +81,8 @@ describe("setup guard", () => {
 		expect(guard("write", { path: "/tmp/init.sh" }, setup)).toBeUndefined();
 	});
 	test("no role edits rexomp's config with file tools", () => {
-		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "master" })).toContain("/rx-setup");
-		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "worker" })).toContain("/rx-setup");
+		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "master" })).toContain("/rx-config");
+		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "worker" })).toContain("/rx-config");
 		expect(guard("write", { path: join(ompDir, "x") }, { ...scope, role: "worker" })).toBeUndefined();
 	});
 });

@@ -135,7 +135,7 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	}
 	const config = scope.config ? targets.filter(t => insideRoot(t, scope.config!, scope.cwd)) : [];
 	if (config.length) {
-		return `rexomp: rexomp's config and project scripts change only through rexomp-next config set|unset and project script set|rm (validated, with history; /rx-setup does it): ${config.join(", ")}`;
+		return `rexomp: rexomp's config and project scripts change only through rexomp-next config set|unset and project script set|rm (validated, with history; /rx-config does it): ${config.join(", ")}`;
 	}
 	if (scope.role === "setup" && scope.ompDir) {
 		const omp = targets.filter(t => insideRoot(t, scope.ompDir!, scope.cwd));
