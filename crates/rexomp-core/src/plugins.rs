@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 
 use crate::server::Hub;
 
+/// All plugins together get this long to answer `shutdown`, so the core stops in time.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 /// Dashboards refetching together after an invalidate cost one call.
 const CACHE: Duration = Duration::from_secs(5);
 
@@ -70,7 +72,7 @@ impl Hosting {
         let old = self.lock().replace(Arc::clone(&fresh));
         thread::spawn(move || {
             if let Some(old) = old {
-                old.plugins.shutdown();
+                old.plugins.shutdown(SHUTDOWN_GRACE);
             }
             for (name, error) in fresh.plugins.start_eager() {
                 tracing::warn!(plugin = %name, "did not start: {error}");
@@ -90,7 +92,7 @@ impl Hosting {
 
     pub fn shutdown(&self) {
         if let Some(hosted) = self.lock().take() {
-            hosted.plugins.shutdown();
+            hosted.plugins.shutdown(SHUTDOWN_GRACE);
         }
     }
 

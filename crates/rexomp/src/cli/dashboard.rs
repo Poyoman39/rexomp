@@ -2048,7 +2048,7 @@ impl Host for DashHost {
                     plugins,
                 },
             );
-            std::thread::spawn(move || old.plugins.shutdown());
+            std::thread::spawn(move || old.plugins.shutdown(Duration::from_secs(1)));
         }
         enabled
     }
