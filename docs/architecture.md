@@ -2299,16 +2299,26 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 
 ### 20.3 Release and self-update
 
-- Keep cargo-dist and the shell installer: same targets, `install-path = CARGO_HOME`.
-- **Self-update policy**:
-  - The check runs only from an interactive `rexomp`/`rexomp master` launch (TTY, no `REXOMP_ROLE` set), at most once per 24 h.
-  - It runs in a detached background child (`rexomp _self-update`), so the launch never waits.
-  - It never runs on agent-invoked commands (`spawn`, `wrap`, `memory`, `term`, …), detected by `REXOMP_ROLE` or a non-TTY stdin.
-  - The new version runs from the next launch.
-  - Running cores of older versions restart when idle at the next handshake (§12.7).
-  - Launch packages are version-hashed dirs, so a live omp keeps its own copy.
-- What's new: kept. Shown once in the dashboard status line, with the details in `rexomp whats-new`. New settings and templates are shown by the `whats_new` panel (§19).
-- axoupdater's weight (tokio, hyper, image; Study §7) is tracked as OQ-8.
+- Keep cargo-dist and the shell installer: same targets, `install-path = CARGO_HOME`. The installer writes its receipt to `$XDG_CONFIG_HOME/rexomp/rexomp-receipt.json`; self-update needs it. User guide: [`updates.md`](updates.md).
+- **Policy** (pure, `rexomp_domain::update`, behind the `Updater` port; only the bin wires axoupdater):
+  - **Never blocks (P1).** No network at launch. Every interactive `rexomp` or `rexomp master` launch (TTY on stdin, no `REXOMP_ROLE`), like 0.x, reads the receipt (a local file), then starts a detached `rexomp update --background` and goes on. One runs at a time: it holds `$XDG_STATE_HOME/rexomp/updates/update.lock` (flock) for its whole run, a launch skips while it is held, and a second child that loses the race leaves at once. The child logs to `updates/update.log`, gives up after 5 min and always exits 0. Agent-invoked commands (`spawn`, `wrap`, `memory`, `term`, …) never check.
+  - **The new version runs from the next launch.** Running cores of older versions restart when idle at the next handshake (§12.7). Launch packages are version-hashed dirs, so a live omp keeps its own copy.
+  - **Channel.** A pre-release (`-rc.N`) follows pre-releases (`LatestMaybePrerelease`: rc.2, rc.3, then 1.0.0); a release follows releases only (`Latest`). A candidate installs only when it is newer than the running version: never a downgrade or a reinstall.
+  - **Receipt.** None (a cargo or dev install): no auto-update, and `rexomp update` explains and prints the installer line. A receipt for another copy: one warning (stderr, or the master's notice), never an update. A reinstall line names a pre-release's own tag (`/releases/download/v<version>/`), since GitHub's `latest` never points at a pre-release.
+  - **Opt-out.** `update.auto = false` (config, `/rx-config`, since 1.0.0-rc.2) or `REXOMP_NO_UPDATE=1`. `REXOMP_UPDATED` (set by rexomp 0.x when it re-runs the binary it just installed) skips that launch's check.
+  - `rexomp update` (0.x alias `upgrade`) runs the same policy in the foreground, with the installer's output.
+- **rexomp 0.x migration.** 0.16's updater installs 1.0 and re-runs the same argv with `REXOMP_UPDATED=1`. Every 0.x command line is accepted (`src/cli/legacy.rs`, a test per row):
+
+  | 0.x | 1.0 |
+  |---|---|
+  | `rexomp`, `repair` | launch (`repair` prints that it is now plain `rexomp`) |
+  | `doctor` | `core status`, with a one-line hint |
+  | `setup`, `view <transcript>`, `update`, `upgrade` | the same command |
+  | `preview`, `worktree …`, `report`, `status`, `clean`, `ticket …`, `setup slack`, `project start\|open`, `loading-demo`, `eclips-demo` | one line on stderr naming what replaces it, exit 1 |
+
+  0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.
+- **What's new** is §19's: the `whats_new` panel lists the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user goes through the first-run onboarding, as a fresh install does. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), and `rexomp whats-new` prints the list in a terminal and marks nothing.
+- axoupdater costs +5.4 MB and about +14 s of build (OQ-8, closed: kept; a curl adapter behind the `Updater` port is the fallback).
 
 ### 20.4 Platforms
 
@@ -2352,7 +2362,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | **5. omp integration: master, ask, subagents** | 5a launch package + `-e`, 5b extension hooks, 5c launch/focus/multi-master, 5d ask + guards | §14, §5.4 | `rexomp` focuses an existing session; two masters receive disjoint pings; subagent panes open and close; named bash → service pane; ask guard blocks repo and memory writes; transcript and status pushed | E-R1…E-R6, R-D1, R-D2 |
 | **6. TUI** | 6a shell + generic widgets, 6b definition engine + default definition (dashboard + Work pane), 6c tasks runner, 6d `/rx-dashboard` agent role + `dashboard check/apply/undo/gap`, 6e screensaver + buttons | §17, §18 | Snapshot suite; key→frame ≤16 ms; no redraw while idle; offline header; the default definition reproduces eclips' dashboard exactly; the §18.7 request works end to end without rebuilding; an invalid edit never breaks a live dashboard | E-D1…E-D7, R-U1…R-U6 |
 | **7. Plugins** | 7a host + manifest + supervision, 7b scripts/zed/usage/personas built-ins as plugins, 7c CLI/omp command contribution, setup steps, assistant policy | §16, §19 | The deploy-panel example works end to end; crash/timeout tests; disabled plugin = no process; deploy JSON contract parity | E-P1, E-D4, R-X1…R-X4 |
-| **8. Cutover + release** | 8a remove `src/`, rename bin (**done**: 1.0.0-rc.1, a pre-release without self-update), 8b self-update policy + what's new, 8c docs (**done**) | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 1.0.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
+| **8. Cutover + release** | 8a remove `src/`, rename bin (**done**: 1.0.0-rc.1, a pre-release without self-update), 8b self-update policy + what's new (**done**: §20.3), 8c docs (**done**) | §20.3 | Parity checklist all ✅ or "dropped/deferred" with sign-off; release 1.0.0; Jonas runs on rexomp for a week; **then eclips is archived** | all |
 
 ### 21.3 Parity checklist
 
@@ -2411,7 +2421,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 |---|---|---|---|
 | R-I1 | One-command install | 8 | ✅ |
 | R-I2 | Self-update | 8 | ✅ off the hot path |
-| R-I3 | What's new | 8 | ✅ new settings and templates in the `whats_new` panel (§19) |
+| R-I3 | What's new | 8 | ✅ new settings and templates in the `whats_new` panel (§19), a dim line in the master, `rexomp whats-new` (§20.3) |
 | R-D1 | Session takeover + rename | 5 | ✅ cosmetic label |
 | R-D2 | Relaunch guard | 5 | **replaced** by focus-existing plus several masters |
 | R-D3 | Director agent | 5 | ✅ = master |
@@ -2467,7 +2477,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | OQ-5 | ~~Memory location~~ **closed** | Jonas: rexomp is local and never writes repo files | Private state dir only (§6.2, P10) |
 | OQ-6 | Injecting the memory index into the master's context on change | Token cost unknown | Cap the index at 2 KB; measure in phase 5 |
 | OQ-7 | ~~Detailed onboarding UX~~ **closed** | Jonas: "to be redesigned" | Decided: first-run onboarding TUI in the master pane, `whats_new` panel after updates (§19) |
-| OQ-8 | axoupdater weight (about 9 MB release, tokio/hyper/image) | Study §7 | Measure a minimal updater (download + checksum + atomic replace via the dist manifest) in phase 8 |
+| OQ-8 | ~~axoupdater weight~~ **closed** | Measured in phase 8b (`--profile dist`, macOS arm64, clean build): 9.6 MB → 15.0 MB (+5.4 MB) and 12.6 s → 26.4 s wall. axoasset forces reqwest's `default-tls` (rustls on aws-lc-rs) and pulls in `image`, so no lighter TLS stack is possible without forking it. Cross-builds pass: zigbuild for x86_64 and aarch64 Linux (14.3 and 12.1 MB), cargo for x86_64-apple-darwin (16.6 MB) | Decided: keep axoupdater, the proven 0.x path with no updater code of our own. Fallback: a curl adapter behind the `Updater` port (receipt JSON, GitHub releases API, the release's installer) |
 | OQ-9 | ~~Shape of the `todo` `tool_result` details~~ **closed** | Observed in phase 5 on omp 19.4.0: `details` is an object with the task lists (for example `completedTasks`) | The extension pushes `details` as is in `agent.report{todo}`; the Work pane (phase 6) reads it |
 | OQ-10 | Rex integration tests in CI | GitHub runners have no Rex **[INFERENCE]** | Local opt-in for now; ask the Rex authors about a headless server |
 | OQ-11 | Plugin permissions are not a sandbox | No OS sandbox planned | Document plugins as trusted code; repo plugins need user-config enablement |

@@ -180,14 +180,15 @@ impl Shared {
             return;
         };
         (live.kill)();
+        // Recorded at the crash, before a caller can see it fail and move on (or move the clock).
+        inner.supervisor.crashed(self.clock.now());
+        inner.last_error = Some(why.to_owned());
         for (_, pending) in live.pending {
             let _ = pending.reply.send(Err(PluginError::Crashed {
                 plugin: self.name.clone(),
                 detail: Some(why.to_owned()),
             }));
         }
-        inner.supervisor.crashed(self.clock.now());
-        inner.last_error = Some(why.to_owned());
         self.services
             .log(&self.name, "error", &format!("plugin {why}"));
         self.changed.notify_all();

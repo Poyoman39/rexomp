@@ -90,12 +90,22 @@ fn defaults_alone_are_valid_and_feed_every_view() {
     assert_eq!(config.location(), Location::Auto);
     assert_eq!(config.timeouts().rex, Duration::from_secs(3));
     assert_eq!(config.timeouts().git_worktree, Duration::from_secs(60));
+    assert!(config.auto_update());
     assert_eq!(origin(&loaded, &["user", "name"]), "default");
     assert!(
         loaded.layers[1..]
             .iter()
             .all(|status| status.state == LayerState::Missing)
     );
+}
+
+#[test]
+fn auto_update_is_turned_off_by_the_file_or_the_env() {
+    let files = MemFiles::default().with(GLOBAL, "[update]\nauto = false\n");
+    assert!(!load(&files, &[]).config.auto_update());
+    let env = load(&MemFiles::default(), &[("REXOMP_UPDATE__AUTO", "false")]);
+    assert!(env.diagnostics.is_empty(), "{:?}", env.diagnostics);
+    assert!(!env.config.auto_update());
 }
 
 #[test]

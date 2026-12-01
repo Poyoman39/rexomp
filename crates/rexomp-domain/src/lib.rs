@@ -30,3 +30,6 @@ pub mod view {}
 
 /// Traits of the Rex, git and gh ports, implemented by the adapter crates and by fakes (§11).
 pub mod ports;
+
+/// Self-update: the policy behind the `Updater` port (§20.3).
+pub mod update;

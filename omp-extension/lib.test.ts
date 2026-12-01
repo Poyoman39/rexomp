@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
 	capIndex,
 	commandPrompt,
+	dimRows,
 	guard,
 	insideRoot,
 	pingText,
@@ -153,5 +154,15 @@ describe("plugin commands", () => {
 	test("what the user typed follows the template", () => {
 		expect(commandPrompt("Run it.", "  in 3 lines ")).toBe("Run it.\n\nin 3 lines");
 		expect(commandPrompt("Run it.", "")).toBe("Run it.");
+	});
+});
+
+describe("notices", () => {
+	test("each line wraps at the width, words kept whole, every row dim", () => {
+		const rows = dimRows("rexomp updated 1.0.0-rc.1 → 1.0.0-rc.2\nsecond", 20);
+		const plain = rows.map(row => row.replace(/\x1b\[2?2?m/g, ""));
+		expect(plain).toEqual(["rexomp updated", "1.0.0-rc.1 →", "1.0.0-rc.2", "second"]);
+		expect(rows.every(row => row.startsWith("\x1b[2m") && row.endsWith("\x1b[22m"))).toBe(true);
+		expect(dimRows("abcdefgh", 3).map(row => row.length - 9)).toEqual([3, 3, 2]);
 	});
 });

@@ -4,6 +4,8 @@ use clap::{Parser, Subcommand};
 
 mod cli;
 
+use cli::legacy::Legacy;
+
 /// Development build of rexomp's next architecture (docs/architecture.md).
 #[derive(Parser)]
 #[command(name = "rexomp", version)]
@@ -26,13 +28,31 @@ enum Command {
     Lifecycle(cli::lifecycle::LifecycleCommand),
     #[command(flatten)]
     Panes(cli::panes::PaneCommand),
+    /// Update rexomp to the newest release of its channel now; a launch does it in the background
+    #[command(alias = "upgrade")]
+    Update(cli::update::Args),
+    /// What changed in this version (and since rexomp 0.x)
+    #[command(name = "whats-new")]
+    WhatsNew,
     /// `rexomp <plugin> <command>`: a command an enabled plugin contributes.
     #[command(external_subcommand)]
     External(Vec<String>),
 }
 
 fn main() -> ExitCode {
-    let Some(command) = Cli::parse().command else {
+    let argv = match Legacy::translate(std::env::args_os().collect()) {
+        Legacy::Run(argv, hint) => {
+            if let Some(hint) = hint {
+                eprintln!("rexomp: {hint}");
+            }
+            argv
+        }
+        Legacy::Gone(message) => {
+            eprintln!("rexomp: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(command) = Cli::parse_from(argv).command else {
         return cli::lifecycle::launch();
     };
     match command {
@@ -45,6 +65,8 @@ fn main() -> ExitCode {
         Command::Plugin(args) => cli::plugin::run(args),
         Command::Lifecycle(command) => cli::lifecycle::run(command),
         Command::Panes(command) => cli::panes::run(command),
+        Command::Update(args) => cli::update::UpdateCli::run(args),
+        Command::WhatsNew => cli::update::UpdateCli::whats_new(),
         Command::External(args) => cli::plugin::PluginCli::external(args),
     }
 }

@@ -1,0 +1,45 @@
+# Updates
+
+rexomp updates itself when it was installed with the official installer. It never makes you wait: the update runs in the background, and the new version runs from the next launch.
+
+## How it works
+
+- When you launch `rexomp` (or `rexomp master`) yourself, it checks for a new release in the background, every time, like 0.x; while a check still runs, the next launch does not start another. Commands run by agents never check.
+- A release candidate (`1.0.0-rc.N`) follows the next candidates, then the final release. A release follows releases only. rexomp never installs an older version.
+- After an update that brings something new, the dashboard's what's new panel lists the new settings and dashboard templates: `o` goes through them, `x` dismisses. The master shows a dim line while the panel is there. `rexomp whats-new` prints the same in a terminal.
+- The background check writes to `~/.local/state/rexomp/updates/update.log` (`$XDG_STATE_HOME`).
+
+## Commands
+
+- `rexomp update`: update now (the 0.x name `rexomp upgrade` works too).
+- `rexomp whats-new`: what changed in this version.
+
+## Turning it off
+
+- `/rx-config`, or `rexomp config set update.auto false`.
+- `REXOMP_NO_UPDATE=1` in the environment.
+
+`rexomp update` still works when automatic updates are off.
+
+## Installs that cannot update
+
+- **No install receipt** (installed with `cargo install`, or a dev build): rexomp does not update itself, and `rexomp update` prints the installer line to reinstall.
+- **The receipt belongs to another copy** of rexomp: rexomp says so once and does not update. Reinstall with the line it prints.
+
+A release candidate's installer line names its own release, because GitHub's "latest" never points at a pre-release:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/download/v<version>/rexomp-installer.sh | sh
+```
+
+## Coming from rexomp 0.x
+
+rexomp 0.16 installs 1.0 like any other update. Afterwards:
+
+- the first 1.0 launch goes through onboarding (settings and dashboard templates), as a fresh install does;
+- 0.x commands keep working where 1.0 has an equivalent (`doctor` runs `core status`, `repair` runs `rexomp`); the others print one line saying what replaces them;
+- 0.x's files (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) and its tables in `config.toml` are left untouched and ignored.
+
+## For maintainers
+
+What's new comes from the `since` version of each config key and built-in template (architecture §19). The policy is described in [architecture §20.3](architecture.md#203-release-and-self-update).

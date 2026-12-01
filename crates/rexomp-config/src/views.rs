@@ -129,6 +129,17 @@ impl Config {
         self.string(&["editor", "name"])
     }
 
+    /// `update.auto`: whether an interactive launch checks for a new release in the background.
+    pub fn auto_update(&self) -> bool {
+        !matches!(
+            get(&self.tree, &["update", "auto"]),
+            Some(Node {
+                value: Value::Boolean(false),
+                ..
+            })
+        )
+    }
+
     pub fn timeouts(&self) -> Timeouts {
         let millis = |key| match get(&self.tree, &["timeouts", key]) {
             Some(Node {

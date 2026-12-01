@@ -29,6 +29,8 @@ pub mod layout;
 pub mod pane;
 /// `rexomp term`: a named omp job in a service pane (§15.3).
 pub mod term;
+/// Self-update at launch (§20.3).
+pub mod updates;
 /// `rexomp view`: a subagent's transcript, streamed (§15.4).
 pub mod view;
 

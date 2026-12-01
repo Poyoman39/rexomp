@@ -1,0 +1,300 @@
+//! `rexomp update`, `rexomp whats-new` and the launch hook (§20.3, §19). The policy lives in
+//! `rexomp_domain::update` and `rexomp_client::updates`; this is the only place that wires the
+//! real updater: axoupdater and the dist install receipt.
+
+use std::io::{self, IsTerminal};
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use axoupdater::{AxoUpdater, AxoupdateError, UpdateRequest};
+use rexomp_client::updates::{self, AutoUpdate, LaunchEnv, Launched, UpdateFiles, UpdateLock};
+use rexomp_config::{Config, SetupProgress, Sources};
+use rexomp_domain::ports::{PortError, PortResult};
+use rexomp_domain::update::{Channel, Outcome, Receipt, SelfUpdate, Updater, Version};
+use rexomp_exec::Detached;
+use rexomp_tui::onboarding::{self, Feature};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// `rexomp update` (0.x alias `upgrade`): update now, in the foreground.
+#[derive(clap::Args)]
+pub struct Args {
+    /// The detached check a launch starts: output to the update log, always exits 0.
+    #[arg(long, hide = true)]
+    background: bool,
+}
+
+/// axoupdater behind the `Updater` port.
+struct Axo {
+    inner: AxoUpdater,
+    output: bool,
+}
+
+impl Axo {
+    fn new(output: bool) -> Axo {
+        Axo {
+            inner: AxoUpdater::new_for("rexomp"),
+            output,
+        }
+    }
+
+    fn fail(error: impl std::fmt::Display) -> PortError {
+        PortError::Unavailable {
+            cmd: "update".to_owned(),
+            reason: error.to_string(),
+        }
+    }
+
+    fn block_on<T>(future: impl Future<Output = T>) -> PortResult<T> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(Self::fail)?;
+        Ok(runtime.block_on(future))
+    }
+}
+
+impl Updater for Axo {
+    fn receipt(&mut self) -> Receipt {
+        match self.inner.load_receipt() {
+            Ok(_) => {}
+            Err(AxoupdateError::NoReceipt { .. }) => return Receipt::Missing,
+            Err(error) => {
+                return Receipt::Other {
+                    prefix: format!("an unreadable receipt ({error})"),
+                };
+            }
+        }
+        match self.inner.check_receipt_is_for_this_executable() {
+            Ok(true) => Receipt::Ours,
+            _ => Receipt::Other {
+                prefix: self
+                    .inner
+                    .install_prefix_root()
+                    .map_or_else(|_| "another install".to_owned(), |p| p.to_string()),
+            },
+        }
+    }
+
+    fn latest(&mut self, channel: Channel) -> PortResult<Option<Version>> {
+        self.inner.configure_version_specifier(match channel {
+            Channel::Stable => UpdateRequest::Latest,
+            Channel::Prerelease => UpdateRequest::LatestMaybePrerelease,
+        });
+        let found = Self::block_on(self.inner.query_new_version())?.map_err(Self::fail)?;
+        Ok(found.and_then(|version| Version::parse(&version.to_string())))
+    }
+
+    fn install(&mut self, version: &Version) -> PortResult<()> {
+        self.inner
+            .configure_version_specifier(UpdateRequest::SpecificVersion(version.to_string()));
+        if self.output {
+            self.inner.enable_installer_output();
+        } else {
+            self.inner.disable_installer_output();
+        }
+        Self::block_on(self.inner.run())?.map_err(Self::fail)?;
+        Ok(())
+    }
+}
+
+pub struct UpdateCli;
+
+impl UpdateCli {
+    /// The background log is trimmed past this size before a new check appends to it.
+    const LOG_MAX: u64 = 256 * 1024;
+
+    pub fn run(args: Args) -> ExitCode {
+        if args.background {
+            Self::background();
+            return ExitCode::SUCCESS;
+        }
+        let running = updates::running();
+        println!("rexomp {running}");
+        match SelfUpdate::run(&mut Axo::new(true), &running) {
+            Ok(Outcome::UpToDate { .. }) => {
+                println!("rexomp {running} is up to date.");
+                ExitCode::SUCCESS
+            }
+            Ok(Outcome::Updated { from, to }) => {
+                println!(
+                    "Updated {from} → {to}. The new version runs from the next launch, with what's new."
+                );
+                ExitCode::SUCCESS
+            }
+            Ok(Outcome::NoReceipt) => Self::reinstall(
+                "No install receipt was found (a cargo or dev install), so rexomp cannot update itself.",
+                &running,
+            ),
+            Ok(Outcome::OtherReceipt { prefix }) => Self::reinstall(
+                &format!(
+                    "The install receipt points to {prefix}, not this binary, so rexomp cannot update itself."
+                ),
+                &running,
+            ),
+            Err(error) => {
+                eprintln!("rexomp: update failed: {error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    fn reinstall(reason: &str, running: &Version) -> ExitCode {
+        println!(
+            "{reason}\nReinstall with the official installer:\n  {}",
+            SelfUpdate::install_line(running)
+        );
+        ExitCode::FAILURE
+    }
+
+    /// `update --background`: never prompts, logs to the update log, gives up at the deadline.
+    /// One at a time: a second one, started by a concurrent launch, leaves at once.
+    fn background() {
+        let started = jiff::Timestamp::now();
+        let Some(files) = UpdateFiles::from_env() else {
+            return;
+        };
+        let _lock = match UpdateLock::acquire(&files) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return,
+            Err(error) => {
+                println!("[{started}] update lock: {error}");
+                return;
+            }
+        };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(SelfUpdate::BACKGROUND_DEADLINE_MS));
+            println!(
+                "[{started}] gave up after {} s",
+                SelfUpdate::BACKGROUND_DEADLINE_MS / 1000
+            );
+            std::process::exit(0);
+        });
+        let running = updates::running();
+        let line = match SelfUpdate::run(&mut Axo::new(false), &running) {
+            Ok(Outcome::UpToDate { latest }) => format!(
+                "{running} is up to date (latest: {})",
+                latest.map_or_else(|| "none".to_owned(), |v| v.to_string())
+            ),
+            Ok(Outcome::Updated { from, to }) => {
+                format!("updated {from} → {to}; it runs from the next launch")
+            }
+            Ok(Outcome::NoReceipt) => "no install receipt: not updating".to_owned(),
+            Ok(Outcome::OtherReceipt { prefix }) => {
+                format!("the receipt points to {prefix}: not updating")
+            }
+            Err(error) => format!("update failed: {error}"),
+        };
+        println!("[{started}] {line}");
+    }
+
+    /// At every interactive launch (`rexomp`, `rexomp master`): starts the detached check (unless
+    /// one runs) and
+    /// returns a warning to show once. Never waits on the network, never fails the launch.
+    pub fn at_launch(config: &Config) -> Option<String> {
+        let files = UpdateFiles::from_env()?;
+        let var = |key| std::env::var_os(key).filter(|value| !value.is_empty());
+        let env = LaunchEnv {
+            interactive: io::stdin().is_terminal() && var("REXOMP_ROLE").is_none(),
+            auto: config.auto_update(),
+            no_update_env: var("REXOMP_NO_UPDATE").is_some_and(|value| value != "0"),
+            just_updated: var("REXOMP_UPDATED").is_some(),
+        };
+        let mut start = |files: &UpdateFiles| -> io::Result<()> {
+            let log = files.log();
+            if std::fs::metadata(&log).is_ok_and(|meta| meta.len() > Self::LOG_MAX) {
+                let _ = std::fs::remove_file(&log);
+            }
+            let exe = std::env::current_exe()?;
+            Detached::spawn(&exe, ["update", "--background"], &[], &files.dir(), &log).map(|_| ())
+        };
+        match AutoUpdate::at_launch(&files, &mut Axo::new(false), env, &mut start) {
+            Launched::Warning(line) => Some(line),
+            Launched::Checking | Launched::Skipped(_) | Launched::NotStarted(_) => None,
+        }
+    }
+
+    /// The master's one-line notices: a receipt warning, then what's new (§19's `setup.new`).
+    pub fn notices(config: &Config, config_home: &Path) -> Vec<String> {
+        let mut notices: Vec<String> = Self::at_launch(config).into_iter().collect();
+        let seen = SetupProgress::load(config_home).seen;
+        if let Some(seen) = seen.as_deref() {
+            let count = Self::new_features(seen).len();
+            if count > 0 {
+                notices.push(format!(
+                    "rexomp {VERSION}: {count} new since {seen}. The dashboard's what's new panel lists them (o goes through them, x dismisses)."
+                ));
+            }
+        }
+        notices
+    }
+
+    fn new_features(seen: &str) -> Vec<Feature> {
+        onboarding::get_new_features(seen, VERSION, &super::onboard::get_key_pairs())
+    }
+
+    /// `rexomp whats-new`: what is new since the last version gone through, for a terminal. It
+    /// marks nothing: `x` in the panel or `rexomp onboard --dismiss` does.
+    pub fn whats_new() -> ExitCode {
+        let Some(sources) = Sources::from_process(None) else {
+            eprintln!("rexomp: no home directory");
+            return ExitCode::FAILURE;
+        };
+        let seen = SetupProgress::load(&sources.config_home).seen;
+        let features = seen.as_deref().map(Self::new_features).unwrap_or_default();
+        println!("{}", Self::whats_new_text(seen.as_deref(), &features));
+        ExitCode::SUCCESS
+    }
+
+    fn whats_new_text(seen: Option<&str>, features: &[Feature]) -> String {
+        let Some(seen) = seen else {
+            return format!(
+                "rexomp {VERSION}: the first `rexomp` launch goes through the settings and templates (`rexomp onboard`)."
+            );
+        };
+        if features.is_empty() {
+            return format!("Nothing new in rexomp {VERSION} since {seen}.");
+        }
+        let mut text = format!("# What's new in rexomp {VERSION} since {seen}\n");
+        for feature in features {
+            text.push_str(&format!(
+                "\n- {} `{}` (since {}): {}",
+                feature.kind, feature.name, feature.since, feature.description
+            ));
+        }
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rexomp_tui::onboarding::Feature;
+
+    use super::UpdateCli;
+
+    fn feature(kind: &'static str, name: &str) -> Feature {
+        Feature {
+            kind,
+            name: name.to_owned(),
+            since: "1.0.0-rc.1".to_owned(),
+            description: "d".to_owned(),
+        }
+    }
+
+    #[test]
+    fn whats_new_lists_the_new_settings_and_templates() {
+        let text = UpdateCli::whats_new_text(
+            Some("1.0.0-rc.1"),
+            &[
+                feature("setting", "update.auto"),
+                feature("template", "worktrees"),
+            ],
+        );
+        assert!(text.contains("since 1.0.0-rc.1"));
+        assert!(text.contains("- setting `update.auto` (since 1.0.0-rc.1): d"));
+        assert!(text.contains("- template `worktrees` (since 1.0.0-rc.1): d"));
+        assert!(UpdateCli::whats_new_text(Some("1.0.0-rc.1"), &[]).starts_with("Nothing new"));
+        assert!(UpdateCli::whats_new_text(None, &[]).contains("rexomp onboard"));
+    }
+}

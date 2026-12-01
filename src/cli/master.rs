@@ -28,6 +28,7 @@ use rexomp_store::clock::SystemClock;
 use rexomp_store::import::EclipsImport;
 
 use super::lifecycle::Session;
+use super::update::UpdateCli;
 
 /// The index part of the master's prompt is capped like the extension's re-injection (§6.3).
 const INDEX_MAX: usize = 2048;
@@ -236,6 +237,9 @@ impl MasterCli {
             .into_iter()
             .next()
         {
+            if let Some(warning) = UpdateCli::at_launch(&session.config) {
+                console.warn(&warning);
+            }
             Self::focus(ctx, master, console)?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -376,12 +380,17 @@ impl MasterCli {
             Some(rexomp_config::Value::String(mode)) => mode.clone(),
             _ => "hold".to_owned(),
         };
+        // Display-only lines for the master (§20.3): a receipt warning, what's new.
+        let notices = UpdateCli::notices(&session.config, &session.config_home).join("\n");
         Err(Launch::exec(
             ctx,
             omp,
             &ctx.root,
             Role::Master,
-            &[("REXOMP_INBOX_ON_OPEN", on_open)],
+            &[
+                ("REXOMP_INBOX_ON_OPEN", on_open),
+                ("REXOMP_NOTICES", notices),
+            ],
         ))
     }
 
