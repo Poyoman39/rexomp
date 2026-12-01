@@ -24,7 +24,7 @@ pub(crate) enum Kind {
     Plugins,
 }
 
-type Fields = &'static [(&'static str, Kind, &'static str, &'static str)];
+pub(crate) type Fields = &'static [(&'static str, Kind, &'static str, &'static str)];
 
 const RC1: &str = "1.0.0-rc.1";
 const RC2: &str = "1.0.0-rc.2";

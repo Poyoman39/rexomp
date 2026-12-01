@@ -1,4 +1,4 @@
-//! `config set|unset|undo` (§19): edits one config file in place with `toml_edit`, so comments,
+//! `config set|unset|add|remove|undo` (§19): edits one config file in place with `toml_edit`, so comments,
 //! formatting and rexomp 0.x tables survive. A change is validated with the loader's own rules
 //! before anything is written, and the previous version is kept for undo.
 
@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use toml_edit::{Array, DocumentMut, Item, Table, Value as TomlValue};
+use serde_json::Value as Json;
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TomlValue};
 
 use crate::history::Versioned;
 use crate::load::{Files, RealFiles, Sources, build};
@@ -24,6 +25,8 @@ pub enum EditError {
     Invalid(Vec<String>),
     #[error("`{0}` is not set in this file")]
     NotSet(String),
+    #[error("`{key}`: {reason}")]
+    NoMatch { key: String, reason: String },
     #[error("nothing to undo")]
     NothingToUndo,
     #[error("{}: {source}", file.display())]
@@ -93,22 +96,7 @@ impl<'a> ConfigEdit<'a> {
         let path: Vec<&str> = key.split('.').collect();
         let value = Self::value(key, &path, raw)?;
         let (_, mut doc) = self.document()?;
-        let (last, parents) = path
-            .split_last()
-            .ok_or_else(|| EditError::UnknownKey(key.to_owned()))?;
-        let mut table: &mut Table = doc.as_table_mut();
-        for segment in parents {
-            let entry = table
-                .entry(segment)
-                .or_insert_with(|| Item::Table(Table::new()));
-            table = entry.as_table_mut().ok_or_else(|| EditError::BadValue {
-                key: key.to_owned(),
-                reason: format!(
-                    "`{segment}` is not a table in {}",
-                    self.file.file().display()
-                ),
-            })?;
-        }
+        let (last, table) = self.parent(&mut doc, key, &path)?;
         match table.get_mut(last).and_then(Item::as_value_mut) {
             // Keeps the comment and spacing around an existing value.
             Some(existing) => {
@@ -121,6 +109,155 @@ impl<'a> ConfigEdit<'a> {
             }
         }
         self.commit(doc.to_string())
+    }
+
+    /// Appends one entry, a JSON object checked against the schema, to the list of tables `key`.
+    pub fn add(&self, key: &str, json: &str) -> Result<String, EditError> {
+        let path: Vec<&str> = key.split('.').collect();
+        let fields = Self::table_list(key, &path)?;
+        let entry = Self::entry(key, fields, json)?;
+        let (_, mut doc) = self.document()?;
+        let (last, table) = self.parent(&mut doc, key, &path)?;
+        match table.get_mut(last) {
+            None => {
+                let mut list = ArrayOfTables::new();
+                list.push(entry);
+                table.insert(last, Item::ArrayOfTables(list));
+            }
+            Some(Item::ArrayOfTables(list)) => list.push(entry),
+            Some(Item::Value(TomlValue::Array(list))) => {
+                list.push(TomlValue::InlineTable(entry.into_inline_table()));
+            }
+            Some(_) => {
+                return Err(EditError::BadValue {
+                    key: key.to_owned(),
+                    reason: format!("is not a list of tables in {}", self.file.file().display()),
+                });
+            }
+        }
+        self.commit(doc.to_string())
+    }
+
+    /// Removes the one entry of the list of tables `key` that `selector` picks.
+    pub fn remove_entry(&self, key: &str, selector: &Selector) -> Result<String, EditError> {
+        let path: Vec<&str> = key.split('.').collect();
+        Self::table_list(key, &path)?;
+        let (_, mut doc) = self.document()?;
+        let (last, table) = self.parent(&mut doc, key, &path)?;
+        let no_match = |reason: String| EditError::NoMatch {
+            key: key.to_owned(),
+            reason,
+        };
+        let empty = match table.get_mut(last) {
+            Some(Item::ArrayOfTables(list)) => {
+                let tables: Vec<&Table> = list.iter().collect();
+                let index = selector
+                    .pick(&tables, |t, f| t.get(f).and_then(Item::as_str))
+                    .map_err(no_match)?;
+                list.remove(index);
+                list.is_empty()
+            }
+            Some(Item::Value(TomlValue::Array(list))) => {
+                let tables: Vec<_> = list.iter().filter_map(TomlValue::as_inline_table).collect();
+                let index = selector
+                    .pick(&tables, |t, f| t.get(f).and_then(TomlValue::as_str))
+                    .map_err(no_match)?;
+                list.remove(index);
+                list.is_empty()
+            }
+            _ => return Err(EditError::NotSet(key.to_owned())),
+        };
+        if empty {
+            Self::remove(doc.as_table_mut(), &path);
+        }
+        self.commit(doc.to_string())
+    }
+
+    /// The table that holds the last segment of `path`, created as needed.
+    fn parent<'d, 'p>(
+        &self,
+        doc: &'d mut DocumentMut,
+        key: &str,
+        path: &[&'p str],
+    ) -> Result<(&'p str, &'d mut Table), EditError> {
+        let (last, parents) = path
+            .split_last()
+            .ok_or_else(|| EditError::UnknownKey(key.to_owned()))?;
+        let mut table: &mut Table = doc.as_table_mut();
+        for segment in parents {
+            let entry = table.entry(segment).or_insert_with(|| {
+                let mut parent = Table::new();
+                parent.set_implicit(true);
+                Item::Table(parent)
+            });
+            table = entry.as_table_mut().ok_or_else(|| EditError::BadValue {
+                key: key.to_owned(),
+                reason: format!(
+                    "`{segment}` is not a table in {}",
+                    self.file.file().display()
+                ),
+            })?;
+        }
+        Ok((last, table))
+    }
+
+    fn table_list(key: &str, path: &[&str]) -> Result<schema::Fields, EditError> {
+        let owned: Vec<String> = path.iter().map(|s| (*s).to_owned()).collect();
+        match schema::kind_at(&owned) {
+            Some(Kind::TableList(fields)) => Ok(fields),
+            Some(_) => Err(EditError::BadValue {
+                key: key.to_owned(),
+                reason: "is not a list of tables; use `rexomp config set`".to_owned(),
+            }),
+            None => Err(EditError::UnknownKey(key.to_owned())),
+        }
+    }
+
+    /// `json` as a table entry with only the fields the schema knows, each of its type.
+    fn entry(key: &str, fields: schema::Fields, json: &str) -> Result<Table, EditError> {
+        let bad = |reason: String| EditError::BadValue {
+            key: key.to_owned(),
+            reason,
+        };
+        let object = match serde_json::from_str::<Json>(json) {
+            Ok(Json::Object(object)) if !object.is_empty() => object,
+            _ => return Err(bad("expected a non-empty JSON object".to_owned())),
+        };
+        if let Some(name) = object
+            .keys()
+            .find(|name| !fields.iter().any(|(f, ..)| f == name))
+        {
+            let known: Vec<&str> = fields.iter().map(|(field, ..)| *field).collect();
+            return Err(bad(format!(
+                "unknown field `{name}` (expected {})",
+                known.join(", ")
+            )));
+        }
+        let mut table = Table::new();
+        // In schema order, so every entry reads the same.
+        for (name, kind, _, _) in fields {
+            let Some(value) = object.get(*name) else {
+                continue;
+            };
+            let value: TomlValue = match (kind, value) {
+                (Kind::Str, Json::String(text)) => text.as_str().into(),
+                (Kind::Bool, Json::Bool(flag)) => (*flag).into(),
+                (Kind::Int { min, max }, Json::Number(n))
+                    if n.as_i64().is_some_and(|n| (*min..=*max).contains(&n)) =>
+                {
+                    n.as_i64().unwrap_or_default().into()
+                }
+                (Kind::Enum(options), Json::String(text)) if options.contains(&text.as_str()) => {
+                    text.as_str().into()
+                }
+                (Kind::StrList, Json::Array(items)) if items.iter().all(Json::is_string) => {
+                    TomlValue::Array(items.iter().filter_map(Json::as_str).collect())
+                }
+                _ => return Err(bad(format!("field `{name}` has the wrong type"))),
+            };
+            table.insert(name, Item::Value(value));
+        }
+        Ok(table)
     }
 
     pub fn unset(&self, key: &str) -> Result<String, EditError> {
@@ -236,7 +373,9 @@ impl<'a> ConfigEdit<'a> {
             Kind::Table(_) | Kind::Plugins => {
                 Err(bad("is a table; set one of its keys".to_owned()))
             }
-            Kind::TableList(_) => Err(bad("is a list of tables; edit it in the file".to_owned())),
+            Kind::TableList(_) => Err(bad(
+                "is a list of tables; use `rexomp config add` or `rexomp config remove`".to_owned(),
+            )),
         }
     }
 }
@@ -260,11 +399,55 @@ impl Files for Pending<'_> {
     }
 }
 
+/// Which entry of a list of tables `remove_entry` removes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Selector {
+    /// 0 is the first entry.
+    Index(usize),
+    /// The one entry whose string field equals the value (`label=dev`).
+    Field(String, String),
+}
+
+impl Selector {
+    /// `field=value`.
+    pub fn matching(text: &str) -> Option<Selector> {
+        let (field, value) = text.split_once('=')?;
+        Some(Selector::Field(
+            field.trim().to_owned(),
+            value.trim().to_owned(),
+        ))
+    }
+
+    fn pick<'e, T>(
+        &self,
+        entries: &'e [T],
+        field: impl Fn(&'e T, &str) -> Option<&'e str>,
+    ) -> Result<usize, String> {
+        match self {
+            Selector::Index(index) if *index < entries.len() => Ok(*index),
+            Selector::Index(index) => Err(format!("no entry {index} ({} entries)", entries.len())),
+            Selector::Field(name, value) => {
+                let hits: Vec<usize> = (0..entries.len())
+                    .filter(|&i| field(&entries[i], name) == Some(value.as_str()))
+                    .collect();
+                match hits.as_slice() {
+                    [index] => Ok(*index),
+                    [] => Err(format!("no entry with {name} = {value:?}")),
+                    _ => Err(format!(
+                        "{} entries have {name} = {value:?}; use --index",
+                        hits.len()
+                    )),
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use super::{ConfigEdit, EditError, Scope};
+    use super::{ConfigEdit, EditError, Scope, Selector};
     use crate::load::{Project, Sources};
 
     fn sources(tmp: &std::path::Path) -> Sources {
@@ -355,5 +538,91 @@ mod tests {
             Err(EditError::Invalid(_))
         ));
         assert_eq!(fs::read_to_string(edit.file()).unwrap(), broken);
+    }
+
+    const TASKS: &str = "worktree.tasks.list";
+
+    #[test]
+    fn add_appends_checked_entries_and_remove_and_undo_take_them_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sources = sources(tmp.path());
+        fs::create_dir_all(tmp.path().join("config/rexomp")).unwrap();
+        fs::write(sources.global_file(), GLOBAL).unwrap();
+        let edit = ConfigEdit::new(&sources, Scope::Global).unwrap();
+        edit.add(
+            TASKS,
+            r#"{"label":"dev","command":"bun","args":["run","dev"]}"#,
+        )
+        .unwrap();
+        edit.add(
+            TASKS,
+            r#"{"label":"test","command":"bun","args":["test"],"cwd":"web"}"#,
+        )
+        .unwrap();
+        let text = fs::read_to_string(sources.global_file()).unwrap();
+        assert!(text.starts_with(GLOBAL), "{text}");
+        assert!(
+            text.contains(
+                "[[worktree.tasks.list]]\nlabel = \"dev\"\ncommand = \"bun\"\nargs = [\"run\", \"dev\"]\n\n[[worktree.tasks.list]]\nlabel = \"test\""
+            ),
+            "{text}"
+        );
+
+        edit.remove_entry(TASKS, &Selector::matching("label=dev").unwrap())
+            .unwrap();
+        let text = fs::read_to_string(sources.global_file()).unwrap();
+        assert!(
+            !text.contains("\"dev\"") && text.contains("label = \"test\""),
+            "{text}"
+        );
+        assert!(matches!(
+            edit.remove_entry(TASKS, &Selector::Index(1)),
+            Err(EditError::NoMatch { .. })
+        ));
+        edit.remove_entry(TASKS, &Selector::Index(0)).unwrap();
+        assert_eq!(fs::read_to_string(sources.global_file()).unwrap(), GLOBAL);
+
+        for _ in 0..4 {
+            edit.undo().unwrap();
+        }
+        assert_eq!(fs::read_to_string(sources.global_file()).unwrap(), GLOBAL);
+    }
+
+    #[test]
+    fn add_and_remove_refuse_what_the_schema_or_the_list_does_not_allow() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sources = sources(tmp.path());
+        let edit = ConfigEdit::new(&sources, Scope::Project).unwrap();
+        for json in [
+            r#"{"label":"dev","comand":"bun"}"#,
+            r#"{"label":"dev","args":"run dev"}"#,
+            r#"{}"#,
+            "label=dev",
+        ] {
+            assert!(
+                matches!(edit.add(TASKS, json), Err(EditError::BadValue { .. })),
+                "{json}"
+            );
+        }
+        assert!(matches!(
+            edit.add("user.name", r#"{"label":"x"}"#),
+            Err(EditError::BadValue { .. })
+        ));
+        assert!(matches!(
+            edit.set(TASKS, "[]"),
+            Err(EditError::BadValue { reason, .. }) if reason.contains("config add")
+        ));
+        assert!(matches!(
+            edit.remove_entry(TASKS, &Selector::Index(0)),
+            Err(EditError::NotSet(_))
+        ));
+        assert!(!edit.file().exists());
+
+        edit.add(TASKS, r#"{"label":"dev","command":"a"}"#).unwrap();
+        edit.add(TASKS, r#"{"label":"dev","command":"b"}"#).unwrap();
+        assert!(matches!(
+            edit.remove_entry(TASKS, &Selector::matching("label=dev").unwrap()),
+            Err(EditError::NoMatch { .. })
+        ));
     }
 }
