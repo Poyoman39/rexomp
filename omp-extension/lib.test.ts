@@ -67,6 +67,26 @@ describe("guard", () => {
 	});
 });
 
+describe("setup guard", () => {
+	const config = join(base, "config", "rexomp");
+	const ompDir = join(base, "home", ".omp");
+	const scope = { root, memory, cwd: root, config, ompDir };
+	test("the setup agent writes config only through the CLI, never the repo, memory or omp's config", () => {
+		const setup = { ...scope, role: "setup" };
+		expect(guard("write", { path: join(config, "config.toml") }, setup)).toContain("rexomp-next config set");
+		expect(guard("write", { path: join(config, "projects", "demo", "init.sh") }, setup)).toContain("project script set");
+		expect(guard("write", { path: join(ompDir, "agent", "config.yml") }, setup)).toContain("never edit omp's own config");
+		expect(guard("write", { path: "package.json" }, setup)).toContain("rexomp setup: never write the repository");
+		expect(guard("write", { path: join(memory, "x.md") }, setup)).toContain("rexomp memory put");
+		expect(guard("write", { path: "/tmp/init.sh" }, setup)).toBeUndefined();
+	});
+	test("no role edits rexomp's config with file tools", () => {
+		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "master" })).toContain("/rexomp-setup");
+		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "worker" })).toContain("/rexomp-setup");
+		expect(guard("write", { path: join(ompDir, "x") }, { ...scope, role: "worker" })).toBeUndefined();
+	});
+});
+
 describe("termRewrite", () => {
 	const env = { PATH: "/bin", REXOMP_STATE: "/s", REX_BLOCK: "block:1", HOME: "/h", REXOMP_ROLE: "master" };
 	test("runs a named bash call in a service pane with the forwarded env", () => {

@@ -343,13 +343,15 @@ export default function rexomp(pi: Api) {
 			memory: MEMORY,
 			cwd: ctx.cwd ?? process.cwd(),
 			slug: env.REXOMP_SLUG,
+			config: env.REXOMP_CONFIG_DIR,
+			ompDir: env.HOME ? join(env.HOME, ".omp") : undefined,
 		});
 		if (reason) return { block: true, reason };
 		if (event.toolName !== "bash") return;
 		const command = termRewrite(input, BIN, env);
 		return command ? { input: { ...input, command } } : undefined;
 	});
-	if (ROLE === "ask" && root) diffWarning(pi, root);
+	if ((ROLE === "ask" || ROLE === "setup") && root) diffWarning(pi, root);
 
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.agent?.kind !== "main") return;

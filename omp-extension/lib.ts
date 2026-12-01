@@ -114,13 +114,17 @@ export interface GuardScope {
 	memory: string;
 	cwd: string;
 	slug?: string;
+	/** `$XDG_CONFIG_HOME/rexomp`: changed only through `rexomp config set` and `project script set`. */
+	config?: string;
+	/** omp's own config dir, which the setup agent never edits. */
+	ompDir?: string;
 }
 
 /** Why a write tool call is refused, or undefined when it may run. */
 export function guard(tool: string, input: Record<string, unknown>, scope: GuardScope): string | undefined {
 	const targets = writeTargets(tool, input);
 	if (!targets) return undefined;
-	const repoGuarded = (scope.role === "master" || scope.role === "ask") && scope.root;
+	const repoGuarded = (scope.role === "master" || scope.role === "ask" || scope.role === "setup") && scope.root;
 	if (!targets.length && tool !== "generate_image" && repoGuarded) {
 		return `rexomp ${scope.role}: cannot tell which files this ${tool} writes; refused.`;
 	}
@@ -129,12 +133,27 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	if (memory.length) {
 		return `rexomp: memory is written with rexomp memory put (keeps concurrent masters consistent): ${memory.join(", ")}`;
 	}
+	const config = scope.config ? targets.filter(t => insideRoot(t, scope.config!, scope.cwd)) : [];
+	if (config.length) {
+		return `rexomp: rexomp's config and project scripts change only through rexomp-next config set|unset and project script set|rm (validated, with history; /rexomp-setup does it): ${config.join(", ")}`;
+	}
+	if (scope.role === "setup" && scope.ompDir) {
+		const omp = targets.filter(t => insideRoot(t, scope.ompDir!, scope.cwd));
+		if (omp.length) {
+			return `rexomp setup: never edit omp's own config (${omp.join(", ")}); print the exact lines for the user to add instead.`;
+		}
+	}
 	if (!repoGuarded) return undefined;
 	const inside = targets.filter(t => insideRoot(t, scope.root!, scope.cwd));
 	if (!inside.length) return undefined;
-	return scope.role === "master"
-		? `rexomp master: no changes in the main checkout (${inside.join(", ")}); code changes go to a worker (/spawn).`
-		: `rexomp ask: no code changes in the main checkout (${inside.join(", ")}). Write scratch files under /tmp; a code change needs a worker (/spawn).`;
+	switch (scope.role) {
+		case "master":
+			return `rexomp master: no changes in the main checkout (${inside.join(", ")}); code changes go to a worker (/spawn).`;
+		case "setup":
+			return `rexomp setup: never write the repository (${inside.join(", ")}); rexomp's settings live in its config dir, changed with rexomp-next config set and project script set.`;
+		default:
+			return `rexomp ask: no code changes in the main checkout (${inside.join(", ")}). Write scratch files under /tmp; a code change needs a worker (/spawn).`;
+	}
 }
 
 /** Variables a service pane needs: omp's launch broker does not pass this process's environment. */

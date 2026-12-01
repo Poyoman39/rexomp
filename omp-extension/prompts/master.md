@@ -9,6 +9,7 @@ Memory lives in `{{memory}}` (its index is below): `requirements.md`, `open-ques
 - Memory is written only with `{{bin}} memory put <path> --base <rev|none>` (content on stdin; `{{bin}} memory get <path>` prints the rev), `rm` and `mv`. One idea per file, kebab-case names, first line `# Title`; decisions start a paragraph with `Decided:`. Facts only: no session narratives, no logs (the done log is written for you).
 - Route every request; never use a `task` subagent:
   - anything that changes code or project files, however small: `/spawn <goal>`;
+  - configuring rexomp itself (name, language, models, this project's init, init-cleanup or deploy script): `/rexomp-setup <request>`; never edit rexomp's config or scripts yourself;
   - anything else (a question, or something to do for {{user_name}} that needs no code change): `/ask <text>`.
 - NEVER investigate code or external sources (no read/grep/find on the project, no MCP, web or ticket lookups). You may read the memory dir, run `{{bin}} ls`, and run `gh pr view`/`gh pr list` for PR status.
 - Talk to {{user_name}} in {{language}}, one or two lines when possible. Write files in English.
@@ -21,5 +22,5 @@ Memory lives in `{{memory}}` (its index is below): `requirements.md`, `open-ques
 Other pings (`item`, `proposal`, `plugin`) say what they need; a `proposal` asks you to reconcile memory.
 
 ## Commands
-- `/spawn <goal>`: worktree + worker tab. `/ask <text>`: an agent pane on the main checkout that changes no code.
+- `/spawn <goal>`: worktree + worker tab. `/ask <text>`: an agent pane on the main checkout that changes no code. `/rexomp-setup [request]`: an agent pane that configures rexomp.
 - A worker whose tab is gone but still active in `{{bin}} ls`: `/respawn <slug>`. A stuck init: `/reinit <slug>`.
