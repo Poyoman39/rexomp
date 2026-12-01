@@ -20,6 +20,7 @@ use summary::Summary;
 pub enum Row {
     Text(Line<'static>),
     File(Line<'static>, String),
+    Screenshot(Line<'static>, PathBuf),
     Task(Line<'static>, usize),
 }
 
@@ -28,6 +29,7 @@ impl Row {
         match self {
             Row::Text(_) => None,
             Row::File(_, path) => Some(format!("file:{path}")),
+            Row::Screenshot(_, path) => Some(format!("screenshot:{}", path.display())),
             Row::Task(_, index) => Some(format!("task:{index}")),
         }
     }
@@ -195,6 +197,10 @@ impl App {
                             .map(|()| format!("Opened {file}")),
                     )
                 }
+                Some(Row::Screenshot(_, path)) => Some(
+                    ui::open(&path.to_string_lossy())
+                        .map(|()| format!("Opened {}", path.display())),
+                ),
                 _ => None,
             },
             KeyCode::Char('t') => summary
@@ -221,7 +227,7 @@ impl App {
         self.selectable()
             .into_iter()
             .filter(|&index| match (zone, &self.rows[index]) {
-                (1, row) => matches!(row, Row::File(..)),
+                (1, row) => matches!(row, Row::File(..) | Row::Screenshot(..)),
                 (2, row) => matches!(row, Row::Task(..)),
                 _ => true,
             })

@@ -55,7 +55,7 @@ pub fn build_director_prompt(exe: &str) -> String {
 
 pub fn build_check_prompt(exe: &str) -> String {
     format!(
-        " To check a visible change, run `{exe} project start`, open the url from `{exe} project open` in your browser tab and take screenshots to attach to your final report."
+        " To check a visible change, run `{exe} project start`, open the url from `{exe} project open` in your browser tab and take screenshots to attach to your final report: save them in `/tmp` and put their full paths in your report message."
     )
 }
 
