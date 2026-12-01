@@ -5,6 +5,7 @@
 
 /// Core lifecycle seen from a client: running check, autostart, stop.
 pub mod core;
+pub mod editor;
 /// Worker lifecycle: spawn, wrap, respawn, rename, ls, init and sync-main (§7–§9).
 pub mod lifecycle;
 /// `rexomp memory`: overlay reads, queued writes, client-side merge (§6.5).

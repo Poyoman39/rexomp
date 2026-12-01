@@ -29,6 +29,16 @@ pub struct Detected {
     pub env_files: Vec<String>,
     /// `None` when omp did not answer.
     pub omp_roles: Option<Vec<RoleState>>,
+    /// The editor the Work pane opens, or why there is none.
+    pub editor: EditorState,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct EditorState {
+    /// `editor.command` as configured; empty when unset.
+    pub command: String,
+    pub resolved: Option<crate::editor::Editor>,
+    pub problem: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -135,6 +145,14 @@ impl Detect {
             package_managers: Self::package_managers(input.root),
             env_files: Self::env_files(input.root, input.runner, input.deadline),
             omp_roles: Self::roles(input.runner, input.deadline),
+            editor: {
+                let resolved = crate::editor::Editor::from_config(input.config);
+                EditorState {
+                    command: input.config.editor(),
+                    problem: resolved.as_ref().err().cloned(),
+                    resolved: resolved.ok(),
+                }
+            },
         }
     }
 
