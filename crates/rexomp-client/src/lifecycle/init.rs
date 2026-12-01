@@ -170,6 +170,7 @@ impl Init {
             key: None,
             argv,
             cwd: PathBuf::from(&worker.worktree),
+            band_pct: None,
         };
         Ok(Some(LayoutExec::open(ctx, &spec)?.block))
     }

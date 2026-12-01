@@ -98,6 +98,7 @@ impl LayoutExec {
                 anchor: anchor.to_owned(),
                 kind,
                 key: None,
+                band_pct: None,
             };
             let ops = Layout::plan_open(&view, &panes, &req, ctx.now())
                 .map_err(|e| Failure::new(1, e.to_string()))?;
@@ -117,6 +118,7 @@ impl LayoutExec {
             anchor: spec.anchor.clone(),
             kind: spec.kind,
             key: spec.key.clone(),
+            band_pct: spec.band_pct,
         };
         let ops = Layout::plan_open(&view, &panes, &req, ctx.now())
             .map_err(|e| Failure::new(1, e.to_string()))?;
@@ -219,6 +221,7 @@ impl LayoutExec {
                         child_pgid: None,
                         owner_pid: None,
                         created_at: ctx.now(),
+                        band_pct: spec.band_pct,
                     },
                 })?;
                 Ok(Attempt::Done(Opened {

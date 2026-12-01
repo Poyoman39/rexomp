@@ -145,6 +145,7 @@ impl Term {
             key: None,
             argv: ctx.pane_argv(&[], &["_term-run", &term.path.display().to_string()]),
             cwd: meta.cwd.clone(),
+            band_pct: None,
         };
         let opened = LayoutExec::open(ctx, &spec)?;
         let _ = term.update(|meta| meta.block = Some(opened.block.clone()));
