@@ -91,9 +91,6 @@ pub struct View {
     /// The last line: key hints; `{keys}` is what the focused zone's keys do.
     #[serde(default)]
     pub footer: Option<Segments>,
-    /// The band's share of its tab's height once panes open below it.
-    #[serde(default)]
-    pub band: Option<Band>,
     /// Keys of the whole view (`q = { action = "quit" }`).
     #[serde(default)]
     pub keys: BTreeMap<String, ActionSpec>,
@@ -112,13 +109,6 @@ pub struct Header {
     pub left: Segments,
     #[serde(default)]
     pub right: Segments,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Band {
-    /// Percent of the height, 10–90.
-    pub pct: u8,
 }
 
 /// A line of text: one template, or styled parts (`[{ text = "{branch}", style = "bold green" }]`).
@@ -1046,16 +1036,6 @@ impl Definitions {
                         format!("views.{name}.header: {e}"),
                     ));
                 }
-            }
-            if let Some(band) = &view.band
-                && !(10..=90).contains(&band.pct)
-            {
-                out.push((
-                    "views",
-                    name.clone(),
-                    None,
-                    format!("views.{name}: band.pct is {}, not from 10 to 90", band.pct),
-                ));
             }
             for (key, action) in &view.keys {
                 if let Err(message) = Self::action_ok(action) {

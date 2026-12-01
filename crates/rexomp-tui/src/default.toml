@@ -96,10 +96,9 @@ keys = { c = { action = "refresh" } }
 footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"
 
 # The Work pane (§17.3): rexomp 0.x's, in every worker tab. A tall column right of the agent
-# while nothing else runs there; it keeps 60% of the height once panes open below it.
+# while nothing else runs there; an equal share of the height once panes open below it.
 [views.worker]
 frame = "rounded"
-band = { pct = 60 }
 footer = "{keys} · / filter tasks · q quit"
 keys = { q = { action = "quit" } }
 
