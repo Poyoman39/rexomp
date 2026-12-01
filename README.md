@@ -62,7 +62,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 ## Coming from 0.x
 
 - 0.x installs move to 1.0.0 by themselves once it is released. The first 1.0 launch goes through onboarding (settings and dashboard templates), as a fresh install does, and 0.x commands run their 1.0 equivalent or say what replaces them ([Updates](docs/updates.md)).
-- `~/.config/rexomp/config.toml` is shared: settings 0.x alone used are kept and ignored. The repository's `.rexomp.toml` is no longer read; ask `/rx-config` to set those values.
+- `~/.config/rexomp/config.toml` is shared: settings only 0.x used (`notion`, `assistant`, `screensaver`, `work`, `preview`, `run`, `github`, `templates`, `prompts`, `worktree.init`, `worktree.init_pane_percent`, `ui.main_tab_prefix`) are kept and ignored with a note. The repository's `.rexomp.toml` is no longer read; ask `/rx-config` to set those values.
 - `rexomp import rexomp09` turns the worktrees 0.x tagged into workers; `rexomp import eclips` brings over an eclips project.
 
 ## Meet Pistache
