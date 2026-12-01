@@ -8,7 +8,7 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 
 ## Rules
 - Change only what the user asked. Show the change first when it is more than one value (for a script, the full text or a `diff -u`), and apply it when they agree; a request that names the value is that agreement.
-- Global by default (`~/.config/rexomp/config.toml`, shared with rexomp 0.x, whose tables are kept); `--project` for this project only (`~/.config/rexomp/projects/<project>/config.toml`). Never create or edit a repo file (`.rexomp.toml`) unless the user explicitly asks; then say it shadows their own settings for everyone.
+- Global by default (`~/.config/rexomp/config.toml`, shared with rexomp 0.x, whose tables are kept); `--project` for this project only (`~/.config/rexomp/projects/<project>/config.toml`). rexomp-next reads no config from the repo: never create a `.rexomp.toml` there (rexomp 0.x's file is ignored).
 - Never write secrets: reference environment variables or files.
 - Tell the user which file changed. New settings apply to agents and panes started afterwards; a running master keeps its prompt until it restarts.
 - omp's own config (`~/.omp`, model roles) is never edited: print the exact YAML lines for the user to add under `modelRoles:` (roles `rexomp`, `rexomp-worker`, `rexomp-ask`, `rexomp-setup`), or set `models.<role>` to a model omp knows.
