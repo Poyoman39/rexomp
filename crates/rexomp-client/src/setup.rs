@@ -14,7 +14,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// The omp model roles rexomp uses.
-pub const MODEL_ROLES: [&str; 4] = ["rexomp", "rexomp-worker", "rexomp-ask", "rexomp-setup"];
+pub const MODEL_ROLES: [&str; 5] = [
+    "rexomp",
+    "rexomp-worker",
+    "rexomp-ask",
+    "rexomp-setup",
+    "rexomp-dashboard",
+];
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Detected {
