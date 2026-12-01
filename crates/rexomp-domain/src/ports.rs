@@ -90,8 +90,13 @@ pub trait Git {
     fn status(&self, worktree: &Path) -> PortResult<Status>;
     /// One-line commits of `rev` on no remote, or after `base` when the repo has no remote (§8.2).
     fn unpushed(&self, repo: &Path, rev: &str, base: Option<&str>) -> PortResult<Vec<String>>;
-    /// `git fetch origin <refspec>` under the interactive or background deadline.
+    /// `git fetch origin [<refspec>]` under the interactive or background deadline; an empty
+    /// refspec fetches everything.
     fn fetch(&self, repo: &Path, refspec: &str, background: bool) -> FetchOutcome;
+    /// The commit `rev` names; `None` when it names none.
+    fn rev(&self, repo: &Path, rev: &str) -> PortResult<Option<String>>;
+    /// `git merge --ff-only <rev>`; fails when it is not a fast-forward.
+    fn fast_forward(&self, repo: &Path, rev: &str) -> PortResult<()>;
     /// `origin/HEAD`, then `origin/main`, `origin/master`, else the main checkout's branch (§7.4).
     fn default_base(&self, repo: &Path) -> PortResult<String>;
     /// `git config --get <key>`; `None` when unset.

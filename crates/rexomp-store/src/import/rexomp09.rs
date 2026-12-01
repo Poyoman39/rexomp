@@ -284,6 +284,12 @@ mod tests {
         fn fetch(&self, _: &Path, _: &str, _: bool) -> FetchOutcome {
             unreachable!()
         }
+        fn rev(&self, _: &Path, _: &str) -> PortResult<Option<String>> {
+            unreachable!()
+        }
+        fn fast_forward(&self, _: &Path, _: &str) -> PortResult<()> {
+            unreachable!()
+        }
         fn config_get(&self, _: &Path, _: &str) -> PortResult<Option<String>> {
             Err(PortError::Refused("unused".to_owned()))
         }

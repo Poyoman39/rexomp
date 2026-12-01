@@ -191,13 +191,28 @@ impl Git for GitCli {
         } else {
             self.deadlines.fetch_interactive
         };
-        let cmd = self
+        let mut cmd = self
             .cmd(repo, deadline)
-            .args(["fetch", "--quiet", "origin", refspec]);
+            .args(["fetch", "--quiet", "origin"]);
+        if !refspec.is_empty() {
+            cmd = cmd.arg(refspec);
+        }
         match self.ok(&cmd) {
             Ok(_) => FetchOutcome::Fetched,
             Err(_) => FetchOutcome::Stale,
         }
+    }
+
+    fn rev(&self, repo: &Path, rev: &str) -> PortResult<Option<String>> {
+        let cmd = self
+            .local(repo, ["rev-parse", "--verify", "--quiet"])
+            .arg(format!("{rev}^{{commit}}"));
+        Ok(self.maybe(&cmd)?.map(|sha| sha.trim().to_owned()))
+    }
+
+    fn fast_forward(&self, repo: &Path, rev: &str) -> PortResult<()> {
+        let cmd = self.local(repo, ["merge", "--ff-only", "--quiet", rev]);
+        self.ok(&cmd).map(drop)
     }
 
     fn default_base(&self, repo: &Path) -> PortResult<String> {

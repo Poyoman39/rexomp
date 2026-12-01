@@ -109,6 +109,33 @@ fn unpushed_commits_fetch_and_default_base() {
 }
 
 #[test]
+fn revs_and_fast_forwards_only() {
+    let (_tmp, repo) = setup();
+    let git_port = cli();
+    assert_eq!(git_port.rev(&repo, "no-such-ref").unwrap(), None);
+    let other = repo.parent().unwrap().join("other");
+    git(
+        repo.parent().unwrap(),
+        &["clone", "-q", "origin.git", "other"],
+    );
+    commit(&other, "c");
+    git(&other, &["push", "-q", "origin", "main"]);
+    assert_eq!(git_port.fetch(&repo, "", true), FetchOutcome::Fetched);
+    let before = git_port.rev(&repo, "HEAD").unwrap();
+    git_port.fast_forward(&repo, "origin/main").unwrap();
+    assert_ne!(git_port.rev(&repo, "HEAD").unwrap(), before);
+
+    commit(&other, "d");
+    git(&other, &["push", "-q", "origin", "main"]);
+    commit(&repo, "diverged");
+    assert_eq!(git_port.fetch(&repo, "", true), FetchOutcome::Fetched);
+    assert!(matches!(
+        git_port.fast_forward(&repo, "origin/main"),
+        Err(PortError::Failed { .. })
+    ));
+}
+
+#[test]
 fn without_a_remote_unpushed_needs_a_base_and_the_base_is_the_local_branch() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = fs::canonicalize(tmp.path()).unwrap();
