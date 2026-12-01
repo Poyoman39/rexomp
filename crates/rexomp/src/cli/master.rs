@@ -38,7 +38,7 @@ pub(super) struct Launch;
 impl Launch {
     /// Opens the band above an agent's columns (§13.3): the dashboard for a master, the Work
     /// pane for a worker. Detached, so the agent never waits on Rex or the layout lock.
-    pub(super) fn band(ctx: &Ctx<'_>, block: &str, args: &[&str]) {
+    pub(super) fn band(ctx: &Ctx<'_>, block: &str, args: &[&str], pct: Option<u8>) {
         let bin = ctx.env.bin.display().to_string();
         let label = if args.contains(&"worker") {
             "Work"
@@ -54,12 +54,14 @@ impl Launch {
             label,
             "--key",
             &format!("band-{block}"),
-            "--",
-            "env",
         ]
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
+        if let Some(pct) = pct {
+            argv.extend(["--band-pct".to_owned(), pct.to_string()]);
+        }
+        argv.extend(["--".to_owned(), "env".to_owned()]);
         argv.extend(ctx.env.forward.iter().map(|(k, v)| format!("{k}={v}")));
         argv.extend([
             format!("REXOMP_STATE={}", ctx.dir.path().display()),
@@ -338,7 +340,12 @@ impl MasterCli {
             .rex
             .window_rename(&master.rex_session, &master.window, "master");
         let _ = ctx.rex.block_rename(&block, "rexomp:master");
-        Launch::band(ctx, &block, &["--view", "master"]);
+        Launch::band(
+            ctx,
+            &block,
+            &["--view", "master"],
+            super::dashboard::band_pct(session, "master"),
+        );
         let mut omp = Launch::omp(
             session,
             ctx,

@@ -18,6 +18,7 @@ clap.workspace = true
 diffy.workspace = true
 fastrand.workspace = true
 jiff.workspace = true
+json5.workspace = true
 rexomp-client = { path = "../rexomp-client" }
 rexomp-config = { path = "../rexomp-config" }
 rexomp-core = { path = "../rexomp-core" }

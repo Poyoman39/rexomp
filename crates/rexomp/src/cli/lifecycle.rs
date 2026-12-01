@@ -481,7 +481,12 @@ fn run_worker(
         Some(rexomp_config::Value::Boolean(false))
     );
     if let (true, Some(block)) = (work_band, ctx.env.rex_block.as_deref()) {
-        Launch::band(ctx, block, &["--view", "worker", "--slug", slug]);
+        Launch::band(
+            ctx,
+            block,
+            &["--view", "worker", "--slug", slug],
+            super::dashboard::band_pct(session, "worker"),
+        );
     }
     let vars = [
         ("REXOMP_SLUG", slug.to_owned()),

@@ -2,6 +2,7 @@
 //! `/rx-dashboard` agent edits them with. Built-in sources and action effects live here; the
 //! renderer in `rexomp-tui` knows only definitions.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -18,10 +19,9 @@ use rexomp_config::history::Versioned;
 use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
-use rexomp_domain::ports::{Gh, PrState, Rex};
+use rexomp_domain::ports::Rex;
 use rexomp_domain::state::{State, Worker, WorkerStatus};
 use rexomp_exec::{Cmd, Detached, Runner, System};
-use rexomp_gh::GhCli;
 use rexomp_memory::Kit;
 use rexomp_rex::RexCli;
 use rexomp_store::clock::{Millis, SystemClock};
@@ -265,6 +265,34 @@ pub(super) fn run(
                     shell::render_text(def.clone(), "master", &session.project, &host, width, 24);
                 console.out(text.trim_end());
             }
+            // The Work pane, on a live worker: the asking one, else the newest.
+            let slug = std::env::var("REXOMP_SLUG").ok().or_else(|| {
+                Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
+                    o.state
+                        .workers
+                        .iter()
+                        .filter(|w| w.status != WorkerStatus::Wrapped)
+                        .max_by_key(|w| w.created_at)
+                        .map(|w| w.slug.clone())
+                })
+            });
+            if let Some(slug) = slug {
+                let host = DashHost::new(session, ctx, "worker", Some(slug.clone()));
+                for (width, height) in [(80, 30), (120, 30)] {
+                    console.out(&format!(
+                        "\n--- worker view (the Work pane of {slug}) at {width} columns ---"
+                    ));
+                    let text = shell::render_text(
+                        def.clone(),
+                        "worker",
+                        &session.project,
+                        &host,
+                        width,
+                        height,
+                    );
+                    console.out(text.trim_end());
+                }
+            }
             Ok(if failed {
                 ExitCode::FAILURE
             } else {
@@ -407,6 +435,13 @@ pub(super) fn run(
             } else {
                 text.join(" ")
             };
+            // From a worker tab, "the pane" is that worker's Work pane.
+            let text = match std::env::var("REXOMP_SLUG") {
+                Ok(slug) if std::env::var("REXOMP_ROLE").as_deref() == Ok("worker") => format!(
+                    "{text}\n\n(Asked from the worker tab of {slug}: unless the request names the dashboard, it is about the Work pane, `[views.worker]`; `rexomp-next dashboard render --staging --view worker --slug {slug} --width 80 --height 30` shows it.)"
+                ),
+                _ => text,
+            };
             MasterCli::dashboard(ctx, model.as_deref(), &text, console)
         }
         DashboardCommand::Demo { what: _, plain } => {
@@ -476,20 +511,28 @@ impl Self_ {
             "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
 dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
 source; a view's `layouts` replace the default's whole. Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
-[views.master|worker] header = {{ left, right }} templates; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
+[views.master|worker] (master: the dashboard band; worker: the Work pane of each worker tab) header = {{ left, right }}, \
+footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused zone's keys); frame = rounded|rule; \
+band = {{ pct = 10..90 }} (its height once panes open below it); keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
 root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \"fill\" | N columns | {{ pct, min, max, fit = \"width - need\" }}.\n\n\
 [panels.<id>] title, widget, source, filter (expr), sort = [{{field, order = asc|desc}}], height = {{ min, max = N|\"rows\"|\"rows+N\", priority }}, \
 number_rows, row_keys = digits|d|none, row_action, keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
-overflow, header, footer (templates), group_by + groups, buttons = [{{ key, label, action, target, text, command, pane, confirm, when }}].\n\
+overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
+icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
+filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled }}] \
+(label, kind, when and enabled are templates over the panel's source; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
+start, rebase, finish, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
 Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|\"content\", min, width, protect, drop, hide_below, align = left|right, icons }}]\n  \
 list: line = \"<template per item>\", style\n  kv: items {{key, value, format?}} or meta\n  meter: items {{label, pct, resets_at?, text?}}\n  \
-sparkline: field, window\n  text: source text (markdown: # headings, - lists, `code`)\n  log: items {{line}}, window, highlight\n  badges: items {{label}}, style\n  buttons: buttons only\n\n\
+sparkline: field, window\n  text: source text (markdown: # headings, - lists, `code`)\n  log: items {{line}}, window, highlight\n  badges: items {{label}}, style\n  buttons: buttons only (ui.button_style draws them)\n  \
+sections: sections = [panel ids] drawn one under the other inside this panel, each under its icon and title (the Work pane)\n\n\
 Templates: {{path}}, {{path|format}}, {{flag|text if set}}, {{flag|then|else}}, {{meta.x}}, {{source:<id>|count}}, {{source:<id>/meta.x}}, {{project}}, {{now|time}}, \
 {{fetched_at|ago}}, {{stale| · stale}}, {{refreshing|…}}.\nFormats: {formats}, trunc:N, join:SEP, \"#{{}}\" patterns.\nStyles: {styles}; \
 style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}.\n\
 Expressions: comparisons, &&, ||, !, in [..], + -, field paths (row fields, meta.x, width, height, need).\n\
 Actions: {actions}. jump target \"{{worker}}\"; open_url target; run command = [argv] (pane = true for a service pane); \
-send_to_master text; send_to_agent target (a block) + text; copy text; confirm = \"question\".\n\n\
+send_to_master text; send_to_agent target (a block) + text; copy text; open_editor target (a path, editor.command); \
+quit; confirm = \"question\". `when` may hold templates: \"{{source:git.commits/meta.behind}} > 0\".\n\n\
 [sources.<id>] command = [argv] (no shell unless `sh -c`), cwd = root|worktree|config, every = \"2m\", timeout = \"10s\" (max 60 s), \
 env = [allowed vars], shape = records|meters|text|lines. The command prints JSON: {{\"items\": [..], \"meta\": {{..}}}}, a bare array, \
 or {{\"text\": \"..\"}}; it gets REXOMP_PROJECT, REXOMP_ROOT_PATH and REXOMP_STATE. Exit ≠ 0 or bad JSON → the panel keeps its last \
@@ -565,6 +608,16 @@ data, marked stale.\n\nBuilt-in sources: {builtins}.",
     }
 }
 
+/// The band height a view asks for (`[views.<view>] band = { pct }`), from the live definition.
+pub(super) fn band_pct(session: &Session, view: &str) -> Option<u8> {
+    let def = Definitions::load(&Definitions::layers(&Files::new(session).live())).ok()?;
+    def.views
+        .get(view)?
+        .band
+        .as_ref()
+        .map(|band| band.pct.clamp(10, 90))
+}
+
 pub(super) fn agent_context(session: &Session) -> String {
     Self_::agent_context(session)
 }
@@ -580,12 +633,59 @@ struct DashHost {
     slug: Option<String>,
     /// The agent block the band belongs to, where its panes anchor.
     anchor: Option<String>,
-    gh: GhCli,
     rex: RexCli,
     git_deadline: Duration,
     omp_deadline: Duration,
     /// Keeps the last good config file when an edit breaks it.
     loader: std::sync::Mutex<rexomp_config::Loader>,
+    /// `editor.command`.
+    editor: String,
+    gh_deadline: Duration,
+    tasks_config: TasksConfig,
+    /// Per transcript: bytes read, tokens and dollars so far.
+    usage: std::sync::Mutex<HashMap<PathBuf, (u64, u64, f64)>>,
+}
+
+/// `[worktree.tasks]` (rexomp 0.x): Zed's file, the pinned names (1–9), and own tasks.
+#[derive(Default)]
+struct TasksConfig {
+    zed_tasks: Option<String>,
+    pinned: Vec<String>,
+    list: Vec<Value>,
+}
+
+impl TasksConfig {
+    fn from(config: &rexomp_config::Config) -> TasksConfig {
+        let at = |key: &str| {
+            rexomp_config::get(config.tree(), &["worktree", "tasks", key])
+                .map(|n| json_of(&n.value))
+        };
+        TasksConfig {
+            zed_tasks: at("zed_tasks").and_then(|v| v.as_str().map(str::to_owned)),
+            pinned: at("pinned")
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+            list: at("list")
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+fn json_of(value: &rexomp_config::Value) -> Value {
+    use rexomp_config::Value as V;
+    match value {
+        V::String(s) | V::Datetime(s) => Value::String(s.clone()),
+        V::Integer(n) => Value::from(*n),
+        V::Float(f) => Value::from(*f),
+        V::Boolean(b) => Value::Bool(*b),
+        V::Array(items) => Value::Array(items.iter().map(json_of).collect()),
+        V::Table(tree) => Value::Object(
+            tree.iter()
+                .map(|(k, node)| (k.clone(), json_of(&node.value)))
+                .collect(),
+        ),
+    }
 }
 
 impl DashHost {
@@ -607,11 +707,14 @@ impl DashHost {
             anchor: std::env::var("REXOMP_ANCHOR_BLOCK")
                 .ok()
                 .or_else(|| ctx.env.rex_block.clone()),
-            gh: GhCli::new(timeouts.gh),
             rex: RexCli::new(timeouts.rex),
             git_deadline: timeouts.git,
             omp_deadline: Duration::from_secs(30),
             loader: std::sync::Mutex::new(rexomp_config::Loader::default()),
+            editor: session.config.editor(),
+            gh_deadline: timeouts.gh,
+            tasks_config: TasksConfig::from(&session.config),
+            usage: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -1031,6 +1134,7 @@ impl DashHost {
         Ok(data)
     }
 
+    /// The worker's task (its brief, one line), and what the Work pane's buttons need.
     fn worker_task(&self) -> Result<SourceData, String> {
         let worker = self.worker()?;
         let state = self.state()?;
@@ -1039,32 +1143,159 @@ impl DashHost {
             .get(&format!("briefs/{}.md", worker.slug))
             .cloned()
             .unwrap_or_default();
-        let text = brief
+        let task = brief
             .lines()
-            .filter(|l| !l.trim().is_empty())
-            .take(6)
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .collect::<Vec<_>>()
-            .join("\n");
+            .join(" ");
+        let (editor_label, editor_kind) = Self::editor_button(&self.editor);
         let mut data = Self::meta(json!({
             "kind": format!("[{}]", worker.kind), "title": worker.title, "branch": worker.branch,
             "slug": worker.slug, "block": worker.block, "worktree": worker.worktree,
+            "base": worker.base, "editor_label": editor_label, "editor_kind": editor_kind,
         }));
-        data.text = Some(text);
+        if !task.is_empty() {
+            data.items.push(
+                json!({"line": task})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
         Ok(data)
     }
 
-    /// The agent's `todo` tool details (OQ-9): every object with `content`, under any list.
+    /// rexomp 0.x's editor button: `Open in VS Code` for `code`, else `Open in <Program>`.
+    fn editor_button(command: &str) -> (String, &'static str) {
+        let program = command
+            .split_whitespace()
+            .next()
+            .and_then(|program| program.rsplit('/').next())
+            .filter(|program| !program.is_empty());
+        match program {
+            Some("code") => ("Open in VS Code".to_owned(), "vscode"),
+            Some(program) => {
+                let mut chars = program.chars();
+                let name: String = chars
+                    .next()
+                    .into_iter()
+                    .flat_map(char::to_uppercase)
+                    .chain(chars)
+                    .collect();
+                (format!("Open in {name}"), "editor")
+            }
+            None => ("Open in editor".to_owned(), "editor"),
+        }
+    }
+
+    /// The agent's `todo` list (its report, else the transcript's last `todo` result), with the
+    /// tokens and cost of its session and subagents (rexomp 0.x).
     fn todo(&self) -> Result<SourceData, String> {
         let worker = self.worker()?;
-        let block = worker.block.unwrap_or_default();
-        let status = Core::agent_status(&self.dir).ok_or("core offline")?;
-        let todo = &status["reports"][&block]["todo"];
+        let block = worker.block.clone().unwrap_or_default();
+        let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
+        let report = &status["reports"][&block];
+        let transcript = report["transcript"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| worker.omp_session_file.clone());
+        let mut todo = report["todo"].clone();
+        if todo.is_null()
+            && let Some(path) = &transcript
+        {
+            todo = Self::transcript_todo(path).unwrap_or(Value::Null);
+        }
         let mut items = Vec::new();
-        Self::tasks(todo, None, &mut items);
-        Ok(Self::records(items))
+        Self::tasks(&todo, None, &mut items);
+        let mut data = Self::records(items);
+        if let Some(path) = &transcript
+            && let Some((tokens, cost)) = self.usage_of(Path::new(path))
+        {
+            data.meta.insert(
+                "usage".to_owned(),
+                Value::String(Self::usage_text(tokens, cost)),
+            );
+        }
+        Ok(data)
+    }
+
+    fn transcript_todo(path: &str) -> Option<Value> {
+        let text = fs::read_to_string(path).ok()?;
+        text.lines().rev().find_map(|line| {
+            let entry: Value = serde_json::from_str(line).ok()?;
+            let message = &entry["message"];
+            (message["role"] == "toolResult"
+                && message["toolName"] == "todo"
+                && !message["details"].is_null())
+            .then(|| message["details"].clone())
+        })
+    }
+
+    /// Tokens and dollars of a transcript and its subagents' (`<session>/*.jsonl`), read
+    /// incrementally: each file is parsed only past where the last call stopped.
+    fn usage_of(&self, main: &Path) -> Option<(u64, f64)> {
+        use std::io::{Seek, SeekFrom};
+        let subagents = fs::read_dir(main.with_extension(""))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == "jsonl"));
+        let mut cache = self.usage.lock().ok()?;
+        let (mut tokens, mut cost) = (0u64, 0f64);
+        for path in std::iter::once(main.to_path_buf()).chain(subagents) {
+            let entry = cache.entry(path.clone()).or_default();
+            if let Ok(mut file) = fs::File::open(&path) {
+                let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                if len < entry.0 {
+                    *entry = (0, 0, 0.0);
+                }
+                if file.seek(SeekFrom::Start(entry.0)).is_ok() {
+                    let mut text = String::new();
+                    let _ = file.take(len - entry.0).read_to_string(&mut text);
+                    // Only whole lines count: a line still being written is read next time.
+                    let complete = text.rfind('\n').map_or(0, |i| i + 1);
+                    for line in text[..complete].lines() {
+                        let Ok(line) = serde_json::from_str::<Value>(line) else {
+                            continue;
+                        };
+                        let usage = if line["usage"].is_object() {
+                            &line["usage"]
+                        } else {
+                            &line["message"]["usage"]
+                        };
+                        entry.1 += usage["totalTokens"].as_u64().unwrap_or(0);
+                        entry.2 += usage["cost"]["total"].as_f64().unwrap_or(0.0);
+                    }
+                    entry.0 += complete as u64;
+                }
+            }
+            tokens += entry.1;
+            cost += entry.2;
+        }
+        (tokens > 0).then_some((tokens, cost))
+    }
+
+    fn usage_text(tokens: u64, cost: f64) -> String {
+        let tokens = match tokens {
+            t if t >= 1_000_000 => format!("{:.1}M", t as f64 / 1_000_000.0),
+            t if t >= 1_000 => format!("{:.1}k", t as f64 / 1_000.0),
+            t => t.to_string(),
+        };
+        format!("{tokens} tokens · ${cost:.2}")
     }
 
     fn tasks(value: &Value, list: Option<&str>, out: &mut Vec<Value>) {
+        // omp's todo details: the phases hold the list; `completedTasks` only repeats a delta.
+        if let Some(phases) = value.get("phases") {
+            let tasks: Vec<Value> = phases
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|phase| phase["tasks"].as_array().cloned().unwrap_or_default())
+                .collect();
+            return Self::tasks(&Value::Array(tasks), list, out);
+        }
         match value {
             Value::Array(items) => items.iter().for_each(|item| Self::tasks(item, list, out)),
             Value::Object(map) if map.contains_key("content") => {
@@ -1075,8 +1306,8 @@ impl DashHost {
                     .or_else(|| list.map(|l| l.trim_end_matches("Tasks").to_owned()))
                     .unwrap_or_else(|| "pending".to_owned());
                 let mark = match status.as_str() {
-                    "completed" => "✓",
-                    "in_progress" | "current" => "◐",
+                    "completed" => "✔",
+                    "in_progress" | "current" => "▶",
                     "abandoned" => "✗",
                     _ => "○",
                 };
@@ -1089,82 +1320,342 @@ impl DashHost {
         }
     }
 
+    /// rexomp 0.x's In progress: staged, not staged and untracked files under their headings.
     fn git_status(&self) -> Result<SourceData, String> {
         let worker = self.worker()?;
         let out = self.git(Path::new(&worker.worktree), &["status", "--porcelain=v1"])?;
-        let items = out
-            .lines()
-            .take(50)
-            .map(|line| json!({"code": line.get(..2).unwrap_or("").trim(), "path": line.get(3..).unwrap_or("")}))
-            .collect();
+        let (mut staged, mut unstaged, mut untracked) = (Vec::new(), Vec::new(), Vec::new());
+        for line in out.lines() {
+            let (code, path) = (line.get(..2).unwrap_or("  "), line.get(3..).unwrap_or(""));
+            if code == "??" {
+                untracked.push(('?', path));
+                continue;
+            }
+            let mut chars = code.chars();
+            let (x, y) = (chars.next().unwrap_or(' '), chars.next().unwrap_or(' '));
+            if x != ' ' {
+                staged.push((x, path));
+            }
+            if y != ' ' {
+                unstaged.push((y, path));
+            }
+        }
+        let mut items = Vec::new();
+        for (group, title, files) in [
+            ("staged", "Staged", staged),
+            ("unstaged", "Not staged", unstaged),
+            ("untracked", "Untracked", untracked),
+        ] {
+            if files.is_empty() {
+                continue;
+            }
+            items.push(json!({"kind": "heading", "text": format!(" {title}")}));
+            for (code, path) in files {
+                items.push(json!({
+                    "kind": group, "text": format!("   {code} {path}"), "path": path,
+                    "file": Path::new(&worker.worktree).join(path),
+                }));
+            }
+        }
         Ok(Self::records(items))
     }
 
+    /// Commits since the fork with their diffstat, and how far the base moved on (Rebase).
     fn git_commits(&self) -> Result<SourceData, String> {
         let worker = self.worker()?;
-        let range = format!("{}..HEAD", worker.base);
+        let cwd = Path::new(&worker.worktree);
+        let fork = self
+            .git(cwd, &["merge-base", "HEAD", &worker.base])
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_else(|_| worker.base.clone());
+        let range = format!("{fork}..HEAD");
+        let out = self.git(cwd, &["log", "--oneline", &range])?;
+        let items: Vec<Value> = out.lines().map(|line| json!({"line": line})).collect();
+        let stat = self
+            .git(cwd, &["diff", "--shortstat", &range])
+            .unwrap_or_default();
+        let behind = self
+            .git(
+                cwd,
+                &["rev-list", "--count", &format!("HEAD..{}", worker.base)],
+            )
+            .ok()
+            .and_then(|n| n.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let mut data = Self::records(items);
+        let count = data.items.len();
+        data.meta =
+            json!({"count": count, "stat": stat.trim(), "behind": behind, "base": worker.base})
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+        Ok(data)
+    }
+
+    /// `<branch> → <upstream> ↑a ↓b`, from `git status --branch`.
+    fn upstream(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
         let out = self.git(
             Path::new(&worker.worktree),
-            &["log", "--format=%h%x09%s", "-n", "30", &range],
+            &["status", "--porcelain=v2", "--branch"],
         )?;
-        let items = out
-            .lines()
-            .map(|line| {
-                let (sha, subject) = line.split_once('\t').unwrap_or((line, ""));
-                json!({"sha": sha, "subject": subject})
+        let mut meta = json!({"branch": worker.branch, "upstream": null, "ahead": 0, "behind": 0});
+        for line in out.lines() {
+            if let Some(head) = line.strip_prefix("# branch.head ") {
+                meta["branch"] = json!(head);
+            } else if let Some(upstream) = line.strip_prefix("# branch.upstream ") {
+                meta["upstream"] = json!(upstream);
+            } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
+                let mut parts = ab.split_whitespace();
+                let num = |p: Option<&str>| {
+                    p.and_then(|p| p.get(1..))
+                        .and_then(|p| p.parse::<u64>().ok())
+                        .unwrap_or(0)
+                };
+                meta["ahead"] = json!(num(parts.next()));
+                meta["behind"] = json!(num(parts.next()));
+            }
+        }
+        Ok(Self::meta(meta))
+    }
+
+    /// The worker's PR (rexomp 0.x summary with CI checks) and its unresolved review threads.
+    fn worker_pr(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let cwd = Path::new(&worker.worktree);
+        let out = System
+            .run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
+                "pr",
+                "view",
+                &worker.branch,
+                "--json",
+                "number,url,state,isDraft,reviewDecision,statusCheckRollup,title",
+            ]))
+            .map_err(|e| e.to_string())?;
+        if !out.success() {
+            if out.stderr.contains("no pull requests found") {
+                return Ok(Self::meta(json!({"checked": true, "badge": "no PR"})));
+            }
+            return Err(format!("gh pr view: {}", out.stderr.trim()));
+        }
+        let pr: Value = serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
+        let number = pr["number"].as_u64().unwrap_or(0);
+        let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
+        let results: Vec<String> = pr["statusCheckRollup"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                c["conclusion"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or(c["state"].as_str())
+                    .unwrap_or("")
+                    .to_owned()
+            })
+            .collect();
+        let failed = |r: &String| {
+            matches!(
+                r.as_str(),
+                "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
+            )
+        };
+        let checks = if results.is_empty() {
+            None
+        } else if results.iter().any(failed) {
+            Some("checks ✖")
+        } else if results
+            .iter()
+            .all(|r| matches!(r.as_str(), "SUCCESS" | "NEUTRAL" | "SKIPPED"))
+        {
+            Some("checks ✔")
+        } else {
+            Some("checks …")
+        };
+        let review = pr["reviewDecision"]
+            .as_str()
+            .filter(|d| !d.is_empty())
+            .map(|d| format!("review: {}", d.to_lowercase().replace('_', " ")));
+        let summary = [
+            Some(format!("PR #{number} {state}")),
+            pr["isDraft"]
+                .as_bool()
+                .unwrap_or(false)
+                .then(|| "draft".to_owned()),
+            review,
+            checks.map(str::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let threads = self.review_threads(cwd, number);
+        let comments: usize = threads.iter().map(|t| t.1.len()).sum();
+        let review_message = (!threads.is_empty()).then(|| {
+            let text = threads
+                .iter()
+                .flat_map(|(place, comments)| {
+                    comments.iter().map(move |c| {
+                        format!(
+                            "{place}: {}",
+                            c.split_whitespace().collect::<Vec<_>>().join(" ")
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            format!("Fix these unresolved review comments on the pull request: {text}")
+        });
+        Ok(Self::meta(json!({
+            "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
+            "summary": summary, "checks": checks, "badge": summary,
+            "threads": threads.len(), "comments": comments, "review_message": review_message,
+        })))
+    }
+
+    /// Unresolved review threads: `(path:line, comments)` (rexomp 0.x, `gh api graphql`).
+    fn review_threads(&self, cwd: &Path, number: u64) -> Vec<(String, Vec<String>)> {
+        const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved path line comments(first: 100) { nodes { body } } } } } } }";
+        const JQ: &str = "[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | {path, line, comments: [.comments.nodes[].body]}]";
+        let number = format!("number={number}");
+        let query = format!("query={QUERY}");
+        let Ok(out) = System.run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
+            "api",
+            "graphql",
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &number,
+            "-f",
+            &query,
+            "--jq",
+            JQ,
+        ])) else {
+            return Vec::new();
+        };
+        let threads: Vec<Value> = serde_json::from_str(&out.stdout).unwrap_or_default();
+        threads
+            .iter()
+            .map(|t| {
+                let path = t["path"].as_str().unwrap_or_default();
+                let place = t["line"]
+                    .as_u64()
+                    .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
+                let comments = t["comments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str().map(str::to_owned))
+                    .collect();
+                (place, comments)
+            })
+            .collect()
+    }
+
+    /// The worktree's tasks: Zed's (`[worktree.tasks] zed_tasks`, else the worktree's
+    /// `.zed/tasks.json`) and the config's own list; `pinned` ones get 1–9 (rexomp 0.x).
+    fn worktree_tasks(&self) -> Result<SourceData, String> {
+        let worker = self.worker()?;
+        let tasks = &self.tasks_config;
+        let zed = tasks.zed_tasks.as_ref().map_or_else(
+            || Path::new(&worker.worktree).join(".zed").join("tasks.json"),
+            |file| self.root.join(file),
+        );
+        let imported: Vec<Value> = match fs::read_to_string(&zed) {
+            Ok(text) => json5::from_str(&text).map_err(|e| format!("{}: {e}", zed.display()))?,
+            Err(_) => Vec::new(),
+        };
+        let name = |t: &Value| {
+            t["label"]
+                .as_str()
+                .or(t["command"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let own: Vec<String> = tasks.list.iter().map(name).collect();
+        let items = imported
+            .into_iter()
+            .filter(|t| !own.contains(&name(t)))
+            .chain(tasks.list.iter().cloned())
+            .filter(|t| t["command"].is_string())
+            .map(|t| {
+                let label = name(&t);
+                let shell = std::iter::once(t["command"].as_str().unwrap_or_default().to_owned())
+                    .chain(
+                        t["args"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|a| a.as_str().map(Self::quote)),
+                    )
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let pin = tasks
+                    .pinned
+                    .iter()
+                    .take(9)
+                    .position(|p| *p == label)
+                    .map(|i| i + 1);
+                let cwd = t["cwd"].as_str().map_or_else(
+                    || worker.worktree.clone(),
+                    |c| Path::new(&worker.worktree).join(c).display().to_string(),
+                );
+                json!({"label": label, "command": shell, "pin": pin, "cwd": cwd})
             })
             .collect();
         Ok(Self::records(items))
     }
 
-    fn worker_pr(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
-        let pr = self
-            .gh
-            .pr_for_branch(&self.root, &worker.branch)
-            .map_err(|e| e.to_string())?;
-        Ok(Self::meta(match pr {
-            Some(pr) => {
-                let state = match pr.state {
-                    PrState::Open => "open",
-                    PrState::Merged => "merged",
-                    PrState::Closed => "closed",
-                };
-                json!({"checked": true, "number": pr.number, "state": state, "url": pr.url, "title": pr.title, "badge": format!("#{} {state}", pr.number)})
-            }
-            None => json!({"checked": true, "badge": "no PR"}),
-        }))
+    fn quote(arg: &str) -> String {
+        if arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c))
+        {
+            arg.to_owned()
+        } else {
+            format!("'{}'", arg.replace('\'', "'\\''"))
+        }
     }
 
-    /// Zed's `.zed/tasks.json` (JSON with comments): label and the shell line, pinned 1–9.
-    fn tasks_file(&self) -> Result<SourceData, String> {
+    /// Image paths in the agent's last report (`write agent://…`), as rexomp 0.x lists them.
+    fn screenshots(&self) -> Result<SourceData, String> {
         let worker = self.worker()?;
-        let path = Path::new(&worker.worktree).join(".zed").join("tasks.json");
-        let Ok(text) = fs::read_to_string(&path) else {
+        let Some(path) = worker.omp_session_file.as_deref() else {
             return Ok(SourceData::default());
         };
-        let json: String = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let tasks: Vec<Value> =
-            serde_json::from_str(&json).map_err(|e| format!("{}: {e}", path.display()))?;
-        let items = tasks
-            .iter()
-            .filter_map(|task| {
-                let label = task["label"].as_str()?;
-                let mut command = task["command"].as_str()?.to_owned();
-                for arg in task["args"]
-                    .as_array()
-                    .into_iter()
+        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let report = text.lines().rev().find_map(|line| {
+            let entry: Value = serde_json::from_str(line).ok()?;
+            let message = &entry["message"];
+            if message["role"] != "assistant" {
+                return None;
+            }
+            message["content"].as_array()?.iter().rev().find_map(|c| {
+                let to_agent = c["arguments"]["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("agent://"));
+                (c["type"] == "toolCall" && c["name"] == "write" && to_agent)
+                    .then(|| c["arguments"]["content"].as_str().map(str::to_owned))
                     .flatten()
-                    .filter_map(Value::as_str)
-                {
-                    command.push(' ');
-                    command.push_str(arg);
-                }
-                Some(json!({"label": label, "command": command}))
+            })
+        });
+        let items = report
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/'))
+            .filter(|w| {
+                [".png", ".jpg", ".jpeg"]
+                    .iter()
+                    .any(|e| w.to_lowercase().ends_with(e))
+            })
+            .map(|w| {
+                let name = Path::new(w)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                json!({"path": w, "name": name})
             })
             .collect();
         Ok(Self::records(items))
@@ -1281,7 +1772,9 @@ impl Host for DashHost {
             "git.status" => self.git_status(),
             "git.commits" => self.git_commits(),
             "worker.pr" => self.worker_pr(),
-            "worker.tasks" => self.tasks_file(),
+            "worker.tasks" => self.worktree_tasks(),
+            "worker.upstream" => self.upstream(),
+            "worker.screenshots" => self.screenshots(),
             other => Err(format!("unknown built-in source {other}")),
         }
     }
@@ -1293,7 +1786,7 @@ impl Host for DashHost {
             "workers.active" | "workers.done_week" | "agent.todo" | "core.health" => {
                 Duration::from_secs(2)
             }
-            "git.status" | "git.commits" => Duration::from_secs(3),
+            "git.status" | "git.commits" | "worker.upstream" => Duration::from_secs(3),
             _ => Duration::from_secs(10),
         }
     }
@@ -1326,7 +1819,7 @@ impl Host for DashHost {
                     .map_err(|e| e.to_string())?;
                 Ok(None)
             }
-            Request::Run { argv, pane } => {
+            Request::Run { argv, pane, label } => {
                 let (program, args) = argv.split_first().ok_or("empty command")?;
                 let program = if program == "rexomp-next" {
                     self.bin.display().to_string()
@@ -1340,7 +1833,10 @@ impl Host for DashHost {
                         "--kind".to_owned(),
                         "service".to_owned(),
                         "--label".to_owned(),
-                        argv.join(" "),
+                        label
+                            .clone()
+                            .filter(|l| !l.is_empty())
+                            .unwrap_or_else(|| argv.join(" ")),
                         "--".to_owned(),
                         program,
                     ];
@@ -1417,6 +1913,21 @@ impl Host for DashHost {
                     Err(out.stderr.trim().to_owned())
                 }
             }
+            Request::OpenEditor(path) => {
+                let mut words = self.editor.split_whitespace();
+                let program = words.next().ok_or("no editor.command")?;
+                let args: Vec<&str> = words.chain(std::iter::once(path.as_str())).collect();
+                Detached::spawn(
+                    Path::new(program),
+                    args,
+                    &[],
+                    &self.run_cwd(),
+                    &self.dir.logs().join("editor.log"),
+                )
+                .map_err(|e| format!("{program}: {e}"))?;
+                Ok(Some(format!("Opened {path}")))
+            }
+            Request::Quit => Ok(None),
             Request::Plugin(name) => Err(format!("{name}: plugin actions come with plugins")),
             Request::Refresh(_) => Ok(None),
         }
