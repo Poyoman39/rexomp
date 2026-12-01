@@ -131,6 +131,36 @@ fn no_design_paints_a_background_in_its_first_or_last_column() {
 }
 
 #[test]
+fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
+    ButtonStyle::ALL.iter().for_each(|&style| {
+        State::NAMES.iter().for_each(|name| {
+            let state = State::named(name);
+            let mut redrawn = button(style, true, state);
+            let kind = Theme::button_kind("pr").unwrap();
+            let face = Face {
+                key: "p",
+                label: "Open PR",
+                kind,
+            };
+            let area = redrawn.area;
+            draw(
+                &mut redrawn,
+                area,
+                &face,
+                Look { style, icons: true },
+                state,
+            );
+            assert_eq!(
+                redrawn,
+                button(style, true, state),
+                "{} {name}",
+                style.name()
+            );
+        });
+    });
+}
+
+#[test]
 fn outline_fills_with_its_kind_color_on_hover_and_disabled_buttons_lose_it() {
     let green = Color::Rgb(47, 167, 77);
     let hover = button(ButtonStyle::Outline, true, State::named("hover"));

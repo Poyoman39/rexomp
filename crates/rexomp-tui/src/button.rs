@@ -5,6 +5,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::widgets::{Clear, Widget};
 
 use crate::text;
 use crate::theme::{ButtonKind, Theme};
@@ -198,6 +199,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         return;
     }
     let area = Rect::new(area.x, area.y, area.width, HEIGHT);
+    Clear.render(area, buf);
     match look.style {
         ButtonStyle::TopIcon => top_icon(buf, area, face, look, state),
         ButtonStyle::Outline => outline(buf, area, face, look, state),

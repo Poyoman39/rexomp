@@ -4,7 +4,10 @@ use std::iter;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    MouseEventKind,
+};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -13,7 +16,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use semver::Version;
 
-use crate::shell::now_ms;
+use crate::dashboard::Dashboard;
+use crate::shell::{now_ms, show_pointer};
 use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::{Line, clean, fit, width};
 use crate::theme::Theme;
@@ -108,11 +112,16 @@ pub fn run(input: OnboardingInput, host: &mut dyn OnboardingHost) -> io::Result<
     }
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     terminal.hide_cursor()?;
     let result = wizard.run(&mut terminal, host);
-    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    let _ = show_pointer(false);
+    let _ = execute!(
+        terminal.backend_mut(),
+        DisableMouseCapture,
+        LeaveAlternateScreen
+    );
     let _ = terminal.show_cursor();
     let _ = disable_raw_mode();
     result
@@ -159,7 +168,7 @@ const INPUT_FOOTER: &str = "⏎ confirm · esc cancel";
 struct Preview {
     cursor: usize,
     area: Rect,
-    buffer: Result<Buffer, String>,
+    dashboard: Result<Dashboard, String>,
 }
 
 struct Wizard {
@@ -175,6 +184,8 @@ struct Wizard {
     input: Option<String>,
     status: Option<Result<String, String>>,
     preview: Option<Preview>,
+    pointer: Option<(u16, u16)>,
+    pointing: bool,
 }
 
 fn get_effective(setting: &Setting) -> Option<&str> {
@@ -252,6 +263,8 @@ impl Wizard {
             input: None,
             status: None,
             preview: None,
+            pointer: None,
+            pointing: false,
         };
         let step = wizard.get_next_step(0);
         Wizard { step, ..wizard }
@@ -395,17 +408,42 @@ impl Wizard {
     ) -> io::Result<Outcome> {
         loop {
             terminal.draw(|frame| self.render(frame.area(), frame.buffer_mut(), now_ms()))?;
-            if let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-                    return Ok(Outcome::Later);
+            if let Some(over) = self.track_pointer() {
+                let _ = show_pointer(over);
+            }
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    if key.modifiers.contains(KeyModifiers::CONTROL)
+                        && key.code == KeyCode::Char('c')
+                    {
+                        return Ok(Outcome::Later);
+                    }
+                    if let Some(outcome) = self.press(key.code, host) {
+                        return Ok(outcome);
+                    }
                 }
-                if let Some(outcome) = self.press(key.code, host) {
-                    return Ok(outcome);
+                Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved => {
+                    self.move_pointer(mouse.column, mouse.row);
                 }
+                _ => {}
             }
         }
+    }
+
+    fn move_pointer(&mut self, x: u16, y: u16) {
+        self.pointer = Some((x, y));
+    }
+
+    fn track_pointer(&mut self) -> Option<bool> {
+        let over = self
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.dashboard.as_ref().ok())
+            .is_some_and(Dashboard::has_pointer_target);
+        (over != self.pointing).then(|| {
+            self.pointing = over;
+            over
+        })
     }
 
     fn get_track_style(&self, index: usize, step: &Step) -> Style {
@@ -552,9 +590,12 @@ impl Wizard {
     }
 
     fn draw_templates(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
-        let left = (area.width / 3).clamp(24, 40).min(area.width);
-        let lines = self.templates.iter().zip(&self.picked).enumerate().map(
-            |(index, (template, picked))| Line {
+        let lines: Vec<Line> = self
+            .templates
+            .iter()
+            .zip(&self.picked)
+            .enumerate()
+            .map(|(index, (template, picked))| Line {
                 spans: iter::once(to_marker(index == self.cursor))
                     .chain(to_tag(index, self.new_template_count))
                     .chain(iter::once((
@@ -568,10 +609,14 @@ impl Wizard {
                             .then(|| ("  installed".to_owned(), Theme::dim())),
                     )
                     .collect(),
-            },
-        );
+            })
+            .collect();
+        let left = u16::try_from(lines.iter().map(Line::width).max().unwrap_or(0))
+            .unwrap_or(u16::MAX)
+            .clamp(24, 40)
+            .min(area.width);
         draw_rows(
-            lines,
+            lines.into_iter(),
             get_offset(self.cursor, area.height),
             Rect {
                 width: left,
@@ -614,16 +659,8 @@ impl Wizard {
             self.preview = self.templates.get(self.cursor).map(|template| Preview {
                 cursor: self.cursor,
                 area,
-                buffer: template
-                    .render_preview(area.width, area.height, now)
-                    .map(|preview| Buffer {
-                        area: Rect {
-                            x: area.x,
-                            y: area.y,
-                            ..preview.area
-                        },
-                        content: preview.content,
-                    })
+                dashboard: template
+                    .build_preview(area.width, area.height, now)
                     .map_err(|errors| {
                         errors
                             .iter()
@@ -633,8 +670,12 @@ impl Wizard {
                     }),
             });
         }
-        match self.preview.as_ref().map(|preview| &preview.buffer) {
-            Some(Ok(preview)) => buf.merge(preview),
+        let pointer = self.pointer;
+        match self.preview.as_mut().map(|preview| &mut preview.dashboard) {
+            Some(Ok(dashboard)) => {
+                dashboard.hover = pointer;
+                dashboard.render(area, buf, now);
+            }
             Some(Err(message)) => Line {
                 spans: vec![(format!("preview failed: {message}"), Theme::get("error"))],
             }

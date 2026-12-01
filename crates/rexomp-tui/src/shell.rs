@@ -607,7 +607,7 @@ pub fn render_text(
     crate::text::plain(&buf)
 }
 
-fn show_pointer(over: bool) -> io::Result<()> {
+pub(crate) fn show_pointer(over: bool) -> io::Result<()> {
     let shape = if over { "pointer" } else { "default" };
     let mut out = io::stdout();
     write!(out, "\x1b]22;{shape}\x07")?;
