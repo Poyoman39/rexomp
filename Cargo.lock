@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp"
-version = "0.10.3"
+version = "0.11.0"
 dependencies = [
  "axoupdater",
  "clap",
