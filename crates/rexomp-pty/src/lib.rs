@@ -5,6 +5,7 @@
 
 pub mod escalation;
 mod owner;
+pub mod tty;
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
