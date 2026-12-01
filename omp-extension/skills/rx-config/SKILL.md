@@ -1,6 +1,6 @@
 ---
 name: rx-config
-description: Read and change rexomp settings (name, language, models, worktree location, editor, timeouts) and this project's init, init-cleanup and deploy scripts when the user asks. Any rexomp agent.
+description: Read and change rexomp settings (name, language, models, worktree location, editor, timeouts, persona, plugins) and this project's init, init-cleanup and deploy scripts when the user asks. Any rexomp agent.
 ---
 # rx-config
 
@@ -22,6 +22,15 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 - `rexomp-next config set <key> <value> [--project]`, `config unset <key> [--project]`. Keys: `user.name`, `user.language`, `models.master|worker|ask|setup`, `spawn.branch_template`, `worktree.location` (`auto|sibling|zed`), `worktree.dir`, `editor.command`, `editor.name`, `inbox.on_open` (`hold|deliver`), `worker.respawn_note` (`silent|message`), `worktree.tasks.zed_tasks|pinned`, `timeouts.<name>_ms`, `ui.*`, `plugins.*`. An invalid change is refused and nothing is written.
 - `rexomp-next config edit-history [--project]`, `config undo [--project]`.
 - `rexomp-next project script set <name> [--from <file>]` (or the script on stdin), `project script rm|history|undo <name>`. Scripts get +x.
+
+## Plugins
+Plugins live in `~/.config/rexomp/plugins/<name>/` (a `plugin.toml` beside its files), never in the repository. The built-ins `personas`, `scripts`, `usage` and `zed` are plugins too; only enabled ones run, and a disabled one has no process, panel, command or hook.
+- `rexomp-next plugin list [--json]`: every plugin, enabled or not, running in the core or not, and why one cannot load.
+- `rexomp-next plugin info <name>`: its manifest, state and log file; `rexomp-next plugin logs <name> [--lines N]`.
+- `rexomp-next plugin enable|disable <name>`: rewrites `plugins.enabled` in the global config, with history (`config undo` reverts it), and the core reloads its plugins.
+- `rexomp-next plugin setup <name> <step>`: runs a step `setup detect` lists under `plugins.steps`.
+- A plugin's own settings are `plugins.<name>.<key>` (`config set plugins.deploy-panel.script ~/bin/deploy-status`); its commands are `rexomp-next <name> <command>`, its omp commands `/rx-<name>-<command>`.
+- `persona.name` picks a persona of the `personas` plugin (poirot, pistache, or `~/.config/rexomp/personas/<name>.md`): it changes the tone of chats only.
 
 ## Try (only when the user asks)
 - `rexomp-next project script test init [--keep] [--timeout <s>]`: runs init.sh in a throwaway worktree of HEAD, streaming its output; removed afterwards unless `--keep`.
