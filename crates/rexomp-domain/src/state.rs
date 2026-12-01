@@ -202,7 +202,4 @@ pub struct Pane {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_pid: Option<u32>,
     pub created_at: u64,
-    /// A band's share of the height when panes open below it, in percent (`[views.<v>] band`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub band_pct: Option<u8>,
 }

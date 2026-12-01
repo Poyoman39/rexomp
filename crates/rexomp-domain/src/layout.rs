@@ -185,8 +185,6 @@ pub struct OpenReq {
     pub kind: PaneKind,
     /// Reclaims the same pane on rerun (a subagent's session id).
     pub key: Option<String>,
-    /// A band's height share; `BAND_PCT` when unset.
-    pub band_pct: Option<u8>,
 }
 
 /// One Rex action. The executor adds the label and the host command (§13.4).
@@ -247,10 +245,6 @@ impl Children<'_> {
 pub struct Layout;
 
 impl Layout {
-    /// The agent keeps 60%: the first child gets 40.
-    pub const CHILDREN_PCT: u8 = 40;
-    /// The band keeps 35% of the right area.
-    pub const BAND_PCT: u8 = 35;
     /// A done agent pane may be handed over this long after it finished…
     pub const REUSE_MS: u64 = 12_000;
     /// …and its host exits at 15 s, so a handoff never races the close (Spec lesson 12).
@@ -342,12 +336,7 @@ impl Layout {
         now: u64,
     ) -> Result<Vec<LayoutOp>, PlanError> {
         let Some(column) = Self::column(req.kind) else {
-            return Self::plan_band(
-                view,
-                panes,
-                &req.anchor,
-                req.band_pct.unwrap_or(Self::BAND_PCT),
-            );
+            return Self::plan_band(view, panes, &req.anchor);
         };
         if let Some(reuse) = Self::reusable(view, panes, req, now) {
             return Ok(vec![reuse]);
@@ -361,12 +350,12 @@ impl Layout {
                 Some(band) => LayoutOp::Split {
                     target: band.block.clone(),
                     side: Side::Below,
-                    ratio: 100 - band.band_pct.unwrap_or(Self::BAND_PCT).clamp(10, 90),
+                    ratio: 50,
                 },
                 None => LayoutOp::Split {
                     target: req.anchor.clone(),
                     side: Side::Right,
-                    ratio: Self::CHILDREN_PCT,
+                    ratio: 50,
                 },
             };
             return Ok(vec![op]);
@@ -405,37 +394,54 @@ impl Layout {
         Ok(vec![op])
     }
 
-    /// Equal heights in each column (Spec §4.2 rule 5): every vertical split whose leaves all
-    /// belong to one column gets `before leaves / all leaves`.
+    /// Equal shares (Spec §4.2 rule 5, simplified): the agent and each right column get the same
+    /// width, the two right columns half the right area each, and every pane of a column the same
+    /// height, the band counting as one pane on top of the taller column. Ratios are the before
+    /// part's leaf count over all leaves, so Rex's rounding leaves any spare cell to the first pane.
     pub fn plan_equalize(view: &RexView, panes: &[Pane], anchor: &str) -> Vec<LayoutOp> {
         let Some(tree) = view.tree_of(anchor) else {
             return Vec::new();
         };
         let children = Self::children(tree, panes, anchor);
+        let l: Vec<&str> = children.l.iter().map(|(p, _)| p.block.as_str()).collect();
+        let r: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
+        let band = children.band.map(|p| p.block.as_str());
+        let columns: Vec<&str> = l.iter().chain(&r).copied().collect();
+        let right: Vec<&str> = columns.iter().copied().chain(band).collect();
+        let count = usize::from(!l.is_empty()) + usize::from(!r.is_empty());
+        let tallest = l.len().max(r.len());
+        let inside = |set: &[&str], side: &[&str]| side.iter().all(|b| set.contains(b));
         let mut splits = Vec::new();
         tree.splits(&mut splits);
         let mut ops = Vec::new();
-        for column in [Column::L, Column::R] {
-            let blocks: Vec<&str> = children
-                .column(column)
-                .iter()
-                .map(|(p, _)| p.block.as_str())
-                .collect();
-            for split in &splits {
-                let inside = |side: &[&str]| side.iter().all(|b| blocks.contains(b));
-                if split.dir != Dir::Vertical || !inside(&split.before) || !inside(&split.after) {
-                    continue;
+        for split in &splits {
+            let (before, after) = (split.before.as_slice(), split.after.as_slice());
+            let leaves = (before.len() + after.len()) as f64;
+            let target = match split.dir {
+                Dir::Vertical if inside(&l, before) && inside(&l, after) => {
+                    Some(before.len() as f64 / leaves)
                 }
-                let total = split.before.len() + split.after.len();
-                let ratio = split.before.len() as f64 / total as f64;
-                if (ratio - split.ratio).abs() > Self::TOLERANCE {
-                    ops.push(LayoutOp::Resize {
-                        before: split.before[0].to_owned(),
-                        after: split.after[0].to_owned(),
-                        dir: Dir::Vertical,
-                        ratio,
-                    });
+                Dir::Vertical if inside(&r, before) && inside(&r, after) => {
+                    Some(before.len() as f64 / leaves)
                 }
+                Dir::Vertical if band.is_some_and(|b| before == [b]) && inside(&columns, after) => {
+                    Some(1.0 / (1 + tallest) as f64)
+                }
+                Dir::Horizontal if before == [anchor] && inside(&right, after) => {
+                    Some(1.0 / (1 + count.max(1)) as f64)
+                }
+                Dir::Horizontal if inside(&l, before) && inside(&r, after) => Some(0.5),
+                _ => None,
+            };
+            if let Some(ratio) = target
+                && (ratio - split.ratio).abs() > Self::TOLERANCE
+            {
+                ops.push(LayoutOp::Resize {
+                    before: before[0].to_owned(),
+                    after: after[0].to_owned(),
+                    dir: split.dir,
+                    ratio,
+                });
             }
         }
         ops
@@ -447,9 +453,7 @@ impl Layout {
         view: &RexView,
         panes: &[Pane],
         anchor: &str,
-        pct: u8,
     ) -> Result<Vec<LayoutOp>, PlanError> {
-        let pct = pct.clamp(10, 90);
         let tree = view
             .tree_of(anchor)
             .ok_or_else(|| PlanError::AnchorMissing(anchor.to_owned()))?;
@@ -464,24 +468,24 @@ impl Layout {
             [] => LayoutOp::Split {
                 target: anchor.to_owned(),
                 side: Side::Right,
-                ratio: Self::CHILDREN_PCT,
+                ratio: 50,
             },
             [only] => LayoutOp::Split {
                 target: (*only).to_owned(),
                 side: Side::Above,
-                ratio: pct,
+                ratio: 50,
             },
             [first, ..] => match tree.split_holding(&blocks) {
                 Some(split) => LayoutOp::NewSplit {
                     anchor: split.to_owned(),
                     dir: Dir::Vertical,
                     side: Place::Before,
-                    ratio: Some(f64::from(pct) / 100.0),
+                    ratio: None,
                 },
                 None => LayoutOp::Split {
                     target: (*first).to_owned(),
                     side: Side::Above,
-                    ratio: pct,
+                    ratio: 50,
                 },
             },
         };

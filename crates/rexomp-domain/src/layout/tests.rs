@@ -24,7 +24,6 @@ fn row(pane_id: &str, block: &str, kind: PaneKind) -> Pane {
         child_pgid: None,
         owner_pid: None,
         created_at: 0,
-        band_pct: None,
     }
 }
 
@@ -33,7 +32,6 @@ fn req(kind: PaneKind, key: Option<&str>) -> OpenReq {
         anchor: ANCHOR.to_owned(),
         kind,
         key: key.map(str::to_owned),
-        band_pct: None,
     }
 }
 
@@ -99,8 +97,7 @@ impl World {
     }
 
     fn band(&mut self) {
-        let ops =
-            Layout::plan_band(&self.sim.view(), &self.panes, ANCHOR, Layout::BAND_PCT).unwrap();
+        let ops = Layout::plan_band(&self.sim.view(), &self.panes, ANCHOR).unwrap();
         if let Some(op) = ops.first() {
             let block = self.sim.apply(op).unwrap().unwrap();
             self.panes.push(row("band", &block, PaneKind::Band));
@@ -189,18 +186,19 @@ impl World {
 
     fn check(&self) {
         let agent = self.rect(ANCHOR);
-        let others = self.panes.len();
-        if others == 0 {
-            assert!((agent.w - 1.0).abs() < EPS);
-        } else {
-            assert!(
-                agent.w >= 0.59 && agent.w <= 0.61,
-                "agent width {}",
-                agent.w
-            );
-        }
         let l = self.column(Column::L);
         let r = self.column(Column::R);
+        // The agent and each right column share the width equally.
+        let columns = usize::from(!l.is_empty()) + usize::from(!r.is_empty());
+        let width = if self.panes.is_empty() {
+            1.0
+        } else {
+            1.0 / (1 + columns.max(1)) as f64
+        };
+        assert!((agent.w - width).abs() < 0.01, "agent width {}", agent.w);
+        if let (Some(l), Some(r)) = (l.first(), r.first()) {
+            assert!((l.w - r.w).abs() < 0.01, "right columns {} {}", l.w, r.w);
+        }
         let band = self
             .panes
             .iter()
@@ -225,7 +223,9 @@ impl World {
             assert!(band.y.abs() < EPS && band.x >= agent.x + agent.w - EPS);
             assert!((band.x + band.w - 1.0).abs() < EPS);
             if !l.is_empty() || !r.is_empty() {
-                assert!((band.h - 0.35).abs() < 0.01, "band height {}", band.h);
+                // The band is one more pane on top of the taller column.
+                let share = 1.0 / (1 + l.len().max(r.len())) as f64;
+                assert!((band.h - share).abs() < 0.01, "band height {}", band.h);
                 assert!(l.iter().chain(&r).all(|c| c.y >= band.h - EPS));
             }
         }
@@ -233,21 +233,24 @@ impl World {
 }
 
 #[test]
-fn the_first_child_takes_40_percent_right_of_the_agent() {
+fn the_first_child_takes_half_the_width_and_a_second_column_a_third() {
     let mut world = World::new();
     assert_eq!(
         world.open(PaneKind::Service, None),
         LayoutOp::Split {
             target: ANCHOR.to_owned(),
             side: Side::Right,
-            ratio: 40,
+            ratio: 50,
         }
     );
-    assert!((world.rect(ANCHOR).w - 0.6).abs() < EPS);
+    assert!((world.rect(ANCHOR).w - 0.5).abs() < EPS);
+    world.open(PaneKind::Agent, None);
+    world.check();
+    assert!((world.rect(ANCHOR).w - 1.0 / 3.0).abs() < EPS);
 }
 
 #[test]
-fn children_stack_below_the_band_which_keeps_35_percent() {
+fn children_stack_below_the_band_which_counts_as_one_pane() {
     let mut world = World::new();
     world.band();
     let band = world.panes[0].block.clone();
@@ -256,10 +259,28 @@ fn children_stack_below_the_band_which_keeps_35_percent() {
         LayoutOp::Split {
             target: band,
             side: Side::Below,
-            ratio: 65,
+            ratio: 50,
         }
     );
     world.check();
+    world.open(PaneKind::Agent, None);
+    world.check();
+    // Three panes in one column: the band and two agents, a third each.
+    assert!((world.rect(&world.panes[0].block).h - 1.0 / 3.0).abs() < EPS);
+}
+
+#[test]
+fn odd_counts_split_by_leaves_so_rounding_favors_the_first_pane() {
+    let mut world = World::new();
+    for _ in 0..3 {
+        world.open(PaneKind::Agent, None);
+    }
+    world.check();
+    let ops = Layout::plan_equalize(&world.sim.view(), &world.panes, ANCHOR);
+    assert!(ops.is_empty());
+    for rect in world.column(Column::L) {
+        assert!((rect.h - 1.0 / 3.0).abs() < EPS);
+    }
 }
 
 #[test]
@@ -374,62 +395,40 @@ fn the_band_goes_above_one_child_or_around_several() {
     world.open(PaneKind::Agent, None);
     let child = world.panes[0].block.clone();
     assert_eq!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Layout::BAND_PCT).unwrap(),
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap(),
         [LayoutOp::Split {
             target: child,
             side: Side::Above,
-            ratio: 35,
+            ratio: 50,
         }]
     );
     world.open(PaneKind::Service, None);
-    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Layout::BAND_PCT).unwrap();
+    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap();
     assert!(matches!(
         ops.as_slice(),
         [LayoutOp::NewSplit {
             dir: Dir::Vertical,
             side: Place::Before,
-            ratio: Some(r),
+            ratio: None,
             ..
-        }] if (r - 0.35).abs() < EPS
+        }]
     ));
     world.band();
     world.check();
     assert!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Layout::BAND_PCT)
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR)
             .unwrap()
             .is_empty()
     );
 }
 
 #[test]
-fn a_band_alone_takes_the_right_column_then_keeps_its_own_share_above_new_panes() {
+fn a_band_alone_takes_the_whole_right_column() {
     let mut world = World::new();
-    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, 60).unwrap();
-    assert!(matches!(
-        ops.as_slice(),
-        [LayoutOp::Split {
-            side: Side::Right,
-            ..
-        }]
-    ));
-    let block = world.sim.apply(&ops[0]).unwrap().unwrap();
-    let mut band = row("band", &block, PaneKind::Band);
-    band.band_pct = Some(60);
-    world.panes.push(band);
-    assert_eq!(
-        Layout::plan_open(
-            &world.sim.view(),
-            &world.panes,
-            &req(PaneKind::Service, None),
-            0
-        )
-        .unwrap(),
-        [LayoutOp::Split {
-            target: block,
-            side: Side::Below,
-            ratio: 40,
-        }]
-    );
+    world.band();
+    world.check();
+    let band = world.rect(&world.panes[0].block);
+    assert!((band.h - 1.0).abs() < EPS && (band.w - 0.5).abs() < EPS);
 }
 
 #[test]
@@ -473,8 +472,9 @@ fn step() -> impl Strategy<Value = Step> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// §13.6: agent ≥ 59% wide, L left of R, equal heights per column, the band on top with
-    /// 35%, reuse only within 12 s (asserted in `World::open`), and no label read.
+    /// §13.6: equal widths for the agent and the right columns, L left of R, equal heights per
+    /// column with the band as one more pane on top, reuse only within 12 s (asserted in
+    /// `World::open`), and no label read.
     #[test]
     fn random_open_done_close_sequences_keep_the_layout_invariants(
         steps in proptest::collection::vec(step(), 1..40)
