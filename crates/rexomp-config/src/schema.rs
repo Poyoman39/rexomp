@@ -45,6 +45,8 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
         ]),
     ),
     ("spawn", Kind::Table(&[("branch_template", Kind::Str)])),
+    // Shared with rexomp 0.x, same meaning: the personas plugin's name of a persona.
+    ("persona", Kind::Table(&[("name", Kind::Str)])),
     (
         "worker",
         Kind::Table(&[("respawn_note", Kind::Enum(&["silent", "message"]))]),
@@ -117,7 +119,6 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
 /// Settings of rexomp 0.x that share its config file; rexomp-next ignores them without a warning.
 const LEGACY: &[&str] = &[
     "notion",
-    "persona",
     "assistant",
     "screensaver",
     "work",

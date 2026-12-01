@@ -70,6 +70,24 @@ pub enum Value {
     Table(Tree),
 }
 
+impl Value {
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value as Json;
+        match self {
+            Value::String(s) | Value::Datetime(s) => Json::String(s.clone()),
+            Value::Integer(n) => Json::from(*n),
+            Value::Float(f) => Json::from(*f),
+            Value::Boolean(b) => Json::Bool(*b),
+            Value::Array(items) => Json::Array(items.iter().map(Value::to_json).collect()),
+            Value::Table(tree) => Json::Object(
+                tree.iter()
+                    .map(|(k, node)| (k.clone(), node.value.to_json()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub value: Value,

@@ -327,12 +327,13 @@ fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
     assert_eq!(loaded.warnings(), 0, "{:?}", loaded.diagnostics);
     assert_eq!(
         messages(&loaded, Severity::Note).len(),
-        10,
+        9,
         "{:?}",
         loaded.diagnostics
     );
     let config = &loaded.config;
     assert_eq!(config.editor(), "nvim");
+    assert_eq!(config.persona(), "Kiki");
     assert_eq!(
         get(config.tree(), &["ui", "button_style"]).map(|node| &node.value),
         Some(&Value::String("outline".into()))

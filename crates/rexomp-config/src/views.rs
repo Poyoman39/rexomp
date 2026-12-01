@@ -193,6 +193,34 @@ impl Config {
         }
     }
 
+    /// `persona.name`; empty for none.
+    pub fn persona(&self) -> String {
+        self.string(&["persona", "name"])
+    }
+
+    /// `plugins.enabled`: only these plugins exist (§16.5).
+    pub fn plugins_enabled(&self) -> Vec<String> {
+        match get(&self.tree, &["plugins", "enabled"]) {
+            Some(Node {
+                value: Value::Array(items),
+                ..
+            }) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(name) => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// `[plugins.<name>]`, the plugin's own settings, as JSON (`null` when unset).
+    pub fn plugin_config(&self, name: &str) -> serde_json::Value {
+        get(&self.tree, &["plugins", name])
+            .map_or(serde_json::Value::Null, |node| node.value.to_json())
+    }
+
     fn string(&self, path: &[&str]) -> String {
         match get(&self.tree, path) {
             Some(Node {
