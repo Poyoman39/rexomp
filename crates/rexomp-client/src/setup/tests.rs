@@ -150,6 +150,8 @@ fn an_init_trial_runs_in_a_throwaway_worktree_that_is_removed_after() {
         "user.name=t",
         "-c",
         "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
         "commit",
         "-q",
         "--allow-empty",
