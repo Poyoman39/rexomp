@@ -638,7 +638,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
 | `rexomp memory get/put/rm/mv` | §6.5 | new |
 | `rexomp import eclips` and `rexomp import rexomp09` | §6.6, §12.6 | new |
-| `rexomp doctor` | Prints core status, versions, socket, last errors, plugin states | new |
+| `rexomp doctor [--json] [--reset-tty]` | One read-only pass, each probe with its own deadline, side by side (about 1 s at worst, core down or hung): versions (rexomp, omp, the Rex CLI), install kind (release receipt or dev) with update channel and auto-update state; core status (as `core status`); every plugin's state (running, stopped, crashed, broken by the breaker, not loaded, disabled) with why one is not loaded (manifest error, API major, command missing, not installed) and a crashed plugin's last stderr line; the last 20 `warn`/`error` lines of `core.log`; the config files loaded and invalid values (`file:line:col`); whether the terminal was left raw, with the `--reset-tty` hint; the state, config, log and socket paths. `--json` for machines. Exit 0 when healthy, 1 when something is wrong now (rejected intents and the last error are shown, not counted). `--reset-tty` puts a terminal left raw back (echo, line editing, cursor, main screen) and changes nothing else | new |
 | `rexomp core status` | Pending intents (count, oldest age), rejected intents, core pid and version, last crash and log tail; works with the core down | new |
 
 ---
@@ -912,7 +912,7 @@ crates/
   rexomp-memory/          memory tree, index generation, rev/3-way merge, history, budgets
   rexomp-config/          layered TOML, typed views per module
   rexomp-exec/            subprocess with deadlines, process groups, kill-on-drop, detached spawn
-  rexomp-pty/             pty runner (§15)
+  rexomp-pty/             pty runner (§15), terminal check and reset for `doctor --reset-tty`
   rexomp-rex/             Rex port: CLI driver, `rex events` stream, View parser
   rexomp-git/             git port: porcelain v2, worktree, merge-base, fetch, ff
   rexomp-gh/              gh port: pr list/view (cached)
@@ -921,7 +921,7 @@ crates/
   rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier
   rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
   rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, screensaver (feature)
-  rexomp/                 bin: clap CLI, dispatch, self-update, what's new
+  rexomp/                 bin: clap CLI, dispatch, self-update, what's new, doctor
 omp-extension/            rexomp.ts, lib.ts, commands/rx-*.md, skills/rx-*/SKILL.md, prompts/*.md (embedded)
 plugins/examples/         deploy-panel (python), hello (bash) — docs/tests only
 ```
@@ -2312,8 +2312,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   | 0.x | 1.0 |
   |---|---|
   | `rexomp`, `repair` | launch (`repair` prints that it is now plain `rexomp`) |
-  | `doctor` | `core status`, with a one-line hint |
-  | `setup`, `view <transcript>`, `update`, `upgrade` | the same command |
+  | `doctor`, `setup`, `view <transcript>`, `update`, `upgrade` | the same command |
   | `preview`, `worktree …`, `report`, `status`, `clean`, `ticket …`, `setup slack`, `project start\|open`, `loading-demo`, `eclips-demo` | one line on stderr naming what replaces it, exit 1 |
 
   0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.

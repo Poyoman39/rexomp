@@ -189,6 +189,11 @@ impl UpdateCli {
         println!("[{started}] {line}");
     }
 
+    /// The install receipt as it stands for this binary (a local file, no network).
+    pub fn receipt() -> Receipt {
+        Axo::new(false).receipt()
+    }
+
     /// At every interactive launch (`rexomp`, `rexomp master`): starts the detached check (unless
     /// one runs) and
     /// returns a warning to show once. Never waits on the network, never fails the launch.
