@@ -1284,7 +1284,7 @@ The validated decision said to load the extension with `--plugin-dir`. A probe o
 
 **Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**. Until cutover, `rexomp-next` writes it under `$XDG_DATA_HOME/rexomp-next/omp/`, beside its install, so 0.x's `~/.local/share/rexomp` is never touched.
 
-- The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `commands/rx-{spawn,wrap,ask,respawn,reinit,setup,dashboard}.md` and the skills `skills/rx-cli/` and `skills/rx-setup/`.
+- The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `commands/rx-{spawn,wrap,ask,respawn,reinit,config,dashboard}.md` and the skills `skills/rx-cli/` and `skills/rx-config/`.
 - **Every slash command and skill rexomp ships is prefixed `rx-`**, including plugin-contributed ones (§14.3). omp's built-in commands are dispatched before extension commands, so an unprefixed name can be shadowed: omp 19.4's built-in `/setup [providers]` hid a rexomp `/setup` **[verified]**. No omp 19.4 built-in starts with `rx-`.
 - There is still no global plugin link and nothing in the user's omp dirs, so the intent of decision 4 is kept.
 - Decided (OQ-1 closed).
@@ -2160,7 +2160,8 @@ Principles only; the detailed UX is OQ-7.
    - `gh auth status`;
    - eclips or rexomp 0.x state to import.
 3. **Optional, skippable, resumable**:
-   - `/rx-setup [request]` opens the setup agent, which detects first (`rexomp setup detect --json`), proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
+   - `/rx-config [request]` opens the setup agent, which detects first (`rexomp setup detect --json`), proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
+   - Any role may also read and change settings on the user's request with the `rx-config` skill, through the same CLI (file tools cannot write rexomp's config dir). It supersedes rexomp 0.x's `rexomp-config` skill, which 0.x keeps until the cutover.
    - The dashboard shows a dim one-line hint `setup: 2 optional steps` until they are done or dismissed.
    - Progress is stored in `$XDG_CONFIG_HOME/rexomp/setup.toml`.
 4. **The core asks only what it needs**: user name and language (defaults "the user" and "English").
@@ -2293,7 +2294,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-R3 | Subagent view panes (not advisor) | 5 | ✅ |
 | E-R4 | Ask pane: yolo config, write guard, git diff warning | 5 | ✅ |
 | E-R5 | Prompts rendered with user name and language | 5 | ✅ |
-| E-R6 | Slash commands /spawn /wrap /ask /respawn /reinit | 5 | ✅ renamed with the `rx-` prefix (`/rx-spawn` …), plus `/rx-setup` |
+| E-R6 | Slash commands /spawn /wrap /ask /respawn /reinit | 5 | ✅ renamed with the `rx-` prefix (`/rx-spawn` …), plus `/rx-config` |
 | E-D1 | Dashboard active and done panels, row columns, colors, ages | 6 | ✅ |
 | E-D2 | Claude usage panel | 6, 7 | ✅ `usage` built-in |
 | E-D3 | PR states (cached, by branch) | 6 | ✅ |
