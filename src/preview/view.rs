@@ -32,13 +32,20 @@ fn build_entry_item(entry: &Entry) -> ListItem<'static> {
                     .into_iter()
                     .flat_map(|state| [Span::from("  "), state]),
             )
-            .chain(
-                entry
-                    .diffstat
-                    .clone()
-                    .into_iter()
-                    .flat_map(|diffstat| [Span::from("  "), diffstat.dark_gray()]),
-            )
+            .chain(entry.diffstat.iter().flat_map(|diffstat| {
+                iter::once(Span::from("  "))
+                    .chain(diffstat.split_inclusive(' ').map(|part| {
+                        let text = part.to_owned();
+                        if part.starts_with('+') {
+                            text.green().dim()
+                        } else if part.starts_with('-') {
+                            text.red().dim()
+                        } else {
+                            text.dark_gray()
+                        }
+                    }))
+                    .collect::<Vec<_>>()
+            }))
             .chain(
                 entry
                     .usage
