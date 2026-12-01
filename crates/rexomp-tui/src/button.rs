@@ -157,7 +157,7 @@ impl Face<'_> {
 
     fn base(&self, state: State) -> (u8, u8, u8) {
         if state.disabled {
-            DISABLED
+            scale(self.kind.rgb, 0.55)
         } else {
             self.kind.rgb
         }
@@ -292,9 +292,14 @@ fn clear_edge_backgrounds(buf: &mut Buffer, area: Rect) {
         });
 }
 
-fn shade((red, green, blue): (u8, u8, u8), factor: f32) -> Color {
-    let scale = |channel: u8| (f32::from(channel) * factor).clamp(0.0, 255.0) as u8;
-    Color::Rgb(scale(red), scale(green), scale(blue))
+fn scale((red, green, blue): (u8, u8, u8), factor: f32) -> (u8, u8, u8) {
+    let channel = |value: u8| (f32::from(value) * factor).clamp(0.0, 255.0) as u8;
+    (channel(red), channel(green), channel(blue))
+}
+
+fn shade(rgb: (u8, u8, u8), factor: f32) -> Color {
+    let (red, green, blue) = scale(rgb, factor);
+    Color::Rgb(red, green, blue)
 }
 
 fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, style: Style) {
@@ -413,11 +418,7 @@ fn top_icon(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
 
 fn outline(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
     let filled = (state.hover || state.selected || state.pressed) && !state.disabled;
-    let color = if state.disabled {
-        shade(DISABLED, 1.0)
-    } else {
-        shade(face.kind.rgb, 1.25)
-    };
+    let color = shade(face.base(state), 1.25);
     rounded(buf, area, Style::new().fg(color));
     if filled {
         let bg = if state.pressed {
@@ -445,10 +446,12 @@ fn outline(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: Sta
             Style::new().fg(ink).add_modifier(Modifier::BOLD),
         );
     }
-    let label = if filled && !state.selected {
+    let label = if state.disabled {
+        Style::new().fg(MUTED)
+    } else if filled {
         Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
     } else {
-        label_style(state)
+        Style::new()
     };
     centered(
         buf,
@@ -467,7 +470,7 @@ fn outline(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: Sta
 /// Half-block caps above and below a one-row pill, so it reads as rounded (Johan's `pill_edges`).
 fn pill_edges(buf: &mut Buffer, area: Rect, colors: &[Color]) {
     let last = colors.len().saturating_sub(1);
-    for (index, &color) in colors.iter().enumerate() {
+    colors.iter().enumerate().for_each(|(index, &color)| {
         let (top, bottom) = match index {
             0 => ("▗", "▝"),
             _ if index == last => ("▖", "▘"),
@@ -476,21 +479,6 @@ fn pill_edges(buf: &mut Buffer, area: Rect, colors: &[Color]) {
         let x = area.x + u16::try_from(index).unwrap_or(0);
         put(buf, x, area.y, top, Style::new().fg(color));
         put(buf, x, area.y + 2, bottom, Style::new().fg(color));
-    }
-    [
-        (area.x, colors.first(), "▐"),
-        (area.right() - 1, colors.last(), "▌"),
-    ]
-    .into_iter()
-    .filter_map(|(x, color, side)| color.map(|&color| (x, color, side)))
-    .for_each(|(x, color, side)| {
-        put(
-            buf,
-            x,
-            area.y + 1,
-            side,
-            Style::new().fg(color).bg(Color::Reset),
-        );
     });
 }
 
@@ -606,7 +594,9 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
             1.0
         },
     );
-    let body = if state.pressed {
+    let body = if state.disabled {
+        shade((50, 54, 64), 0.8)
+    } else if state.pressed {
         Color::Rgb(40, 44, 52)
     } else if state.hover {
         Color::Rgb(70, 76, 90)
