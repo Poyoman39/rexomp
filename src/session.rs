@@ -3,6 +3,7 @@ use std::env;
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Clone, Copy)]
 pub enum State {
@@ -172,6 +173,24 @@ pub fn read_state(worktree: &Path) -> Option<State> {
     } else {
         State::Waiting
     })
+}
+
+fn is_asking(message: &Message) -> bool {
+    message.role.as_deref() == Some("assistant")
+        && message.stop_reason.as_deref() == Some("toolUse")
+        && message.content.iter().any(|content| {
+            content.kind.as_deref() == Some("toolCall") && content.name.as_deref() == Some("ask")
+        })
+}
+
+pub fn read_waiting_since(worktree: &Path) -> Option<SystemTime> {
+    let path = get_newest(worktree)?;
+    let asking = parse_messages(&fs::read_to_string(&path).ok()?)
+        .next()
+        .is_some_and(|message| is_asking(&message));
+    (asking || matches!(read_state(worktree), Some(State::Waiting)))
+        .then(|| fs::metadata(&path).ok()?.modified().ok())
+        .flatten()
 }
 
 pub fn read_todo(worktree: &Path) -> Option<Vec<Item>> {

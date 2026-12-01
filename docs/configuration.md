@@ -83,6 +83,7 @@ Tunable values, with their defaults.
 | `work.task_pane_percent` | `50` | Height of a task pane |
 | `worktree.init_pane_percent` | `50` | Height of the `Init` pane |
 | `assistant.max_prepared` | `2` | Prepared worktrees alive at once |
+| `assistant.stuck_minutes` | `5` | Minutes a prepared worktree's agent waits without reporting before the director is told |
 | `assistant.notion_seconds` | `5` | Notion poll interval |
 | `assistant.slack_seconds` | `60` | Slack poll interval |
 | `screensaver.idle_minutes` | `10` | Idle time before the screensaver (`0` = off) |

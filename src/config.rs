@@ -116,6 +116,7 @@ impl Default for Work {
 #[serde(default)]
 pub struct Assistant {
     pub max_prepared: usize,
+    pub stuck_minutes: u64,
     pub notion_seconds: u64,
     pub slack_seconds: u64,
     pub notion: Option<Watch>,
@@ -126,6 +127,7 @@ impl Default for Assistant {
     fn default() -> Assistant {
         Assistant {
             max_prepared: 2,
+            stuck_minutes: 5,
             notion_seconds: 5,
             slack_seconds: 60,
             notion: None,
