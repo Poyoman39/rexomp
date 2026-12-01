@@ -1,11 +1,10 @@
 use super::holiday::{self, Holiday};
 use super::sprite::{CHOMP, CRESCENT, ECLIPS, Pose, SLEEP, WALK, WIDTH};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
 const TEXT: (u8, u8, u8) = (216, 216, 216);
-pub(super) const NIGHT: f32 = 0.3;
+const NIGHT: f32 = 0.3;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -111,9 +110,6 @@ pub struct Saver {
     loot: Option<(String, Color)>,
     pistache_line: usize,
     eclips_line: usize,
-    forced_lullaby: bool,
-    moon_pane: Option<Rect>,
-    pistache_pane: Option<Rect>,
 }
 
 const CREAM: Color = Color::Rgb(255, 246, 220);
@@ -161,15 +157,6 @@ fn scaled(color: Color, factor: f32) -> Color {
     let (red, green, blue) = rgb(color);
     let scale = |channel: u8| (f32::from(channel) * factor) as u8;
     Color::Rgb(scale(red), scale(green), scale(blue))
-}
-
-pub(super) fn dim(buffer: &mut Buffer, factor: f32) {
-    buffer.content.iter_mut().for_each(|cell| {
-        cell.fg = scaled(cell.fg, factor);
-        if cell.bg != Color::Reset {
-            cell.bg = scaled(cell.bg, factor);
-        }
-    });
 }
 
 fn is_word(character: char) -> bool {
@@ -257,33 +244,7 @@ impl Saver {
             loot: None,
             pistache_line: 0,
             eclips_line: 0,
-            forced_lullaby: false,
-            moon_pane: None,
-            pistache_pane: None,
         }
-    }
-
-    pub fn lullaby(self) -> Saver {
-        Saver {
-            forced_lullaby: true,
-            ..self
-        }
-    }
-
-    pub fn moon_in(self, pane: Rect) -> Saver {
-        Saver {
-            moon_pane: Some(pane),
-            ..self
-        }
-    }
-
-    pub fn duet(width: u16, height: u16, seed: u32, pistache: Rect, eclips: Rect) -> Saver {
-        Saver {
-            y: 2 * i32::from(pistache.y) + 2,
-            pistache_pane: Some(pistache),
-            ..Saver::new(width, height, seed)
-        }
-        .moon_in(eclips)
     }
 
     pub fn fits(&self, buffer: &Buffer) -> bool {
@@ -303,41 +264,11 @@ impl Saver {
     }
 
     fn home(&self) -> (i32, i32) {
-        self.moon_pane
-            .map_or((i32::from(self.width) / 2 + 10, 4), |pane| {
-                let (left, top) = (i32::from(pane.x), 2 * i32::from(pane.y));
-                let right = left + i32::from(pane.width);
-                let bottom = top + 2 * i32::from(pane.height);
-                (
-                    (left + i32::from(pane.width) / 2 + 10)
-                        .min(right - 22)
-                        .max(left + 4),
-                    (top + 4).min(bottom - 22).max(top),
-                )
-            })
+        (i32::from(self.width) / 2 + 10, 4)
     }
 
     fn prize(&self) -> i32 {
-        self.home().0 - 1
-    }
-
-    fn entry(&self) -> i32 {
-        let (start, ..) = self.arena();
-        if start == 0 { -WIDTH } else { start }
-    }
-
-    fn arena(&self) -> (i32, i32, i32, i32) {
-        self.pistache_pane.map_or(
-            (0, 0, i32::from(self.width), i32::from(self.height)),
-            |pane| {
-                (
-                    i32::from(pane.x),
-                    i32::from(pane.y),
-                    i32::from(pane.x) + i32::from(pane.width),
-                    i32::from(pane.y) + i32::from(pane.height),
-                )
-            },
-        )
+        i32::from(self.width) / 2 + 9
     }
 
     fn home_rival(&self) -> Rival {
@@ -542,27 +473,19 @@ impl Saver {
                 Phase::Nibble(left) => self.nibble(left),
             };
         }
-        self.rival = match (self.lullaby, self.pistache_pane) {
-            (Some(start), _) => Some(self.serenade(start)),
-            (None, Some(_)) if !matches!(self.phase, Phase::Dusk(_)) => Some(self.chant()),
-            _ => None,
-        };
+        self.rival = self.lullaby.map(|start| self.serenade(start));
     }
 
     fn dusk(&mut self, left: u16) -> Phase {
         self.dim = (self.dim - (1.0 - NIGHT) / 40.0).max(NIGHT);
         if left == 0 {
-            self.x = self.entry();
+            self.x = -WIDTH;
             self.speech = Some(("Pistaaache!", 40));
-            if self.pistache_pane.is_none() && (self.forced_lullaby || self.random(10) == 0) {
+            if self.random(10) == 0 {
                 self.lullaby = Some(self.tick);
                 self.pile = mound(self.width);
             }
-            Phase::Feast(if self.pistache_pane.is_some() {
-                240
-            } else {
-                360
-            })
+            Phase::Feast(360)
         } else {
             Phase::Dusk(left - 1)
         }
@@ -570,19 +493,16 @@ impl Saver {
 
     fn feast(&mut self, screen: &Buffer, left: u16) -> Phase {
         let (width, height) = (i32::from(self.width), i32::from(self.height));
-        let (start, top, end, bottom) = self.arena();
         self.look = Look::Walk;
         self.x += self.dx;
         self.y += self.dy;
-        if self.x + WIDTH > end || (self.x < start && self.dx < 0) {
+        if self.x + WIDTH > width || (self.x < 0 && self.dx < 0) {
             self.dx = -self.dx;
-            self.x = self.x.clamp(self.entry(), (end - WIDTH).max(start));
+            self.x = self.x.clamp(-WIDTH, (width - WIDTH).max(0));
         }
-        if self.y + 16 > 2 * bottom || self.y < 2 * top + 2 {
+        if self.y + 16 > 2 * height || self.y < 2 {
             self.dy = -self.dy;
-            self.y = self
-                .y
-                .clamp(2 * top + 2, (2 * bottom - 16).max(2 * top + 2));
+            self.y = self.y.clamp(2, (2 * height - 16).max(2));
         }
         self.right = self.dx > 0;
         let covered = self.pose().covered();
@@ -637,9 +557,8 @@ impl Saver {
     }
 
     fn bed(&self) -> (i32, i32) {
-        let height = i32::from(self.height);
-        let (left, _, right, _) = self.arena();
-        let x = (left..=(right - WIDTH).max(left))
+        let (width, height) = (i32::from(self.width), i32::from(self.height));
+        let x = (0..=(width - WIDTH).max(0))
             .max_by_key(|&x| self.stack(x).0)
             .unwrap_or(0);
         let top = i32::try_from(self.stack(x).1).unwrap_or(0);
@@ -807,34 +726,11 @@ impl Saver {
             self.taunt = Some(("Shhh...", 30));
         }
         if moment < 120 && moment % 6 == 0 {
-            self.note((-0.35, 0.12), 40);
+            self.note();
         }
     }
 
-    fn chant(&mut self) -> Rival {
-        let (home_x, home_y) = self.home();
-        if self.tick.is_multiple_of(60) {
-            self.taunt = Some(("Shhh...", 30));
-        }
-        if self.tick.is_multiple_of(6) {
-            let distance_x = to_f32(self.x + WIDTH / 2 - home_x);
-            let distance_y = to_f32(self.y / 2 + 4 - home_y / 2 - 3);
-            let distance = distance_x.hypot(distance_y).max(1.0);
-            let speed = 0.6;
-            self.note(
-                (distance_x / distance * speed, distance_y / distance * speed),
-                (distance / speed) as u16,
-            );
-        }
-        Rival {
-            x: home_x,
-            y: home_y,
-            right: self.x > home_x,
-            frame: 0,
-        }
-    }
-
-    fn note(&mut self, velocity: (f32, f32), ttl: u16) {
+    fn note(&mut self) {
         let (x, y) = self.home();
         let symbol = if self.tick.is_multiple_of(12) {
             "♫"
@@ -844,25 +740,32 @@ impl Saver {
         self.particles.push(Particle {
             x: to_f32(x),
             y: to_f32(y / 2 + 3),
-            vx: velocity.0,
-            vy: velocity.1,
+            vx: -0.35,
+            vy: 0.12,
             gravity: 0.0,
             symbol: symbol.to_owned(),
             color: Color::Rgb(170, 160, 235),
-            ttl,
+            ttl: 40,
             kind: Kind::Float,
         });
     }
 
     pub fn draw(&self, buffer: &mut Buffer) {
         let (width, height) = (self.width, self.height);
-        dim(buffer, self.dim);
-        buffer
-            .content
-            .iter_mut()
-            .zip(&self.eaten)
-            .filter(|(_, eaten)| **eaten)
-            .for_each(|(cell, _)| cell.reset());
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .for_each(|(x, y)| {
+                let eaten = self.eaten[usize::from(y) * usize::from(width) + usize::from(x)];
+                let cell = &mut buffer[(x, y)];
+                if eaten {
+                    cell.reset();
+                } else {
+                    cell.fg = scaled(cell.fg, self.dim);
+                    if cell.bg != Color::Reset {
+                        cell.bg = scaled(cell.bg, self.dim);
+                    }
+                }
+            });
         self.pile.iter().enumerate().for_each(|(x, column)| {
             column
                 .iter()

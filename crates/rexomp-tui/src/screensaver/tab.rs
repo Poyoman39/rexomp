@@ -1,0 +1,288 @@
+use rexomp_domain::layout::Rect;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const BEAT: Duration = Duration::from_millis(500);
+const LOCATE_EVERY: u64 = 4;
+const FRESH_MS: u64 = 2000;
+
+pub struct Place {
+    pub window: String,
+    pub rect: Rect,
+}
+
+pub struct TabLink {
+    pub root: PathBuf,
+    pub block: String,
+    pub locate: Box<dyn Fn() -> Option<Place> + Send>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Peer {
+    pub block: String,
+    pub rect: Rect,
+    pub at_ms: u64,
+}
+
+#[derive(Default)]
+struct Status {
+    leading: AtomicBool,
+    wake_ms: AtomicU64,
+    raised_ms: AtomicU64,
+    stop: AtomicBool,
+    heartbeat: OnceLock<PathBuf>,
+}
+
+pub struct Tab {
+    status: Arc<Status>,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+pub fn get_leader(peers: &[Peer], now_ms: u64) -> Option<&str> {
+    peers
+        .iter()
+        .filter(|peer| now_ms.saturating_sub(peer.at_ms) < FRESH_MS)
+        .min_by(|a, b| {
+            (b.rect.w * b.rect.h)
+                .total_cmp(&(a.rect.w * a.rect.h))
+                .then(a.rect.y.total_cmp(&b.rect.y))
+                .then(a.rect.x.total_cmp(&b.rect.x))
+                .then(a.block.cmp(&b.block))
+        })
+        .map(|peer| peer.block.as_str())
+}
+
+fn check_leading(own: &Peer, peers: &[Peer], now_ms: u64) -> bool {
+    let all: Vec<Peer> = std::iter::once(own.clone())
+        .chain(peers.iter().filter(|peer| peer.block != own.block).cloned())
+        .collect();
+    get_leader(&all, now_ms).is_none_or(|leader| leader == own.block)
+}
+
+fn sanitize(id: &str) -> String {
+    id.chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => c,
+            _ => '_',
+        })
+        .collect()
+}
+
+fn parse_peer(block: String, text: &str) -> Option<Peer> {
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    match fields.as_slice() {
+        [x, y, w, h, at] => Some(Peer {
+            block,
+            rect: Rect {
+                x: x.parse().ok()?,
+                y: y.parse().ok()?,
+                w: w.parse().ok()?,
+                h: h.parse().ok()?,
+            },
+            at_ms: at.parse().ok()?,
+        }),
+        _ => None,
+    }
+}
+
+fn read_peers(dir: &Path) -> Vec<Peer> {
+    fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "peer"))
+                .filter_map(|path| {
+                    let block = path.file_stem()?.to_str()?.to_string();
+                    parse_peer(block, &fs::read_to_string(&path).ok()?)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn read_ms(path: &Path) -> Option<u64> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn write_atomic(path: &Path, own: &str, text: &str) {
+    let tmp = path.with_extension(format!("{own}.tmp"));
+    let _ = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path));
+}
+
+impl Tab {
+    pub fn spawn(link: TabLink) -> Tab {
+        let status = Arc::new(Status {
+            leading: AtomicBool::new(true),
+            ..Status::default()
+        });
+        let shared = Arc::clone(&status);
+        std::thread::spawn(move || {
+            let own = sanitize(&link.block);
+            (0u64..)
+                .take_while(|_| !shared.stop.load(Ordering::Relaxed))
+                .fold(None, |place: Option<Place>, turn| {
+                    let place = if turn.is_multiple_of(LOCATE_EVERY) {
+                        (link.locate)().or(place)
+                    } else {
+                        place
+                    };
+                    let leading = place
+                        .as_ref()
+                        .is_none_or(|place| Self::write_beat(&link.root, &own, place, &shared));
+                    shared.leading.store(leading, Ordering::Relaxed);
+                    std::thread::sleep(BEAT);
+                    place
+                });
+        });
+        Tab { status }
+    }
+
+    fn write_beat(root: &Path, own: &str, place: &Place, status: &Status) -> bool {
+        let dir = root.join(sanitize(&place.window));
+        let _ = fs::create_dir_all(&dir);
+        let heartbeat = status
+            .heartbeat
+            .get_or_init(|| dir.join(format!("{own}.peer")));
+        let wake = dir.join("wake");
+        let raised = status.raised_ms.swap(0, Ordering::Relaxed);
+        if raised > 0 {
+            write_atomic(&wake, own, &raised.to_string());
+        }
+        let now = now_ms();
+        let rect = place.rect;
+        if !status.stop.load(Ordering::Relaxed) {
+            write_atomic(
+                heartbeat,
+                own,
+                &format!("{} {} {} {} {now}", rect.x, rect.y, rect.w, rect.h),
+            );
+        }
+        if let Some(ms) = read_ms(&wake) {
+            status.wake_ms.fetch_max(ms, Ordering::Relaxed);
+        }
+        let own_peer = Peer {
+            block: own.to_string(),
+            rect,
+            at_ms: now,
+        };
+        check_leading(&own_peer, &read_peers(&dir), now)
+    }
+
+    pub fn is_leading(&self) -> bool {
+        self.status.leading.load(Ordering::Relaxed)
+    }
+
+    pub fn get_wake_ms(&self) -> u64 {
+        self.status.wake_ms.load(Ordering::Relaxed)
+    }
+
+    pub fn raise(&self, at_ms: u64) {
+        self.status.raised_ms.store(at_ms, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        self.status.stop.store(true, Ordering::Relaxed);
+        if let Some(path) = self.status.heartbeat.get() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Idle;
+    use super::*;
+
+    fn build_peer(block: &str, x: f64, y: f64, w: f64, h: f64, at_ms: u64) -> Peer {
+        Peer {
+            block: block.to_string(),
+            rect: Rect { x, y, w, h },
+            at_ms,
+        }
+    }
+
+    fn build_tab(leading: bool) -> Tab {
+        Tab {
+            status: Arc::new(Status {
+                leading: AtomicBool::new(leading),
+                ..Status::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn largest_pane_leads() {
+        let peers = [
+            build_peer("a", 0.0, 0.0, 0.5, 0.5, 10_000),
+            build_peer("b", 0.5, 0.0, 0.5, 1.0, 10_000),
+            build_peer("c", 0.0, 0.5, 0.5, 0.5, 10_000),
+        ];
+        assert_eq!(get_leader(&peers, 10_500), Some("b"));
+    }
+
+    #[test]
+    fn ties_break_by_position_then_id() {
+        let by_y = [
+            build_peer("a", 0.0, 0.5, 0.5, 0.5, 10_000),
+            build_peer("b", 0.5, 0.0, 0.5, 0.5, 10_000),
+        ];
+        let by_x = [
+            build_peer("a", 0.5, 0.0, 0.5, 0.5, 10_000),
+            build_peer("b", 0.0, 0.0, 0.5, 0.5, 10_000),
+        ];
+        let by_id = [
+            build_peer("b", 0.0, 0.0, 0.5, 0.5, 10_000),
+            build_peer("a", 0.0, 0.0, 0.5, 0.5, 10_000),
+        ];
+        assert_eq!(get_leader(&by_y, 10_000), Some("b"));
+        assert_eq!(get_leader(&by_x, 10_000), Some("b"));
+        assert_eq!(get_leader(&by_id, 10_000), Some("a"));
+    }
+
+    #[test]
+    fn stale_leader_hands_over() {
+        let own = build_peer("small", 0.0, 0.5, 0.5, 0.5, 20_000);
+        let peers = [build_peer("big", 0.0, 0.0, 1.0, 0.5, 17_000)];
+        assert!(check_leading(&own, &peers, 20_000));
+        let fresh = [build_peer("big", 0.0, 0.0, 1.0, 0.5, 19_000)];
+        assert!(!check_leading(&own, &fresh, 20_000));
+    }
+
+    #[test]
+    fn alone_pane_leads() {
+        let own = build_peer("only", 0.0, 0.0, 0.2, 0.2, 5_000);
+        assert!(check_leading(&own, &[], 5_000));
+        assert!(check_leading(&own, std::slice::from_ref(&own), 5_000));
+    }
+
+    #[test]
+    fn follower_never_starts() {
+        let idle = Idle::build(Some(Duration::ZERO), Some(build_tab(false)));
+        assert!(!idle.due());
+        assert!(!idle.running());
+        let leader = Idle::build(Some(Duration::ZERO), Some(build_tab(true)));
+        assert!(leader.due());
+    }
+
+    #[test]
+    fn heartbeat_parses() {
+        assert_eq!(
+            parse_peer("p".to_string(), "0 0.5 1 0.5 42\n"),
+            Some(build_peer("p", 0.0, 0.5, 1.0, 0.5, 42))
+        );
+        assert_eq!(parse_peer("p".to_string(), "0 0.5 1"), None);
+    }
+}
