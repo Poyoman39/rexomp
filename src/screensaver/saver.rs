@@ -1,4 +1,4 @@
-use super::sprite::{CHOMP, Pose, SLEEP, WALK, WIDTH};
+use super::sprite::{CHOMP, ECLIPS, Pose, SLEEP, WALK, WIDTH};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Style};
 
@@ -70,6 +70,35 @@ pub struct Saver {
     dim: f32,
     snores: u32,
     speech: Option<(&'static str, u16)>,
+    eclips: Option<i32>,
+}
+
+const CREAM: Color = Color::Rgb(255, 246, 220);
+
+fn draw_speech(buffer: &mut Buffer, text: &str, x: i32, y: i32) {
+    let (width, height) = (buffer.area.width, buffer.area.height);
+    let characters = text.chars().collect::<Vec<_>>();
+    let lines = characters
+        .chunks(usize::from(width).max(1))
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect::<Vec<_>>();
+    let top = (y / 2 - i32::try_from(lines.len()).unwrap_or(0)).max(0);
+    lines.iter().enumerate().for_each(|(row, line)| {
+        let length = i32::try_from(line.chars().count()).unwrap_or(0);
+        let column = (x + WIDTH / 2).min(i32::from(width) - length).max(0);
+        let row = i32::try_from(row).map(|row| top + row);
+        if let (Ok(x), Ok(Ok(y))) = (u16::try_from(column), row.map(u16::try_from))
+            && x < width
+            && y < height
+        {
+            buffer.set_string(
+                x,
+                y,
+                line,
+                Style::new().fg(Color::Rgb(181, 189, 104)).bold(),
+            );
+        }
+    });
 }
 
 fn rgb(color: Color) -> (u8, u8, u8) {
@@ -115,6 +144,7 @@ impl Saver {
             dim: 1.0,
             snores: 0,
             speech: None,
+            eclips: None,
         }
     }
 
@@ -150,6 +180,7 @@ impl Saver {
             flip: !self.right,
             x: self.x,
             y: self.y,
+            body: CREAM,
         }
     }
 
@@ -239,6 +270,7 @@ impl Saver {
         self.speech = self
             .speech
             .and_then(|(text, left)| left.checked_sub(1).map(|left| (text, left)));
+        self.eclips = self.eclips.map(|x| x - 1).filter(|&x| x > -WIDTH);
         self.settle_particles();
         self.phase = match self.phase {
             Phase::Dusk(left) => self.dusk(left),
@@ -254,6 +286,7 @@ impl Saver {
         if left == 0 {
             self.x = -WIDTH;
             self.speech = Some(("Pistaaache!", 40));
+            self.eclips = (self.random(10) == 0).then_some(i32::from(self.width));
             Phase::Feast(360)
         } else {
             Phase::Dusk(left - 1)
@@ -442,29 +475,20 @@ impl Saver {
         if !matches!(self.phase, Phase::Dusk(_)) {
             self.pose().draw(buffer);
         }
+        if let Some(x) = self.eclips {
+            let bottom = (2 * i32::from(height) - 16).max(2);
+            Pose {
+                rows: &ECLIPS[usize::try_from(self.tick / 2 % 2).unwrap_or(0)],
+                flip: true,
+                x,
+                y: bottom,
+                body: Color::Rgb(176, 190, 214),
+            }
+            .draw(buffer);
+            draw_speech(buffer, "Java is better!", x, bottom);
+        }
         if let Some((text, _)) = self.speech {
-            let characters = text.chars().collect::<Vec<_>>();
-            let lines = characters
-                .chunks(usize::from(width).max(1))
-                .map(|chunk| chunk.iter().collect::<String>())
-                .collect::<Vec<_>>();
-            let top = (self.y / 2 - i32::try_from(lines.len()).unwrap_or(0)).max(0);
-            lines.iter().enumerate().for_each(|(row, line)| {
-                let length = i32::try_from(line.chars().count()).unwrap_or(0);
-                let column = (self.x + WIDTH / 2).min(i32::from(width) - length).max(0);
-                let row = i32::try_from(row).map(|row| top + row);
-                if let (Ok(x), Ok(Ok(y))) = (u16::try_from(column), row.map(u16::try_from))
-                    && x < width
-                    && y < height
-                {
-                    buffer.set_string(
-                        x,
-                        y,
-                        line,
-                        Style::new().fg(Color::Rgb(181, 189, 104)).bold(),
-                    );
-                }
-            });
+            draw_speech(buffer, text, self.x, self.y);
         }
     }
 }

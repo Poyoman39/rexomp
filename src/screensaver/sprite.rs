@@ -83,6 +83,46 @@ pub const SLEEP: Sprite = [
 ];
 
 const EYE: Color = Color::Rgb(26, 24, 46);
+const MOON: Color = Color::Rgb(240, 198, 116);
+
+pub const ECLIPS: [Sprite; 2] = [
+    [
+        "............#...#",
+        "............##.##",
+        "............#####",
+        "..##........##c##",
+        ".#..........###o#",
+        ".#..........#####",
+        "..#..........###.",
+        "...#........####.",
+        "....###########..",
+        "....###########..",
+        "....##########...",
+        "....#.#.....#.#..",
+        "....#.#.....#.#..",
+        "....#.#.....#.#..",
+        "....#.#.....#.#..",
+        "...##.##...##.##.",
+    ],
+    [
+        "............#...#",
+        "............##.##",
+        "............#####",
+        "..##........##c##",
+        ".#..........###o#",
+        ".#..........#####",
+        "..#..........###.",
+        "...#........####.",
+        "....###########..",
+        "....###########..",
+        "....##########...",
+        "....#.#.....#.#..",
+        "...#...#...#...#.",
+        "...#...#...#...#.",
+        "..#.....#.#.....#",
+        ".##.....##.....##",
+    ],
+];
 
 pub fn pixel(rows: &Sprite, flip: bool, column: i32, row: i32) -> Option<u8> {
     let column = usize::try_from(if flip { 16 - column } else { column }).ok()?;
@@ -98,6 +138,7 @@ pub struct Pose {
     pub flip: bool,
     pub x: i32,
     pub y: i32,
+    pub body: Color,
 }
 
 impl Pose {
@@ -113,10 +154,11 @@ impl Pose {
             .collect()
     }
 
-    fn color(&self, column: i32, row: i32, white: Color, glow: Color) -> Option<Color> {
+    fn color(&self, column: i32, row: i32, glow: Color) -> Option<Color> {
         match pixel(self.rows, self.flip, column, row) {
             Some(b'o') => Some(EYE),
-            Some(_) => Some(white),
+            Some(b'c') => Some(MOON),
+            Some(_) => Some(self.body),
             None => (-1..=1)
                 .any(|dc| {
                     (-1..=1).any(|dr| pixel(self.rows, self.flip, column + dc, row + dr).is_some())
@@ -126,7 +168,7 @@ impl Pose {
     }
 
     pub fn draw(&self, buffer: &mut Buffer) {
-        let (white, glow) = (Color::Rgb(255, 246, 220), Color::Rgb(46, 44, 74));
+        let glow = Color::Rgb(46, 44, 74);
         let area = buffer.area;
         let top = self.y.div_euclid(2);
         (top - 1..=top + 8)
@@ -134,8 +176,8 @@ impl Pose {
             .filter_map(|(cell_x, cell_y)| {
                 let x = u16::try_from(cell_x).ok().filter(|x| *x < area.width)?;
                 let y = u16::try_from(cell_y).ok().filter(|y| *y < area.height)?;
-                let upper = self.color(cell_x - self.x, 2 * cell_y - self.y, white, glow);
-                let lower = self.color(cell_x - self.x, 2 * cell_y + 1 - self.y, white, glow);
+                let upper = self.color(cell_x - self.x, 2 * cell_y - self.y, glow);
+                let lower = self.color(cell_x - self.x, 2 * cell_y + 1 - self.y, glow);
                 (upper.is_some() || lower.is_some()).then_some((x, y, upper, lower))
             })
             .for_each(|(x, y, upper, lower)| {
