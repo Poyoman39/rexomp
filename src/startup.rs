@@ -146,7 +146,10 @@ fn main_label(project: &str) -> String {
         .flat_map(char::to_uppercase)
         .chain(project.chars().skip(1))
         .collect();
-    format!("{}{capitalized}", crate::config::tuning().ui.main_tab_prefix)
+    format!(
+        "{}{capitalized}",
+        crate::config::tuning().ui.main_tab_prefix
+    )
 }
 
 fn name_main_tab(window: &str, project: &str) -> Result<()> {
