@@ -296,7 +296,7 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 | `rexomp` → `exec omp` in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written. Renames and the dashboard band are effects done by the core, or by a detached helper when the core is down. |
 | Dashboard band visible after master launch | 500 ms | Core layout step. Core down: a detached helper runs the split and queues the pane row. |
 | `rexomp spawn` returns | 500 ms + `git worktree add` + fetch (capped at 3 s) | Effects (worktree, tab) in the client, state as intents; init runs in its own pane |
-| Append an intent | 5 ms | tmp + `fsync` + `link()`; `intents.kick` is fire-and-forget |
+| Append an intent | 5 ms | tmp + `fsync` + `link()`; `intents.kick` is fire-and-forget. **Measured in phase 4: about 8 ms** (15 ms for the whole CLI, minus about 7 ms of process start), over budget because of the file and directory `fsync`s; accepted for now |
 | Overlay read (`ls`, a TUI refresh, preconditions) | 10 ms with ≤100 pending intents | State files + parse pending intents + pure fold |
 | Intent applied by a live core | 50 ms | Watch on `intents/` plus `intents.kick` |
 | Worker tab visible | 300 ms after `worktree add` | One `rex window new` |
@@ -1282,7 +1282,7 @@ The validated decision said to load the extension with `--plugin-dir`. A probe o
 - `-e <pkg dir>` (an explicit extension package) **loaded the extension and its sibling `commands/`**, un-namespaced (`/probemd`).
 - `extension-loading.md` confirms that explicit package dirs authorize sibling commands, skills, rules, prompts and hooks. `cli-reference.md` documents `--plugin-dir` only as "local plugin directory to discovery". `--no-extensions` still honors `-e`.
 
-**Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**.
+**Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**. Until cutover, `rexomp-next` writes it under `$XDG_DATA_HOME/rexomp-next/omp/`, beside its install, so 0.x's `~/.local/share/rexomp` is never touched.
 
 - The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `commands/{spawn,wrap,ask,respawn,reinit,dashboard}.md` and `skills/rexomp/SKILL.md`.
 - There is still no global plugin link and nothing in the user's omp dirs, so the intent of decision 4 is kept.
@@ -2361,14 +2361,14 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | OQ-6 | Injecting the memory index into the master's context on change | Token cost unknown | Cap the index at 2 KB; measure in phase 5 |
 | OQ-7 | Detailed onboarding UX | Jonas: "to be redesigned" | Principles in §19; design later |
 | OQ-8 | axoupdater weight (about 9 MB release, tokio/hyper/image) | Study §7 | Measure a minimal updater (download + checksum + atomic replace via the dist manifest) in phase 8 |
-| OQ-9 | Shape of the `todo` `tool_result` details | Not documented in `extensions.md` | Check in phase 5; fallback `registerTodoBackend` (needs `todo.backend` set) or transcript read through the pushed path |
+| OQ-9 | ~~Shape of the `todo` `tool_result` details~~ **closed** | Observed in phase 5 on omp 19.4.0: `details` is an object with the task lists (for example `completedTasks`) | The extension pushes `details` as is in `agent.report{todo}`; the Work pane (phase 6) reads it |
 | OQ-10 | Rex integration tests in CI | GitHub runners have no Rex **[INFERENCE]** | Local opt-in for now; ask the Rex authors about a headless server |
 | OQ-11 | Plugin permissions are not a sandbox | No OS sandbox planned | Document plugins as trusted code; repo plugins need user-config enablement |
 | OQ-12 | ~~Service pane after exit~~ **closed** | — | Decided: stays 15 s, any key closes it |
 | OQ-13 | Dev-server port allocation for parallel worktrees | Open in rexomp `open-questions.md` | Later: a `pre_spawn` hook plus an env var `PORT` from a per-project pool |
 | OQ-14 | ~~Model role names~~ **closed** | — | Decided: `@rexomp`, `@rexomp-worker`, `@rexomp-ask`; the eclips import prints the mapping |
 | OQ-15 | Rex `program_status` change event name and payload | Only the method is verified | Confirm in phase 3 with `rex events -s S --json` |
-| OQ-16 | omp transcript contains the ping text verbatim (needed for claim recovery) | `session.md` describes message entries; not checked for `sendUserMessage` | Verify in phase 4; fall back to at-most-once as in eclips |
+| OQ-16 | ~~omp transcript contains the ping text verbatim~~ **closed** | Verified in phase 5 on omp 19.4.0: a `sendUserMessage` ping is in the session jsonl with its `REXOMP-PING <id>` marker | Recovery searches the transcript as designed (§6.4) |
 | OQ-17 | ~~Session label~~ **closed** | — | Decided: `<project>` |
 | OQ-18 | Write guards cover file tools, not arbitrary bash, for the ask and dashboard roles | Same limitation as eclips' ask guard | Accept: the prompts forbid it, the end-of-turn git snapshot detects repo changes, and `dashboard apply` only accepts staged, validated files |
 | OQ-19 | Expression language for `when`, `filter` and `style.by` | Must stay tiny and sandboxed (P11 without a scripting runtime) | Hand-written parser in `domain`: comparisons, `&&`, `||`, `in`, field paths, `width`/`height`; extend only via gaps |
