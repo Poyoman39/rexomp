@@ -1,6 +1,7 @@
 mod assistant;
 mod button;
 mod config;
+mod eclips_demo;
 mod first_start;
 mod git;
 mod github;
@@ -88,6 +89,8 @@ enum Action {
     View { transcript: std::path::PathBuf },
     #[command(hide = true)]
     LoadingDemo,
+    #[command(hide = true)]
+    EclipsDemo,
 }
 
 #[derive(Subcommand)]
@@ -235,6 +238,7 @@ fn execute(action: Option<Action>) -> Result<()> {
             ProjectAction::Open => project::open(),
         },
         Some(Action::LoadingDemo) => loading_demo::run(),
+        Some(Action::EclipsDemo) => eclips_demo::run(),
         Some(Action::View { transcript }) => view::run(&transcript),
     }
 }

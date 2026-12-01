@@ -67,7 +67,25 @@ impl Idle {
     pub fn start(&mut self, screen: Buffer) {
         let seed =
             u32::try_from(self.last_input.elapsed().as_nanos() % u128::from(u32::MAX)).unwrap_or(1);
-        self.saver = Some(Saver::new(screen.area.width, screen.area.height, seed));
+        self.saver = Some(Saver::new(
+            screen.area.width,
+            screen.area.height,
+            seed,
+            false,
+        ));
+        self.screen = Some(screen);
+        self.next_frame = Instant::now();
+    }
+
+    pub fn start_with_forced_eclips(&mut self, screen: Buffer) {
+        let seed =
+            u32::try_from(self.last_input.elapsed().as_nanos() % u128::from(u32::MAX)).unwrap_or(1);
+        self.saver = Some(Saver::new(
+            screen.area.width,
+            screen.area.height,
+            seed,
+            true,
+        ));
         self.screen = Some(screen);
         self.next_frame = Instant::now();
     }

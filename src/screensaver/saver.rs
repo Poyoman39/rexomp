@@ -127,7 +127,7 @@ fn is_word(character: char) -> bool {
 }
 
 impl Saver {
-    pub fn new(width: u16, height: u16, seed: u32) -> Saver {
+    pub fn new(width: u16, height: u16, seed: u32, force_eclips: bool) -> Saver {
         Saver {
             width,
             height,
@@ -146,7 +146,7 @@ impl Saver {
             dim: 1.0,
             snores: 0,
             speech: None,
-            eclips: None,
+            eclips: force_eclips.then_some(i32::from(width)),
             holiday: holiday::get_today(),
         }
     }
