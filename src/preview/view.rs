@@ -263,7 +263,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     );
     panel(frame, app, Panel::Issues, issues, issue_items);
     panel(frame, app, Panel::Worktrees, worktrees, worktree_items);
-    match &app.busy {
+    match app.get_busy_label() {
         Some(label) => frame.render_widget(
             Line::from(format!("{} {label}…", ui::spinner())).cyan(),
             status,

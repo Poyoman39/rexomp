@@ -1,5 +1,6 @@
 mod actions;
 mod app;
+mod cache;
 mod view;
 mod worker;
 

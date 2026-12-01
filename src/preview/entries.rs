@@ -50,7 +50,7 @@ pub(super) fn group(entries: Vec<Entry>) -> Vec<WorktreeRow> {
         })
         .into_iter()
         .flat_map(|(group, entries)| {
-            iter::once(WorktreeRow::Heading(group.get_heading()))
+            iter::once(WorktreeRow::Heading(group.get_heading().to_owned()))
                 .chain(entries.into_iter().map(WorktreeRow::Entry))
         })
         .collect()
