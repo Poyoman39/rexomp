@@ -1199,7 +1199,7 @@ The model is built from `rex api call -s S session.view`, which returns windows 
 ```rust
 pub struct RexView { pub session_id: String, pub revision: u64, pub windows: Vec<ViewWindow> } // ViewWindow: every block + the tiled layout
 pub enum Node { Leaf { block: String, rect: Rect }, Split { id: String, dir: Dir, ratio: f64, before: Box<Node>, after: Box<Node> } }
-// Pane rows are `state::Pane` (§12.5); the column follows the kind: agent|ask → L, service|init → R, band → none (top of the right area).
+// Pane rows are `state::Pane` (§12.5); the column follows the kind: agent → L (the agent column at the tab's right edge), ask|service|init → R, band → none (top of the right area).
 pub struct OpenReq { pub anchor: String, pub kind: PaneKind, pub key: Option<String> }
 pub enum LayoutOp {                            // geometry only: the executor adds the label and the host command
     Split { target: String, side: Side, ratio: u8 },
@@ -1217,23 +1217,26 @@ impl Layout {                                  // times are Unix ms from the `Cl
 }
 ```
 
-### 13.2 Rules (Spec §4.2, kept except the sizes: every share is equal)
+### 13.2 Rules (Spec §4.2, kept except the sizes: the agent column is 25% wide, every other share is equal)
+
+A tab is laid out as `[ anchor | right area (band on top, column R below) ] | agent column`. The anchor and the band keep the full height; subagent views (column L) stack in one narrow column at the right edge, `Layout::AGENT_COLUMN_PERCENT` (25%) of the tab width.
 
 1. **Agent reuse**, only for `kind=agent`:
    - Same key, block alive and running → `Noop`.
    - Same key, done within 12 s → `Handoff`.
    - Else the oldest agent pane of this anchor with `done_at > now−12 s` → `Handoff`.
    - Other kinds always get a new pane.
-2. **No children**:
+2. **Own column exists** → `Split{target: last block of the column by rect.y, side: below, ratio: 50}`.
+3. **No agent column yet** (agent): the anchor, its band and its R panes are wrapped.
+   - Only the anchor → `Split{target: anchor, side: right, ratio: 25}`.
+   - Else the split whose leaves are exactly those blocks → `NewSplit{anchor: split, direction: horizontal, side: After, ratio: 0.75}`.
+   - If no such split exists, `Split{target: anchor, side: right, ratio: 25}`.
+4. **No R column yet** (ask, service, init):
    - The anchor has a live band → `Split{target: band, side: below, ratio: 50}`.
-   - Else → `Split{target: anchor, side: right, ratio: 50}`.
-3. **Own column exists** → `Split{target: last block of the column by rect.y, side: below}`.
-4. **Only the other column exists**:
-   - Find the split whose leaves are exactly the other column's blocks → `NewSplit{anchor: split, direction: horizontal, side: Before for L, After for R}`.
-   - If no such split exists, `Split` the first other-column block `left` for L or `right` for R.
-5. **Equalize** after every open or close, so every share is equal:
-   - Width: the agent and each right column get the same width (half each with one column, a third each with two); the split between L and R is 50/50.
-   - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of the taller column (`1 / (1 + its panes)`). Rex rounds to whole cells; any spare cell goes to the first pane.
+   - Else → `Split{target: anchor, side: right, ratio: 50}`, between the anchor and the agent column.
+5. **Equalize** after every open or close:
+   - Width: the split holding the agent column after the anchor's area gets 0.75, so the agent column keeps 25% of the tab; the anchor and the right area share the rest equally (`before == [anchor]` → 0.5).
+   - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of column R (`1 / (1 + its panes)`). Rex rounds to whole cells; any spare cell goes to the first pane.
    - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
 6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).
 7. **Reclaim on respawn**:
@@ -1241,15 +1244,15 @@ impl Layout {                                  // times are Unix ms from the `Cl
    - A resumed subagent reclaims its view by key (rule 1).
    - A worker whose tab died gets fresh panes in the new tab.
 
-**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp keeps the rules above: agent views go to column L, services and init to column R, each column equalized, with the band on top. Why: with several subagents, services and the init at once, two equalized columns stay readable and are planned from IDs by tested pure code, where 0.x's fixed percentage stacks under one pane (rexomp has no percentages at all: every share is equal); and the Work pane is the band (§13.3), above both columns. A per-kind size override can come later as configuration (`configurable-values.md`) if the equalized split proves too small.
+**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views their own column at the right edge, 25% of the tab, stacked and equalized; services, the init and asks go to column R under the band. Why: the anchor and the Work pane (the band) keep their full height however many subagents run, the subagent views stay together in one place instead of stacking under one pane, and the panes are planned from IDs by tested pure code. The 25% width is a constant (`Layout::AGENT_COLUMN_PERCENT`); a size override can come later as configuration (`configurable-values.md`) if it proves too small.
 
 ### 13.3 Band (dashboard or Work pane)
 
-The band is a pane of kind `band`, at the top of the right area. Alone, it is the whole right column; with panes below, it is one more pane of the taller column (equalize, §13.2). It is placed by `plan_band`, following Spec §4.3:
+The band is a pane of kind `band`, at the top of the right area, between the anchor and the agent column. Alone, it is the whole right area at full height; with R panes below, it is one more pane of column R (equalize, §13.2). Agent panes never go below it. It is placed by `plan_band`, following Spec §4.3, around the R panes only:
 
-- No children: `Split{anchor, right, 50}`.
-- One child: `Split{child, above, 50}`.
-- Several children: `NewSplit{split holding exactly all children, vertical, Before}`, then equalize.
+- No R pane: `Split{anchor, right, 50}`.
+- One R pane: `Split{pane, above, 50}`.
+- Several R panes: `NewSplit{split holding exactly the R panes, vertical, Before}`, then equalize.
 
 Where bands go:
 
@@ -1277,10 +1280,11 @@ Where bands go:
 
 - Table-driven fixtures of `session.view` JSON, plus a `FakeRex` that simulates splits in memory.
 - Property tests with `proptest` over random open and close sequences check these invariants:
-  - the agent leaf keeps ≥ 59% width;
-  - L is left of R;
+  - the agent column is the rightmost, 25% wide, full height, its panes stacked;
+  - the anchor keeps full height and shares the rest of the width equally with the right area;
+  - the band and column R sit between the anchor and the agent column;
   - each column's heights are equal within ±1%;
-  - the band stays on top;
+  - the band stays on top of column R;
   - reuse happens only within 12 s.
 
 ---
@@ -2415,7 +2419,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-U13 | First frame from cached data, no loading animation (0.16) | 6 | ✅ per-project source cache (`$STATE/cache/sources/<view or worker>`), refreshed behind |
 | R-U14 | Screensaver plays the Eclips Lullaby about once in ten, other scenes dropped (0.16) | 6 | ✅ Johan's screensaver code, unchanged |
 | R-U10 | Existing branch reused by worktree creation (0.15) | 2 | ✅ spawn reuses a local or remote-only branch (§7.2) |
-| R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the L/R column rules (§13.2) |
+| R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the agent column at the right edge, 25% wide, beside the band and column R (§13.2) |
 | R-U6 | Agent todo progress | 5, 6 | ✅ extension push |
 | R-A1 | Worker → director reports | 4 | ✅ inbox (replaces `rex send`) |
 | R-A2 | Agent working/idle display | 5 | ✅ Rex `program_status` + extension |
