@@ -482,7 +482,8 @@ All of these are local and finish in under 50 ms.
    - Else the canonical type of a branch prefix `x/…`, else `Chore` (Spec §1.1).
 5. Title gets its first character upper-cased. Default: slug with `-_.` turned into spaces.
 6. A master block exists: the caller's `REX_BLOCK`, or the preferred master.
-7. Refuse if: slug already `active`, worktree path exists, or the local branch exists.
+7. Refuse if: slug already `active`, the worktree path exists, or the branch is already checked out in another worktree.
+   - An existing branch is **reused**, not refused (rexomp 0.15 `worktree-existing-branch.md`): a local branch is checked out as is; a branch only on origin (a colleague's) is fetched and checked out as a local branch tracking `origin/<branch>`. Only a branch that exists nowhere is created from the base.
 8. `pre_spawn` hooks (§16.4):
    - They may veto with a reason, or amend `title`, `type`, `links` or extra brief text.
    - Deadline 2 s each. A non-required hook that times out is skipped with a warning. A required hook that times out or fails refuses with exit 1.
@@ -503,10 +504,10 @@ All of these are local and finish in under 50 ms.
 ### 7.4 Steps (effects in the client, state as intents)
 
 1. Copy the brief to `memory/briefs/<slug>.md` unless it is the same file.
-2. Fetch, if the base is remote: `git fetch origin <base>` with a **3 s deadline**. On failure or timeout, warn and branch from the cached ref.
+2. Fetch, if the base is remote, with a **3 s deadline** each: for a branch that is not local, first `git fetch origin <branch>`; if `origin/<branch>` exists (fetched or cached), it is tracked. Otherwise `git fetch origin <base>`; on failure or timeout, warn and branch from the cached ref.
    - Base: `origin/HEAD`, then `origin/main`, then `origin/master`, else the local default branch (Spec §0).
-3. `git -C <root> worktree add --quiet --no-track -b <branch> <wt> <base>`. On failure, refuse with exit 1 and remove the brief copy.
-4. Queue `WorkerSpawned{slug, type, title, branch, base, worktree, links, prepared, model, created_at, status: active, tab: opening}`. It records the worktree effect of step 3.
+3. `git -C <root> worktree add --quiet` with `--no-track -b <branch> <wt> <base>` (new), `<wt> <branch>` (local branch reused) or `--track -b <branch> <wt> origin/<branch>` (remote-only branch). On failure, refuse with exit 1 and remove the brief copy.
+4. Queue `WorkerSpawned{slug, type, title, branch, branch_preexisting, base, worktree, links, prepared, model, created_at, status: active, tab: opening}`. `branch_preexisting` is true when the local branch existed before spawn. It records the worktree effect of step 3.
 5. Open the tab, as an effect in the client:
    - `rex window new -s S "[Type] Title" --focus=false --json -c <wt> -- <env…> rexomp _run worker <slug> [--model M]`.
    - Read `.block_ids[0]` and `.window_id`, then queue `WorkerTab{block, window, rex_session}`.
@@ -596,7 +597,7 @@ It is reached when `worktree remove` succeeds, or when the worktree was already 
 | # | Step | Detail |
 |---|---|---|
 | 1 | Leftovers | `rm -rf` only if the path equals exactly the recorded worktree path, is not the root by realpath, and is inside the location policy's parent dir. Then `git worktree prune`. (Spec lesson 16) |
-| 2 | Branch | `git branch -D <branch>` if it exists. The remote branch is kept. |
+| 2 | Branch | `git branch -D <branch>` if it exists, **only for a branch rexomp created** (`branch_preexisting` false; a local branch made to track a remote-only branch counts as created). A reused local branch is the user's and is kept. The remote branch is always kept. |
 | 3 | State cleanup | Remove `inits/<slug>`, terms owned by the slug, handoffs and pane rows anchored at the block. Move the brief to `summaries/archive/<slug>.brief.md`. |
 | 4 | Registry | `status=wrapped, wrapped_at, result` |
 | 5 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
@@ -1228,6 +1229,8 @@ impl Layout {                                  // times are Unix ms from the `Cl
    - Rows anchored at a dead block are pruned.
    - A resumed subagent reclaims its view by key (rule 1).
    - A worker whose tab died gets fresh panes in the new tab.
+
+**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp-next keeps the rules above: agent views go to column L, services and init to column R, each column equalized, with the band on top. Why: with several subagents, services and the init at once, two equalized columns stay readable and are planned from IDs by tested pure code, where 0.x's fixed percentage stacks under one pane; and the Work pane is the band (§13.3), above both columns. A per-kind size override can come later as configuration (`configurable-values.md`) if the equalized split proves too small.
 
 ### 13.3 Band (dashboard or Work pane)
 
@@ -2325,6 +2328,11 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-U3 | Worktree init (Zed `create_worktree`) | 7 | ✅ `zed` init source |
 | R-U4 | Tasks runner (Zed, pinned 1–9, filter) | 6 | ✅ Work pane |
 | R-U5 | Work summary pane | 6 | ✅ event-driven |
+| R-U7 | Preview rows grouped by state under headings (0.15) | 6 | ✅ dashboard `group_by` on the workers table |
+| R-U8 | Work pane Finish, Create PR and Delete buttons (0.15) | 6 | ✅ Work pane actions (`run`, wrap with confirm) |
+| R-U9 | Removing state in worktree rows, parallel removals (0.15) | 6 | ✅ wrap progress shown in the row (`wrap.steps_done`) |
+| R-U10 | Existing branch reused by worktree creation (0.15) | 2 | ✅ spawn reuses a local or remote-only branch (§7.2) |
+| R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the L/R column rules (§13.2) |
 | R-U6 | Agent todo progress | 5, 6 | ✅ extension push |
 | R-A1 | Worker → director reports | 4 | ✅ inbox (replaces `rex send`) |
 | R-A2 | Agent working/idle display | 5 | ✅ Rex `program_status` + extension |
