@@ -2288,10 +2288,13 @@ dependencies = [
 name = "rexomp-client"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "rexomp-domain",
  "rexomp-exec",
  "rexomp-memory",
  "rexomp-store",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -2373,9 +2376,11 @@ dependencies = [
  "rexomp-config",
  "rexomp-core",
  "rexomp-domain",
+ "rexomp-exec",
  "rexomp-gh",
  "rexomp-git",
  "rexomp-memory",
+ "rexomp-omp",
  "rexomp-rex",
  "rexomp-store",
  "serde_json",
@@ -2386,6 +2391,10 @@ dependencies = [
 [[package]]
 name = "rexomp-omp"
 version = "0.0.0"
+dependencies = [
+ "rexomp-exec",
+ "serde_json",
+]
 
 [[package]]
 name = "rexomp-plugin"

@@ -19,6 +19,8 @@ enum Command {
     Debug(cli::debug::Args),
     Memory(cli::memory::Args),
     Import(cli::import::Args),
+    #[command(flatten)]
+    Lifecycle(cli::lifecycle::LifecycleCommand),
 }
 
 fn main() -> ExitCode {
@@ -28,5 +30,6 @@ fn main() -> ExitCode {
         Command::Debug(args) => cli::debug::run(args),
         Command::Memory(args) => cli::memory::run(args),
         Command::Import(args) => cli::import::run(args),
+        Command::Lifecycle(command) => cli::lifecycle::run(command),
     }
 }

@@ -1,0 +1,450 @@
+//! `rexomp-next spawn|wrap|respawn|ls|rename|init-wait|reinit|sync-main` (§7–§9) and the pane
+//! commands they open (`_run worker`, `_init-run`), hidden from help.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::Subcommand;
+use rexomp_client::core::CoreProcess;
+use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
+use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
+use rexomp_client::lifecycle::rename::RenameCommand;
+use rexomp_client::lifecycle::respawn::RespawnCommand;
+use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
+use rexomp_client::lifecycle::sync_main::SyncMainCommand;
+use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
+use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
+use rexomp_config::{Config, Loader, Sources};
+use rexomp_domain::state::WorkerStatus;
+use rexomp_domain::wrap::WrapResult;
+use rexomp_exec::{Detached, System};
+use rexomp_gh::GhCli;
+use rexomp_git::{GitCli, GitDeadlines};
+use rexomp_memory::Kit;
+use rexomp_omp::agent::AgentCommand;
+use rexomp_omp::prompt::WorkerPrompt;
+use rexomp_omp::roles::ModelRoles;
+use rexomp_rex::RexCli;
+use rexomp_store::atomic::Atomic;
+use rexomp_store::clock::SystemClock;
+use rexomp_store::overlay::Overlay;
+use rexomp_store::paths::{Project, StateDir};
+
+use super::shared::Shared;
+
+#[derive(Subcommand)]
+pub enum LifecycleCommand {
+    /// Start a worker: a worktree and branch, a Rex tab running its agent, and the project's
+    /// init beside it. Run it in the master's pane.
+    Spawn {
+        slug: String,
+        /// The brief the worker starts from.
+        #[arg(long)]
+        brief: PathBuf,
+        /// Default: `spawn.branch_template` (`{slug}`).
+        #[arg(long)]
+        branch: Option<String>,
+        /// Feat, Fix, Chore, Refactor, Docs, Test or Perf; default from the branch prefix, else Chore.
+        #[arg(long = "type")]
+        kind: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Finish a worker: checks, then remove its worktree and branch, record it, ping the master and
+    /// close its tab. Exit 2: something to resolve with the user; 3: finished with failed steps.
+    Wrap {
+        #[arg(long)]
+        result: Option<WrapResult>,
+        /// Finish the wrap of this worker from anywhere, e.g. the main checkout.
+        #[arg(long)]
+        slug: Option<String>,
+    },
+    /// Reopen workers' tabs in their worktrees, resuming their sessions.
+    Respawn {
+        #[arg(required = true)]
+        slugs: Vec<String>,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// List workers: name, branch, status, pane, PR (cached), worktree.
+    Ls,
+    /// Rename this worker's tab (worker pane only).
+    Rename {
+        #[arg(long = "type")]
+        kind: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Wait for this worker's init and print its result; exits with the init's code.
+    InitWait,
+    /// Stop a worker's init (INT, TERM, KILL) and run it again.
+    Reinit { slug: Option<String> },
+    /// Fetch, then fast-forward the main checkout if it is clean and on the default branch.
+    SyncMain,
+    #[command(name = "_run", hide = true)]
+    Run {
+        role: String,
+        slug: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        respawn: bool,
+    },
+    #[command(name = "_init-run", hide = true)]
+    InitRun { slug: String },
+    #[command(name = "_pr-refresh", hide = true)]
+    PrRefresh,
+}
+
+/// The CLI's console: stdout and stderr.
+pub struct Terminal;
+
+impl Console for Terminal {
+    fn out(&mut self, line: &str) {
+        println!("{line}");
+    }
+    fn warn(&mut self, line: &str) {
+        eprintln!("{line}");
+    }
+}
+
+/// What a lifecycle command runs with: the project, its config and the ports.
+struct Session {
+    dir: StateDir,
+    root: PathBuf,
+    project: String,
+    config: Config,
+    home: Option<PathBuf>,
+    config_home: PathBuf,
+    git: GitCli,
+    gh: GhCli,
+    rex: RexCli,
+}
+
+impl Session {
+    /// Works from a deleted cwd: `REXOMP_STATE` and `REXOMP_ROOT_PATH` (set in every pane) or
+    /// the root recorded in the state find the project.
+    fn open() -> Result<Session, Failure> {
+        let dir = Shared::state_dir().map_err(|e| Failure::new(1, e))?;
+        let cwd = std::env::current_dir().ok();
+        let root = std::env::var_os("REXOMP_ROOT_PATH")
+            .map(PathBuf::from)
+            .filter(|root| root.is_dir())
+            .or_else(|| cwd.as_deref().and_then(Project::root))
+            .or_else(|| {
+                let state = Overlay::read(&dir, &Kit).ok()?.state;
+                state.project.map(|project| PathBuf::from(project.root))
+            })
+            .ok_or_else(|| {
+                Failure::new(1, "cannot find the project: run this inside its repository")
+            })?;
+        let project = Project::at(&root);
+        let sources = Sources::from_process(Some(rexomp_config::Project {
+            root: root.clone(),
+            name: project.name.clone(),
+        }))
+        .ok_or_else(|| Failure::new(1, "no home directory"))?;
+        let config = Loader::default()
+            .load(&sources, Duration::from_millis(500))
+            .config;
+        let timeouts = config.timeouts();
+        Ok(Session {
+            git: GitCli::new(GitDeadlines {
+                local: timeouts.git,
+                worktree: timeouts.git_worktree,
+                fetch_interactive: timeouts.fetch_interactive,
+                fetch_background: timeouts.fetch_background,
+            }),
+            gh: GhCli::new(timeouts.gh),
+            rex: RexCli::new(timeouts.rex),
+            home: sources.home.clone(),
+            config_home: sources.config_home.clone(),
+            project: project.name,
+            config,
+            root,
+            dir,
+        })
+    }
+
+    fn ctx(&self) -> Result<Ctx<'_>, Failure> {
+        let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
+        let bin =
+            CoreProcess::binary().map_err(|e| Failure::new(1, format!("this executable: {e}")))?;
+        let forward = [
+            "PATH",
+            "HOME",
+            "XDG_STATE_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "REXOMP_TEST_AGENT_CMD",
+        ]
+        .into_iter()
+        .filter_map(|key| var(key).map(|value| (key.to_owned(), value)))
+        .collect();
+        Ok(Ctx {
+            dir: &self.dir,
+            root: self.root.clone(),
+            project: self.project.clone(),
+            git: &self.git,
+            gh: &self.gh,
+            rex: &self.rex,
+            kit: &Kit,
+            clock: &SystemClock,
+            client: Shared::client(),
+            env: Env {
+                rex_block: var("REX_BLOCK"),
+                role: var("REXOMP_ROLE"),
+                slug: var("REXOMP_SLUG"),
+                bin,
+                forward,
+                config_dir: self.config_home.join("rexomp"),
+            },
+        })
+    }
+}
+
+pub fn run(command: LifecycleCommand) -> ExitCode {
+    let session = match Session::open() {
+        Ok(session) => session,
+        Err(error) => return Shared::fail(error),
+    };
+    let ctx = match session.ctx() {
+        Ok(ctx) => ctx,
+        Err(error) => return Shared::fail(error),
+    };
+    let console = &mut Terminal;
+    let queues = matches!(
+        command,
+        LifecycleCommand::Spawn { .. }
+            | LifecycleCommand::Wrap { .. }
+            | LifecycleCommand::Respawn { .. }
+            | LifecycleCommand::Rename { .. }
+            | LifecycleCommand::Reinit { .. }
+    );
+    let result = match command {
+        LifecycleCommand::Spawn {
+            slug,
+            brief,
+            branch,
+            kind,
+            title,
+            model,
+        } => {
+            let placement = session
+                .config
+                .placement(&session.root, session.home.as_deref());
+            let place = |slug: &str, branch: &str| {
+                placement.path(&session.root, &session.project, slug, branch)
+            };
+            let template = session.config.branch_template();
+            let policy = format!("{:?}", session.config.location()).to_lowercase();
+            let args = SpawnArgs {
+                slug: &slug,
+                brief: &brief,
+                branch: branch.as_deref(),
+                kind: kind.as_deref(),
+                title: title.as_deref(),
+                model: model.as_deref(),
+                branch_template: &template,
+                location_policy: &policy,
+                placement: &place,
+            };
+            SpawnCommand::run(&ctx, &args, console).map(|()| ExitCode::SUCCESS)
+        }
+        LifecycleCommand::Wrap { result, slug } => {
+            let args = WrapArgs {
+                result,
+                slug: slug.as_deref(),
+            };
+            WrapCommand::run(&ctx, &args, console).map(|outcome| ExitCode::from(outcome.code()))
+        }
+        LifecycleCommand::Respawn { slugs, model } => {
+            RespawnCommand::run(&ctx, &slugs, model.as_deref(), console).map(|all| {
+                if all {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            })
+        }
+        LifecycleCommand::Ls => ls(&ctx, console),
+        LifecycleCommand::Rename { kind, title } => {
+            RenameCommand::run(&ctx, kind.as_deref(), title.as_deref(), console)
+                .map(|()| ExitCode::SUCCESS)
+        }
+        LifecycleCommand::InitWait => match ctx.env.slug.clone() {
+            Some(slug) if ctx.env.role.as_deref() == Some("worker") => {
+                Init::wait(&ctx, &slug, console)
+                    .map(|code| ExitCode::from(u8::try_from(code).unwrap_or(1)))
+            }
+            _ => Err(Failure::new(1, "init-wait runs in a worker's pane")),
+        },
+        LifecycleCommand::Reinit { slug } => match slug.or_else(|| ctx.env.slug.clone()) {
+            Some(slug) => Init::restart(&ctx, &slug, console).map(|()| ExitCode::SUCCESS),
+            None => Err(Failure::new(1, "pass the worker's slug")),
+        },
+        LifecycleCommand::SyncMain => {
+            SyncMainCommand::run(&ctx, console).map(|_| ExitCode::SUCCESS)
+        }
+        LifecycleCommand::Run {
+            role,
+            slug,
+            model,
+            respawn,
+        } => run_worker(&session, &ctx, &role, &slug, model.as_deref(), respawn),
+        LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
+        LifecycleCommand::PrRefresh => pr_refresh(&ctx),
+    };
+    let code = match result {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("rexomp-next: {}", error.message);
+            ExitCode::from(error.code)
+        }
+    };
+    if queues {
+        // The intents are already durable; the core only applies them sooner.
+        let _ = Shared::nudge_core(&session.dir, true);
+    }
+    code
+}
+
+/// Cached PRs, refreshed in the background when older than a minute so `ls` never waits on gh.
+fn ls(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<ExitCode, Failure> {
+    let (prs, age) = PrCache::read(ctx.dir);
+    if age.is_none_or(|age| age > PrCache::MAX_AGE_MS) {
+        ctx.dir.create()?;
+        let log = ctx.dir.logs().join("pr-refresh.log");
+        let state = ctx.dir.path().as_os_str();
+        let _ = Detached::spawn(
+            &ctx.env.bin,
+            ["_pr-refresh"],
+            &[("REXOMP_STATE", state)],
+            &ctx.root,
+            &log,
+        );
+    }
+    LsCommand::run(ctx, &prs, console)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
+    let state = ctx.state()?;
+    let since = ctx.now().saturating_sub(7 * 24 * 3_600_000);
+    let mut prs = PrCache::read(ctx.dir).0;
+    for worker in state
+        .workers
+        .iter()
+        .filter(|w| w.status != WorkerStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= since))
+    {
+        if let Ok(pr) = ctx.gh.pr_for_branch(&ctx.root, &worker.branch) {
+            match pr {
+                Some(pr) => prs.insert(
+                    worker.branch.clone(),
+                    format!("#{} {:?}", pr.number, pr.state).to_uppercase(),
+                ),
+                None => prs.remove(&worker.branch),
+            };
+        }
+    }
+    PrCache::write(ctx.dir, &prs)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The worker pane's process: renders the prompt and becomes omp (or the test hook).
+fn run_worker(
+    session: &Session,
+    ctx: &Ctx<'_>,
+    role: &str,
+    slug: &str,
+    model: Option<&str>,
+    respawn: bool,
+) -> Result<ExitCode, Failure> {
+    use std::os::unix::process::CommandExt;
+
+    if role != "worker" {
+        return Err(Failure::new(1, format!("unknown role {role}")));
+    }
+    let state = ctx.state()?;
+    let worker = ctx.worker(&state, slug)?;
+    let bin = ctx.env.bin.display().to_string();
+    let memory = ctx.dir.memory().display().to_string();
+    let user = session.config.user();
+    let prompt = WorkerPrompt {
+        user: &user.name,
+        language: &user.language,
+        project: &ctx.project,
+        slug,
+        bin: &bin,
+        memory_dir: &memory,
+    }
+    .render();
+    let prompts = ctx.dir.path().join("prompts");
+    std::fs::create_dir_all(&prompts).map_err(|e| Failure::new(1, e.to_string()))?;
+    let prompt_file = prompts.join("worker.md");
+    Atomic::write(&ctx.dir.tmp(), &prompt_file, prompt.as_bytes())
+        .map_err(|e| Failure::new(1, e.to_string()))?;
+
+    let timeouts = session.config.timeouts();
+    let configured = model.map_or_else(|| session.config.models().worker, str::to_owned);
+    let mut omp = vec![
+        "omp".to_owned(),
+        "--append-system-prompt".to_owned(),
+        prompt_file.display().to_string(),
+    ];
+    if let Some(model) = ModelRoles::model(&System, timeouts.omp_config, &configured) {
+        omp.extend(["--model".to_owned(), model]);
+    }
+    let brief = format!("Your brief is in {memory}/briefs/{slug}.md. Read it first, then start.");
+    let note = "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
+    let resume = worker
+        .omp_session_file
+        .as_deref()
+        .filter(|file| respawn && Path::new(file).is_file());
+    match (respawn, resume) {
+        (true, Some(file)) => omp.extend([
+            "--resume".to_owned(),
+            file.to_owned(),
+            "--".to_owned(),
+            note.to_owned(),
+        ]),
+        (true, None) => omp.extend(["--".to_owned(), format!("{brief}\n\n{note}")]),
+        (false, _) => omp.extend(["--".to_owned(), brief]),
+    }
+    let argv = AgentCommand::from_env(omp);
+    let path = match (Path::new(&bin).parent(), std::env::var("PATH")) {
+        (Some(dir), Ok(path)) => format!("{}:{path}", dir.display()),
+        (_, Ok(path)) => path,
+        _ => String::new(),
+    };
+    let error = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(&worker.worktree)
+        .env("PATH", path)
+        .env("REXOMP_ROLE", "worker")
+        .env("REXOMP_SLUG", slug)
+        .env("REXOMP_STATE", ctx.dir.path())
+        .env("REXOMP_PROJECT", &ctx.project)
+        .env("REXOMP_ROOT_PATH", &ctx.root)
+        .env("REXOMP_WORKTREE_PATH", &worker.worktree)
+        .env("REXOMP_BIN", &bin)
+        .exec();
+    Err(Failure::new(1, format!("cannot run {}: {error}", argv[0])))
+}
+
+/// The Init pane's process.
+fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
+    let state = ctx.state()?;
+    let worker = ctx.worker(&state, slug)?;
+    let Some(script) = ctx.script(rexomp_client::lifecycle::init::SCRIPT) else {
+        return Err(Failure::new(1, format!("no init for {}", ctx.project)));
+    };
+    let files = InitFiles::at(ctx.dir.path(), slug);
+    let env = Init::env(ctx, &worker);
+    InitRunner::run(&files, &script, Path::new(&worker.worktree), &env)
+        .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
+    Ok(ExitCode::SUCCESS)
+}
