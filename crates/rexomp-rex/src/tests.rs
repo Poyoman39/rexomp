@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rexomp_domain::layout::{Dir, Node, Place};
 use rexomp_domain::ports::{PortError, Rex, Side, Terminal};
 use rexomp_exec::{Cmd, ExecError, Output, Runner};
 
@@ -92,7 +93,7 @@ fn creates_windows_and_splits_with_the_terminal_after_a_separator() {
         .unwrap();
     assert_eq!(window.window_id.as_deref(), Some("window:n"));
     let block = cli
-        .split("block:b1", Side::Right, 40, &terminal(&[]))
+        .split("session:s1", "block:b1", Side::Right, 40, &terminal(&[]))
         .unwrap();
     assert_eq!(block, "block:n1");
     let seen = runner.seen.lock().unwrap();
@@ -103,9 +104,65 @@ fn creates_windows_and_splits_with_the_terminal_after_a_separator() {
     );
     assert_eq!(
         seen[1],
-        "rex --timeout 3000ms split -b block:b1 --split right --ratio 40 --label [Feat] Add export \
-         -c /wt/x --focus=false --json"
+        "rex --timeout 3000ms split -s session:s1 -b block:b1 --split right --ratio 40 --label \
+         [Feat] Add export -c /wt/x --focus=false --json"
     );
+}
+
+/// A `session.view` answer, trimmed from a real one: agent left, two blocks stacked right.
+const VIEW: &str = r#"{"revision": 5, "session_id": "session:s1", "label": "demo",
+  "windows": [{"window_id": "window:w1", "label": "Main", "layers": [{"layer_id": "layer:l1",
+  "kind": "tiled", "bounds": [0, 0, 1, 1], "layout": {"rect": [0, 0, 1, 1], "split": {
+  "split_id": "split:a", "direction": "horizontal", "ratio": 0.6,
+  "before": {"rect": [0, 0, 0.6, 1], "block_id": "block:agent"},
+  "after": {"rect": [0.6, 0, 0.4, 1], "split": {"split_id": "split:b", "direction": "vertical",
+    "ratio": 0.5, "before": {"rect": [0.6, 0, 0.4, 0.5], "block_id": "block:r1"},
+    "after": {"rect": [0.6, 0.5, 0.4, 0.5], "block_id": "block:r2"}}}}},
+  "blocks": [{"block_id": "block:agent"}, {"block_id": "block:r1"}, {"block_id": "block:r2"}]},
+  {"layer_id": "layer:f", "kind": "floating", "layout": null,
+   "blocks": [{"block_id": "block:float"}]}]}]}"#;
+
+#[test]
+fn reads_the_session_view_and_drives_new_split_and_resize_through_the_api() {
+    let created = r#"{"anchor_id": "split:b", "block_ids": ["block:n2"], "revision": 6}"#;
+    let (cli, runner) = rex(vec![ok(VIEW), ok(created), ok("{}")]);
+    let view = cli.session_view("session:s1").unwrap();
+    assert_eq!(view.revision, 5);
+    assert!(view.alive("block:float") && view.alive("block:r2"));
+    let tree = view.tree_of("block:agent").unwrap();
+    let blocks: Vec<&str> = tree.leaves().iter().map(|(b, _)| *b).collect();
+    assert_eq!(blocks, ["block:agent", "block:r1", "block:r2"]);
+    assert!(
+        matches!(tree, Node::Split { dir: Dir::Horizontal, ratio, .. } if (ratio - 0.6).abs() < 1e-9)
+    );
+    assert_eq!(tree.rect("block:r2").unwrap().y, 0.5);
+
+    let block = cli
+        .new_split(
+            "session:s1",
+            "split:b",
+            Dir::Horizontal,
+            Place::Before,
+            None,
+            &terminal(&["rexomp", "_pane", "p1"]),
+        )
+        .unwrap();
+    assert_eq!(block, "block:n2");
+    cli.resize_pane("session:s1", "block:r1", "block:r2", Dir::Vertical, 0.5)
+        .unwrap();
+    let seen = runner.seen.lock().unwrap();
+    assert!(seen[0].starts_with("rex --timeout 3000ms api call -s session:s1 session.view "));
+    let payload = |line: &str| -> serde_json::Value {
+        serde_json::from_str(&line[line.find('{').unwrap()..]).unwrap()
+    };
+    let split = payload(&seen[1]);
+    assert_eq!(split["anchor_id"], "split:b");
+    assert_eq!(split["side"], "before");
+    assert_eq!(split["layout"]["block"]["options"]["command"][1], "_pane");
+    assert!(split.get("ratio").is_none());
+    let resize = payload(&seen[2]);
+    assert_eq!(resize["direction"], "vertical");
+    assert_eq!(resize["ratio"], 0.5);
 }
 
 #[test]

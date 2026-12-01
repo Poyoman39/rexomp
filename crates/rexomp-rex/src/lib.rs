@@ -9,10 +9,12 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use rexomp_domain::layout::{Dir, Place, RexView};
 use rexomp_domain::ports::{
     AppClient, Block, BlockPlace, Created, PortError, PortResult, Rex, SessionInfo, Side, Terminal,
 };
 use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
+use serde_json::json;
 
 use crate::parse::Parse;
 
@@ -102,6 +104,22 @@ impl RexCli {
         }
         cmd
     }
+
+    /// `rex api call -s <session> <method> <payload>`.
+    fn api(&self, session: &str, method: &str, payload: serde_json::Value) -> Cmd {
+        self.cmd(["api", "call", "-s", session, method, &payload.to_string()])
+    }
+
+    fn first_block(cmd: &str, created: Created) -> PortResult<String> {
+        created
+            .block_ids
+            .into_iter()
+            .next()
+            .ok_or_else(|| PortError::Parse {
+                cmd: cmd.to_owned(),
+                reason: "no block created".to_owned(),
+            })
+    }
 }
 
 impl Rex for RexCli {
@@ -137,6 +155,7 @@ impl Rex for RexCli {
 
     fn split(
         &self,
+        session: &str,
         anchor: &str,
         side: Side,
         ratio: u8,
@@ -145,6 +164,8 @@ impl Rex for RexCli {
         let ratio = ratio.to_string();
         let cmd = self.cmd([
             "split",
+            "-s",
+            session,
             "-b",
             anchor,
             "--split",
@@ -155,14 +176,62 @@ impl Rex for RexCli {
             &terminal.label,
         ]);
         let created = self.json(&Self::terminal(cmd, terminal), Parse::created)?;
-        created
-            .block_ids
-            .into_iter()
-            .next()
-            .ok_or_else(|| PortError::Parse {
-                cmd: "rex split".to_owned(),
-                reason: "no block created".to_owned(),
-            })
+        Self::first_block("rex split", created)
+    }
+
+    fn session_view(&self, session: &str) -> PortResult<RexView> {
+        let cmd = self.api(session, "session.view", json!({ "session_id": session }));
+        self.json(&cmd, Parse::view)
+    }
+
+    fn new_split(
+        &self,
+        session: &str,
+        anchor: &str,
+        dir: Dir,
+        side: Place,
+        ratio: Option<f64>,
+        terminal: &Terminal,
+    ) -> PortResult<String> {
+        let mut payload = json!({
+            "session_id": session,
+            "anchor_id": anchor,
+            "direction": dir.as_str(),
+            "side": side.as_str(),
+            "focus": terminal.focus,
+            "layout": {"block": {
+                "flavor": "com.superlogical.terminal.shell",
+                "label": terminal.label,
+                "options": {"command": terminal.argv, "cwd": terminal.cwd},
+            }},
+        });
+        if let Some(ratio) = ratio {
+            payload["ratio"] = json!(ratio);
+        }
+        let created = self.json(
+            &self.api(session, "session.new_split", payload),
+            Parse::created,
+        )?;
+        Self::first_block("rex session.new_split", created)
+    }
+
+    fn resize_pane(
+        &self,
+        session: &str,
+        before: &str,
+        after: &str,
+        dir: Dir,
+        ratio: f64,
+    ) -> PortResult<()> {
+        let payload = json!({
+            "session_id": session,
+            "before_block_id": before,
+            "after_block_id": after,
+            "direction": dir.as_str(),
+            "ratio": ratio,
+        });
+        self.run(&self.api(session, "session.resize_pane", payload))
+            .map(drop)
     }
 
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()> {

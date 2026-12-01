@@ -1,5 +1,6 @@
 //! Parsers of `rex … --json` outputs; field names follow Rex's API schemas.
 
+use rexomp_domain::layout::{Dir, Node, Rect, RexView, ViewWindow};
 use rexomp_domain::ports::{AppClient, Block, BlockPlace, Created, SessionInfo, WindowInfo};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -86,6 +87,31 @@ struct RawClients {
     clients: Vec<RawClient>,
 }
 
+#[derive(Deserialize)]
+struct RawViewLayer {
+    #[serde(default)]
+    kind: String,
+    layout: Option<serde_json::Value>,
+    #[serde(default)]
+    blocks: Option<Vec<RawBlock>>,
+}
+
+#[derive(Deserialize)]
+struct RawViewWindow {
+    window_id: String,
+    #[serde(default)]
+    layers: Option<Vec<RawViewLayer>>,
+}
+
+#[derive(Deserialize)]
+struct RawView {
+    session_id: Option<String>,
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    windows: Option<Vec<RawViewWindow>>,
+}
+
 pub struct Parse;
 
 impl Parse {
@@ -156,5 +182,84 @@ impl Parse {
                 })
             })
             .collect())
+    }
+
+    /// `session.view`: every block of each window, and the tiled layer's layout tree.
+    pub fn view(text: &str) -> Result<RexView, String> {
+        let raw: RawView = Self::from(text)?;
+        let mut windows = Vec::new();
+        for window in raw.windows.unwrap_or_default() {
+            let mut blocks = Vec::new();
+            let mut layout = None;
+            for layer in window.layers.unwrap_or_default() {
+                blocks.extend(
+                    layer
+                        .blocks
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|b| b.block_id),
+                );
+                if layer.kind == "tiled"
+                    && let Some(tree) = layer.layout.filter(|v| !v.is_null())
+                {
+                    layout = Some(Self::node(&tree)?);
+                }
+            }
+            windows.push(ViewWindow {
+                window_id: window.window_id,
+                blocks,
+                layout,
+            });
+        }
+        Ok(RexView {
+            session_id: raw.session_id.unwrap_or_default(),
+            revision: raw.revision,
+            windows,
+        })
+    }
+
+    fn node(value: &serde_json::Value) -> Result<Node, String> {
+        if let Some(split) = value.get("split") {
+            let text = |key: &str| {
+                split
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| format!("split without {key}"))
+            };
+            let dir = match text("direction")? {
+                "horizontal" => Dir::Horizontal,
+                "vertical" => Dir::Vertical,
+                other => return Err(format!("unknown split direction {other:?}")),
+            };
+            let child = |key: &str| {
+                split
+                    .get(key)
+                    .ok_or_else(|| format!("split without {key}"))
+                    .and_then(Self::node)
+            };
+            return Ok(Node::Split {
+                id: text("split_id")?.to_owned(),
+                dir,
+                ratio: split.get("ratio").and_then(|v| v.as_f64()).unwrap_or(0.5),
+                before: Box::new(child("before")?),
+                after: Box::new(child("after")?),
+            });
+        }
+        let block = value
+            .get("block_id")
+            .and_then(|v| v.as_str())
+            .ok_or("layout node with neither split nor block_id")?;
+        let rect: Vec<f64> = value
+            .get("rect")
+            .and_then(|v| v.as_array())
+            .map(|r| r.iter().filter_map(|n| n.as_f64()).collect())
+            .unwrap_or_default();
+        let [x, y, w, h] = rect[..] else {
+            return Err(format!("block {block} without a rect"));
+        };
+        Ok(Node::Leaf {
+            block: block.to_owned(),
+            rect: Rect { x, y, w, h },
+        })
     }
 }
