@@ -18,7 +18,6 @@ fn spec(kind: PaneKind, label: &str, key: Option<&str>) -> PaneSpec {
         key: key.map(str::to_owned),
         argv: vec!["sleep".to_owned(), "1".to_owned()],
         cwd: "/".into(),
-        band_pct: None,
     }
 }
 
@@ -37,7 +36,7 @@ fn rect(scratch: &Scratch, block: &str) -> Rect {
 }
 
 #[test]
-fn agents_and_services_get_two_equal_columns_right_of_a_60_percent_agent() {
+fn agents_and_services_get_two_columns_as_wide_as_the_agent() {
     let scratch = Scratch::new();
     let ctx = scratch.master();
     let agents: Vec<Opened> = (0..3)
@@ -47,7 +46,7 @@ fn agents_and_services_get_two_equal_columns_right_of_a_60_percent_agent() {
         .map(|n| open(&ctx, PaneKind::Service, &format!("dev {n}"), None))
         .collect();
     assert!(agents.iter().all(|o| o.how == How::Opened));
-    assert!((rect(&scratch, MASTER).w - 0.6).abs() < 1e-9);
+    assert!((rect(&scratch, MASTER).w - 1.0 / 3.0).abs() < 1e-9);
     let l: Vec<Rect> = agents.iter().map(|o| rect(&scratch, &o.block)).collect();
     let r: Vec<Rect> = services.iter().map(|o| rect(&scratch, &o.block)).collect();
     for rect in &l {

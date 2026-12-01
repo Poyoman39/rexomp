@@ -31,8 +31,6 @@ pub struct PaneSpec {
     pub key: Option<String>,
     pub argv: Vec<String>,
     pub cwd: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub band_pct: Option<u8>,
 }
 
 /// The files panes are driven through: specs handed over, and done marks of views.
@@ -374,7 +372,6 @@ mod tests {
             key: Some("01ab/cd".to_owned()),
             argv: vec!["true".to_owned()],
             cwd: "/".into(),
-            band_pct: None,
         };
         PaneFiles::put(&dir, "block:p1", &spec).unwrap();
         assert_eq!(PaneFiles::take(&dir, "block:p1"), Some(spec));
