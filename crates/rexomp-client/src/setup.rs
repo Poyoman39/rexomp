@@ -24,6 +24,7 @@ pub struct Detected {
     /// `None` when there is no eclips config dir.
     pub eclips: Option<EclipsSide>,
     pub zed_create_worktree: Vec<ZedTask>,
+    pub zed_tasks: Option<PathBuf>,
     pub package_managers: Vec<PackageManager>,
     /// Untracked `.env*` files of the main checkout, which a new worktree lacks.
     pub env_files: Vec<String>,
@@ -142,6 +143,8 @@ impl Detect {
                 input.scripts,
             ),
             zed_create_worktree: Self::zed(&input.root.join(".zed").join("tasks.json")),
+            zed_tasks: Some(input.config_home.join("zed").join("tasks.json"))
+                .filter(|file| file.is_file()),
             package_managers: Self::package_managers(input.root),
             env_files: Self::env_files(input.root, input.runner, input.deadline),
             omp_roles: Self::roles(input.runner, input.deadline),

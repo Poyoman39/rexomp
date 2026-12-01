@@ -58,6 +58,7 @@ fn detects_eclips_settings_zed_tasks_package_files_env_files_and_roles() {
           { "label": "dev", "command": "pnpm dev" },
         ]"#,
     );
+    write(&config_home.join("zed/tasks.json"), "[]");
     write(&root.join("pnpm-lock.yaml"), "");
     write(&root.join(".env"), "A=1");
     write(&root.join(".env.example"), "A=");
@@ -105,6 +106,7 @@ fn detects_eclips_settings_zed_tasks_package_files_env_files_and_roles() {
     assert_eq!(eclips_scripts, [("init", false), ("deploy", true)]);
     assert_eq!(detected.zed_create_worktree.len(), 1);
     assert_eq!(detected.zed_create_worktree[0].args, ["install"]);
+    assert_eq!(detected.zed_tasks, Some(config_home.join("zed/tasks.json")));
     assert_eq!(
         detected.package_managers[0].install,
         "pnpm install --frozen-lockfile"

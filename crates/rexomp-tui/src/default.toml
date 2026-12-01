@@ -54,14 +54,15 @@ title = "✦ what's new"
 widget = "table"
 source = "builtin:setup.new"
 hide_when = "empty"
-header = " since {meta.seen}: {meta.count} new settings and templates"
+header = " since {meta.seen}: {meta.settings} new settings · {meta.templates} new templates"
+group_by = "group"
+groups = ["Settings", "Templates"]
 height = { min = 4, max = "rows", priority = 2 }
 header_row = true
 columns = [
-  { field = "kind", width = 8, style = "dim" },
   { field = "name", style = "bold", flex = 1, max = "content", min = 8 },
   { field = "since", width = 12, style = "dim" },
-  { field = "description", flex = 2, min = 8 },
+  { field = "description", style = "dim", flex = 2, min = 8 },
 ]
 buttons = [
   { key = "o", label = "Go through it", kind = "start", action = "run", command = ["rexomp", "onboard", "--pane", "--new"] },

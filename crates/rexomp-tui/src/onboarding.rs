@@ -25,6 +25,7 @@ pub struct Setting {
     pub choice: SettingChoice,
     pub current: Option<String>,
     pub detected: Option<String>,
+    pub description: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +55,8 @@ pub struct OnboardingInput {
     pub templates: Vec<&'static PanelTemplate>,
     pub done: Vec<String>,
     pub installed: Vec<String>,
+    pub seen: Option<String>,
+    pub current: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,29 +66,30 @@ pub enum Outcome {
     Later,
 }
 
-pub fn get_new_features(seen: &str, current: &str, keys: &[(String, String)]) -> Vec<Feature> {
-    let bounds = Version::parse(seen).ok().zip(Version::parse(current).ok());
-    let is_new = |since: &str| {
-        bounds
-            .as_ref()
-            .zip(Version::parse(since).ok())
-            .is_some_and(|((seen, current), since)| since > *seen && since <= *current)
-    };
+pub fn is_new(since: &str, seen: Option<&str>, current: &str) -> bool {
+    seen.and_then(|seen| Version::parse(seen).ok())
+        .zip(Version::parse(current).ok())
+        .zip(Version::parse(since).ok())
+        .is_some_and(|((seen, current), since)| since > seen && since <= current)
+}
+
+pub fn get_new_features(
+    seen: &str,
+    current: &str,
+    keys: &[(String, String, String)],
+) -> Vec<Feature> {
     keys.iter()
-        .filter(|(_, since)| is_new(since))
-        .map(|(path, since)| Feature {
+        .filter(|(_, since, _)| is_new(since, Some(seen), current))
+        .map(|(path, since, description)| Feature {
             kind: "setting",
             name: path.clone(),
             since: since.clone(),
-            description: path
-                .rsplit_once('.')
-                .map(|(table, _)| table.to_owned())
-                .unwrap_or_default(),
+            description: description.clone(),
         })
         .chain(
             TEMPLATES
                 .iter()
-                .filter(|template| is_new(template.since))
+                .filter(|template| is_new(template.since, Some(seen), current))
                 .map(|template| Feature {
                     kind: "template",
                     name: template.name.to_owned(),
@@ -161,6 +165,8 @@ struct Preview {
 struct Wizard {
     settings: Vec<Setting>,
     templates: Vec<&'static PanelTemplate>,
+    new_setting_count: usize,
+    new_template_count: usize,
     installed: Vec<String>,
     done: Vec<String>,
     picked: Vec<bool>,
@@ -210,12 +216,35 @@ fn to_marker(selected: bool) -> (String, Style) {
     }
 }
 
+fn to_tag(index: usize, count: usize) -> Option<(String, Style)> {
+    (count > 0).then(|| {
+        if index < count {
+            ("new ".to_owned(), Theme::get("accent"))
+        } else {
+            ("    ".to_owned(), Style::default())
+        }
+    })
+}
+
+const HELP_ROWS: u16 = 3;
+
 impl Wizard {
     fn new(input: OnboardingInput) -> Wizard {
+        let is_fresh = |since: &str| is_new(since, input.seen.as_deref(), &input.current);
+        let (new_settings, other_settings): (Vec<Setting>, Vec<Setting>) = input
+            .settings
+            .into_iter()
+            .partition(|setting| is_fresh(&setting.since));
+        let (new_templates, other_templates): (Vec<_>, Vec<_>) = input
+            .templates
+            .into_iter()
+            .partition(|template| is_fresh(template.since));
         let wizard = Wizard {
-            picked: vec![false; input.templates.len()],
-            settings: input.settings,
-            templates: input.templates,
+            picked: vec![false; new_templates.len() + other_templates.len()],
+            new_setting_count: new_settings.len(),
+            new_template_count: new_templates.len(),
+            settings: new_settings.into_iter().chain(other_settings).collect(),
+            templates: new_templates.into_iter().chain(other_templates).collect(),
             installed: input.installed,
             done: input.done,
             step: 0,
@@ -465,14 +494,16 @@ impl Wizard {
             Style::default()
         };
         Line {
-            spans: vec![
-                to_marker(selected),
-                (
-                    format!("{}  ", fit(&setting.path, column, false)),
-                    path_style,
-                ),
-                value,
-            ],
+            spans: iter::once(to_marker(selected))
+                .chain(to_tag(index, self.new_setting_count))
+                .chain([
+                    (
+                        format!("{}  ", fit(&setting.path, column, false)),
+                        path_style,
+                    ),
+                    value,
+                ])
+                .collect(),
         }
     }
 
@@ -496,28 +527,47 @@ impl Wizard {
                     ("Continue".to_owned(), Theme::title()),
                 ],
             }));
-        draw_rows(lines, get_offset(self.cursor, area.height), area, buf);
+        let list = Rect {
+            height: area.height.saturating_sub(HELP_ROWS),
+            ..area
+        };
+        draw_rows(lines, get_offset(self.cursor, list.height), list, buf);
+        let Some(setting) = self.settings.get(self.cursor) else {
+            return;
+        };
+        let shown = u16::try_from(next + 1).map_or(list.height, |rows| rows.min(list.height));
+        let values = match &setting.choice {
+            SettingChoice::Enum(values) => Some(format!("values: {}", values.join(" · "))),
+            SettingChoice::Text | SettingChoice::Bool => None,
+        };
+        iter::once(setting.description.as_str())
+            .chain(values.as_deref())
+            .zip(list.y + shown + 1..area.y + area.height)
+            .for_each(|(text, y)| {
+                Line {
+                    spans: vec![(format!("  {text}"), Theme::dim())],
+                }
+                .draw(buf, area.x, y, area.width, Style::default());
+            });
     }
 
     fn draw_templates(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
         let left = (area.width / 3).clamp(24, 40).min(area.width);
         let lines = self.templates.iter().zip(&self.picked).enumerate().map(
             |(index, (template, picked))| Line {
-                spans: [
-                    to_marker(index == self.cursor),
-                    (
+                spans: iter::once(to_marker(index == self.cursor))
+                    .chain(to_tag(index, self.new_template_count))
+                    .chain(iter::once((
                         format!("[{}] {}", if *picked { "x" } else { " " }, template.name),
                         Style::default(),
-                    ),
-                ]
-                .into_iter()
-                .chain(
-                    self.installed
-                        .iter()
-                        .any(|name| name == template.name)
-                        .then(|| ("  installed".to_owned(), Theme::dim())),
-                )
-                .collect(),
+                    )))
+                    .chain(
+                        self.installed
+                            .iter()
+                            .any(|name| name == template.name)
+                            .then(|| ("  installed".to_owned(), Theme::dim())),
+                    )
+                    .collect(),
             },
         );
         draw_rows(
