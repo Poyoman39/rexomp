@@ -1880,7 +1880,7 @@ Kept from rexomp (Study §5). It is the `views.worker` part of the same definiti
 
 - It reproduces rexomp 0.x's Work pane:
   - header `<branch> → <upstream> ↑a ↓b · ↓<behind base> · <PR summary with CI checks>`;
-  - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Finish, Delete, then the pinned tasks 1–9;
+  - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Wrap, Delete, then the pinned tasks 1–9;
   - one `Work` box of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
 - Every part is a built-in source (`worker.task`, `worker.upstream`, `agent.todo`, `git.commits`, `git.status`, `worker.tasks`, `worker.pr`, `worker.screenshots`) and a panel of the default definition; the box is the generic `sections` widget.
@@ -2413,7 +2413,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-U4 | Tasks runner (Zed, pinned 1–9, filter) | 6 | ✅ Work pane |
 | R-U5 | Work summary pane | 6 | ✅ event-driven |
 | R-U7 | Preview rows grouped by state under headings (0.15) | 6 | ✅ dashboard `group_by` on the workers table |
-| R-U8 | Work pane Finish, Create PR and Delete buttons (0.15) | 6 | ✅ Finish sends `/rx-wrap`, Delete `/rx-wrap cancelled` to the worker's agent, each after a confirmation. **Differs on purpose**: 0.x's Delete removes the worktree directly; here the wrap writes the summary and refuses unsaved work |
+| R-U8 | Work pane Wrap, Create PR and Delete buttons (0.15) | 6 | ✅ Wrap sends `/rx-wrap`, Delete `/rx-wrap cancelled` to the worker's agent, each after a confirmation. **Differs on purpose**: 0.x's Delete removes the worktree directly; here the wrap writes the summary and refuses unsaved work |
 | R-U9 | Removing state in worktree rows, parallel removals (0.15) | 6 | ✅ the row reads `removing…` and ignores actions; wraps take no global lock, so several run at once |
 | R-U12 | Selected row tinted instead of reversed (`dba2afc`) | 6 | ✅ `[styles] selected = "bold bg:#282c38"`, `selected_inactive = "bold"`, each span keeping its color; editable by `/rx-dashboard` |
 | R-U13 | First frame from cached data, no loading animation (0.16) | 6 | ✅ per-project source cache (`$STATE/cache/sources/<view or worker>`), refreshed behind |

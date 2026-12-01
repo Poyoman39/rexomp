@@ -277,12 +277,12 @@ fn the_work_pane_reproduces_rexomp_0x() {
         lines[0], "fix-login → origin/fix-login ↑2 ↓0 · ↓3 · PR #7 open · checks ✔",
         "{screen}"
     );
-    // Buttons: the editor, Open PR, Rebase (3 behind), Finish, Delete, then pinned task 1.
+    // Buttons: the editor, Open PR, Rebase (3 behind), Wrap, Delete, then pinned task 1.
     for label in [
         "Open in Zed e",
         "Open PR p",
         "Rebase b",
-        "Finish f",
+        "Wrap w",
         "Delete d",
         "dev 1",
     ] {
@@ -394,25 +394,25 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
 #[test]
 fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
     let mut dash = work_pane();
-    let finish = Request::SendToAgent {
+    let wrap = Request::SendToAgent {
         block: "block:w".to_owned(),
         text: "/rx-wrap".to_owned(),
     };
     let screen = render(&mut dash, 80, 30);
     let lines: Vec<&str> = screen.lines().collect();
-    let row = lines.iter().position(|l| l.contains("Finish f")).unwrap() as u16;
+    let row = lines.iter().position(|l| l.contains("Wrap w")).unwrap() as u16;
     let x = lines[row as usize]
-        .find("Finish")
+        .find("Wrap")
         .map(|b| lines[row as usize][..b].chars().count())
         .unwrap() as u16;
-    // The top edge of the pill is part of the button; Finish asks first.
+    // The top edge of the pill is part of the button; Wrap asks first.
     dash.press(x, row - 1);
     assert_eq!(dash.release(x, row - 1, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
-        "Finish this worker? (/rx-wrap)"
+        "Wrap this worker? (/rx-wrap)"
     );
-    assert_eq!(dash.key("y"), Some(finish.clone()));
+    assert_eq!(dash.key("y"), Some(wrap.clone()));
     dash.press(x, row);
     assert_eq!(
         dash.release(0, row, NOW),
@@ -437,8 +437,8 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
         assert_eq!(dash.key(no), None);
         assert!(dash.confirm.is_none());
     }
-    assert_eq!(dash.key("f"), None);
-    assert_eq!(dash.key("y"), Some(finish));
+    assert_eq!(dash.key("w"), None);
+    assert_eq!(dash.key("y"), Some(wrap));
     assert_eq!(dash.key("d"), None);
     assert_eq!(
         dash.key("y"),

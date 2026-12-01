@@ -589,7 +589,7 @@ pub fn demo(icons: bool, current: Option<ButtonStyle>) -> Buffer {
         ("e", "Open in Zed", "editor"),
         ("t", "Open ticket", "ticket"),
         ("p", "Open PR", "pr"),
-        ("f", "Finish", "finish"),
+        ("w", "Wrap", "finish"),
         ("d", "Delete", "remove"),
     ];
     let widths: Vec<u16> = faces.iter().map(|(_, label, _)| width(label)).collect();
