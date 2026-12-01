@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
@@ -15,6 +16,7 @@ use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
 use rexomp_client::lifecycle::sync_main::SyncMainCommand;
 use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
+use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_config::{Config, Loader, Sources};
 use rexomp_domain::state::WorkerStatus;
 use rexomp_domain::wrap::WrapResult;
@@ -23,6 +25,7 @@ use rexomp_gh::GhCli;
 use rexomp_git::{GitCli, GitDeadlines};
 use rexomp_memory::Kit;
 use rexomp_omp::prompt::Role;
+use rexomp_plugin::host::Plugins;
 use rexomp_rex::RexCli;
 use rexomp_store::clock::SystemClock;
 use rexomp_store::overlay::Overlay;
@@ -170,6 +173,9 @@ pub(super) struct Session {
     pub(super) config: Config,
     pub(super) home: Option<PathBuf>,
     pub(super) config_home: PathBuf,
+    /// Built-ins here, external plugins through the core while it is up (§16.6).
+    pub(super) plugins: Arc<Plugins>,
+    pub(super) plugin_services: Arc<LocalServices>,
     git: GitCli,
     gh: GhCli,
     rex: RexCli,
@@ -202,7 +208,19 @@ impl Session {
             .load(&sources, Duration::from_millis(500))
             .config;
         let timeouts = config.timeouts();
+        let (plugins, plugin_services) = ClientPlugins::open(
+            &Where {
+                dir: &dir,
+                root: &root,
+                project: &project.name,
+                config_dir: &sources.config_home.join("rexomp"),
+                config: &config,
+            },
+            Arc::new(SystemClock),
+        );
         Ok(Session {
+            plugins,
+            plugin_services,
             git: GitCli::new(GitDeadlines {
                 local: timeouts.git,
                 worktree: timeouts.git_worktree,
@@ -253,6 +271,7 @@ impl Session {
                 forward,
                 config_dir: self.config_home.join("rexomp"),
             },
+            plugins: &self.plugins,
         })
     }
 }
@@ -537,14 +556,13 @@ impl WorkerStart {
 fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
     let worker = ctx.worker(&state, slug)?;
-    let Some(script) = ctx.script(rexomp_client::lifecycle::init::SCRIPT) else {
-        return Err(Failure::new(1, format!("no init for {}", ctx.project)));
-    };
     let files = InitFiles::at(ctx.dir.path(), slug);
+    if files.meta().commands.is_empty() {
+        return Err(Failure::new(1, format!("no init for {}", ctx.project)));
+    }
     let env = Init::env(ctx, &worker);
     InitRunner::run(
         &files,
-        &script,
         Path::new(&worker.worktree),
         &env,
         &super::panes::PtyPort,

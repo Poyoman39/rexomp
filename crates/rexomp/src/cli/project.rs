@@ -7,10 +7,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Subcommand;
-use rexomp_client::setup::{DeployContract, ScriptTrial};
+use rexomp_client::setup::ScriptTrial;
 use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_config::{Loader, Project, Sources};
 use rexomp_exec::System;
+use rexomp_plugin::builtin::scripts::DeployContract;
 
 /// This project's scripts in your config dir: init, init-cleanup and deploy.
 #[derive(clap::Args)]

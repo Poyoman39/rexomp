@@ -114,6 +114,19 @@ impl Launch {
             slug,
         };
         let mut text = Prompt::render(role, &vars, &session.config_home.join("rexomp"));
+        // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
+        let persona = session.config.persona();
+        if matches!(role, Role::Master | Role::Worker | Role::Ask) && !persona.is_empty() {
+            match session.plugins.persona(&persona) {
+                Some(persona) => {
+                    text.push_str("\n\n");
+                    text.push_str(&persona);
+                }
+                None => eprintln!(
+                    "rexomp: unknown persona \"{persona}\" (none used): `rexomp-next plugin info personas`"
+                ),
+            }
+        }
         text.push_str(extra);
         let dir = ctx.dir.path().join("prompts");
         std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
@@ -601,6 +614,9 @@ impl MasterCli {
             runner: &System,
             deadline: session.config.timeouts().omp_config,
         });
+        let mut detected =
+            serde_json::to_value(&detected).map_err(|e| Failure::new(1, e.to_string()))?;
+        detected["plugins"] = super::plugin::detect(session);
         let text = if json {
             serde_json::to_string_pretty(&detected)
         } else {

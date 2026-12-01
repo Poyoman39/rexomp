@@ -2294,6 +2294,7 @@ dependencies = [
  "rexomp-domain",
  "rexomp-exec",
  "rexomp-memory",
+ "rexomp-plugin",
  "rexomp-proto",
  "rexomp-store",
  "serde",
@@ -2321,9 +2322,11 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "notify",
+ "rexomp-client",
  "rexomp-domain",
  "rexomp-exec",
  "rexomp-memory",
+ "rexomp-plugin",
  "rexomp-proto",
  "rexomp-rex",
  "rexomp-store",
@@ -2397,6 +2400,7 @@ dependencies = [
  "rexomp-git",
  "rexomp-memory",
  "rexomp-omp",
+ "rexomp-plugin",
  "rexomp-proto",
  "rexomp-pty",
  "rexomp-rex",
@@ -2420,6 +2424,18 @@ dependencies = [
 [[package]]
 name = "rexomp-plugin"
 version = "0.0.0"
+dependencies = [
+ "jiff",
+ "json5",
+ "rexomp-domain",
+ "rexomp-exec",
+ "rexomp-proto",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
 
 [[package]]
 name = "rexomp-proto"

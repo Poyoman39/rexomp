@@ -86,7 +86,12 @@ fn run_core(dir: &StateDir) -> ExitCode {
             );
         }
     };
-    match Core::run(dir, &SystemClock, announce) {
+    match Core::run(
+        dir,
+        &SystemClock,
+        announce,
+        super::plugin::PluginCli::maker(dir),
+    ) {
         Ok(Exit::Lost | Exit::Stopped | Exit::Idle) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("{error}");

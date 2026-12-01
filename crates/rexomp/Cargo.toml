@@ -28,6 +28,7 @@ rexomp-gh = { path = "../rexomp-gh" }
 rexomp-git = { path = "../rexomp-git" }
 rexomp-memory = { path = "../rexomp-memory" }
 rexomp-omp = { path = "../rexomp-omp" }
+rexomp-plugin = { path = "../rexomp-plugin" }
 rexomp-proto = { path = "../rexomp-proto" }
 rexomp-pty = { path = "../rexomp-pty" }
 rexomp-rex = { path = "../rexomp-rex" }

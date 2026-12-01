@@ -14,15 +14,18 @@ use clap::Subcommand;
 use rexomp_client::health::CoreHealth;
 use rexomp_client::lifecycle::init::InitFiles;
 use rexomp_client::lifecycle::{Console, Failure};
-use rexomp_client::rpc::Core;
+use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
+use rexomp_client::rpc::{Core, CoreLink};
 use rexomp_config::history::Versioned;
-use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ports::Rex;
 use rexomp_domain::state::{State, Worker, WorkerStatus};
 use rexomp_exec::{Cmd, Detached, Runner, System};
 use rexomp_memory::Kit;
+use rexomp_plugin::api::{Consent, DataList};
+use rexomp_plugin::host::Plugins;
+use rexomp_proto::rpc::{ClientHello, PluginInvalidate, notification, topic};
 use rexomp_rex::RexCli;
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::Inbox;
@@ -38,9 +41,8 @@ use serde_json::{Value, json};
 use super::lifecycle::Session;
 use super::master::MasterCli;
 
-/// `omp usage` and `deploy.sh` are slow and rate-limited: every 10 minutes (eclips).
-const SLOW: Duration = Duration::from_secs(600);
-const DEPLOY_TIMEOUT: Duration = Duration::from_secs(60);
+/// A plugin source with no `refresh_every` hint.
+const PLUGIN_EVERY: Duration = Duration::from_secs(60);
 
 #[derive(Subcommand)]
 pub enum DashboardCommand {
@@ -107,9 +109,6 @@ pub enum DashboardCommand {
         #[arg(long)]
         plain: bool,
     },
-    /// Mark a deploy todo done (the deploy panel's d1–d9).
-    #[command(name = "deploy-done", hide = true)]
-    DeployDone { id: String },
     /// Hand the pings the masters hold over now: each master starts a turn with them.
     #[command(name = "deliver-inbox", hide = true)]
     DeliverInbox,
@@ -168,7 +167,8 @@ pub(super) fn run(
     let host = |view: &str, slug: Option<String>| DashHost::new(session, ctx, view, slug);
     match command {
         DashboardCommand::Run { view, slug } => {
-            let host = host(&view, slug.clone());
+            let host = Arc::new(host(&view, slug.clone()));
+            host.refresh_fragments();
             let cache = session
                 .dir
                 .path()
@@ -191,14 +191,17 @@ pub(super) fn run(
                 ShellConfig {
                     view,
                     project: session.project.clone(),
-                    files: files.live(),
+                    files: Self_::with_fragments(session, files.live()),
                     // The whole config dir: definitions, source scripts and config.toml
-                    // (`ui.button_style` applies live).
-                    watch: vec![session.config_home.join("rexomp")],
+                    // (`ui.button_style` applies live); and the plugins' panel fragments.
+                    watch: vec![
+                        session.config_home.join("rexomp"),
+                        session.dir.path().join("cache").join("plugins"),
+                    ],
                     cache,
                     idle_minutes: idle,
                 },
-                Arc::new(host),
+                host,
             )
             .map_err(|e| Failure::new(1, e.to_string()))?;
             Ok(ExitCode::SUCCESS)
@@ -215,16 +218,12 @@ pub(super) fn run(
             } else {
                 files.live()
             };
-            let def = Definitions::load(&Definitions::layers(&paths))
-                .map_err(|errors| Self_::errors(&errors))?;
-            let text = shell::render_text(
-                def,
-                &view,
-                &session.project,
-                &host(&view, slug),
-                width,
-                height,
-            );
+            let host = host(&view, slug);
+            host.write_fragments();
+            let def =
+                Definitions::load(&Definitions::layers(&Self_::with_fragments(session, paths)))
+                    .map_err(|errors| Self_::errors(&errors))?;
+            let text = shell::render_text(def, &view, &session.project, &host, width, height);
             print!("{text}");
             Ok(ExitCode::SUCCESS)
         }
@@ -496,19 +495,6 @@ pub(super) fn run(
             });
             Ok(ExitCode::SUCCESS)
         }
-        DashboardCommand::DeployDone { id } => {
-            let path = session.dir.path().join("deploy-done.json");
-            let mut done: Vec<String> = fs::read_to_string(&path)
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or_default();
-            if !done.contains(&id) {
-                done.push(id);
-            }
-            fs::write(&path, serde_json::to_string(&done).unwrap_or_default())
-                .map_err(|e| Failure::new(1, e.to_string()))?;
-            Ok(ExitCode::SUCCESS)
-        }
     }
 }
 
@@ -516,6 +502,16 @@ pub(super) fn run(
 struct Self_;
 
 impl Self_ {
+    /// The plugins' panel fragments go below the user's files (§18.2).
+    fn with_fragments(session: &Session, files: Vec<PathBuf>) -> Vec<PathBuf> {
+        ClientPlugins::catalog(&session.config_home.join("rexomp"))
+            .entries
+            .iter()
+            .map(|entry| DashHost::fragment(&session.dir, &entry.name))
+            .chain(files)
+            .collect()
+    }
+
     fn errors(errors: &[def::DefError]) -> Failure {
         Failure::new(
             1,
@@ -655,7 +651,6 @@ struct DashHost {
     anchor: Option<String>,
     rex: RexCli,
     git_deadline: Duration,
-    omp_deadline: Duration,
     /// Keeps the last good config file when an edit breaks it.
     loader: std::sync::Mutex<rexomp_config::Loader>,
     /// `editor.command` resolved, or why it cannot run.
@@ -664,6 +659,20 @@ struct DashHost {
     tasks_config: TasksConfig,
     /// Per transcript: bytes read, tokens and dollars so far.
     usage: std::sync::Mutex<HashMap<PathBuf, (u64, u64, f64)>>,
+    /// The enabled plugins, rebuilt when `plugins.enabled` changes.
+    plugins: std::sync::Mutex<DashPlugins>,
+    /// The shell's refetch, once it watches: plugin sources to fetch again now.
+    refetch: Refetch,
+    /// `data/list` answers, for refresh hints.
+    lists: std::sync::Mutex<HashMap<String, DataList>>,
+}
+
+/// The shell's refetch, set once it watches.
+type Refetch = Arc<std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>>>;
+
+struct DashPlugins {
+    enabled: Vec<String>,
+    plugins: Arc<Plugins>,
 }
 
 /// `[worktree.tasks]` (rexomp 0.x): Zed's file, the pinned names (1–9), and own tasks.
@@ -716,7 +725,7 @@ impl DashHost {
         slug: Option<String>,
     ) -> DashHost {
         let timeouts = session.config.timeouts();
-        DashHost {
+        let host = DashHost {
             dir: session.dir.clone(),
             root: session.root.clone(),
             project: session.project.clone(),
@@ -729,13 +738,128 @@ impl DashHost {
                 .or_else(|| ctx.env.rex_block.clone()),
             rex: RexCli::new(timeouts.rex),
             git_deadline: timeouts.git,
-            omp_deadline: Duration::from_secs(30),
             loader: std::sync::Mutex::new(rexomp_config::Loader::default()),
             editor: rexomp_client::editor::Editor::from_config(&session.config),
             gh_deadline: timeouts.gh,
             tasks_config: TasksConfig::from(&session.config),
             usage: std::sync::Mutex::new(HashMap::new()),
+            plugins: std::sync::Mutex::new(DashPlugins {
+                enabled: session.config.plugins_enabled(),
+                plugins: Arc::clone(&session.plugins),
+            }),
+            refetch: Arc::default(),
+            lists: std::sync::Mutex::new(HashMap::new()),
+        };
+        host.forward(&session.plugin_services);
+        host
+    }
+
+    /// A plugin's `data/invalidate`, from a plugin run here, refetches in this band.
+    fn forward(&self, services: &LocalServices) {
+        let refetch = Arc::clone(&self.refetch);
+        services.on_invalidate(move |plugin, source| {
+            if let Some(refetch) = refetch.get() {
+                refetch(format!("plugin:{plugin}/{source}"));
+            }
+        });
+    }
+
+    fn plugins_now(&self) -> Arc<Plugins> {
+        self.plugins
+            .lock()
+            .map(|p| Arc::clone(&p.plugins))
+            .unwrap_or_else(|poisoned| Arc::clone(&poisoned.into_inner().plugins))
+    }
+
+    /// `$STATE/cache/plugins/<plugin>.panels.toml`: a plugin's suggested panels (§18.2).
+    fn fragment(dir: &StateDir, plugin: &str) -> PathBuf {
+        dir.path()
+            .join("cache")
+            .join("plugins")
+            .join(format!("{plugin}.panels.toml"))
+    }
+
+    /// Asks each enabled source plugin for its sources and panels, in the background: the
+    /// fragments land as files, which the band's watch picks up.
+    fn refresh_fragments(self: &Arc<Self>) {
+        let host = Arc::clone(self);
+        std::thread::spawn(move || host.write_fragments());
+    }
+
+    fn write_fragments(&self) {
+        let plugins = self.plugins_now();
+        let catalog = ClientPlugins::catalog(&self.config_dir);
+        for entry in &catalog.entries {
+            let file = Self::fragment(&self.dir, &entry.name);
+            let panels = match plugins.data_list(&entry.name) {
+                Ok(list) => {
+                    let panels = list.default_panels.clone();
+                    if let Ok(mut lists) = self.lists.lock() {
+                        lists.insert(entry.name.clone(), list);
+                    }
+                    panels
+                }
+                Err(_) => None,
+            };
+            match panels {
+                Some(text) if fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) => {
+                    if let Some(parent) = file.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    let _ = fs::write(&file, text);
+                }
+                Some(_) => {}
+                None => {
+                    let _ = fs::remove_file(&file);
+                }
+            }
         }
+    }
+
+    /// `plugin.invalidate` from the core, for as long as the band runs; reconnects with backoff.
+    fn follow_core(dir: StateDir, refetch: Refetch) {
+        std::thread::spawn(move || {
+            let mut backoff = Duration::from_secs(2);
+            loop {
+                let hello = ClientHello {
+                    kind: "dashboard".to_owned(),
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                    pid: std::process::id(),
+                    role: None,
+                    block: None,
+                };
+                if let Some(mut link) = CoreLink::connect(&dir, hello)
+                    .and_then(|link| link.subscribe(&[topic::PLUGINS], None))
+                {
+                    backoff = Duration::from_secs(2);
+                    while let Ok(message) = link.next(Duration::from_secs(60)) {
+                        let Some(message) = message else { continue };
+                        if message.method.as_deref() == Some(notification::PLUGIN_INVALIDATE)
+                            && let Some(about) = message.params::<PluginInvalidate>()
+                            && let Some(refetch) = refetch.get()
+                        {
+                            refetch(format!("plugin:{}/{}", about.plugin, about.source));
+                        }
+                    }
+                }
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(30));
+            }
+        });
+    }
+
+    /// `plugin:<plugin>/<source>`, through the core when it hosts the plugin.
+    fn plugin_source(&self, id: &str) -> Result<SourceData, String> {
+        let (plugin, source) = id
+            .strip_prefix("plugin:")
+            .and_then(|rest| rest.split_once('/'))
+            .ok_or_else(|| format!("bad source {id}: plugin:<plugin>/<source>"))?;
+        let params = json!({ "view": self.view, "slug": self.slug });
+        let value = self
+            .plugins_now()
+            .fetch(plugin, source, params)
+            .map_err(|e| e.to_string())?;
+        SourceData::parse(&value.to_string(), false)
     }
 
     /// Actions run in the worker's worktree from a Work pane, in the project root otherwise.
@@ -984,194 +1108,6 @@ impl DashHost {
             .map_or(0, |monday| {
                 u64::try_from(monday.timestamp().as_millisecond()).unwrap_or(0)
             })
-    }
-
-    /// `omp usage --json -p anthropic` as eclips' meters.
-    fn usage(&self) -> Result<SourceData, String> {
-        let out = System
-            .run(&Cmd::new("omp", self.omp_deadline).args(["usage", "--json", "-p", "anthropic"]))
-            .map_err(|e| e.to_string())?;
-        if !out.success() {
-            return Err(format!("omp usage: {}", out.stderr.trim()));
-        }
-        let value: Value =
-            serde_json::from_str(&out.stdout).map_err(|e| format!("omp usage: {e}"))?;
-        let report = value["reports"]
-            .as_array()
-            .and_then(|r| r.first())
-            .cloned()
-            .unwrap_or(Value::Null);
-        let meta = &report["metadata"];
-        let email = meta["email"].as_str().unwrap_or_default();
-        let short: String = email.chars().take(2).collect();
-        let plan = meta["subscriptionPlan"].as_str().unwrap_or_default();
-        let resets = report["resetCredits"]["availableCount"]
-            .as_u64()
-            .unwrap_or(0);
-        let mut account = format!("{short}… · {plan}");
-        if resets > 0 {
-            account.push_str(&format!(
-                " · {resets} reset{} available",
-                if resets == 1 { "" } else { "s" }
-            ));
-        }
-        let limits = report["limits"].as_array().cloned().unwrap_or_default();
-        let items = limits
-            .iter()
-            .map(|limit| {
-                let label = limit["label"].as_str().unwrap_or_default();
-                let label = match label {
-                    "Claude 5 Hour" => "Session 5h".to_owned(),
-                    "Claude 7 Day" => "Week all".to_owned(),
-                    other => match other
-                        .strip_prefix("Claude 7 Day (")
-                        .and_then(|l| l.strip_suffix(')'))
-                    {
-                        Some(model) => format!("Week {model}"),
-                        None => other.strip_prefix("Claude ").unwrap_or(other).to_owned(),
-                    },
-                };
-                // Seconds or milliseconds, depending on the omp version.
-                let resets_at = limit["window"]["resetsAt"].as_f64().map(|t| {
-                    if t < 1e12 {
-                        (t * 1000.0) as u64
-                    } else {
-                        t as u64
-                    }
-                });
-                let pct = limit["amount"]["usedFraction"]
-                    .as_f64()
-                    .map_or(0.0, |f| f * 100.0);
-                json!({ "label": label, "pct": pct, "resets_at": resets_at })
-            })
-            .collect();
-        let mut data = Self::records(items);
-        data.meta
-            .insert("account".to_owned(), Value::String(account));
-        Ok(data)
-    }
-
-    /// The project's `deploy.sh` (eclips contract) as the deploy panel's lines.
-    fn deploy(&self) -> Result<SourceData, String> {
-        let sources = rexomp_config::Sources {
-            config_home: self
-                .config_dir
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default(),
-            home: std::env::home_dir(),
-            project: Some(rexomp_config::Project {
-                root: self.root.clone(),
-                name: self.project.clone(),
-            }),
-            env: Vec::new(),
-        };
-        let scripts = ProjectScripts::new(&sources).ok_or("no project")?;
-        let script = scripts.file(ScriptName::Deploy).file().to_path_buf();
-        if !script.is_file() {
-            // `source_missing`: the panel hides.
-            return Err("no deploy.sh".to_owned());
-        }
-        let out = System
-            .run(
-                &Cmd::new(&script, DEPLOY_TIMEOUT)
-                    .cwd(&self.root)
-                    .env("REXOMP_ROOT_PATH", &self.root)
-                    .env("ECLIPS_ROOT_PATH", &self.root)
-                    .env("REXOMP_PROJECT", &self.project),
-            )
-            .map_err(|e| e.to_string())?;
-        if !out.success() {
-            return Err(format!("deploy.sh exited with {}", out.code));
-        }
-        let problems = rexomp_client::setup::DeployContract::check(&out.stdout);
-        if !problems.is_empty() {
-            return Err(format!("deploy.sh: {}", problems.join("; ")));
-        }
-        let value: Value = serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
-        let done: Vec<String> = fs::read_to_string(self.dir.path().join("deploy-done.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        let mut items = Vec::new();
-        let line = |kind: &str, prefix: &str, text: String, todo: Option<&str>| json!({"kind": kind, "prefix": prefix, "text": text, "todo_id": todo});
-        items.push(line("section", " ", "ships next deploy".to_owned(), None));
-        let pending = value["pending"].as_array().cloned().unwrap_or_default();
-        if pending.is_empty() {
-            items.push(line("empty", "   ", "nothing pending".to_owned(), None));
-        }
-        for pr in &pending {
-            let ci = pr["ci"].as_str().unwrap_or("unknown");
-            let mark = match ci {
-                "ok" => " ✓ ",
-                "running" => " ◐ ",
-                "failed" => " ✗ ",
-                _ => " – ",
-            };
-            items.push(line(
-                ci,
-                mark,
-                format!("#{} {}", pr["pr"], pr["title"].as_str().unwrap_or_default()),
-                None,
-            ));
-            for todo in pr["todos"].as_array().cloned().unwrap_or_default() {
-                items.push(line(
-                    "todo",
-                    "     · ",
-                    todo["text"].as_str().unwrap_or_default().to_owned(),
-                    None,
-                ));
-            }
-        }
-        items.push(line("section", " ", "after deploy".to_owned(), None));
-        let mut any = false;
-        for pr in value["deployed"].as_array().cloned().unwrap_or_default() {
-            for todo in pr["todos"].as_array().cloned().unwrap_or_default() {
-                let id = todo["id"].as_str().unwrap_or_default();
-                if done.iter().any(|d| d == id) {
-                    continue;
-                }
-                any = true;
-                items.push(line(
-                    "done_key",
-                    "",
-                    format!(
-                        "#{} {}",
-                        pr["pr"],
-                        todo["text"].as_str().unwrap_or_default()
-                    ),
-                    Some(id),
-                ));
-            }
-        }
-        if !any {
-            items.push(line("empty", "   ", "nothing to do".to_owned(), None));
-        }
-        let deployed_ms = value["prod"]["deployedAt"]
-            .as_str()
-            .and_then(|s| s.parse::<jiff::Timestamp>().ok())
-            .map(|ts| ts.as_millisecond());
-        let base = self
-            .git(&self.root, &["rev-parse", "--abbrev-ref", "origin/HEAD"])
-            .unwrap_or_default();
-        let mut data = Self::records(items);
-        data.meta = value.as_object().cloned().unwrap_or_default();
-        data.meta.insert(
-            "deployed_ago".to_owned(),
-            Value::String(deployed_ms.map_or_else(String::new, |ms| {
-                rexomp_tui::format::Format::duration(
-                    SystemClock
-                        .millis()
-                        .saturating_sub(u64::try_from(ms).unwrap_or(0))
-                        / 1000,
-                )
-            })),
-        );
-        data.meta.insert(
-            "base".to_owned(),
-            Value::String(base.trim().trim_start_matches("origin/").to_owned()),
-        );
-        Ok(data)
     }
 
     /// The worker's task (its brief, one line), and what the Work pane's buttons need.
@@ -1584,13 +1520,18 @@ impl DashHost {
     fn worktree_tasks(&self) -> Result<SourceData, String> {
         let worker = self.worker()?;
         let tasks = &self.tasks_config;
-        let zed = tasks.zed_tasks.as_ref().map_or_else(
-            || Path::new(&worker.worktree).join(".zed").join("tasks.json"),
-            |file| self.root.join(file),
-        );
-        let imported: Vec<Value> = match fs::read_to_string(&zed) {
-            Ok(text) => json5::from_str(&text).map_err(|e| format!("{}: {e}", zed.display()))?,
-            Err(_) => Vec::new(),
+        // Zed's tasks come from the `zed` plugin: none when it is disabled.
+        let plugins = self.plugins_now();
+        let imported: Vec<Value> = if plugins.get("zed").is_ok() {
+            let params = json!({ "worktree": worker.worktree, "file": tasks.zed_tasks });
+            plugins
+                .fetch("zed", "tasks", params)
+                .map_err(|e| e.to_string())?["items"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
         };
         let name = |t: &Value| {
             t["label"]
@@ -1724,11 +1665,12 @@ impl DashHost {
 
 impl Host for DashHost {
     fn builtin(&self, id: &str) -> Result<SourceData, String> {
+        if id.starts_with("plugin:") {
+            return self.plugin_source(id);
+        }
         match id {
             "workers.active" => self.workers_active(),
             "workers.done_week" => self.workers_done(),
-            "usage.claude" => self.usage(),
-            "scripts.deploy" => self.deploy(),
             "prs" => {
                 let prs = self.prs();
                 let open = prs.values().filter(|s| s.ends_with("OPEN")).count();
@@ -1806,8 +1748,24 @@ impl Host for DashHost {
     }
 
     fn every(&self, id: &str) -> Duration {
+        if let Some((plugin, source)) = id.strip_prefix("plugin:").and_then(|r| r.split_once('/')) {
+            return self
+                .lists
+                .lock()
+                .ok()
+                .and_then(|lists| {
+                    lists
+                        .get(plugin)?
+                        .sources
+                        .iter()
+                        .find(|s| s.id == source)?
+                        .refresh_every
+                        .as_deref()
+                        .and_then(def::duration)
+                })
+                .unwrap_or(PLUGIN_EVERY);
+        }
         match id {
-            "usage.claude" | "scripts.deploy" => SLOW,
             "prs" | "worker.pr" => Duration::from_secs(60),
             "workers.active" | "workers.done_week" | "agent.todo" | "core.health" => {
                 Duration::from_secs(2)
@@ -1970,7 +1928,30 @@ impl Host for DashHost {
                 Ok(Some(format!("Opened {path} in {}", editor.name)))
             }
             Request::Quit => Ok(None),
-            Request::Plugin(name) => Err(format!("{name}: plugin actions come with plugins")),
+            Request::Plugin {
+                action,
+                item,
+                confirmed,
+            } => {
+                let (plugin, id) = action
+                    .strip_prefix("plugin:")
+                    .and_then(|rest| rest.split_once('/'))
+                    .ok_or_else(|| format!("bad action {action}: plugin:<plugin>/<action>"))?;
+                let consent = if *confirmed {
+                    Consent::Yes
+                } else {
+                    Consent::Tty
+                };
+                let target = json!({ "item": item, "view": self.view, "slug": self.slug });
+                let answer = self
+                    .plugins_now()
+                    .invoke(plugin, id, target, consent)
+                    .map_err(|e| e.to_string())?;
+                Ok(answer
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned))
+            }
             Request::Refresh(_) => Ok(None),
         }
     }
@@ -2026,6 +2007,56 @@ impl Host for DashHost {
             })
             .map(|d| format!("{}; buttons use {}", d.message, look.style.name()));
         (look, warning.or(refused))
+    }
+
+    fn plugins(&self) -> Vec<String> {
+        let enabled = rexomp_config::Sources::from_process(Some(rexomp_config::Project {
+            root: self.root.clone(),
+            name: self.project.clone(),
+        }))
+        .and_then(|sources| {
+            let mut loader = self.loader.lock().ok()?;
+            Some(loader.load(&sources, Duration::from_millis(500)).config)
+        });
+        let Some(config) = enabled else {
+            return self
+                .plugins
+                .lock()
+                .map(|p| p.enabled.clone())
+                .unwrap_or_default();
+        };
+        let enabled = config.plugins_enabled();
+        if let Ok(mut current) = self.plugins.lock()
+            && current.enabled != enabled
+        {
+            // `plugin enable|disable`: the plugins this band runs follow the config.
+            let (plugins, services) = ClientPlugins::open(
+                &Where {
+                    dir: &self.dir,
+                    root: &self.root,
+                    project: &self.project,
+                    config_dir: &self.config_dir,
+                    config: &config,
+                },
+                Arc::new(SystemClock),
+            );
+            self.forward(&services);
+            let old = std::mem::replace(
+                &mut *current,
+                DashPlugins {
+                    enabled: enabled.clone(),
+                    plugins,
+                },
+            );
+            std::thread::spawn(move || old.plugins.shutdown());
+        }
+        enabled
+    }
+
+    fn watch(&self, refetch: Box<dyn Fn(String) + Send + Sync>) {
+        if self.refetch.set(refetch).is_ok() {
+            Self::follow_core(self.dir.clone(), Arc::clone(&self.refetch));
+        }
     }
 
     fn cwd(&self, kind: &str) -> PathBuf {
