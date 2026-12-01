@@ -2334,15 +2334,26 @@ name = "rexomp-exec"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rexomp-gh"
 version = "0.0.0"
+dependencies = [
+ "rexomp-domain",
+ "rexomp-exec",
+ "serde_json",
+]
 
 [[package]]
 name = "rexomp-git"
 version = "0.0.0"
+dependencies = [
+ "rexomp-domain",
+ "rexomp-exec",
+ "tempfile",
+]
 
 [[package]]
 name = "rexomp-memory"
@@ -2362,7 +2373,10 @@ dependencies = [
  "rexomp-config",
  "rexomp-core",
  "rexomp-domain",
+ "rexomp-gh",
+ "rexomp-git",
  "rexomp-memory",
+ "rexomp-rex",
  "rexomp-store",
  "serde_json",
  "tracing",
@@ -2388,6 +2402,12 @@ version = "0.0.0"
 [[package]]
 name = "rexomp-rex"
 version = "0.0.0"
+dependencies = [
+ "rexomp-domain",
+ "rexomp-exec",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rexomp-store"
@@ -2395,6 +2415,7 @@ version = "0.0.0"
 dependencies = [
  "fastrand",
  "rexomp-domain",
+ "rexomp-git",
  "rexomp-memory",
  "serde",
  "serde_json",

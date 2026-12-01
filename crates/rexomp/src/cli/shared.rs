@@ -1,10 +1,12 @@
 use std::fmt::Display;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
+use rexomp_config::{Loader, Sources, Timeouts};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_store::clock::SystemClock;
-use rexomp_store::paths::StateDir;
+use rexomp_store::paths::{Project, StateDir};
 
 pub struct Shared;
 
@@ -17,6 +19,32 @@ impl Shared {
     pub fn fail(error: impl Display) -> ExitCode {
         eprintln!("rexomp-next: {error}");
         ExitCode::FAILURE
+    }
+
+    /// §12.1 deadlines from the config of the project here, or the defaults.
+    pub fn timeouts() -> Timeouts {
+        let project = std::env::current_dir()
+            .ok()
+            .and_then(|cwd| Project::discover(&cwd))
+            .map(|project| rexomp_config::Project {
+                root: project.root,
+                name: project.name,
+            });
+        let deadline = Duration::from_millis(500);
+        match Sources::from_process(project) {
+            Some(sources) => Loader::default().load(&sources, deadline).config.timeouts(),
+            // No home directory, so no config files: the §12.1 values.
+            None => Timeouts {
+                rex: Duration::from_secs(3),
+                git: Duration::from_secs(5),
+                git_worktree: Duration::from_secs(60),
+                fetch_interactive: Duration::from_secs(3),
+                fetch_background: Duration::from_secs(30),
+                gh: Duration::from_secs(5),
+                omp_config: Duration::from_secs(5),
+                omp_usage: Duration::from_secs(20),
+            },
+        }
     }
 
     pub fn client() -> ClientInfo {

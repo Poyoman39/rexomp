@@ -19,7 +19,10 @@ rexomp-client = { path = "../rexomp-client" }
 rexomp-config = { path = "../rexomp-config" }
 rexomp-core = { path = "../rexomp-core" }
 rexomp-domain = { path = "../rexomp-domain" }
+rexomp-gh = { path = "../rexomp-gh" }
+rexomp-git = { path = "../rexomp-git" }
 rexomp-memory = { path = "../rexomp-memory" }
+rexomp-rex = { path = "../rexomp-rex" }
 rexomp-store = { path = "../rexomp-store" }
 tracing-subscriber.workspace = true
 tracing.workspace = true

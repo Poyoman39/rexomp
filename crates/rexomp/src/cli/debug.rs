@@ -10,6 +10,7 @@ use rexomp_store::intents::Intents;
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
 
+use super::probe::{GhCommand, GitCommand, Probe, RexCommand};
 use super::shared::Shared;
 
 /// [debug] Development tools, not a stable interface.
@@ -25,6 +26,21 @@ enum DebugCommand {
     Note {
         #[command(subcommand)]
         command: NoteCommand,
+    },
+    /// [debug] Read-only git calls through the git port.
+    Git {
+        #[command(subcommand)]
+        command: GitCommand,
+    },
+    /// [debug] Read-only gh calls through the gh port.
+    Gh {
+        #[command(subcommand)]
+        command: GhCommand,
+    },
+    /// [debug] Read-only Rex calls through the Rex port.
+    Rex {
+        #[command(subcommand)]
+        command: RexCommand,
     },
 }
 
@@ -51,11 +67,16 @@ enum NoteCommand {
 }
 
 pub fn run(args: Args) -> ExitCode {
+    let command = match args.command {
+        DebugCommand::Note { command } => command,
+        DebugCommand::Git { command } => return Probe::git(command),
+        DebugCommand::Gh { command } => return Probe::gh(command),
+        DebugCommand::Rex { command } => return Probe::rex(command),
+    };
     let dir = match Shared::state_dir() {
         Ok(dir) => dir,
         Err(error) => return Shared::fail(error),
     };
-    let DebugCommand::Note { command } = args.command;
     match command {
         NoteCommand::Set {
             key,
