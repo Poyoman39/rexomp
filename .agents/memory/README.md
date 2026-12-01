@@ -45,6 +45,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`stuck-prepared-worktree.md`](decisions/product/stuck-prepared-worktree.md)
   - [`worktree-token-cost.md`](decisions/product/worktree-token-cost.md)
   - [`worktree-behind-main.md`](decisions/product/worktree-behind-main.md)
+  - [`clean-merged-worktrees.md`](decisions/product/clean-merged-worktrees.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

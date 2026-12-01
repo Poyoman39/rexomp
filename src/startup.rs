@@ -1,5 +1,5 @@
 use crate::rex::{Block, Window};
-use crate::{Result, first_start, git, plugin, prompts, rex, worktree};
+use crate::{Result, first_start, git, github, plugin, prompt, prompts, rex, worktree};
 use std::env;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -95,17 +95,55 @@ pub fn doctor() -> Result<()> {
 
 pub fn clean() -> Result<()> {
     let stale = worktree::stale_tabs()?;
-    if stale.is_empty() {
-        println!("Nothing to clean.");
-        return Ok(());
-    }
     stale
         .iter()
         .try_for_each(|branch| worktree::forget_tab(branch))?;
-    println!(
-        "{} closed outside Rexomp; their links were removed. Reopen them from the preview with Enter.",
-        tabs(stale.len())
-    );
+    if !stale.is_empty() {
+        println!(
+            "{} closed outside Rexomp; their links were removed. Reopen them from the preview with Enter.",
+            tabs(stale.len())
+        );
+    }
+    let merged: Vec<(String, String)> = git::worktrees()?
+        .into_iter()
+        .skip(1)
+        .filter_map(|found| Some((found.branch?, found.path)))
+        .filter(|(branch, _)| github::pr(branch).is_some_and(|pr| pr.is_merged()))
+        .collect();
+    if stale.is_empty() && merged.is_empty() {
+        println!("Nothing to clean.");
+    }
+    merged
+        .iter()
+        .try_for_each(|(branch, path)| clean_merged(branch, path))
+}
+
+fn get_keep_reason(path: &str) -> Option<String> {
+    match (git::uncommitted(path), git::unpushed(path)) {
+        (Err(error), _) => Some(format!("its status cannot be read ({error})")),
+        (Ok(count), _) if count > 0 => Some(format!("it has {count} uncommitted files")),
+        (_, None) => Some("it has no upstream".to_owned()),
+        (_, Some(count)) if count > 0 => Some(format!("it has {count} unpushed commits")),
+        _ => None,
+    }
+}
+
+fn clean_merged(branch: &str, path: &str) -> Result<()> {
+    if let Some(reason) = get_keep_reason(path) {
+        println!("Kept {branch}: its PR is merged but {reason}.");
+        return Ok(());
+    }
+    if !prompt::confirm(&format!(
+        "PR of {branch} is merged. Remove its worktree, branch and tab?"
+    )) {
+        return Ok(());
+    }
+    if let Some(window) = worktree::tab(branch)? {
+        rex::close_window(&window)?;
+    }
+    git::remove_worktree(path, false)?;
+    git::delete_branch(branch)?;
+    println!("Removed {branch}.");
     Ok(())
 }
 

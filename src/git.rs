@@ -110,6 +110,10 @@ pub fn remove_worktree(path: &str, force: bool) -> Result<()> {
     run("git", &[&["worktree", "remove"], flags, &[path]].concat()).map(drop)
 }
 
+pub fn delete_branch(branch: &str) -> Result<()> {
+    run("git", &["branch", "-D", branch]).map(drop)
+}
+
 pub fn branch_config(branch: &str, key: &str) -> Option<String> {
     run(
         "git",
