@@ -99,6 +99,7 @@ pub fn load(files: &[PathBuf]) -> (Definition, Option<String>) {
                     views: Default::default(),
                     panels: Default::default(),
                     sources: Default::default(),
+                    styles: Default::default(),
                 });
             (fallback, errors.first().map(ToString::to_string))
         }

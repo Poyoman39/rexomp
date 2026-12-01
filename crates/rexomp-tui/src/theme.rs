@@ -55,9 +55,25 @@ impl Theme {
                     "light-green" => style.fg(Color::LightGreen),
                     "light-magenta" => style.fg(Color::LightMagenta),
                     "light-cyan" => style.fg(Color::LightCyan),
+                    other if other.starts_with("bg:") => {
+                        style.bg(Self::color(&other[3..]).ok_or_else(|| other.to_owned())?)
+                    }
+                    other if other.starts_with('#') => {
+                        style.fg(Self::color(other).ok_or_else(|| other.to_owned())?)
+                    }
                     other => return Err(other.to_owned()),
                 })
             })
+    }
+
+    /// `#rrggbb` or a color token (`cyan`, `dark-gray`, …).
+    fn color(spec: &str) -> Option<Color> {
+        if let Some(hex) = spec.strip_prefix('#') {
+            let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+            return (hex.len() == 6)
+                .then(|| Some(Color::Rgb(channel(0)?, channel(2)?, channel(4)?)))?;
+        }
+        Self::style(spec).ok().and_then(|style| style.fg)
     }
 
     /// A style known to be valid (definitions are validated before use).

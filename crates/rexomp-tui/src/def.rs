@@ -78,6 +78,9 @@ pub struct Definition {
     pub panels: BTreeMap<String, Panel>,
     #[serde(default)]
     pub sources: BTreeMap<String, CommandSource>,
+    /// Named styles the renderer uses: `selected` (the focused row), `selected_inactive`.
+    #[serde(default)]
+    pub styles: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -721,15 +724,34 @@ impl Definitions {
                 ),
             }
         }
+        let mut styles = BTreeMap::new();
+        for (name, value) in merged
+            .get("styles")
+            .and_then(Value::as_table)
+            .cloned()
+            .unwrap_or_default()
+        {
+            match value.as_str() {
+                Some(style) => {
+                    styles.insert(name, style.to_owned());
+                }
+                None => error(
+                    "styles",
+                    &name,
+                    None,
+                    format!("styles.{name}: expected a style string like \"bold bg:#282c38\""),
+                ),
+            }
+        }
         for key in merged
             .keys()
-            .filter(|k| !["version", "views", "panels", "sources"].contains(&k.as_str()))
+            .filter(|k| !["version", "views", "panels", "sources", "styles"].contains(&k.as_str()))
         {
             error(
                 "",
                 "",
                 Some(key),
-                format!("unknown key `{key}` (expected version, views, panels, sources)"),
+                format!("unknown key `{key}` (expected version, views, panels, sources, styles)"),
             );
         }
         let definition = Definition {
@@ -737,6 +759,7 @@ impl Definitions {
             views,
             panels,
             sources,
+            styles,
         };
         for (section, id, needle, message) in Self::check(&definition) {
             error(section, &id, needle.as_deref(), message);
@@ -775,6 +798,16 @@ impl Definitions {
     /// and layouts naming panels that exist.
     fn check(def: &Definition) -> Vec<(&'static str, String, Option<String>, String)> {
         let mut out = Vec::new();
+        for (name, style) in &def.styles {
+            if let Err(token) = crate::theme::Theme::style(style) {
+                out.push((
+                    "styles",
+                    name.clone(),
+                    None,
+                    format!("styles.{name}: unknown style \"{token}\""),
+                ));
+            }
+        }
         for (id, panel) in &def.panels {
             let mut bad = |needle: &str, message: String| {
                 out.push((

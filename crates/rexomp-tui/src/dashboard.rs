@@ -408,6 +408,14 @@ impl Dashboard {
         ))
     }
 
+    /// A style of the definition's `[styles]`.
+    fn named_style(&self, name: &str) -> Style {
+        self.def
+            .styles
+            .get(name)
+            .map_or_else(Style::default, |spec| Theme::get(spec))
+    }
+
     fn segments(segments: &Segments, vars: &PanelVars<'_>, default: Style) -> Line {
         let mut line = Line::new();
         for (text, style) in segments.parts() {
@@ -1505,11 +1513,13 @@ impl Dashboard {
             line.spans.extend(row.line.spans.iter().cloned());
             line.draw(buf, x, y, w, Style::default());
             if let Some(bound) = &row.bound {
-                if self.in_rows && self.row_focus == Some(self.selectable.len()) {
-                    buf.set_style(
-                        Rect::new(x, y, w, 1),
-                        Style::default().add_modifier(ratatui::style::Modifier::REVERSED),
-                    );
+                if self.row_focus == Some(self.selectable.len()) {
+                    let name = if self.in_rows {
+                        "selected"
+                    } else {
+                        "selected_inactive"
+                    };
+                    buf.set_style(Rect::new(x, y, w, 1), self.named_style(name));
                 }
                 self.selectable.push(bound.clone());
                 self.hits.push(Hit {

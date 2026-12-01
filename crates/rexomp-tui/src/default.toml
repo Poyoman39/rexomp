@@ -3,6 +3,12 @@
 # ~/.config/rexomp/dashboard/dashboard.toml (or projects/<project>.toml): `/rx-dashboard` does it.
 version = 1
 
+# The focused row: a dark tint and bold, each span keeping its own color (rexomp 0.16);
+# a row selected in a zone without the keyboard focus is bold only.
+[styles]
+selected = "bold bg:#282c38"
+selected_inactive = "bold"
+
 [views.master]
 frame = "rounded"
 # Pings held when the master opened (inbox.on_open = "hold"): i hands them over now.
