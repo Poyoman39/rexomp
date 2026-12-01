@@ -64,6 +64,7 @@ struct Arguments {
     command: Option<String>,
     path: Option<String>,
     i: Option<String>,
+    content: Option<String>,
 }
 
 fn get_dir(worktree: &Path) -> Option<PathBuf> {
@@ -189,4 +190,42 @@ pub fn read_todo(worktree: &Path) -> Option<Vec<Item>> {
                 .flat_map(|phase| phase.tasks)
                 .collect()
         })
+}
+
+pub fn read_screenshots(worktree: &Path) -> Vec<PathBuf> {
+    read_text(worktree)
+        .and_then(|text| {
+            parse_messages(&text)
+                .filter(|message| message.role.as_deref() == Some("assistant"))
+                .flat_map(|message| message.content.into_iter().rev())
+                .filter(|content| {
+                    content.kind.as_deref() == Some("toolCall")
+                        && content.name.as_deref() == Some("write")
+                })
+                .filter_map(|content| content.arguments)
+                .find(|arguments| {
+                    arguments
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| path.starts_with("agent://"))
+                })?
+                .content
+        })
+        .map(|report| {
+            report
+                .split_whitespace()
+                .map(|word| {
+                    word.trim_matches(|character: char| {
+                        !character.is_alphanumeric() && character != '/'
+                    })
+                })
+                .filter(|word| {
+                    [".png", ".jpg", ".jpeg"]
+                        .iter()
+                        .any(|extension| word.to_lowercase().ends_with(extension))
+                })
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
 }

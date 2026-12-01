@@ -17,6 +17,7 @@ const PROGRESS: char = '\u{f0756}';
 const DONE: char = '\u{f0718}';
 const CHANGES: char = '\u{f0cb6}';
 const TASKS: char = '\u{f040d}';
+const SCREENSHOTS: char = '\u{f0eb9}';
 
 fn heading(title: String, icon: char, icons: bool) -> Row {
     let title = if icons {
@@ -123,12 +124,30 @@ fn summary_sections(summary: &Summary, icons: bool) -> Vec<Vec<Row>> {
         .chain(changes("Staged", &status.staged, Color::Green))
         .chain(changes("Not staged", &status.unstaged, Color::Yellow))
         .chain(changes("Untracked", &untracked, Color::DarkGray));
-    vec![
+    let screenshots = summary
+        .screenshots
+        .first()
+        .map(|_| heading("Screenshots".to_owned(), SCREENSHOTS, icons))
+        .into_iter()
+        .chain(summary.screenshots.iter().map(|path| {
+            Row::Screenshot(
+                Line::from(format!(
+                    " ▸ {}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                )),
+                path.clone(),
+            )
+        }));
+    [
         task.collect(),
         progress.collect(),
+        screenshots.collect(),
         done,
         progress_rows.collect(),
     ]
+    .into_iter()
+    .filter(|section: &Vec<Row>| !section.is_empty())
+    .collect()
 }
 
 fn task_rows(tasks: &[Task], filter: &str, icons: bool) -> Vec<Row> {

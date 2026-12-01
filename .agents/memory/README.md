@@ -39,6 +39,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`review-requests.md`](decisions/product/review-requests.md)
   - [`linked-pr.md`](decisions/product/linked-pr.md)
   - [`issue-row-truncation.md`](decisions/product/issue-row-truncation.md)
+  - [`report-screenshots.md`](decisions/product/report-screenshots.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

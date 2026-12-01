@@ -7,6 +7,7 @@ pub struct Summary {
     pub task: Option<String>,
     pub ticket: Option<String>,
     pub todo: Option<Vec<session::Item>>,
+    pub screenshots: Vec<PathBuf>,
     pub commits: Result<Vec<String>, String>,
     pub stat: String,
     pub prepared: bool,
@@ -24,11 +25,13 @@ pub fn load() -> Result<Summary> {
             )
         },
     );
+    let session_root = root.canonicalize().unwrap_or_else(|_| root.clone());
     Ok(Summary {
         prepared: worktree::is_prepared(&status.branch),
         task: git::branch_config(&status.branch, git::DESCRIPTION),
         ticket: git::branch_config(&status.branch, git::TICKET),
-        todo: session::read_todo(&root.canonicalize().unwrap_or_else(|_| root.clone())),
+        todo: session::read_todo(&session_root),
+        screenshots: session::read_screenshots(&session_root),
         root,
         status,
         commits,
