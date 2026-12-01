@@ -1,7 +1,7 @@
 //! Theme tokens (§18.3): definitions name styles, never raw ANSI. Colors are the terminal's 16
 //! named ones, so the dashboard follows the terminal's own palette (btop look).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -111,6 +111,23 @@ impl Theme {
         ACTIVE_PRESET.store(index.min(PRESETS.len() - 1), Ordering::Relaxed);
     }
 
+    pub fn panel_border(index: usize) -> Style {
+        let rainbow = Self::preset().rainbow;
+        if Self::has_rainbow() && !rainbow.is_empty() {
+            Self::get(rainbow[index % rainbow.len()])
+        } else {
+            Self::border()
+        }
+    }
+
+    pub fn has_rainbow() -> bool {
+        RAINBOW.load(Ordering::Relaxed)
+    }
+
+    pub fn set_rainbow(rainbow: bool) {
+        RAINBOW.store(rainbow, Ordering::Relaxed);
+    }
+
     fn named(token: &str) -> Option<Color> {
         let token = match token {
             "error" => "red",
@@ -181,6 +198,8 @@ const KIND_TOKENS: [(&str, &str); 13] = [
 
 static ACTIVE_PRESET: AtomicUsize = AtomicUsize::new(0);
 
+static RAINBOW: AtomicBool = AtomicBool::new(false);
+
 pub struct Preset {
     pub name: &'static str,
     pub colors: [Color; 13],
@@ -191,6 +210,7 @@ pub struct Preset {
     pub section_title: &'static str,
     pub selected: &'static str,
     pub selected_inactive: &'static str,
+    pub rainbow: &'static [&'static str],
 }
 
 const NAMED_COLORS: [Color; 13] = [
@@ -224,6 +244,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold light-magenta",
         selected: "bold bg:#282c38",
         selected_inactive: "bold",
+        rainbow: &["cyan", "magenta", "green", "yellow", "blue", "red"],
     },
     Preset {
         name: "classic",
@@ -235,6 +256,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold yellow",
         selected: "bold bg:#282c38",
         selected_inactive: "bold",
+        rainbow: &["cyan", "light-magenta", "yellow", "light-green"],
     },
     Preset {
         name: "tokyo-night",
@@ -260,6 +282,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold magenta",
         selected: "bold bg:#283457",
         selected_inactive: "bold bg:#1f2335",
+        rainbow: &["blue", "magenta", "cyan", "green", "light-yellow", "red"],
     },
     Preset {
         name: "catppuccin-mocha",
@@ -285,6 +308,14 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold light-magenta",
         selected: "bold bg:#313244",
         selected_inactive: "bold bg:#181825",
+        rainbow: &[
+            "magenta",
+            "blue",
+            "green",
+            "light-yellow",
+            "light-magenta",
+            "cyan",
+        ],
     },
     Preset {
         name: "gruvbox",
@@ -310,6 +341,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold light-yellow",
         selected: "bold bg:#3c3836",
         selected_inactive: "bold bg:#32302f",
+        rainbow: &["yellow", "green", "cyan", "blue", "magenta", "light-yellow"],
     },
     Preset {
         name: "nord",
@@ -335,6 +367,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold blue",
         selected: "bold bg:#3b4252",
         selected_inactive: "bold bg:#2e3440",
+        rainbow: &["cyan", "blue", "light-green", "magenta", "yellow"],
     },
     Preset {
         name: "monochrome",
@@ -360,6 +393,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold white",
         selected: "bold bg:#303030",
         selected_inactive: "bold bg:#262626",
+        rainbow: &["cyan", "white", "gray", "light-cyan"],
     },
     Preset {
         name: "phosphor",
@@ -385,6 +419,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold light-green",
         selected: "bold bg:#0f3318",
         selected_inactive: "bold bg:#0a2010",
+        rainbow: &["green", "light-green", "cyan", "blue"],
     },
     Preset {
         name: "pistache",
@@ -410,6 +445,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold light-magenta",
         selected: "bold bg:#2e2a48",
         selected_inactive: "bold bg:#221f36",
+        rainbow: &["green", "light-magenta", "yellow", "light-cyan"],
     },
     Preset {
         name: "light",
@@ -435,6 +471,7 @@ pub const PRESETS: [Preset; 10] = [
         section_title: "bold light-magenta",
         selected: "bold bg:#eee8d5",
         selected_inactive: "bold bg:#f5efdc",
+        rainbow: &["blue", "magenta", "cyan", "green", "light-yellow", "red"],
     },
 ];
 

@@ -21,7 +21,7 @@ type DemoTerminal = Terminal<CrosstermBackend<io::Stdout>>;
 
 pub fn run_theme_demo() -> io::Result<()> {
     Theme::set_preset(0);
-    let mut dash = Dashboard::new(build_definition(0)?, "master", "theme demo");
+    let mut dash = Dashboard::new(build_definition()?, "master", "theme demo");
     let samples: HashMap<String, SourceData> =
         serde_json::from_str(SAMPLES).map_err(io::Error::other)?;
     let fetched_at = now_ms().saturating_sub(120_000);
@@ -71,9 +71,13 @@ fn step(terminal: &mut DemoTerminal, dash: &mut Dashboard) -> io::Result<bool> {
     match key.code {
         KeyCode::Char('q') | KeyCode::Esc => Ok(false),
         KeyCode::Char(digit) if digit.is_ascii_digit() => {
-            let index = (digit.to_digit(10).unwrap_or(1) as usize + 9) % 10;
-            Theme::set_preset(index);
-            dash.set_definition(build_definition(index)?);
+            Theme::set_preset((digit.to_digit(10).unwrap_or(1) as usize + 9) % 10);
+            dash.set_definition(build_definition()?);
+            Ok(true)
+        }
+        KeyCode::Char('r') => {
+            Theme::set_rainbow(!Theme::has_rainbow());
+            dash.set_definition(build_definition()?);
             Ok(true)
         }
         KeyCode::Up => {
@@ -88,10 +92,19 @@ fn step(terminal: &mut DemoTerminal, dash: &mut Dashboard) -> io::Result<bool> {
     }
 }
 
-fn build_definition(index: usize) -> io::Result<Definition> {
-    let preset = &PRESETS[index];
+fn build_definition() -> io::Result<Definition> {
+    let preset = Theme::preset();
+    let index = PRESETS
+        .iter()
+        .position(|candidate| candidate.name == preset.name)
+        .unwrap_or(0);
+    let mode = if Theme::has_rainbow() {
+        "rainbow"
+    } else {
+        "single"
+    };
     let layer = format!(
-        "[styles]\nselected = \"{selected}\"\nselected_inactive = \"{inactive}\"\n\n[views.master.header]\nleft = \" theme {number} {name}\"\nright = \"1-9 0 theme · ↑↓ row · q quit \"\n",
+        "[styles]\nselected = \"{selected}\"\nselected_inactive = \"{inactive}\"\n\n[views.master.header]\nleft = \" theme {number} {name} · {mode}\"\nright = \"1-9 0 theme · r rainbow · ↑↓ row · q quit \"\n",
         selected = preset.selected,
         inactive = preset.selected_inactive,
         number = (index + 1) % 10,

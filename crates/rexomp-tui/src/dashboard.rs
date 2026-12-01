@@ -98,7 +98,7 @@ struct Built {
     frame: bool,
     /// No title and no border: only the content (`frame = "none"`).
     bare: bool,
-    border: Style,
+    border: Option<Style>,
     title_style: Style,
     header: Option<Line>,
     /// A table's column labels.
@@ -360,6 +360,14 @@ impl Dashboard {
         }
         let mut number = 0usize;
         let mut d_number = 0usize;
+        let placed: Vec<(Built, Rect)> = placed
+            .into_iter()
+            .enumerate()
+            .map(|(index, (built, rect))| {
+                let border = built.border.or_else(|| Some(Theme::panel_border(index)));
+                (Built { border, ..built }, rect)
+            })
+            .collect();
         for (built, rect) in &placed {
             self.draw_panel(built, *rect, buf, &mut number, &mut d_number, now);
         }
@@ -842,10 +850,7 @@ impl Dashboard {
             title_text,
             frame,
             bare,
-            border: panel
-                .border
-                .as_deref()
-                .map_or_else(Theme::border, Theme::get),
+            border: panel.border.as_deref().map(Theme::get),
             title_style: panel
                 .title_style
                 .as_deref()
@@ -1750,31 +1755,28 @@ impl Dashboard {
 
     /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯` (eclips).
     fn frame(built: &Built, rect: Rect, buf: &mut Buffer) {
+        let border = built.border.unwrap_or_else(Theme::border);
         let (x, w) = (rect.x, usize::from(rect.width));
         let last_y = rect.y + rect.height - 1;
         let title = text::cut(&built.title_text, w.saturating_sub(4));
         let mut top = Line::new();
-        top.push("╭─", built.border)
+        top.push("╭─", border)
             .push(format!("{title} "), built.title_style)
             .push(
                 format!(
                     "{}╮",
                     "─".repeat(w.saturating_sub(3 + text::width(&title) + 1))
                 ),
-                built.border,
+                border,
             );
         top.draw(buf, x, rect.y, rect.width, Style::default());
         for y in rect.y + 1..last_y {
             Line::new()
-                .push("│", built.border)
+                .push("│", border)
                 .draw(buf, x, y, 1, Style::default());
-            Line::new().push("│", built.border).draw(
-                buf,
-                x + rect.width - 1,
-                y,
-                1,
-                Style::default(),
-            );
+            Line::new()
+                .push("│", border)
+                .draw(buf, x + rect.width - 1, y, 1, Style::default());
         }
         let hint = built
             .hint
@@ -1786,7 +1788,7 @@ impl Dashboard {
             .map(|f| f.plain().trim().to_owned())
             .filter(|f| !f.is_empty());
         let mut bottom = Line::new();
-        bottom.push("╰─", built.border);
+        bottom.push("╰─", border);
         let room = w.saturating_sub(5);
         let mut used = 0;
         if hint.is_some() || footer.is_some() {
@@ -1807,7 +1809,7 @@ impl Dashboard {
         }
         bottom.push(
             format!("{}╯", "─".repeat(w.saturating_sub(3 + used))),
-            built.border,
+            border,
         );
         bottom.draw(buf, x, last_y, rect.width, Style::default());
     }
