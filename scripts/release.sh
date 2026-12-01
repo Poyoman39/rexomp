@@ -28,6 +28,10 @@ rm -rf target/distrib
 dist build --artifacts=all --tag="$tag" \
   --target aarch64-apple-darwin --target x86_64-apple-darwin \
   --target aarch64-unknown-linux-gnu --target x86_64-unknown-linux-gnu
+cat scripts/install-dependencies.sh >> target/distrib/rexomp-installer.sh
+installer_sum=$(cd target/distrib && shasum -a 256 rexomp-installer.sh)
+awk -v line="$installer_sum" '$2 == "rexomp-installer.sh" || $2 == "*rexomp-installer.sh" { print line; next } { print }' target/distrib/sha256.sum > target/distrib/sha256.sum.new
+mv target/distrib/sha256.sum.new target/distrib/sha256.sum
 manifest=$(mktemp)
 dist manifest --artifacts=all --output-format=json --no-local-paths --tag="$tag" > "$manifest"
 mv "$manifest" target/distrib/dist-manifest.json

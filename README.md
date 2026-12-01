@@ -17,7 +17,7 @@
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh | sh
 ```
 
-Needs [Rex](https://www.superlogical.com/rex/docs) and [omp](https://github.com/can1357/oh-my-pi).
+The installer also installs [omp](https://github.com/can1357/oh-my-pi) if it is missing, installs [Rex](https://www.superlogical.com/rex/docs) on Linux or gives its download link on macOS, and recommends [Ardia](https://ardia.dev) for features that need a browser.
 
 ## What it looks like
 
