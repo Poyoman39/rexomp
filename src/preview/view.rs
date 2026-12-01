@@ -39,6 +39,13 @@ fn build_entry_item(entry: &Entry) -> ListItem<'static> {
                     .into_iter()
                     .flat_map(|diffstat| [Span::from("  "), diffstat.dark_gray()]),
             )
+            .chain(
+                entry
+                    .usage
+                    .clone()
+                    .into_iter()
+                    .flat_map(|usage| [Span::from("  "), usage.dark_gray()]),
+            )
             .collect::<Vec<_>>(),
     ))
 }

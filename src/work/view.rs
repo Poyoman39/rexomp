@@ -58,7 +58,11 @@ fn summary_sections(summary: &Summary, icons: bool) -> Vec<Vec<Row>> {
                 .iter()
                 .map(|ticket| text(Line::from(format!(" {ticket}")).dark_gray())),
         );
-    let progress = iter::once(heading("Progress".to_owned(), PROGRESS, icons)).chain(
+    let progress_title = summary.usage.as_ref().map_or_else(
+        || "Progress".to_owned(),
+        |usage| format!("Progress · {usage}"),
+    );
+    let progress = iter::once(heading(progress_title, PROGRESS, icons)).chain(
         summary.todo.as_ref().map_or_else(
             || vec![text(Line::from(" No todo list yet").dark_gray())],
             |items| {

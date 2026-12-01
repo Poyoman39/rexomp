@@ -36,7 +36,7 @@ impl Row {
 }
 
 enum Message {
-    Summary(Result<Summary, String>),
+    Summary(Box<Result<Summary, String>>),
     Pr(Option<Pr>),
     Done(Result<String, String>),
 }
@@ -100,7 +100,7 @@ impl App {
         if !self.loading {
             self.loading = true;
             ui::spawn(&self.sender, || {
-                Message::Summary(summary::load().map_err(|error| error.to_string()))
+                Message::Summary(Box::new(summary::load().map_err(|error| error.to_string())))
             });
         }
         let branch = self
@@ -123,7 +123,7 @@ impl App {
         messages.into_iter().for_each(|message| match message {
             Message::Summary(summary) => {
                 self.loading = false;
-                self.summary = summary;
+                self.summary = *summary;
                 self.rebuild();
             }
             Message::Pr(pr) => self.pr = pr,
