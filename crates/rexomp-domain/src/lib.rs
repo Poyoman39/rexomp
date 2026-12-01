@@ -5,6 +5,7 @@
 
 pub mod calendar;
 pub mod clock;
+pub mod expr;
 pub mod ids;
 pub mod inbox;
 pub mod memory;
