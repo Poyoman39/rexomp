@@ -1,5 +1,5 @@
 ---
-name: rexomp-setup
+name: rx-setup
 description: Use when setting up or changing rexomp's configuration or this project's init, init-cleanup or deploy scripts (rexomp setup agent).
 ---
 # rexomp setup

@@ -4,7 +4,7 @@ argument-hint: [success|cancelled|error]
 ---
 Wrap up this rexomp worker. Result given by the user (may be empty): $ARGUMENTS
 
-1. Check with bash that `$REXOMP_ROLE` is `worker`. If not, stop and say `/wrap` is only for rexomp workers. A worker with an open PR is not done (reviews may still come): `success` needs the PR merged, or no PR at all.
+1. Check with bash that `$REXOMP_ROLE` is `worker`. If not, stop and say `/rx-wrap` is only for rexomp workers. A worker with an open PR is not done (reviews may still come): `success` needs the PR merged, or no PR at all.
 2. Run `gh pr view --json number,url,state` in this worktree.
    - MERGED: fine.
    - OPEN: keep it open (never close a PR). If the result is `success` (the user's, or yours at step 3), stop here and tell the user the PR is not merged yet, so the worker stays until it is; `cancelled` and `error` may wrap with the PR still open.
