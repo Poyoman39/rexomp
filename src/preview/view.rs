@@ -132,7 +132,7 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
     if app.loaded {
         frame.render_stateful_widget(
             List::new(items).highlight_style(if active {
-                Style::new().reversed()
+                Style::new().bg(Color::Rgb(40, 44, 56)).bold()
             } else {
                 Style::new().bold()
             }),
