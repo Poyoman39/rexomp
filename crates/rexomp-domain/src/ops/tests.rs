@@ -344,6 +344,8 @@ fn wrap_op() -> impl Strategy<Value = Op> {
             at
         }),
         (key(), step).prop_map(|(slug, step)| Op::WrapStepDone { slug, step }),
+        (key(), key()).prop_map(|(slug, block)| Op::WorkerTabClosed { slug, block }),
+        (key(), key()).prop_map(|(slug, file)| Op::WorkerTranscript { slug, file }),
         (key(), result, 0..4u64).prop_map(|(slug, result, at)| Op::WorkerWrapped {
             slug,
             result,

@@ -73,6 +73,16 @@ pub enum Op {
         kind: String,
         title: String,
     },
+    /// Rex closed the worker's tab (seen by the core's `rex events`).
+    WorkerTabClosed {
+        slug: String,
+        block: String,
+    },
+    /// The worker's omp transcript, for respawn (pushed by the extension).
+    WorkerTranscript {
+        slug: String,
+        file: String,
+    },
     /// Before the point of no return: stores the result for a resumed run.
     WrapStarted {
         slug: String,
@@ -149,6 +159,8 @@ impl Op {
             Op::WorkerSpawned { .. }
             | Op::WorkerTab { .. }
             | Op::WorkerRenamed { .. }
+            | Op::WorkerTabClosed { .. }
+            | Op::WorkerTranscript { .. }
             | Op::WrapStarted { .. }
             | Op::WrapCommitted { .. }
             | Op::WrapStepDone { .. }
@@ -171,6 +183,8 @@ impl Op {
             Op::WorkerSpawned { .. } => "WorkerSpawned",
             Op::WorkerTab { .. } => "WorkerTab",
             Op::WorkerRenamed { .. } => "WorkerRenamed",
+            Op::WorkerTabClosed { .. } => "WorkerTabClosed",
+            Op::WorkerTranscript { .. } => "WorkerTranscript",
             Op::WrapStarted { .. } => "WrapStarted",
             Op::WrapCommitted { .. } => "WrapCommitted",
             Op::WrapStepDone { .. } => "WrapStepDone",
@@ -310,6 +324,17 @@ impl Reducer {
                 let effect = Self::set(&mut current, (kind.clone(), title.clone()));
                 (worker.kind, worker.title) = current;
                 Ok(effect)
+            }
+            Op::WorkerTabClosed { slug, block } => {
+                let worker = Self::worker(state, slug)?;
+                if worker.block.as_ref() != Some(block) {
+                    return Ok(Effect::Unchanged);
+                }
+                Ok(Self::set(&mut worker.tab, Some("closed".to_owned())))
+            }
+            Op::WorkerTranscript { slug, file } => {
+                let worker = Self::worker(state, slug)?;
+                Ok(Self::set(&mut worker.omp_session_file, Some(file.clone())))
             }
             Op::WrapStarted { slug, result, at } => {
                 let worker = Self::worker(state, slug)?;
