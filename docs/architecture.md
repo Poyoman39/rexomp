@@ -33,7 +33,7 @@ Tags: **[verified]** marks a claim checked against the real tool. **[INFERENCE]*
 16. [Extension API](#16-extension-api)
 17. [UI](#17-ui)
 18. [Customizable dashboard](#18-customizable-dashboard)
-19. [Onboarding (to be redesigned)](#19-onboarding-to-be-redesigned)
+19. [Onboarding](#19-onboarding)
 20. [Testing, CI, release, platforms](#20-testing-ci-release-platforms)
 21. [Migration plan and parity checklist](#21-migration-plan-and-parity-checklist)
 22. [Risks and open questions](#22-risks-and-open-questions)
@@ -2044,7 +2044,8 @@ shape = "records"                             # records | meters | text | lines 
 - `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
 - `rex.panes`;
 - worker view: `worker.task`, `agent.todo`, `git.status`, `git.commits`, `worker.links`, `tasks.zed`;
-- `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin).
+- `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin);
+- `setup.new` (config keys and built-in templates new since the last version the user went through, §19; records `kind` = `setting`|`template`, `name`, `since`, `description`; meta `count`, `seen`).
 
 **Command source protocol**: the executable prints one JSON document on stdout. stderr is logged. Exit ≠ 0 or invalid JSON → `stale`.
 
@@ -2067,11 +2068,12 @@ version = 1
 header = { left = " rexomp · {project}", right = "{source:sync_main|sync}  {now|time}  {source:workers.active|count} active · {source:workers.done_week|count} done · {source:prs|count_open} PR open " }
 [[views.master.layouts]]
 when = "width >= 130"
-root = { row = [ { col = ["active", "done", "deploy"], size = "fill" },
+root = { row = [ { col = ["active", "whats_new", "done", "deploy"], size = "fill" },
                  { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
 [[views.master.layouts]]
 when = "true"
-root = { col = ["active", "done", "deploy", "usage"] }
+root = { col = ["active", "whats_new", "done", "deploy", "usage"] }
+# panels.whats_new: builtin:setup.new, hide_when = "empty", keys o (onboard --pane --new) and x (onboard --dismiss), §19
 
 [panels.active]
 title = "¹ active"
@@ -2233,27 +2235,36 @@ This diff assumes the global file already overrides the layouts. If it does not,
 
 ---
 
-## 19. Onboarding (to be redesigned)
+## 19. Onboarding
 
-Principles only; the detailed UX is OQ-7.
-
-1. **Zero-config first run**: `rexomp` in any git repo inside Rex works with defaults. Missing optional settings never block launch, and there is no prompt in the launch path (P1, P8).
-2. **Detect before asking**:
+1. **First run**: when `$XDG_CONFIG_HOME/rexomp/setup.toml` has no `seen`, the master pane runs only the onboarding TUI, before the dashboard band opens. This overrides the "no prompt in the launch path" principle (P1, P8) for the first run only. Zero-config still holds otherwise: `s` skips everything and records `seen`, `q`/Esc means later (finished steps are kept, the next launch resumes at the first unfinished step). rexomp works with defaults, and missing optional settings never block launch.
+2. **Detect before asking** (`rexomp setup detect --json`):
    - omp model roles (`omp config get modelRoles`);
    - the editor (`$VISUAL`/`$EDITOR`, `zed` on PATH);
    - Zed `.zed/tasks.json` and the worktree directory;
    - the default branch;
    - `gh auth status`;
    - eclips or rexomp 0.x state to import.
-3. **Optional, skippable, resumable**:
-   - `/rx-config [request]` opens the setup agent, which detects first (`rexomp setup detect --json`), proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
+3. **Steps**, in order (step names are these exact strings):
+   - `settings`: the scalar config keys (kinds Str, Bool, Enum; Int, lists, tables and plugins are left to `/rx-config`). Bool toggles, Enum cycles its values, Str is typed inline. Each change is written at once through the `rexomp config set` path (global scope, validated, with history).
+   - `templates`: the built-in dashboard templates, with an instant live preview of the highlighted one by the real renderer. The picked fragments are written through the dashboard staging, `check` and `apply` path with history (§18.6). A template whose command sources fail their dry run is left staged and handed to the dashboard agent to fill the user values.
+   - `theme`: a slot for dashboard themes, designed separately. It renders the placeholder "Dashboard themes: coming in a later version" and is skipped automatically.
+4. **Progress** in `$XDG_CONFIG_HOME/rexomp/setup.toml`:
+
+   ```toml
+   seen = "1.0.0-rc.1"      # last version gone through (finished or skipped); absent = first run
+   done = ["settings"]      # steps finished in the run in progress; cleared when seen is written
+   ```
+
+5. **After an update**, onboarding never blocks. Every config key and built-in template carries a `since` version; the new features are those with `since` > `seen` and <= the running version (semver), so skipping several versions shows all of them. The master dashboard shows the `whats_new` panel (source `builtin:setup.new`, `hide_when = "empty"`) right under `active`, listing them. `o` opens the same onboarding limited to those features in an ask-kind pane beside the master (like `/rx-config`); `x` dismisses. The panel stays until done or dismissed.
+6. **CLI**: `rexomp onboard` (TUI in the current pane, full run, resumes), `rexomp onboard --new` (only the features new since `seen`), `rexomp onboard --dismiss` (writes `seen` = current version, prints one line), `rexomp onboard --pane [--new]` (opens the TUI in an ask-kind pane beside the master and returns at once).
+7. **Agent-driven changes** stay available after onboarding:
+   - `/rx-config [request]` opens the setup agent, which detects first, proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
    - Any role may also read and change settings on the user's request with the `rx-config` skill, through the same CLI (file tools cannot write rexomp's config dir). It supersedes rexomp 0.x's `rexomp-config` skill, which 0.x keeps until the cutover.
    - The setup agent offers the built-in dashboard templates (list, preview, pick) and hands the picked ones to `rexomp dashboard edit`, which writes them through staging, `check` and `apply` (§18.6).
-   - The dashboard shows a dim one-line hint `setup: 2 optional steps` until they are done or dismissed.
-   - Progress is stored in `$XDG_CONFIG_HOME/rexomp/setup.toml`.
-4. **The core asks only what it needs**: user name and language (defaults "the user" and "English").
-5. **Plugins contribute their own steps** through `SetupStep` (§16.3). Notion's agent-driven setup lives in the Notion plugin.
-6. Setup never writes secrets into repo files. Tokens go into env-referenced config or the OS keychain **[INFERENCE: keychain support to be decided with the Notion plugin]**.
+8. **The core asks only what it needs**: user name and language (defaults "the user" and "English").
+9. **Plugins contribute their own steps** through `SetupStep` (§16.3). Notion's agent-driven setup lives in the Notion plugin.
+10. Setup never writes secrets into repo files. Tokens go into env-referenced config or the OS keychain **[INFERENCE: keychain support to be decided with the Notion plugin]**.
 
 ---
 
@@ -2297,7 +2308,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   - The new version runs from the next launch.
   - Running cores of older versions restart when idle at the next handshake (§12.7).
   - Launch packages are version-hashed dirs, so a live omp keeps its own copy.
-- What's new: kept. Shown once in the dashboard status line, with the details in `rexomp whats-new`.
+- What's new: kept. Shown once in the dashboard status line, with the details in `rexomp whats-new`. New settings and templates are shown by the `whats_new` panel (§19).
 - axoupdater's weight (tokio, hyper, image; Study §7) is tracked as OQ-8.
 
 ### 20.4 Platforms
@@ -2401,7 +2412,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 |---|---|---|---|
 | R-I1 | One-command install | 8 | ✅ |
 | R-I2 | Self-update | 8 | ✅ off the hot path |
-| R-I3 | What's new | 8 | ✅ |
+| R-I3 | What's new | 8 | ✅ new settings and templates in the `whats_new` panel (§19) |
 | R-D1 | Session takeover + rename | 5 | ✅ cosmetic label |
 | R-D2 | Relaunch guard | 5 | **replaced** by focus-existing plus several masters |
 | R-D3 | Director agent | 5 | ✅ = master |
@@ -2456,7 +2467,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | OQ-4 | ~~Single-writer core vs P1~~ **closed** | — | Decided: queue-only. Clients append intents; the core is the sole committer; reads overlay pending intents; effects run in the client (§5.1, §12.5) |
 | OQ-5 | ~~Memory location~~ **closed** | Jonas: rexomp is local and never writes repo files | Private state dir only (§6.2, P10) |
 | OQ-6 | Injecting the memory index into the master's context on change | Token cost unknown | Cap the index at 2 KB; measure in phase 5 |
-| OQ-7 | Detailed onboarding UX | Jonas: "to be redesigned" | Principles in §19; design later |
+| OQ-7 | ~~Detailed onboarding UX~~ **closed** | Jonas: "to be redesigned" | Decided: first-run onboarding TUI in the master pane, `whats_new` panel after updates (§19) |
 | OQ-8 | axoupdater weight (about 9 MB release, tokio/hyper/image) | Study §7 | Measure a minimal updater (download + checksum + atomic replace via the dist manifest) in phase 8 |
 | OQ-9 | ~~Shape of the `todo` `tool_result` details~~ **closed** | Observed in phase 5 on omp 19.4.0: `details` is an object with the task lists (for example `completedTasks`) | The extension pushes `details` as is in `agent.report{todo}`; the Work pane (phase 6) reads it |
 | OQ-10 | Rex integration tests in CI | GitHub runners have no Rex **[INFERENCE]** | Local opt-in for now; ask the Rex authors about a headless server |

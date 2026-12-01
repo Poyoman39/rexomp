@@ -53,6 +53,8 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`work-pane-wrap-buttons.md`](decisions/product/work-pane-wrap-buttons.md)
   - [`preview-cache.md`](decisions/product/preview-cache.md)
   - [`dashboard-templates.md`](decisions/product/dashboard-templates.md)
+  - [`onboarding-first-run.md`](decisions/product/onboarding-first-run.md)
+  - [`onboarding-updates.md`](decisions/product/onboarding-updates.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
@@ -70,6 +72,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`command-prompts.md`](decisions/tech/command-prompts.md)
   - [`subagent-panes.md`](decisions/tech/subagent-panes.md)
   - [`rexomp-config-skill.md`](decisions/tech/rexomp-config-skill.md)
+  - [`feature-since-versions.md`](decisions/tech/feature-since-versions.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)
   - [`notion-tickets.md`](knowledge/notion-tickets.md)
