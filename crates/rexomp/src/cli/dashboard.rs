@@ -542,7 +542,7 @@ dashboard/projects/<project>.toml; they merge over the built-in default by id; `
 source; a view's `layouts` replace the default's whole. Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
 [views.master|worker] (master: the dashboard band; worker: the Work pane of each worker tab) header = {{ left, right }}, \
 footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused zone's keys); frame = rounded|rule; \
-band = {{ pct = 10..90 }} (its height once panes open below it); keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
+keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
 root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \"fill\" | N columns | {{ pct, min, max, fit = \"width - need\" }}.\n\n\
 [panels.<id>] title, widget, source, filter (expr), sort = [{{field, order = asc|desc}}], height = {{ min, max = N|\"rows\"|\"rows+N\", priority }}, \
 number_rows, row_keys = digits|d|none, row_action, keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
@@ -636,16 +636,6 @@ data, marked stale.\n\nBuilt-in sources: {builtins}.",
         ));
         out
     }
-}
-
-/// The band height a view asks for (`[views.<view>] band = { pct }`), from the live definition.
-pub(super) fn band_pct(session: &Session, view: &str) -> Option<u8> {
-    let def = Definitions::load(&Definitions::layers(&Files::new(session).live())).ok()?;
-    def.views
-        .get(view)?
-        .band
-        .as_ref()
-        .map(|band| band.pct.clamp(10, 90))
 }
 
 pub(super) fn agent_context(session: &Session) -> String {

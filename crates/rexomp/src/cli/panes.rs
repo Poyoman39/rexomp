@@ -66,9 +66,6 @@ pub enum PaneAction {
         /// Reclaims the same pane on rerun (a subagent's session id).
         #[arg(long)]
         key: Option<String>,
-        /// A band's share of the height once panes open below it (percent, 10–90).
-        #[arg(long, value_parser = clap::value_parser!(u8).range(10..=90))]
-        band_pct: Option<u8>,
         #[arg(last = true, required = true)]
         cmd: Vec<String>,
     },
@@ -172,7 +169,6 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
             kind,
             label,
             key,
-            band_pct,
             cmd,
         } => {
             let anchor = anchor()?;
@@ -189,7 +185,6 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
                         key,
                         argv: cmd,
                         cwd: cwd(),
-                        band_pct,
                     };
                     let opened = LayoutExec::open(ctx, &spec)?;
                     if opened.how != How::Opened {
