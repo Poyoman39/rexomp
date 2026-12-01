@@ -12,6 +12,14 @@ dashboard = "@rexomp-dashboard"
 [spawn]
 branch_template = "{slug}"
 
+[worker]
+# A reopened worker resumes with this note as silent context ("message" sends it, starting a turn).
+respawn_note = "silent"
+
+[inbox]
+# Pings waiting when a master opens join its context for the next message; "deliver" starts a turn.
+on_open = "hold"
+
 [worktree]
 location = "auto"
 

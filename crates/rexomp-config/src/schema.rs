@@ -46,6 +46,14 @@ pub(crate) const ROOT: &[(&str, Kind)] = &[
     ),
     ("spawn", Kind::Table(&[("branch_template", Kind::Str)])),
     (
+        "worker",
+        Kind::Table(&[("respawn_note", Kind::Enum(&["silent", "message"]))]),
+    ),
+    (
+        "inbox",
+        Kind::Table(&[("on_open", Kind::Enum(&["hold", "deliver"]))]),
+    ),
+    (
         "worktree",
         Kind::Table(&[
             ("location", Kind::Enum(&["auto", "sibling", "zed"])),
