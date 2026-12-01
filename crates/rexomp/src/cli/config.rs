@@ -138,31 +138,11 @@ fn project_at(dir: &Path) -> Project {
     }
 }
 
-/// The main checkout holding `dir` (§12.4), found from `.git` files without running git.
+/// The main checkout holding `dir` (§12.4).
 fn discover(dir: &Path) -> Option<Project> {
-    let dir = fs::canonicalize(dir).ok()?;
-    let (top, dot_git) = dir
-        .ancestors()
-        .map(|ancestor| (ancestor, ancestor.join(".git")))
-        .find(|(_, dot_git)| dot_git.exists())?;
-    let git_dir = if dot_git.is_dir() {
-        dot_git
-    } else {
-        let pointer = fs::read_to_string(&dot_git).ok()?;
-        top.join(pointer.strip_prefix("gitdir:")?.trim())
-    };
-    let common = match fs::read_to_string(git_dir.join("commondir")) {
-        Ok(common) => git_dir.join(common.trim()),
-        Err(_) => git_dir,
-    };
-    let common = fs::canonicalize(common).ok()?;
-    if common.file_name()? != ".git" {
-        return None;
-    }
-    let root = common.parent()?.to_path_buf();
-    Some(Project {
-        name: name(&root),
-        root,
+    rexomp_store::paths::Project::discover(dir).map(|project| Project {
+        root: project.root,
+        name: project.name,
     })
 }
 
