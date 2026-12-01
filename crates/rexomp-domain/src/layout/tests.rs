@@ -24,6 +24,7 @@ fn row(pane_id: &str, block: &str, kind: PaneKind) -> Pane {
         child_pgid: None,
         owner_pid: None,
         created_at: 0,
+        band_pct: None,
     }
 }
 
@@ -32,6 +33,7 @@ fn req(kind: PaneKind, key: Option<&str>) -> OpenReq {
         anchor: ANCHOR.to_owned(),
         kind,
         key: key.map(str::to_owned),
+        band_pct: None,
     }
 }
 
@@ -97,7 +99,8 @@ impl World {
     }
 
     fn band(&mut self) {
-        let ops = Layout::plan_band(&self.sim.view(), &self.panes, ANCHOR).unwrap();
+        let ops =
+            Layout::plan_band(&self.sim.view(), &self.panes, ANCHOR, Layout::BAND_PCT).unwrap();
         if let Some(op) = ops.first() {
             let block = self.sim.apply(op).unwrap().unwrap();
             self.panes.push(row("band", &block, PaneKind::Band));
@@ -371,7 +374,7 @@ fn the_band_goes_above_one_child_or_around_several() {
     world.open(PaneKind::Agent, None);
     let child = world.panes[0].block.clone();
     assert_eq!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap(),
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Layout::BAND_PCT).unwrap(),
         [LayoutOp::Split {
             target: child,
             side: Side::Above,
@@ -379,7 +382,7 @@ fn the_band_goes_above_one_child_or_around_several() {
         }]
     );
     world.open(PaneKind::Service, None);
-    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap();
+    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Layout::BAND_PCT).unwrap();
     assert!(matches!(
         ops.as_slice(),
         [LayoutOp::NewSplit {
@@ -392,9 +395,40 @@ fn the_band_goes_above_one_child_or_around_several() {
     world.band();
     world.check();
     assert!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR)
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Layout::BAND_PCT)
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn a_band_alone_takes_the_right_column_then_keeps_its_own_share_above_new_panes() {
+    let mut world = World::new();
+    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, 60).unwrap();
+    assert!(matches!(
+        ops.as_slice(),
+        [LayoutOp::Split {
+            side: Side::Right,
+            ..
+        }]
+    ));
+    let block = world.sim.apply(&ops[0]).unwrap().unwrap();
+    let mut band = row("band", &block, PaneKind::Band);
+    band.band_pct = Some(60);
+    world.panes.push(band);
+    assert_eq!(
+        Layout::plan_open(
+            &world.sim.view(),
+            &world.panes,
+            &req(PaneKind::Service, None),
+            0
+        )
+        .unwrap(),
+        [LayoutOp::Split {
+            target: block,
+            side: Side::Below,
+            ratio: 40,
+        }]
     );
 }
 

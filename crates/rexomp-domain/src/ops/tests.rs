@@ -120,6 +120,7 @@ fn pane(id: &str, state: PaneState) -> Pane {
         child_pgid: None,
         owner_pid: None,
         created_at: 0,
+        band_pct: None,
     }
 }
 

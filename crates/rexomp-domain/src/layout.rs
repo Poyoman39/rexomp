@@ -185,6 +185,8 @@ pub struct OpenReq {
     pub kind: PaneKind,
     /// Reclaims the same pane on rerun (a subagent's session id).
     pub key: Option<String>,
+    /// A band's height share; `BAND_PCT` when unset.
+    pub band_pct: Option<u8>,
 }
 
 /// One Rex action. The executor adds the label and the host command (§13.4).
@@ -340,7 +342,12 @@ impl Layout {
         now: u64,
     ) -> Result<Vec<LayoutOp>, PlanError> {
         let Some(column) = Self::column(req.kind) else {
-            return Self::plan_band(view, panes, &req.anchor);
+            return Self::plan_band(
+                view,
+                panes,
+                &req.anchor,
+                req.band_pct.unwrap_or(Self::BAND_PCT),
+            );
         };
         if let Some(reuse) = Self::reusable(view, panes, req, now) {
             return Ok(vec![reuse]);
@@ -354,7 +361,7 @@ impl Layout {
                 Some(band) => LayoutOp::Split {
                     target: band.block.clone(),
                     side: Side::Below,
-                    ratio: 100 - Self::BAND_PCT,
+                    ratio: 100 - band.band_pct.unwrap_or(Self::BAND_PCT).clamp(10, 90),
                 },
                 None => LayoutOp::Split {
                     target: req.anchor.clone(),
@@ -440,7 +447,9 @@ impl Layout {
         view: &RexView,
         panes: &[Pane],
         anchor: &str,
+        pct: u8,
     ) -> Result<Vec<LayoutOp>, PlanError> {
+        let pct = pct.clamp(10, 90);
         let tree = view
             .tree_of(anchor)
             .ok_or_else(|| PlanError::AnchorMissing(anchor.to_owned()))?;
@@ -460,19 +469,19 @@ impl Layout {
             [only] => LayoutOp::Split {
                 target: (*only).to_owned(),
                 side: Side::Above,
-                ratio: Self::BAND_PCT,
+                ratio: pct,
             },
             [first, ..] => match tree.split_holding(&blocks) {
                 Some(split) => LayoutOp::NewSplit {
                     anchor: split.to_owned(),
                     dir: Dir::Vertical,
                     side: Place::Before,
-                    ratio: Some(f64::from(Self::BAND_PCT) / 100.0),
+                    ratio: Some(f64::from(pct) / 100.0),
                 },
                 None => LayoutOp::Split {
                     target: (*first).to_owned(),
                     side: Side::Above,
-                    ratio: Self::BAND_PCT,
+                    ratio: pct,
                 },
             },
         };
