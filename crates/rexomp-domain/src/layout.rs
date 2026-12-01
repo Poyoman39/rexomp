@@ -351,46 +351,57 @@ impl Layout {
             }]);
         }
         let op = match (column, children.band) {
-            (Column::L, _) => Self::plan_agent_column(tree, &children, &req.anchor),
+            (Column::L, band) => LayoutOp::Split {
+                target: req.anchor.clone(),
+                side: Side::Right,
+                ratio: if band.is_none() && children.r.is_empty() {
+                    Self::AGENT_COLUMN_PERCENT
+                } else {
+                    50
+                },
+            },
             (Column::R, Some(band)) => LayoutOp::Split {
                 target: band.block.clone(),
                 side: Side::Below,
                 ratio: 50,
             },
-            (Column::R, None) => LayoutOp::Split {
-                target: req.anchor.clone(),
-                side: Side::Right,
-                ratio: 50,
-            },
+            (Column::R, None) => Self::plan_right_area(tree, &children, &req.anchor),
         };
         Ok(vec![op])
     }
 
-    fn plan_agent_column(tree: &Node, children: &Children<'_>, anchor: &str) -> LayoutOp {
+    fn plan_right_area(tree: &Node, children: &Children<'_>, anchor: &str) -> LayoutOp {
+        let agents: Vec<&str> = children.l.iter().map(|(p, _)| p.block.as_str()).collect();
+        let Some(first) = agents.first() else {
+            return LayoutOp::Split {
+                target: anchor.to_owned(),
+                side: Side::Right,
+                ratio: 50,
+            };
+        };
         let area: Vec<&str> = std::iter::once(anchor)
-            .chain(children.band.map(|p| p.block.as_str()))
-            .chain(children.r.iter().map(|(p, _)| p.block.as_str()))
+            .chain(agents.iter().copied())
             .collect();
         match tree.split_holding(&area) {
             Some(split) => LayoutOp::NewSplit {
                 anchor: split.to_owned(),
                 dir: Dir::Horizontal,
                 side: Place::After,
-                ratio: Some(Self::AREA_SHARE),
+                ratio: None,
             },
             None => LayoutOp::Split {
-                target: anchor.to_owned(),
+                target: (*first).to_owned(),
                 side: Side::Right,
-                ratio: Self::AGENT_COLUMN_PERCENT,
+                ratio: 50,
             },
         }
     }
 
-    /// Equal shares (Spec §4.2 rule 5, simplified): the agent column keeps
-    /// [`Self::AGENT_COLUMN_PERCENT`] of the width at the right edge, the anchor and the right
-    /// area share the rest equally, and every pane of a column the same height, the band counting
-    /// as one pane on top of the right column. Ratios are the before part's leaf count over all
-    /// leaves, so Rex's rounding leaves any spare cell to the first pane.
+    /// Equal shares (Spec §4.2 rule 5, simplified): the agent column sits right of the anchor
+    /// with [`Self::AGENT_COLUMN_PERCENT`] of the width, the anchor and the right area share the
+    /// rest equally, and every pane of a column the same height, the band counting as one pane
+    /// on top of the right column. Ratios are the before part's leaf count over all leaves, so
+    /// Rex's rounding leaves any spare cell to the first pane.
     pub fn plan_equalize(view: &RexView, panes: &[Pane], anchor: &str) -> Vec<LayoutOp> {
         let Some(tree) = view.tree_of(anchor) else {
             return Vec::new();
@@ -400,6 +411,7 @@ impl Layout {
         let r: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
         let band = children.band.map(|p| p.block.as_str());
         let right: Vec<&str> = r.iter().copied().chain(band).collect();
+        let area = if l.is_empty() { 1.0 } else { Self::AREA_SHARE };
         let inside = |set: &[&str], side: &[&str]| side.iter().all(|b| set.contains(b));
         let mut splits = Vec::new();
         tree.splits(&mut splits);
@@ -419,13 +431,23 @@ impl Layout {
                         Some(1.0 / (1 + r.len()) as f64)
                     }
                     Dir::Horizontal
-                        if after.len() == l.len()
-                            && inside(&l, after)
-                            && before.contains(&anchor) =>
+                        if before == [anchor] && after.len() == l.len() && inside(&l, after) =>
                     {
-                        Some(Self::AREA_SHARE)
+                        if right.is_empty() {
+                            Some(area)
+                        } else {
+                            Some((area / 2.0) / (1.0 - area / 2.0))
+                        }
                     }
-                    Dir::Horizontal if before == [anchor] && inside(&right, after) => Some(0.5),
+                    Dir::Horizontal
+                        if before.contains(&anchor)
+                            && before.len() == l.len() + 1
+                            && before.iter().all(|b| *b == anchor || l.contains(b))
+                            && !after.is_empty()
+                            && inside(&right, after) =>
+                    {
+                        Some(1.0 - area / 2.0)
+                    }
                     _ => None,
                 };
                 target
@@ -456,11 +478,7 @@ impl Layout {
         }
         let blocks: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
         let op = match blocks.as_slice() {
-            [] => LayoutOp::Split {
-                target: anchor.to_owned(),
-                side: Side::Right,
-                ratio: 50,
-            },
+            [] => Self::plan_right_area(tree, &children, anchor),
             [only] => LayoutOp::Split {
                 target: (*only).to_owned(),
                 side: Side::Above,

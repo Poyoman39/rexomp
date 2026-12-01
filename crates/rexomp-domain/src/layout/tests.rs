@@ -204,14 +204,16 @@ impl World {
             area / 2.0
         };
         let anchor_right = anchor.x + anchor.w;
+        assert!(anchor.x.abs() < EPS, "anchor at the left edge");
         assert!((anchor.w - width).abs() < 0.01, "anchor width {}", anchor.w);
         assert!(
             anchor.y.abs() < EPS && (anchor.h - 1.0).abs() < EPS,
             "anchor height"
         );
         assert!(l.iter().all(|agent| {
-            (agent.x - area).abs() < 0.01 && (agent.x + agent.w - 1.0).abs() < EPS
+            (agent.x - anchor_right).abs() < EPS && (agent.w - (1.0 - area)).abs() < 0.01
         }));
+        let agents_right = l.first().map_or(anchor_right, |agent| agent.x + agent.w);
         let below_band = band.map_or(1.0, |band| 1.0 - band.h);
         [(&l, 1.0), (&r, below_band)]
             .iter()
@@ -224,12 +226,13 @@ impl World {
                 }));
                 let sum: f64 = col.iter().map(|rect| rect.h).sum();
                 assert!((sum - total).abs() < EPS, "column fills {sum}");
-                assert!(first.x >= anchor_right - EPS);
             });
-        assert!(r.iter().all(|rect| rect.x + rect.w <= area + EPS));
+        assert!(r.iter().all(|rect| {
+            (rect.x - agents_right).abs() < EPS && (rect.x + rect.w - 1.0).abs() < EPS
+        }));
         if let Some(band) = band {
-            assert!(band.y.abs() < EPS && band.x >= anchor_right - EPS);
-            assert!((band.x + band.w - area).abs() < EPS);
+            assert!(band.y.abs() < EPS && (band.x - agents_right).abs() < EPS);
+            assert!((band.x + band.w - 1.0).abs() < EPS);
             let share = 1.0 / (1 + r.len()) as f64;
             assert!((band.h - share).abs() < 0.01, "band height {}", band.h);
             assert!(r.iter().all(|c| c.y >= band.h - EPS));
@@ -238,7 +241,7 @@ impl World {
 }
 
 #[test]
-fn the_first_agent_opens_a_quarter_wide_column_at_the_right_edge() {
+fn the_first_agent_opens_a_quarter_wide_column_right_of_the_anchor() {
     let mut world = World::new();
     assert_eq!(
         world.open(PaneKind::Agent, None),
@@ -251,6 +254,7 @@ fn the_first_agent_opens_a_quarter_wide_column_at_the_right_edge() {
     world.check();
     let agent = world.rect(&world.panes[0].block);
     assert!((agent.x - 0.75).abs() < EPS && (agent.w - 0.25).abs() < EPS);
+    assert!((world.rect(ANCHOR).w - 0.75).abs() < EPS);
     assert!((agent.h - 1.0).abs() < EPS);
 }
 
@@ -291,7 +295,9 @@ fn closing_an_agent_keeps_the_column_for_the_others() {
         world
             .column(Column::L)
             .iter()
-            .all(|rect| (rect.w - 0.25).abs() < EPS && (rect.h - 0.5).abs() < EPS)
+            .all(|rect| (rect.x - 0.375).abs() < EPS
+                && (rect.w - 0.25).abs() < EPS
+                && (rect.h - 0.5).abs() < EPS)
     );
     world.close("p1");
     world.close("p3");
@@ -356,7 +362,7 @@ fn a_kind_goes_below_the_last_pane_of_its_column() {
 }
 
 #[test]
-fn with_a_band_or_r_panes_the_agent_column_still_goes_to_the_right_edge() {
+fn with_a_band_or_r_panes_the_agent_column_opens_right_of_the_anchor() {
     let mut world = World::new();
     assert_eq!(
         world.open(PaneKind::Service, None),
@@ -368,22 +374,8 @@ fn with_a_band_or_r_panes_the_agent_column_still_goes_to_the_right_edge() {
     );
     world.open(PaneKind::Init, None);
     world.band();
-    let LayoutOp::NewSplit {
-        dir, side, ratio, ..
-    } = world.open(PaneKind::Agent, None)
-    else {
-        panic!("expected a new split");
-    };
     assert_eq!(
-        (dir, side, ratio),
-        (Dir::Horizontal, Place::After, Some(0.75))
-    );
-    world.check();
-    assert!((world.rect(ANCHOR).w - 0.375).abs() < EPS);
-    let mut world = World::new();
-    world.open(PaneKind::Agent, None);
-    assert_eq!(
-        world.open(PaneKind::Service, None),
+        world.open(PaneKind::Agent, None),
         LayoutOp::Split {
             target: ANCHOR.to_owned(),
             side: Side::Right,
@@ -391,6 +383,27 @@ fn with_a_band_or_r_panes_the_agent_column_still_goes_to_the_right_edge() {
         }
     );
     world.check();
+    assert!((world.rect(ANCHOR).w - 0.375).abs() < EPS);
+    let agent = world.rect(&world.panes[3].block);
+    assert!((agent.x - 0.375).abs() < EPS && (agent.w - 0.25).abs() < EPS);
+}
+
+#[test]
+fn an_r_pane_opened_after_agents_goes_right_of_the_agent_column() {
+    let mut world = World::new();
+    world.open(PaneKind::Agent, None);
+    world.open(PaneKind::Agent, None);
+    let LayoutOp::NewSplit {
+        dir, side, ratio, ..
+    } = world.open(PaneKind::Service, None)
+    else {
+        panic!("expected a new split");
+    };
+    assert_eq!((dir, side, ratio), (Dir::Horizontal, Place::After, None));
+    world.check();
+    let service = world.rect(&world.panes[2].block);
+    assert!((service.x - 0.625).abs() < EPS && (service.w - 0.375).abs() < EPS);
+    assert!((service.h - 1.0).abs() < EPS);
 }
 
 #[test]
@@ -455,14 +468,17 @@ fn reuse_prefers_the_own_key_then_the_pane_done_first() {
 fn the_band_goes_above_one_r_pane_or_around_several() {
     let mut world = World::new();
     world.open(PaneKind::Agent, None);
-    assert_eq!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap(),
-        [LayoutOp::Split {
-            target: ANCHOR.to_owned(),
-            side: Side::Right,
-            ratio: 50,
+    assert!(matches!(
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR)
+            .unwrap()
+            .as_slice(),
+        [LayoutOp::NewSplit {
+            dir: Dir::Horizontal,
+            side: Place::After,
+            ratio: None,
+            ..
         }]
-    );
+    ));
     world.open(PaneKind::Service, None);
     let child = world.panes[1].block.clone();
     assert_eq!(
@@ -543,9 +559,10 @@ fn step() -> impl Strategy<Value = Step> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// §13.6: the agent column rightmost, 25 % wide and full height, the anchor and the right
-    /// area sharing the rest, equal heights per column with the band as one more pane on top of
-    /// R, reuse only within 12 s (asserted in `World::open`), and no label read.
+    /// §13.6: the anchor leftmost and full height, the agent column right next to it, 25 % wide
+    /// and full height, the right area after it sharing the rest equally with the anchor, equal
+    /// heights per column with the band as one more pane on top of R, reuse only within 12 s
+    /// (asserted in `World::open`), and no label read.
     #[test]
     fn random_open_done_close_sequences_keep_the_layout_invariants(
         steps in proptest::collection::vec(step(), 1..40)
