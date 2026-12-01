@@ -1,0 +1,598 @@
+use std::io;
+use std::iter;
+
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use semver::Version;
+
+use crate::shell::now_ms;
+use crate::templates::{PanelTemplate, TEMPLATES};
+use crate::text::{Line, clean, fit, width};
+use crate::theme::Theme;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub path: String,
+    pub since: String,
+    pub choice: SettingChoice,
+    pub current: Option<String>,
+    pub detected: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingChoice {
+    Text,
+    Bool,
+    Enum(Vec<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Feature {
+    pub kind: &'static str,
+    pub name: String,
+    pub since: String,
+    pub description: String,
+}
+
+pub trait OnboardingHost {
+    fn set(&mut self, path: &str, raw: &str) -> Result<String, String>;
+    fn apply_templates(&mut self, names: &[&str]) -> Result<String, String>;
+    fn mark_done(&mut self, step: &str);
+    fn finish(&mut self);
+}
+
+pub struct OnboardingInput {
+    pub settings: Vec<Setting>,
+    pub templates: Vec<&'static PanelTemplate>,
+    pub done: Vec<String>,
+    pub installed: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Finished,
+    Skipped,
+    Later,
+}
+
+pub fn get_new_features(seen: &str, current: &str, keys: &[(String, String)]) -> Vec<Feature> {
+    let bounds = Version::parse(seen).ok().zip(Version::parse(current).ok());
+    let is_new = |since: &str| {
+        bounds
+            .as_ref()
+            .zip(Version::parse(since).ok())
+            .is_some_and(|((seen, current), since)| since > *seen && since <= *current)
+    };
+    keys.iter()
+        .filter(|(_, since)| is_new(since))
+        .map(|(path, since)| Feature {
+            kind: "setting",
+            name: path.clone(),
+            since: since.clone(),
+            description: path
+                .rsplit_once('.')
+                .map(|(table, _)| table.to_owned())
+                .unwrap_or_default(),
+        })
+        .chain(
+            TEMPLATES
+                .iter()
+                .filter(|template| is_new(template.since))
+                .map(|template| Feature {
+                    kind: "template",
+                    name: template.name.to_owned(),
+                    since: template.since.to_owned(),
+                    description: template.description.to_owned(),
+                }),
+        )
+        .collect()
+}
+
+pub fn run(input: OnboardingInput, host: &mut dyn OnboardingHost) -> io::Result<Outcome> {
+    let mut wizard = Wizard::new(input);
+    if wizard.is_over() {
+        host.finish();
+        return Ok(Outcome::Finished);
+    }
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    terminal.hide_cursor()?;
+    let result = wizard.run(&mut terminal, host);
+    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    let _ = terminal.show_cursor();
+    let _ = disable_raw_mode();
+    result
+}
+
+struct Step {
+    name: &'static str,
+    title: &'static str,
+    footer: &'static str,
+    rows: fn(&Wizard) -> usize,
+    press: fn(&mut Wizard, KeyCode, &mut dyn OnboardingHost) -> Option<Outcome>,
+    draw: fn(&mut Wizard, Rect, &mut Buffer, u64),
+}
+
+const STEPS: [Step; 3] = [
+    Step {
+        name: "settings",
+        title: "Settings",
+        footer: "↑↓ move · ⏎ change/next · s skip all · q later",
+        rows: |wizard| wizard.settings.len() + usize::from(!wizard.settings.is_empty()),
+        press: Wizard::press_settings,
+        draw: Wizard::draw_settings,
+    },
+    Step {
+        name: "templates",
+        title: "Dashboard templates",
+        footer: "↑↓ move · ␣ pick · ⏎ apply/next · s skip all · q later",
+        rows: |wizard| wizard.templates.len(),
+        press: Wizard::press_templates,
+        draw: Wizard::draw_templates,
+    },
+    Step {
+        name: "theme",
+        title: "Dashboard themes: coming in a later version",
+        footer: "s skip all · q later",
+        rows: |_| 0,
+        press: |_, _, _| None,
+        draw: |_, _, _, _| {},
+    },
+];
+
+const INPUT_FOOTER: &str = "⏎ confirm · esc cancel";
+
+struct Preview {
+    cursor: usize,
+    area: Rect,
+    buffer: Result<Buffer, String>,
+}
+
+struct Wizard {
+    settings: Vec<Setting>,
+    templates: Vec<&'static PanelTemplate>,
+    installed: Vec<String>,
+    done: Vec<String>,
+    picked: Vec<bool>,
+    step: usize,
+    cursor: usize,
+    input: Option<String>,
+    status: Option<Result<String, String>>,
+    preview: Option<Preview>,
+}
+
+fn get_effective(setting: &Setting) -> Option<&str> {
+    setting.current.as_deref().or(setting.detected.as_deref())
+}
+
+fn get_next_value(setting: &Setting) -> Option<String> {
+    let effective = get_effective(setting);
+    match &setting.choice {
+        SettingChoice::Text => None,
+        SettingChoice::Bool => Some((effective != Some("true")).to_string()),
+        SettingChoice::Enum(values) => values
+            .iter()
+            .position(|value| Some(value.as_str()) == effective)
+            .map_or(values.first(), |index| {
+                values.get((index + 1) % values.len())
+            })
+            .cloned(),
+    }
+}
+
+fn get_offset(cursor: usize, height: u16) -> usize {
+    (cursor + 1).saturating_sub(usize::from(height))
+}
+
+fn draw_rows(lines: impl Iterator<Item = Line>, offset: usize, area: Rect, buf: &mut Buffer) {
+    lines
+        .skip(offset)
+        .take(usize::from(area.height))
+        .zip(area.y..)
+        .for_each(|(line, y)| line.draw(buf, area.x, y, area.width, Style::default()));
+}
+
+fn to_marker(selected: bool) -> (String, Style) {
+    if selected {
+        ("› ".to_owned(), Theme::key())
+    } else {
+        ("  ".to_owned(), Style::default())
+    }
+}
+
+impl Wizard {
+    fn new(input: OnboardingInput) -> Wizard {
+        let wizard = Wizard {
+            picked: vec![false; input.templates.len()],
+            settings: input.settings,
+            templates: input.templates,
+            installed: input.installed,
+            done: input.done,
+            step: 0,
+            cursor: 0,
+            input: None,
+            status: None,
+            preview: None,
+        };
+        let step = wizard.get_next_step(0);
+        Wizard { step, ..wizard }
+    }
+
+    fn get_next_step(&self, from: usize) -> usize {
+        STEPS
+            .iter()
+            .enumerate()
+            .skip(from)
+            .find(|(_, step)| !self.has_done(step.name) && (step.rows)(self) > 0)
+            .map_or(STEPS.len(), |(index, _)| index)
+    }
+
+    fn has_done(&self, name: &str) -> bool {
+        self.done.iter().any(|step| step == name)
+    }
+
+    fn is_over(&self) -> bool {
+        self.step >= STEPS.len()
+    }
+
+    fn press(&mut self, key: KeyCode, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        if self.input.is_some() {
+            self.press_input(key, host);
+            return None;
+        }
+        let step = STEPS.get(self.step)?;
+        match key {
+            KeyCode::Char('s') => {
+                host.finish();
+                Some(Outcome::Skipped)
+            }
+            KeyCode::Char('q') | KeyCode::Esc => Some(Outcome::Later),
+            KeyCode::Up => {
+                self.cursor = self.cursor.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                self.cursor = (self.cursor + 1).min((step.rows)(self).saturating_sub(1));
+                None
+            }
+            key => (step.press)(self, key, host),
+        }
+    }
+
+    fn press_input(&mut self, key: KeyCode, host: &mut dyn OnboardingHost) {
+        match key {
+            KeyCode::Enter => {
+                if let Some(raw) = self.input.take() {
+                    self.set_value(raw, host);
+                }
+            }
+            KeyCode::Esc => self.input = None,
+            KeyCode::Backspace => {
+                if let Some(text) = self.input.as_mut() {
+                    text.pop();
+                }
+            }
+            KeyCode::Char(c) => {
+                if let Some(text) = self.input.as_mut() {
+                    text.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn press_settings(&mut self, key: KeyCode, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        if !matches!(key, KeyCode::Enter | KeyCode::Char(' ')) {
+            return None;
+        }
+        let Some(setting) = self.settings.get(self.cursor) else {
+            return self.advance(host);
+        };
+        match get_next_value(setting) {
+            Some(raw) => self.set_value(raw, host),
+            None => self.input = Some(get_effective(setting).unwrap_or_default().to_owned()),
+        }
+        None
+    }
+
+    fn set_value(&mut self, raw: String, host: &mut dyn OnboardingHost) {
+        let Some(setting) = self.settings.get_mut(self.cursor) else {
+            return;
+        };
+        let result = host.set(&setting.path, &raw);
+        if result.is_ok() {
+            setting.current = Some(raw);
+        }
+        self.status = Some(result);
+    }
+
+    fn press_templates(&mut self, key: KeyCode, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        match key {
+            KeyCode::Char(' ') => {
+                if let Some(picked) = self.picked.get_mut(self.cursor) {
+                    *picked = !*picked;
+                }
+                None
+            }
+            KeyCode::Enter => self.apply_templates(host),
+            _ => None,
+        }
+    }
+
+    fn apply_templates(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        let names: Vec<&str> = self
+            .templates
+            .iter()
+            .zip(&self.picked)
+            .filter(|(_, picked)| **picked)
+            .map(|(template, _)| template.name)
+            .collect();
+        if names.is_empty() {
+            return self.advance(host);
+        }
+        let result = host.apply_templates(&names);
+        let applied = result.is_ok();
+        self.status = Some(result);
+        if applied { self.advance(host) } else { None }
+    }
+
+    fn advance(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        let name = STEPS.get(self.step)?.name;
+        host.mark_done(name);
+        self.done.push(name.to_owned());
+        self.step = self.get_next_step(self.step + 1);
+        self.cursor = 0;
+        self.preview = None;
+        self.is_over().then(|| {
+            host.finish();
+            Outcome::Finished
+        })
+    }
+
+    fn run(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+        host: &mut dyn OnboardingHost,
+    ) -> io::Result<Outcome> {
+        loop {
+            terminal.draw(|frame| self.render(frame.area(), frame.buffer_mut(), now_ms()))?;
+            if let Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+            {
+                if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+                    return Ok(Outcome::Later);
+                }
+                if let Some(outcome) = self.press(key.code, host) {
+                    return Ok(outcome);
+                }
+            }
+        }
+    }
+
+    fn get_track_style(&self, index: usize, step: &Step) -> Style {
+        if index == self.step {
+            Theme::key()
+        } else if self.has_done(step.name) {
+            Theme::get("ok")
+        } else if (step.rows)(self) == 0 {
+            Theme::dim()
+        } else {
+            Style::default()
+        }
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
+        let Some(step) = STEPS.get(self.step) else {
+            return;
+        };
+        let bottom = area.y + area.height;
+        let track = Line {
+            spans: iter::once((" rexomp setup".to_owned(), Theme::title()))
+                .chain(STEPS.iter().enumerate().flat_map(|(index, each)| {
+                    [
+                        (" › ".to_owned(), Theme::dim()),
+                        (each.name.to_owned(), self.get_track_style(index, each)),
+                    ]
+                }))
+                .collect(),
+        };
+        let heading = Line {
+            spans: vec![(format!(" {}", step.title), Theme::title())],
+        };
+        let status = Line {
+            spans: self
+                .status
+                .iter()
+                .map(|result| match result {
+                    Ok(text) => (format!(" {}", clean(text)), Theme::get("ok")),
+                    Err(text) => (format!(" {}", clean(text)), Theme::get("error")),
+                })
+                .collect(),
+        };
+        let footer = Line {
+            spans: vec![(
+                format!(
+                    " {}",
+                    self.input.as_ref().map_or(step.footer, |_| INPUT_FOOTER)
+                ),
+                Theme::dim(),
+            )],
+        };
+        [(track, area.y), (heading, area.y + 2)]
+            .into_iter()
+            .chain([
+                (status, bottom.saturating_sub(2)),
+                (footer, bottom.saturating_sub(1)),
+            ])
+            .filter(|(_, y)| (area.y..bottom).contains(y))
+            .for_each(|(line, y)| line.draw(buf, area.x, y, area.width, Style::default()));
+        let body = Rect::new(
+            area.x + 1,
+            area.y + 4,
+            area.width.saturating_sub(2),
+            area.height.saturating_sub(7),
+        );
+        (step.draw)(self, body, buf, now);
+    }
+
+    fn get_setting_line(&self, index: usize, setting: &Setting, column: usize) -> Line {
+        let selected = index == self.cursor;
+        let value = match (
+            self.input.as_ref().filter(|_| selected),
+            &setting.current,
+            &setting.detected,
+        ) {
+            (Some(text), _, _) => (format!("{text}▏"), Theme::key()),
+            (None, Some(current), _) => (clean(current), Style::default()),
+            (None, None, Some(detected)) => {
+                (format!("{} (detected)", clean(detected)), Theme::dim())
+            }
+            (None, None, None) => ("unset".to_owned(), Theme::dim()),
+        };
+        let path_style = if selected {
+            Theme::title()
+        } else {
+            Style::default()
+        };
+        Line {
+            spans: vec![
+                to_marker(selected),
+                (
+                    format!("{}  ", fit(&setting.path, column, false)),
+                    path_style,
+                ),
+                value,
+            ],
+        }
+    }
+
+    fn draw_settings(&mut self, area: Rect, buf: &mut Buffer, _now: u64) {
+        let column = self
+            .settings
+            .iter()
+            .map(|setting| width(&setting.path))
+            .max()
+            .unwrap_or(0)
+            .min(usize::from(area.width) / 2);
+        let next = self.settings.len();
+        let lines = self
+            .settings
+            .iter()
+            .enumerate()
+            .map(|(index, setting)| self.get_setting_line(index, setting, column))
+            .chain(iter::once(Line {
+                spans: vec![
+                    to_marker(self.cursor == next),
+                    ("Continue".to_owned(), Theme::title()),
+                ],
+            }));
+        draw_rows(lines, get_offset(self.cursor, area.height), area, buf);
+    }
+
+    fn draw_templates(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
+        let left = (area.width / 3).clamp(24, 40).min(area.width);
+        let lines = self.templates.iter().zip(&self.picked).enumerate().map(
+            |(index, (template, picked))| Line {
+                spans: [
+                    to_marker(index == self.cursor),
+                    (
+                        format!("[{}] {}", if *picked { "x" } else { " " }, template.name),
+                        Style::default(),
+                    ),
+                ]
+                .into_iter()
+                .chain(
+                    self.installed
+                        .iter()
+                        .any(|name| name == template.name)
+                        .then(|| ("  installed".to_owned(), Theme::dim())),
+                )
+                .collect(),
+            },
+        );
+        draw_rows(
+            lines,
+            get_offset(self.cursor, area.height),
+            Rect {
+                width: left,
+                ..area
+            },
+            buf,
+        );
+        let right = Rect::new(
+            area.x + left + 2,
+            area.y,
+            area.width.saturating_sub(left + 2),
+            area.height,
+        );
+        if right.width == 0 || right.height < 3 {
+            return;
+        }
+        if let Some(template) = self.templates.get(self.cursor) {
+            Line {
+                spans: vec![(template.description.to_owned(), Theme::dim())],
+            }
+            .draw(buf, right.x, right.y, right.width, Style::default());
+        }
+        self.draw_preview(
+            Rect {
+                y: right.y + 2,
+                height: right.height - 2,
+                ..right
+            },
+            buf,
+            now,
+        );
+    }
+
+    fn draw_preview(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
+        let fresh = self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.cursor == self.cursor && preview.area == area);
+        if !fresh {
+            self.preview = self.templates.get(self.cursor).map(|template| Preview {
+                cursor: self.cursor,
+                area,
+                buffer: template
+                    .render_preview(area.width, area.height, now)
+                    .map(|preview| Buffer {
+                        area: Rect {
+                            x: area.x,
+                            y: area.y,
+                            ..preview.area
+                        },
+                        content: preview.content,
+                    })
+                    .map_err(|errors| {
+                        errors
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    }),
+            });
+        }
+        match self.preview.as_ref().map(|preview| &preview.buffer) {
+            Some(Ok(preview)) => buf.merge(preview),
+            Some(Err(message)) => Line {
+                spans: vec![(format!("preview failed: {message}"), Theme::get("error"))],
+            }
+            .draw(buf, area.x, area.y, area.width, Style::default()),
+            None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

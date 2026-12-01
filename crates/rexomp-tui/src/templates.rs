@@ -13,6 +13,7 @@ pub struct PanelTemplate {
     pub description: &'static str,
     pub toml: &'static str,
     pub panels: &'static [&'static str],
+    pub since: &'static str,
     sample: &'static str,
 }
 
@@ -22,6 +23,7 @@ pub const TEMPLATES: [PanelTemplate; 2] = [
         description: "Your Notion tickets (Stories, Feature feedback) and the GitHub PRs awaiting your review",
         toml: include_str!("templates/issues.toml"),
         panels: &["issues"],
+        since: "1.0.0-rc.1",
         sample: include_str!("templates/issues.json"),
     },
     PanelTemplate {
@@ -29,6 +31,7 @@ pub const TEMPLATES: [PanelTemplate; 2] = [
         description: "Workers grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
         toml: include_str!("templates/worktrees.toml"),
         panels: &["worktrees"],
+        since: "1.0.0-rc.1",
         sample: include_str!("templates/worktrees.json"),
     },
 ];

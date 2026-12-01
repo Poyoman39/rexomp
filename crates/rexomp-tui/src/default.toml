@@ -18,12 +18,12 @@ header = { left = " rexomp · {project}", right = "{source:core.health/meta.bann
 
 [[views.master.layouts]]
 when = "width >= 130"
-root = { row = [ { col = ["active", "done", "deploy"], size = "fill" },
+root = { row = [ { col = ["active", "whats_new", "done", "deploy"], size = "fill" },
                  { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
 
 [[views.master.layouts]]
 when = "true"
-root = { col = ["active", "done", "deploy", "usage"] }
+root = { col = ["active", "whats_new", "done", "deploy", "usage"] }
 
 [panels.active]
 title = "¹ active"
@@ -47,6 +47,25 @@ columns = [
   { field = "age", format = "age", width = 5, align = "right" },
   { field = "model", format = "model", style = "dim", min = 5, drop = 1 },
   { field = "activity", flex = 1, max = 40, hide_below = 12 },
+]
+
+[panels.whats_new]
+title = "✦ what's new"
+widget = "table"
+source = "builtin:setup.new"
+hide_when = "empty"
+header = " since {meta.seen}: {meta.count} new settings and templates"
+height = { min = 4, max = "rows", priority = 2 }
+header_row = true
+columns = [
+  { field = "kind", width = 8, style = "dim" },
+  { field = "name", style = "bold", flex = 1, max = "content", min = 8 },
+  { field = "since", width = 12, style = "dim" },
+  { field = "description", flex = 2, min = 8 },
+]
+buttons = [
+  { key = "o", label = "Go through it", kind = "start", action = "run", command = ["rexomp", "onboard", "--pane", "--new"] },
+  { key = "x", label = "Dismiss", kind = "remove", action = "run", command = ["rexomp", "onboard", "--dismiss"] },
 ]
 
 [panels.done]
