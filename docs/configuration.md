@@ -27,7 +27,7 @@ Rexomp updates itself in the background at launch. `update.auto = false`, or `RE
 
 ## Ask pane
 
-`ask.enabled = true` lets the master open ask panes (`/rx-ask`, `rexomp ask`) and shows the Ask button of the `actions` template. Off by default: the master answers questions itself through a read-only subagent.
+`ask.enabled = true` enables `/rx-ask` and `rexomp ask`: an ask pane beside the master, opened only on demand, and the Ask button of the `actions` template. Off by default.
 
 ## Dashboard
 
