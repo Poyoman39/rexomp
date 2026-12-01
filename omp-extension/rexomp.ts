@@ -15,7 +15,7 @@ import {
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { DELIVER, MasterInbox, type PingSink } from "./inbox.ts";
-import { capIndex, commandPrompt, guard, pluginCommands, sentenceCase, termRewrite } from "./lib.ts";
+import { capIndex, commandPrompt, dimRows, guard, pluginCommands, sentenceCase, termRewrite } from "./lib.ts";
 
 interface AgentInfo {
 	kind: "main" | "sub";
@@ -44,6 +44,10 @@ type Handler = (event: Event, ctx: Ctx) => unknown;
 interface Api {
 	on(event: string, handler: Handler): void;
 	registerCommand?(name: string, command: { description?: string; handler: (args: string) => unknown }): void;
+	registerMessageRenderer?(
+		customType: string,
+		renderer: (message: { content: unknown }) => { render: (width: number) => string[]; isTranscriptBlockCompact?: () => boolean },
+	): void;
 	sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp"; attribution?: "user" | "agent" }): void;
 	sendMessage(
 		message: {
@@ -65,6 +69,7 @@ const BIN = env.REXOMP_BIN || "rexomp";
 const MEMORY = join(STATE, "memory");
 const INBOX = join(STATE, "inbox");
 const SWEEP_MS = 15_000;
+const NOTICE = "rexomp-update";
 
 // --- core link ------------------------------------------------------------------------------
 
@@ -227,6 +232,14 @@ function startMaster(pi: Api, ctx: Ctx) {
 			} catch {}
 		}
 	}
+	// What's new and update warnings (§20.3): drawn dim, never in context, never a turn.
+	const notices = env.REXOMP_NOTICES;
+	delete env.REXOMP_NOTICES;
+	if (notices) {
+		try {
+			pi.sendMessage({ customType: NOTICE, content: notices, display: true, excludeFromContext: true }, {});
+		} catch {}
+	}
 	subscribe(pi);
 	deliver(pi);
 	if (inboxWatcher) return;
@@ -384,6 +397,10 @@ export default function rexomp(pi: Api) {
 	});
 	if ((ROLE === "ask" || ROLE === "setup" || ROLE === "dashboard") && root) diffWarning(pi, root);
 	pluginSlashCommands(pi);
+	pi.registerMessageRenderer?.(NOTICE, message => ({
+		render: width => dimRows(String(message.content), width),
+		isTranscriptBlockCompact: () => true,
+	}));
 
 	let respawnNote = env.REXOMP_RESPAWN_NOTE;
 	pi.on("session_start", (_event, ctx) => {

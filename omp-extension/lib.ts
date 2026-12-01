@@ -235,3 +235,25 @@ export function capIndex(index: string, max = 2048): string {
 	const cut = index.lastIndexOf("\n", max);
 	return `${index.slice(0, cut > 0 ? cut : max)}\n… (index truncated; read README.md in the memory dir)`;
 }
+
+/** A display-only notice (§20.3): word-wrapped to `width` columns, each row dim. */
+export function dimRows(text: string, width: number): string[] {
+	const max = Math.max(width, 1);
+	const rows: string[] = [];
+	for (const line of text.split("\n")) {
+		let row = "";
+		for (const word of line.split(" ")) {
+			if (row && row.length + 1 + word.length > max) {
+				rows.push(row);
+				row = "";
+			}
+			row = row ? `${row} ${word}` : word;
+			while (row.length > max) {
+				rows.push(row.slice(0, max));
+				row = row.slice(max);
+			}
+		}
+		rows.push(row);
+	}
+	return rows.map(row => `\x1b[2m${row}\x1b[22m`);
+}
