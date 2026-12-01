@@ -2323,7 +2323,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-X2 | `eclips update` | — | **replaced** by self-update |
 | E-X3 | **Autosync of config, LaunchAgent** | — | **dropped**: personal-project hack; config is files the user manages himself |
 
-**rexomp** (R). These are the study's matrix rows (Study §8) not already covered above.
+**rexomp** (R). These are the study's matrix rows (Study §8) not already covered above. Up to date with rexomp **v0.16.0** (+`dba2afc`).
 
 | ID | Feature (study row) | Phase | Target |
 |---|---|---|---|
@@ -2341,8 +2341,11 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-U4 | Tasks runner (Zed, pinned 1–9, filter) | 6 | ✅ Work pane |
 | R-U5 | Work summary pane | 6 | ✅ event-driven |
 | R-U7 | Preview rows grouped by state under headings (0.15) | 6 | ✅ dashboard `group_by` on the workers table |
-| R-U8 | Work pane Finish, Create PR and Delete buttons (0.15) | 6 | ✅ Finish sends `/rx-wrap`, Delete `/rx-wrap cancelled` to the worker's agent, each after a confirmation |
-| R-U9 | Removing state in worktree rows, parallel removals (0.15) | 6 | ✅ wrap progress shown in the row (`wrap.steps_done`) |
+| R-U8 | Work pane Finish, Create PR and Delete buttons (0.15) | 6 | ✅ Finish sends `/rx-wrap`, Delete `/rx-wrap cancelled` to the worker's agent, each after a confirmation. **Differs on purpose**: 0.x's Delete removes the worktree directly; here the wrap writes the summary and refuses unsaved work |
+| R-U9 | Removing state in worktree rows, parallel removals (0.15) | 6 | ✅ the row reads `removing…` and ignores actions; wraps take no global lock, so several run at once |
+| R-U12 | Selected row tinted instead of reversed (`dba2afc`) | 6 | ✅ `[styles] selected = "bold bg:#282c38"`, `selected_inactive = "bold"`, each span keeping its color; editable by `/rx-dashboard` |
+| R-U13 | First frame from cached data, no loading animation (0.16) | 6 | ✅ per-project source cache (`$STATE/cache/sources/<view or worker>`), refreshed behind |
+| R-U14 | Screensaver plays the Eclips Lullaby about once in ten, other scenes dropped (0.16) | 6 | ✅ Johan's screensaver code, unchanged |
 | R-U10 | Existing branch reused by worktree creation (0.15) | 2 | ✅ spawn reuses a local or remote-only branch (§7.2) |
 | R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the L/R column rules (§13.2) |
 | R-U6 | Agent todo progress | 5, 6 | ✅ extension push |
