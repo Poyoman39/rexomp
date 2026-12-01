@@ -685,9 +685,9 @@ impl Saver {
             y: 4,
             right: false,
             frame: 0,
-            speech: usize::try_from(self.tick / 100 % 3)
-                .ok()
-                .and_then(|index| lines.get(index).copied())
+            speech: lines
+                .get(usize::try_from(self.tick / 100 % 3).unwrap_or(0))
+                .copied()
                 .filter(|_| self.tick / 50 % 2 == 1),
         }
     }
