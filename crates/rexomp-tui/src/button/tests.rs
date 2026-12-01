@@ -45,12 +45,12 @@ fn every_design_puts_its_icon_label_and_key_where_the_sheet_shows() {
         (
             ButtonStyle::Pill,
             true,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█\u{f408}   Open PR    p█\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n▐\u{f408}   Open PR    p▌\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
         (
             ButtonStyle::Pill,
             false,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█p     Open PR   █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n▐p     Open PR   ▌\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
         (
             ButtonStyle::Notch,
@@ -65,12 +65,12 @@ fn every_design_puts_its_icon_label_and_key_where_the_sheet_shows() {
         (
             ButtonStyle::TwoTone,
             true,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█\u{f408}    Open PR p  █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n▐\u{f408}    Open PR p  ▌\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
         (
             ButtonStyle::TwoTone,
             false,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█p     Open PR   █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
+            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n▐p     Open PR   ▌\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
         ),
     ];
     for (style, icons, expected) in cases {
@@ -161,7 +161,7 @@ fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
 }
 
 #[test]
-fn a_bar_fills_each_line_and_its_last_line_grows_no_wider_than_the_line_above() {
+fn a_wrapping_bar_fills_each_line_and_its_last_line_grows_no_wider_than_the_line_above() {
     assert_eq!(
         place(Rect::new(2, 5, 80, 6), &[18; 6]),
         [
@@ -177,10 +177,10 @@ fn a_bar_fills_each_line_and_its_last_line_grows_no_wider_than_the_line_above() 
 }
 
 #[test]
-fn a_button_grows_to_twice_its_width_at_most_and_one_wider_than_the_bar_is_left_out() {
+fn a_bar_on_one_line_keeps_natural_widths_and_one_wider_than_the_bar_is_left_out() {
     assert_eq!(
         place(Rect::new(0, 0, 100, 3), &[18, 20]),
-        [Some(Rect::new(0, 0, 36, 3)), Some(Rect::new(37, 0, 40, 3))]
+        [Some(Rect::new(0, 0, 18, 3)), Some(Rect::new(19, 0, 20, 3))]
     );
     assert_eq!(place(Rect::new(0, 0, 16, 3), &[18]), [None]);
 }
