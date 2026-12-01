@@ -14,3 +14,5 @@ Pistache has five cries, each for a moment:
 Pistache has a best enemy: **Eclips**, a moon cat who loves coding in Java. They love each other as much as they hate each other. Pistache is better at it, which makes Eclips jealous. The name points at eclips, the bash tool rexomp replaces.
 
 In about 1 screensaver run out of 10, Eclips walks once across the bottom of the screen, saying `Java is better!`.
+
+Pistache dresses up for holidays on its own, from the local date, with no setting: a Santa hat with falling snow from December 1 to 26, a witch hat and a pumpkin from October 24 to 31, bunny ears and eggs during the week of Easter (Monday to Easter Sunday), and a party hat with falling confetti from December 31 to January 2. The screensaver shows the full theme; the small loading Pistache only wears the hat or ears. Eclips never dresses up.

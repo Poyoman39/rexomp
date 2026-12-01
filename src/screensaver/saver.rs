@@ -1,3 +1,4 @@
+use super::holiday::{self, Holiday};
 use super::sprite::{CHOMP, ECLIPS, Pose, SLEEP, WALK, WIDTH};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Style};
@@ -71,6 +72,7 @@ pub struct Saver {
     snores: u32,
     speech: Option<(&'static str, u16)>,
     eclips: Option<i32>,
+    holiday: Option<Holiday>,
 }
 
 const CREAM: Color = Color::Rgb(255, 246, 220);
@@ -145,6 +147,7 @@ impl Saver {
             snores: 0,
             speech: None,
             eclips: None,
+            holiday: holiday::get_today(),
         }
     }
 
@@ -180,6 +183,8 @@ impl Saver {
             flip: !self.right,
             x: self.x,
             y: self.y,
+            hat: self.holiday.map_or(&[], Holiday::to_hat),
+            ground: self.holiday.map_or(&[], Holiday::to_ground),
             body: CREAM,
         }
     }
@@ -191,6 +196,46 @@ impl Saver {
                 .ok()
                 .zip(u16::try_from(y).ok())
                 .is_some_and(|position| screen[position].symbol().chars().any(is_word))
+    }
+
+    fn sprinkle(&mut self) {
+        let (symbol, colors, drift): (&str, &[Color], f32) = match self.holiday {
+            Some(Holiday::Christmas) => ("*", &[Color::Rgb(160, 164, 172)], 0.0),
+            Some(Holiday::NewYear) => (
+                "▪",
+                &[
+                    Color::Rgb(230, 120, 190),
+                    Color::Rgb(240, 210, 90),
+                    Color::Rgb(90, 170, 240),
+                    Color::Rgb(90, 200, 150),
+                    Color::Rgb(214, 72, 72),
+                ],
+                0.08,
+            ),
+            _ => return,
+        };
+        if self.random(6) != 0 {
+            return;
+        }
+        let x = self.between(0.0, f32::from(self.width));
+        let vx = self.between(-drift, drift);
+        let vy = self.between(0.12, 0.25);
+        let pick = self.random(u32::try_from(colors.len()).unwrap_or(1));
+        let color = usize::try_from(pick)
+            .ok()
+            .and_then(|index| colors.get(index).copied())
+            .unwrap_or(Color::White);
+        self.particles.push(Particle {
+            x,
+            y: 0.0,
+            vx,
+            vy,
+            gravity: 0.0,
+            symbol: symbol.to_owned(),
+            color,
+            ttl: u16::MAX,
+            kind: Kind::Float,
+        });
     }
 
     fn float(&mut self, x: f32, y: f32, symbol: &str, color: Color, ttl: u16) {
@@ -272,6 +317,7 @@ impl Saver {
             .and_then(|(text, left)| left.checked_sub(1).map(|left| (text, left)));
         self.eclips = self.eclips.map(|x| x - 1).filter(|&x| x > -WIDTH);
         self.settle_particles();
+        self.sprinkle();
         self.phase = match self.phase {
             Phase::Dusk(left) => self.dusk(left),
             Phase::Feast(left) => self.feast(screen, left),
@@ -482,6 +528,8 @@ impl Saver {
                 flip: true,
                 x,
                 y: bottom,
+                hat: &[],
+                ground: &[],
                 body: Color::Rgb(176, 190, 214),
             }
             .draw(buffer);
