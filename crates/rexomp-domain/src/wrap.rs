@@ -58,17 +58,20 @@ pub enum WrapStep {
     Registry,
     DoneLog,
     Ping,
+    /// `post_wrap` plugin hooks (§16.4): tracker transitions.
+    Hooks,
     SyncMain,
 }
 
 impl WrapStep {
-    pub const ALL: [WrapStep; 7] = [
+    pub const ALL: [WrapStep; 8] = [
         WrapStep::Leftovers,
         WrapStep::Branch,
         WrapStep::Cleanup,
         WrapStep::Registry,
         WrapStep::DoneLog,
         WrapStep::Ping,
+        WrapStep::Hooks,
         WrapStep::SyncMain,
     ];
 
@@ -80,6 +83,7 @@ impl WrapStep {
             WrapStep::Registry => "mark wrapped",
             WrapStep::DoneLog => "done log",
             WrapStep::Ping => "ping the master",
+            WrapStep::Hooks => "post_wrap hooks",
             WrapStep::SyncMain => "sync-main",
         }
     }
