@@ -36,6 +36,7 @@ use rexomp_tui::button::{self, Look};
 use rexomp_tui::dashboard::Request;
 use rexomp_tui::data::SourceData;
 use rexomp_tui::def::{self, BUILTINS, Definitions};
+use rexomp_tui::screensaver::tab::{Place, TabLink};
 use rexomp_tui::shell::{self, CommandRunner, Host, ShellConfig};
 use rexomp_tui::templates::{self, PanelTemplate};
 use serde_json::{Value, json};
@@ -215,6 +216,7 @@ pub(super) fn run(
                     ],
                     cache,
                     idle_minutes: idle,
+                    tab: build_tab_link(session, ctx),
                 },
                 host,
             )
@@ -2473,6 +2475,32 @@ impl Host for DashHost {
             _ => self.root.clone(),
         }
     }
+}
+
+fn build_tab_link(session: &Session, ctx: &rexomp_client::lifecycle::Ctx<'_>) -> Option<TabLink> {
+    let block = ctx.env.rex_block.clone().filter(|b| !b.is_empty())?;
+    let rex = RexCli::new(session.config.timeouts().rex);
+    let own = block.clone();
+    let place = std::sync::OnceLock::<rexomp_domain::ports::BlockPlace>::new();
+    let locate = move || -> Option<Place> {
+        let found = match place.get() {
+            Some(found) => found.clone(),
+            None => rex.block_inspect(&own).ok()?,
+        };
+        let rect = rex
+            .session_view(&found.session_id)
+            .ok()?
+            .tree_of(&own)?
+            .rect(&own)?;
+        let window = found.block.window_id.clone();
+        let _ = place.set(found);
+        Some(Place { window, rect })
+    };
+    Some(TabLink {
+        root: session.dir.path().join("screensaver"),
+        block,
+        locate: Box::new(locate),
+    })
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 
 Decided for rexomp 1.0: the same screensaver runs in the dashboard and the Work pane. It is `[ui.screensaver] enabled` (default `true`) and `idle_minutes` (1 to 1440, default 10); 0.x's top-level `[screensaver]` is ignored with a note.
 
+In a Rex tab with several idle rexomp panes, only the largest plays the scene, the others stay untouched, and input in any pane wakes them all. Decided 2026-12 after a demo of three variants: leader only, linked panes, split roles.
+
 ## Superseded: rexomp 0.x
 
 Still how rexomp 0.x works.

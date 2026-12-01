@@ -1903,6 +1903,7 @@ Theme: btop look, with rounded borders, dim chrome, five button designs with key
 
 - An optional `Overlay`, built only with the cargo feature `screensaver` (on in release builds) and enabled with `ui.screensaver.enabled` (default on, `idle_minutes = 10`).
 - Self-contained, seeded RNG, 12 fps only while active. Behavior is unchanged from rexomp: Pistache snapshots the buffer and eats letters; the first input is swallowed and restores the view.
+- One scene per Rex tab: when several idle rexomp panes share a tab, only the largest plays it (ties: topmost, then leftmost, then block id); the others stay untouched. Each pane's background thread writes a heartbeat `$STATE/screensaver/<window>/<block>.peer` (normalized rect and time) every 500 ms and reads its peers'; a heartbeat older than 2 s is ignored, so a closed leader hands over. Input in any pane writes `wake` there with the time, which every pane treats as its own input.
 
 ---
 

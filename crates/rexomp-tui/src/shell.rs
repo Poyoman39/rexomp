@@ -67,6 +67,8 @@ pub struct ShellConfig {
     pub cache: PathBuf,
     /// The screensaver starts after this many idle minutes; 0 never.
     pub idle_minutes: u64,
+    #[cfg(feature = "screensaver")]
+    pub tab: Option<crate::screensaver::tab::TabLink>,
 }
 
 enum Msg {
@@ -199,7 +201,8 @@ impl Loop {
         rx: &Receiver<Msg>,
     ) -> io::Result<()> {
         #[cfg(feature = "screensaver")]
-        let mut idle = crate::screensaver::Idle::new(self.config.idle_minutes);
+        let mut idle =
+            crate::screensaver::Idle::new(self.config.idle_minutes, self.config.tab.take());
         let mut dirty = true;
         let mut next_tick = Instant::now();
         loop {
@@ -207,6 +210,7 @@ impl Loop {
             self.schedule(size.width, size.height);
             #[cfg(feature = "screensaver")]
             {
+                dirty |= idle.sync();
                 if idle.running() {
                     if idle.frame_due() {
                         terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
