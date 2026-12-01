@@ -41,16 +41,16 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../omp-extension/commands/rx-dashboard.md"),
     ),
     (
-        "commands/rx-setup.md",
-        include_str!("../../../omp-extension/commands/rx-setup.md"),
+        "commands/rx-config.md",
+        include_str!("../../../omp-extension/commands/rx-config.md"),
     ),
     (
         "skills/rx-cli/SKILL.md",
         include_str!("../../../omp-extension/skills/rx-cli/SKILL.md"),
     ),
     (
-        "skills/rx-setup/SKILL.md",
-        include_str!("../../../omp-extension/skills/rx-setup/SKILL.md"),
+        "skills/rx-config/SKILL.md",
+        include_str!("../../../omp-extension/skills/rx-config/SKILL.md"),
     ),
 ];
 
