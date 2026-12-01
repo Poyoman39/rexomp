@@ -28,6 +28,7 @@ use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::Inbox;
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
+use rexomp_tui::button::{self, Look};
 use rexomp_tui::dashboard::Request;
 use rexomp_tui::data::SourceData;
 use rexomp_tui::def::{self, BUILTINS, Definitions};
@@ -97,6 +98,14 @@ pub enum DashboardCommand {
         stdin: bool,
         #[arg(last = true)]
         text: Vec<String>,
+    },
+    /// Every button design in every state, side by side, to choose `ui.button_style`.
+    Demo {
+        #[arg(value_parser = ["buttons"])]
+        what: String,
+        /// No colors, for pasting.
+        #[arg(long)]
+        plain: bool,
     },
     /// Mark a deploy todo done (the deploy panel's d1–d9).
     #[command(name = "deploy-done", hide = true)]
@@ -175,22 +184,16 @@ pub(super) fn run(
                     _ => 10,
                 },
             };
-            let outline = matches!(
-                rexomp_config::get(ui.tree(), &["ui", "button_style"]).map(|n| &n.value),
-                Some(rexomp_config::Value::String(style)) if style == "outline"
-            );
             shell::run(
                 ShellConfig {
                     view,
                     project: session.project.clone(),
                     files: files.live(),
-                    watch: vec![
-                        files.dir.clone(),
-                        session.config_home.join("rexomp").join("sources"),
-                    ],
+                    // The whole config dir: definitions, source scripts and config.toml
+                    // (`ui.button_style` applies live).
+                    watch: vec![session.config_home.join("rexomp")],
                     cache,
                     idle_minutes: idle,
-                    outline_buttons: outline,
                 },
                 Arc::new(host),
             )
@@ -406,6 +409,29 @@ pub(super) fn run(
             };
             MasterCli::dashboard(ctx, model.as_deref(), &text, console)
         }
+        DashboardCommand::Demo { what: _, plain } => {
+            use std::io::IsTerminal;
+            let (look, warning) = host("master", None).look();
+            if let Some(warning) = warning {
+                console.out(&format!("warning: {warning}"));
+            }
+            console.out(&format!(
+                "ui.button_style = \"{}\", ui.icons = {}; change it with `rexomp-next config set ui.button_style <name>`",
+                look.style.name(),
+                look.icons
+            ));
+            let color = !plain && std::io::stdout().is_terminal();
+            for icons in [true, false] {
+                let buf = button::demo(icons, Some(look.style));
+                let text = if color {
+                    rexomp_tui::text::ansi(&buf)
+                } else {
+                    rexomp_tui::text::plain(&buf)
+                };
+                console.out(text.trim_end());
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         DashboardCommand::DeployDone { id } => {
             let path = session.dir.path().join("deploy-done.json");
             let mut done: Vec<String> = fs::read_to_string(&path)
@@ -558,6 +584,8 @@ struct DashHost {
     rex: RexCli,
     git_deadline: Duration,
     omp_deadline: Duration,
+    /// Keeps the last good config file when an edit breaks it.
+    loader: std::sync::Mutex<rexomp_config::Loader>,
 }
 
 impl DashHost {
@@ -583,6 +611,7 @@ impl DashHost {
             rex: RexCli::new(timeouts.rex),
             git_deadline: timeouts.git,
             omp_deadline: Duration::from_secs(30),
+            loader: std::sync::Mutex::new(rexomp_config::Loader::default()),
         }
     }
 
@@ -1411,6 +1440,39 @@ impl Host for DashHost {
             env.push(("REXOMP_SLUG".to_owned(), worker.slug));
         }
         env
+    }
+
+    fn look(&self) -> (Look, Option<String>) {
+        let Some(sources) = rexomp_config::Sources::from_process(Some(rexomp_config::Project {
+            root: self.root.clone(),
+            name: self.project.clone(),
+        })) else {
+            return (Look::default(), None);
+        };
+        let Ok(mut loader) = self.loader.lock() else {
+            return (Look::default(), None);
+        };
+        let loaded = loader.load(&sources, Duration::from_millis(500));
+        let tree = loaded.config.tree();
+        let style = match rexomp_config::get(tree, &["ui", "button_style"]).map(|n| &n.value) {
+            Some(rexomp_config::Value::String(style)) => Some(style.as_str()),
+            _ => None,
+        };
+        let icons = match rexomp_config::get(tree, &["ui", "icons"]).map(|n| &n.value) {
+            Some(rexomp_config::Value::Boolean(icons)) => Some(*icons),
+            _ => None,
+        };
+        let (look, warning) = Look::from_config(style, icons);
+        // The loader drops a value its schema refuses: say so rather than silently use the default.
+        let refused = loaded
+            .diagnostics
+            .iter()
+            .find(|d| {
+                d.severity != rexomp_config::Severity::Note
+                    && (d.message.contains("button_style") || d.message.contains("ui.icons"))
+            })
+            .map(|d| format!("{}; buttons use {}", d.message, look.style.name()));
+        (look, warning.or(refused))
     }
 
     fn cwd(&self, kind: &str) -> PathBuf {
