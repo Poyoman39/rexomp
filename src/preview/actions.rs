@@ -1,5 +1,5 @@
 use crate::git::{self, Worktree};
-use crate::github::ReviewRequest;
+use crate::github::{ReviewRequest, Thread};
 use crate::issue::Issue;
 use crate::process::run;
 use crate::{Result, config, prompts, rex, worktree};
@@ -99,6 +99,39 @@ pub fn remove(worktree: &Worktree, force: bool) -> Result<String> {
 pub fn close_tab(window: &str, branch: &str) -> Result<String> {
     rex::close_window(window)?;
     Ok(format!("Closed the tab of {branch}"))
+}
+
+fn build_review_message(threads: &[Thread]) -> String {
+    let comments = threads
+        .iter()
+        .flat_map(|thread| {
+            let place = thread.line.map_or_else(
+                || thread.path.clone(),
+                |line| format!("{}:{line}", thread.path),
+            );
+            thread.comments.iter().map(move |comment| {
+                format!(
+                    "{place}: {}",
+                    comment.split_whitespace().collect::<Vec<_>>().join(" ")
+                )
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    format!("Fix these unresolved review comments on the pull request: {comments}")
+}
+
+pub fn address_review(worktree: &Worktree, threads: &[Thread]) -> Result<String> {
+    let branch = name(worktree);
+    let window = worktree::tab(&branch)?.ok_or("Open the tab first")?;
+    let omp = rex::blocks()?
+        .into_iter()
+        .filter(|block| block.window_id == window)
+        .find(|block| rex::foreground_name(&block.block_id).is_ok_and(|name| name == "omp"))
+        .ok_or("No omp agent in the tab")?;
+    rex::send(&omp.block_id, &build_review_message(threads))?;
+    let count: usize = threads.iter().map(|thread| thread.comments.len()).sum();
+    Ok(format!("Sent {count} review comments to {branch}"))
 }
 
 pub fn open_ticket(ticket: &Issue) -> Result<String> {

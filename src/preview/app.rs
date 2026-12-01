@@ -3,7 +3,7 @@ use super::worker::{self, Message};
 use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Github, Notion, Template};
 use crate::git::{self, Worktree};
-use crate::github::{self, Pr, ReviewRequest};
+use crate::github::{self, Pr, ReviewRequest, Thread};
 use crate::issue::{Issue, Origin};
 use crate::notion;
 use crate::session::State;
@@ -103,6 +103,7 @@ struct Extras {
     checked: Instant,
     ticket: Option<String>,
     pr: Option<Pr>,
+    threads: Vec<Thread>,
 }
 
 pub struct App {
@@ -239,7 +240,12 @@ impl App {
                 self.titles = titles;
                 self.refreshed(rows, entries);
             }
-            Message::Extras { path, ticket, pr } => {
+            Message::Extras {
+                path,
+                ticket,
+                pr,
+                threads,
+            } => {
                 if self.loading_extras.as_ref() == Some(&path) {
                     self.loading_extras = None;
                 }
@@ -248,6 +254,7 @@ impl App {
                     checked: Instant::now(),
                     ticket,
                     pr,
+                    threads,
                 });
             }
             Message::Done(result) => self.report(result),
@@ -369,9 +376,14 @@ impl App {
         self.loading_extras = Some(worktree.path.clone());
         worker::spawn(&self.sender, move || {
             let branch = worktree.branch.clone().unwrap_or_default();
+            let pr = github::pr(&branch);
             Message::Extras {
                 ticket: git::branch_config(&branch, git::TICKET),
-                pr: github::pr(&branch),
+                threads: pr
+                    .as_ref()
+                    .map(|pr| github::get_unresolved_threads(pr.number))
+                    .unwrap_or_default(),
+                pr,
                 path: worktree.path,
             }
         });
@@ -458,6 +470,9 @@ impl App {
                         self.extras()
                             .and_then(|extras| extras.pr.as_ref())
                             .map(|_| Button::new(KeyCode::Char('p'), "Open PR", Kind::Pr)),
+                        self.extras()
+                            .filter(|extras| !extras.threads.is_empty())
+                            .map(|_| Button::new(KeyCode::Char('r'), "Address review", Kind::Pr)),
                         Some(new),
                         Some(Button::new(KeyCode::Char('d'), "Remove", Kind::Remove)),
                     ]
@@ -600,6 +615,22 @@ impl App {
         };
         self.start("Closing the tab", move || {
             Message::Closed(text(actions::close_tab(&window, &branch)))
+        });
+    }
+
+    fn address_review(&mut self) {
+        let Some(worktree) = self.worktree().cloned() else {
+            return;
+        };
+        let Some(threads) = self
+            .extras()
+            .filter(|extras| !extras.threads.is_empty())
+            .map(|extras| extras.threads.clone())
+        else {
+            return;
+        };
+        self.start("Sending the review comments", move || {
+            Message::Done(text(actions::address_review(&worktree, &threads)))
         });
     }
 
