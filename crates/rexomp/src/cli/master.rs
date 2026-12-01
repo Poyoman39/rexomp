@@ -368,9 +368,9 @@ impl MasterCli {
             text.join(" ")
         };
         let label = if text.trim().is_empty() {
-            "Setup".to_owned()
+            "Config".to_owned()
         } else {
-            Self::label("Setup", &text)
+            Self::label("Config", &text)
         };
         Self::agent_pane(ctx, Role::Setup, &label, &text, model)?;
         console.out(&format!("setup opened beside this pane: {label}"));
