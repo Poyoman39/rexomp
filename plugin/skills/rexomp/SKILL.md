@@ -23,3 +23,5 @@ Rexomp is a workflow hub on top of Rex and omp. Its main tab holds a director ag
 - The director never writes code. It starts every piece of work with `/rexomp:new-worktree` or `{{rexomp}} worktree new`.
 - Notion writes (`ticket set`, `ticket finish`, `ticket comment`, `worktree new --ticket`) need the user's explicit yes: ask with the `ask` tool, showing exactly what will be written, then pass `--yes`. Without `--yes` they refuse and exit 1.
 - Before the final report of a visible change, start the project, open it in your own browser tab and attach screenshots.
+
+To change Rexomp settings, use the rexomp-config skill.
