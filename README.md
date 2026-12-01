@@ -13,19 +13,57 @@
 
 Rexomp runs on [Rex](https://www.superlogical.com/rex/docs) and [omp](https://github.com/can1357/oh-my-pi). In each project you talk to a master agent; it spawns workers, each in its own git worktree and Rex tab, keeps the project's memory, and wraps them up when they are done. A dashboard beside the master and a Work pane in each worker tab show where everything stands, and both are yours to reshape.
 
-## Install the release candidate
+## Install
+
+Stable release (until 1.0.0 is out, this is still rexomp 0.x):
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh | sh
+```
+
+Release candidate, from its tag:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/download/v1.0.0-rc.1/rexomp-installer.sh | sh
 ```
 
-1.0.0-rc.1 is a pre-release: it does not update itself, and rexomp 0.x installs keep updating within 0.x. Install a later candidate with its own line. The installer also installs omp if it is missing, and Rex on Linux.
+The installer puts `rexomp` in `~/.cargo/bin`, and also installs omp if it is missing, and Rex on Linux. Rexomp then updates itself in the background: a release candidate follows later candidates, a stable install stays on stable releases (1.0.0-rc.1 itself does not update; install the next candidate with its own line). See [Updates](docs/updates.md), including how to turn it off.
+
+### Dev install
+
+From a checkout, with Rust installed ([rustup](https://rustup.rs)):
+
+```sh
+scripts/install-dev.sh              # build this checkout into ~/.local/bin/rexomp
+scripts/install-dev.sh --uninstall  # remove it
+```
+
+The script tells you which `rexomp` your PATH runs: the dev build when `~/.local/bin` comes before `~/.cargo/bin`, the release otherwise.
+
+### "shadowed by other commands in your PATH"
+
+The release installer prints this warning when another `rexomp` comes first in your PATH, usually a dev install in `~/.local/bin`: `rexomp` keeps running that one. Run `scripts/install-dev.sh --uninstall`, or put `~/.cargo/bin` before `~/.local/bin` in your PATH. `command -v rexomp` shows which one runs.
+
+### Switching between dev and release
+
+- Release → dev: `scripts/install-dev.sh`, with `~/.local/bin` first in your PATH.
+- Dev → release: `scripts/install-dev.sh --uninstall`; the release in `~/.cargo/bin` runs again (if you never installed it, run an install line above).
+
+Both share the same settings, state and memory.
 
 ## Quick start
 
 1. Open a Rex terminal and `cd` into your git repository.
 2. Run `rexomp`: a master agent opens with its dashboard.
 3. Ask it for work (`/rx-spawn`), talk to a worker in its tab, and `/rx-wrap` when it is done. `/rx-config` changes settings, `/rx-dashboard` reshapes the dashboard.
+
+Settings, project scripts, plugins, the dashboard and where the memory lives: [Configuration](docs/configuration.md).
+
+## Coming from 0.x
+
+- 0.x installs move to 1.0.0 by themselves once it is released, with a note on what's new ([Updates](docs/updates.md)).
+- `~/.config/rexomp/config.toml` is shared: settings 0.x alone used are kept and ignored. The repository's `.rexomp.toml` is no longer read; ask `/rx-config` to set those values.
+- `rexomp import rexomp09` turns the worktrees 0.x tagged into workers; `rexomp import eclips` brings over an eclips project.
 
 ## Meet Pistache
 

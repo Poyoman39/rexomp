@@ -7,12 +7,12 @@ You never edit rexomp's files by hand: ask any rexomp agent, or open `/rx-config
 Layers, later wins (architecture §12.3):
 
 1. built-in defaults (`rexomp config show --origin` lists every key);
-2. `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME`), shared with rexomp 0.x, whose own settings are kept and ignored;
+2. `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME`);
 3. its `[projects."<root path>"]` table;
 4. `~/.config/rexomp/projects/<project>/config.toml`;
 5. `REXOMP_<SECTION>__<KEY>` environment variables.
 
-Nothing is read from the repository: rexomp 0.x's `.rexomp.toml` is ignored. Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/rexomp/projects/<project>/`.
+Nothing is read from the repository. Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/rexomp/projects/<project>/`.
 
 ## Commands
 
@@ -30,4 +30,4 @@ Plugins live in `~/.config/rexomp/plugins/<name>/`. The built-ins `personas`, `s
 
 ## State
 
-`~/.local/state/rexomp/<project>-<hash>/` (`$XDG_STATE_HOME`) holds the project's state and memory; `~/.local/share/rexomp/omp/` the omp package rexomp writes at launch.
+`~/.local/state/rexomp/<project>-<hash>/` (`$XDG_STATE_HOME`) holds the project's state, and its memory in `memory/`; `~/.local/share/rexomp/omp/` the omp package rexomp writes at launch.

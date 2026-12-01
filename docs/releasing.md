@@ -1,6 +1,14 @@
 # Releasing
 
-Releases are built on a maintainer's Mac, not on CI. You need Rust with the targets `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu` (`rustup target add …`), `dist`, `zig` and `cargo-zigbuild` for the Linux builds, Docker (for example Colima) to try the Linux binaries, and `gh` logged in.
+Releases are built on a maintainer's Mac, not on CI. On a fresh Mac you need:
+
+- the Rust targets: `rustup target add x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu`;
+- zig and cargo-zigbuild, for the Linux builds: `brew install zig`, `cargo install cargo-zigbuild --locked`;
+- dist 0.34.0, the version `dist-workspace.toml` pins: `cargo install cargo-dist --version 0.34.0 --locked`;
+- Docker (for example Colima), to try the Linux binaries;
+- `jq`, and `gh` logged in.
+
+The tag is annotated (`git tag -m`), so a `tag.gpgsign = true` git config signs it instead of failing.
 
 1. Bump `version` in `Cargo.toml`, run `cargo build`, commit `Release X.Y.Z` and push to `main`.
 2. Write the release notes to a file, starting with `## What's new in X.Y.Z`.
@@ -10,4 +18,4 @@ Releases are built on a maintainer's Mac, not on CI. You need Rust with the targ
 
 - Run the installer, `rexomp update` or any update test only with temporary `HOME`, `XDG_CONFIG_HOME` and `CARGO_HOME`. The installer writes its receipt to `$XDG_CONFIG_HOME/rexomp/rexomp-receipt.json` (by default `~/.config/rexomp/`), not under `CARGO_HOME`, so a test run with only a temporary `CARGO_HOME` overwrites your real receipt and stops your own install from updating.
 - Rex sets `REX_BLOCK` and `REX_SESSION` in every pane, and `rexomp` acts on that session. When an agent tests Rexomp from a pane of your own session, it should start each command with `unset REX_BLOCK REX_SESSION`, run Rexomp only inside a separate throwaway Rex session (`rex new …`), and set `REX_BLOCK` explicitly to a block of that session when a test needs it. With them unset, a stray `rexomp` call fails with "must run inside Rex" instead of opening tabs in your session.
-- A change to startup must hold on every path: a fresh setup, a relaunch while the director runs, a repair after the director pane was closed, and a start that first auto-updates from the previous release (startup then continues in the new binary, not the old one).
+- A change to startup must hold on every path: a fresh setup, a relaunch while the master runs, a repair after the master pane was closed, and a start that first auto-updates from the previous release (startup then continues in the new binary, not the old one).
