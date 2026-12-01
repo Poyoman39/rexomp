@@ -1,6 +1,6 @@
 # Configuration
 
-You never edit rexomp's files by hand: ask any rexomp agent, or open `/rx-config`, and it changes them with `rexomp config set|unset|undo`, `rexomp plugin enable|disable` and `rexomp project script set`, validated and with history.
+You never edit rexomp's files by hand: ask any rexomp agent, or open `/rx-config`, and it changes them with `rexomp config set|unset|add|remove|undo`, `rexomp plugin enable|disable` and `rexomp project script set`, validated and with history.
 
 ## Where settings live
 
@@ -18,6 +18,7 @@ Nothing is read from the repository. Project scripts (`init.sh`, `init-cleanup.s
 
 - `rexomp config show [--origin]`, `config check`, `config path`.
 - `rexomp config set <key> <value> [--project]`, `config unset`, `config edit-history`, `config undo`.
+- `rexomp config add <key> --json '<object>'` and `config remove <key> --match <field>=<value>|--index <n>` change one entry of a list of tables, such as `worktree.tasks.list`.
 - `rexomp project script show|set|rm|history|undo|test <name>`.
 
 ## Updates
