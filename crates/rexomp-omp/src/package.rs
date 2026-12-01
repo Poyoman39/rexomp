@@ -15,6 +15,7 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../omp-extension/rexomp.ts"),
     ),
     ("lib.ts", include_str!("../../../omp-extension/lib.ts")),
+    ("inbox.ts", include_str!("../../../omp-extension/inbox.ts")),
     ("ask.yml", include_str!("../../../omp-extension/ask.yml")),
     (
         "commands/rx-spawn.md",

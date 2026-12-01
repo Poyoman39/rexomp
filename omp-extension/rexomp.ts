@@ -9,13 +9,13 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
-	renameSync,
 	statSync,
 	watch,
 } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
-import { capIndex, guard, type InboxMessage, pingText, sentenceCase, termRewrite } from "./lib.ts";
+import { DELIVER, MasterInbox, type PingSink } from "./inbox.ts";
+import { capIndex, guard, sentenceCase, termRewrite } from "./lib.ts";
 
 interface AgentInfo {
 	kind: "main" | "sub";
@@ -45,7 +45,13 @@ interface Api {
 	on(event: string, handler: Handler): void;
 	sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp"; attribution?: "user" | "agent" }): void;
 	sendMessage(
-		message: { customType: string; content: string; display?: boolean; attribution?: "user" | "agent" },
+		message: {
+			customType: string;
+			content: string;
+			display?: boolean;
+			attribution?: "user" | "agent";
+			excludeFromContext?: boolean;
+		},
 		options?: { deliverAs?: "steer" | "followUp" | "nextTurn"; triggerTurn?: boolean },
 	): void;
 }
@@ -137,70 +143,31 @@ function report(fields: Record<string, unknown>, fallback = false) {
 
 let masterCtx: Ctx | undefined;
 let inboxWatcher: FSWatcher | undefined;
+const inbox = new MasterInbox(INBOX, BLOCK, MEMORY);
 
-function move(from: string, to: string): boolean {
-	try {
-		renameSync(from, to);
-		return true;
-	} catch {
-		return false;
-	}
+function sink(pi: Api): PingSink {
+	return {
+		send: (text, start) =>
+			pi.sendUserMessage(text, start ? { attribution: "agent" } : { deliverAs: "followUp", attribution: "agent" }),
+		// Idle and without triggerTurn, a nextTurn message joins the context without starting a turn.
+		hold: text =>
+			pi.sendMessage({ customType: "rexomp-ping", content: text, display: false, attribution: "agent" }, { deliverAs: "nextTurn" }),
+	};
 }
 
-/** Claims each message by rename, sends it, then marks it done; a send error puts it back (§6.4). */
+/** Live pings (§6.4): sent as they arrive; when idle, the first starts a turn. */
 function deliver(pi: Api) {
 	const ctx = masterCtx;
 	if (!ctx) return;
-	const claimed = join(INBOX, "claimed", BLOCK);
-	let names: string[];
-	try {
-		mkdirSync(claimed, { recursive: true });
-		mkdirSync(join(INBOX, "done"), { recursive: true });
-		names = readdirSync(join(INBOX, "new")).filter(n => n.endsWith(".json")).sort();
-	} catch {
-		return;
-	}
-	let startTurn = ctx.isIdle?.() ?? false;
-	for (const name of names) {
-		if (!move(join(INBOX, "new", name), join(claimed, name))) continue;
-		let message: InboxMessage;
+	inbox.deliver(sink(pi), ctx.isIdle?.() ?? false);
+	if (inbox.deliverRequested() && inbox.held() > 0) {
+		// The held pings are already in the context: a turn is all they need.
 		try {
-			message = JSON.parse(readFileSync(join(claimed, name), "utf8"));
-		} catch {
-			move(join(claimed, name), join(INBOX, "new", name));
-			continue;
-		}
-		try {
-			// Idle: the first ping starts a turn; the rest, and pings arriving mid-turn, queue behind it.
-			pi.sendUserMessage(
-				pingText(message, MEMORY),
-				startTurn ? { attribution: "agent" } : { deliverAs: "followUp", attribution: "agent" },
+			pi.sendMessage(
+				{ customType: "rexomp-ping", content: "Handle the rexomp messages above (REXOMP-PING).", display: false, attribution: "agent" },
+				{ deliverAs: "nextTurn", triggerTurn: true },
 			);
-			startTurn = false;
-			move(join(claimed, name), join(INBOX, "done", name));
-		} catch {
-			move(join(claimed, name), join(INBOX, "new", name));
-		}
-	}
-}
-
-/** Claims this block left behind (a previous master here died): delivered if our transcript has them. */
-function recoverOwnClaims(file: string | undefined) {
-	const claimed = join(INBOX, "claimed", BLOCK);
-	let names: string[];
-	try {
-		names = readdirSync(claimed).filter(n => n.endsWith(".json"));
-	} catch {
-		return;
-	}
-	let transcript = "";
-	try {
-		if (file) transcript = readFileSync(file, "utf8");
-	} catch {}
-	for (const name of names) {
-		const id = name.slice(0, -".json".length);
-		const target = transcript.includes(`REXOMP-PING ${id}`) ? join(INBOX, "done", name) : join(INBOX, "new", name);
-		move(join(claimed, name), target);
+		} catch {}
 	}
 }
 
@@ -237,15 +204,42 @@ function startMaster(pi: Api, ctx: Ctx) {
 	masterCtx = ctx;
 	const file = ctx.sessionManager?.getSessionFile?.();
 	notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, omp_session_file: file }, true);
-	recoverOwnClaims(file);
+	let transcript = "";
+	try {
+		if (file) transcript = readFileSync(file, "utf8");
+	} catch {}
+	inbox.recover(transcript);
+	// Opening never starts a turn (inbox.on_open = "hold"): what was waiting joins the context.
+	if (env.REXOMP_INBOX_ON_OPEN !== "deliver") {
+		const held = inbox.hold(sink(pi));
+		if (held > 0) {
+			try {
+				pi.sendMessage(
+					{
+						customType: "rexomp-notice",
+						content: `rexomp: ${held} pending message${held === 1 ? "" : "s"} held for your next message (i in the dashboard hands ${held === 1 ? "it" : "them"} over now)`,
+						display: true,
+						excludeFromContext: true,
+					},
+					{},
+				);
+			} catch {}
+		}
+	}
 	subscribe(pi);
 	deliver(pi);
 	if (inboxWatcher) return;
 	try {
 		mkdirSync(join(INBOX, "new"), { recursive: true });
+		mkdirSync(join(INBOX, "held", BLOCK), { recursive: true });
 		inboxWatcher = watch(join(INBOX, "new"), () => {
 			try {
 				deliver(pi);
+			} catch {}
+		});
+		watch(join(INBOX, "held", BLOCK), (_kind, name) => {
+			try {
+				if (name === DELIVER) deliver(pi);
 			} catch {}
 		});
 	} catch {}
@@ -353,16 +347,25 @@ export default function rexomp(pi: Api) {
 	});
 	if ((ROLE === "ask" || ROLE === "setup" || ROLE === "dashboard") && root) diffWarning(pi, root);
 
+	let respawnNote = env.REXOMP_RESPAWN_NOTE;
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.agent?.kind !== "main") return;
 		if (ROLE === "master") startMaster(pi, ctx);
 		const file = ctx.sessionManager?.getSessionFile?.();
 		if (ROLE === "worker" && file) report({ transcript: file }, true);
+		// A reopened worker resumes silently: the note is context for its next turn.
+		if (ROLE === "worker" && respawnNote) {
+			try {
+				pi.sendMessage({ customType: "rexomp-respawn", content: respawnNote, display: false, attribution: "agent" }, { deliverAs: "nextTurn" });
+			} catch {}
+			respawnNote = undefined;
+		}
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
 		const agent = ctx.agent;
 		if (agent?.kind === "main") {
+			if (ROLE === "master") inbox.release();
 			report({ state: "working" });
 			return;
 		}
