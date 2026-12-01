@@ -4,6 +4,7 @@ pub mod debug;
 pub mod import;
 pub mod inbox;
 pub mod lifecycle;
+pub mod master;
 pub mod memory;
 pub mod panes;
 mod probe;

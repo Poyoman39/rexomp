@@ -8,8 +8,9 @@ mod cli;
 #[derive(Parser)]
 #[command(name = "rexomp-next", version)]
 struct Cli {
+    /// Without a command: show this project's master, or start one in this Rex pane.
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -26,7 +27,10 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
+    let Some(command) = Cli::parse().command else {
+        return cli::lifecycle::launch();
+    };
+    match command {
         Command::Config(args) => cli::config::run(args),
         Command::Core(args) => cli::core::run(args),
         Command::Debug(args) => cli::debug::run(args),

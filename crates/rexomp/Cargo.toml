@@ -29,6 +29,7 @@ rexomp-proto = { path = "../rexomp-proto" }
 rexomp-pty = { path = "../rexomp-pty" }
 rexomp-rex = { path = "../rexomp-rex" }
 rexomp-store = { path = "../rexomp-store" }
+serde_json.workspace = true
 signal-hook.workspace = true
 tracing-subscriber.workspace = true
 tracing.workspace = true

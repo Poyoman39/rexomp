@@ -18,19 +18,17 @@ use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
 use rexomp_config::{Config, Loader, Sources};
 use rexomp_domain::state::WorkerStatus;
 use rexomp_domain::wrap::WrapResult;
-use rexomp_exec::{Detached, System};
+use rexomp_exec::Detached;
 use rexomp_gh::GhCli;
 use rexomp_git::{GitCli, GitDeadlines};
 use rexomp_memory::Kit;
-use rexomp_omp::agent::AgentCommand;
-use rexomp_omp::prompt::WorkerPrompt;
-use rexomp_omp::roles::ModelRoles;
+use rexomp_omp::prompt::Role;
 use rexomp_rex::RexCli;
-use rexomp_store::atomic::Atomic;
 use rexomp_store::clock::SystemClock;
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::{Project, StateDir};
 
+use super::master::{Launch, MasterCli};
 use super::shared::Shared;
 
 #[derive(Subcommand)]
@@ -84,6 +82,29 @@ pub enum LifecycleCommand {
     Reinit { slug: Option<String> },
     /// Fetch, then fast-forward the main checkout if it is clean and on the default branch.
     SyncMain,
+    /// Start a master in this Rex pane, resuming the latest master session (`--new`: a fresh one).
+    Master {
+        #[arg(long)]
+        new: bool,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Open an agent pane that answers or acts on the main checkout without changing code
+    /// (master only); the text comes from the arguments or stdin.
+    Ask {
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(last = true)]
+        text: Vec<String>,
+    },
+    #[command(name = "_run-ask", hide = true)]
+    RunAsk {
+        file: PathBuf,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    #[command(name = "_ext", hide = true)]
+    Ext { method: String, params: String },
     #[command(name = "_run", hide = true)]
     Run {
         role: String,
@@ -113,12 +134,12 @@ impl Console for Terminal {
 
 /// What a lifecycle command runs with: the project, its config and the ports.
 pub(super) struct Session {
-    dir: StateDir,
-    root: PathBuf,
-    project: String,
-    config: Config,
-    home: Option<PathBuf>,
-    config_home: PathBuf,
+    pub(super) dir: StateDir,
+    pub(super) root: PathBuf,
+    pub(super) project: String,
+    pub(super) config: Config,
+    pub(super) home: Option<PathBuf>,
+    pub(super) config_home: PathBuf,
     git: GitCli,
     gh: GhCli,
     rex: RexCli,
@@ -206,6 +227,21 @@ impl Session {
     }
 }
 
+/// `rexomp-next` with no arguments.
+pub fn launch() -> ExitCode {
+    let result = Session::open().and_then(|session| {
+        let ctx = session.ctx()?;
+        MasterCli::launch(&session, &ctx, &mut Terminal)
+    });
+    match result {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("rexomp-next: {}", error.message);
+            ExitCode::from(error.code)
+        }
+    }
+}
+
 pub fn run(command: LifecycleCommand) -> ExitCode {
     let session = match Session::open() {
         Ok(session) => session,
@@ -223,6 +259,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             | LifecycleCommand::Respawn { .. }
             | LifecycleCommand::Rename { .. }
             | LifecycleCommand::Reinit { .. }
+            | LifecycleCommand::Ext { .. }
     );
     let result = match command {
         LifecycleCommand::Spawn {
@@ -296,6 +333,16 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             respawn,
         } => run_worker(&session, &ctx, &role, &slug, model.as_deref(), respawn),
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
+        LifecycleCommand::Master { new, model } => {
+            MasterCli::master(&session, &ctx, new, model.as_deref(), console)
+        }
+        LifecycleCommand::Ask { model, text } => {
+            MasterCli::ask(&ctx, model.as_deref(), text, console)
+        }
+        LifecycleCommand::RunAsk { file, model } => {
+            MasterCli::run_ask(&session, &ctx, &file, model.as_deref())
+        }
+        LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),
     };
     let code = match result {
@@ -363,41 +410,13 @@ fn run_worker(
     model: Option<&str>,
     respawn: bool,
 ) -> Result<ExitCode, Failure> {
-    use std::os::unix::process::CommandExt;
-
     if role != "worker" {
         return Err(Failure::new(1, format!("unknown role {role}")));
     }
     let state = ctx.state()?;
     let worker = ctx.worker(&state, slug)?;
-    let bin = ctx.env.bin.display().to_string();
+    let mut omp = Launch::omp(session, ctx, Role::Worker, slug, model, "")?;
     let memory = ctx.dir.memory().display().to_string();
-    let user = session.config.user();
-    let prompt = WorkerPrompt {
-        user: &user.name,
-        language: &user.language,
-        project: &ctx.project,
-        slug,
-        bin: &bin,
-        memory_dir: &memory,
-    }
-    .render();
-    let prompts = ctx.dir.path().join("prompts");
-    std::fs::create_dir_all(&prompts).map_err(|e| Failure::new(1, e.to_string()))?;
-    let prompt_file = prompts.join("worker.md");
-    Atomic::write(&ctx.dir.tmp(), &prompt_file, prompt.as_bytes())
-        .map_err(|e| Failure::new(1, e.to_string()))?;
-
-    let timeouts = session.config.timeouts();
-    let configured = model.map_or_else(|| session.config.models().worker, str::to_owned);
-    let mut omp = vec![
-        "omp".to_owned(),
-        "--append-system-prompt".to_owned(),
-        prompt_file.display().to_string(),
-    ];
-    if let Some(model) = ModelRoles::model(&System, timeouts.omp_config, &configured) {
-        omp.extend(["--model".to_owned(), model]);
-    }
     let brief = format!("Your brief is in {memory}/briefs/{slug}.md. Read it first, then start.");
     let note = "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
     let resume = worker
@@ -414,25 +433,17 @@ fn run_worker(
         (true, None) => omp.extend(["--".to_owned(), format!("{brief}\n\n{note}")]),
         (false, _) => omp.extend(["--".to_owned(), brief]),
     }
-    let argv = AgentCommand::from_env(omp);
-    let path = match (Path::new(&bin).parent(), std::env::var("PATH")) {
-        (Some(dir), Ok(path)) => format!("{}:{path}", dir.display()),
-        (_, Ok(path)) => path,
-        _ => String::new(),
-    };
-    let error = std::process::Command::new(&argv[0])
-        .args(&argv[1..])
-        .current_dir(&worker.worktree)
-        .env("PATH", path)
-        .env("REXOMP_ROLE", "worker")
-        .env("REXOMP_SLUG", slug)
-        .env("REXOMP_STATE", ctx.dir.path())
-        .env("REXOMP_PROJECT", &ctx.project)
-        .env("REXOMP_ROOT_PATH", &ctx.root)
-        .env("REXOMP_WORKTREE_PATH", &worker.worktree)
-        .env("REXOMP_BIN", &bin)
-        .exec();
-    Err(Failure::new(1, format!("cannot run {}: {error}", argv[0])))
+    let vars = [
+        ("REXOMP_SLUG", slug.to_owned()),
+        ("REXOMP_WORKTREE_PATH", worker.worktree.clone()),
+    ];
+    Err(Launch::exec(
+        ctx,
+        omp,
+        Path::new(&worker.worktree),
+        Role::Worker,
+        &vars,
+    ))
 }
 
 /// The Init pane's process.
