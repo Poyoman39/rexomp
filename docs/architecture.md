@@ -2366,7 +2366,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-M2 | Wrap summaries `Result:`, ≤5 paragraphs, omp session id | 1, 2 | ✅ validated by wrap |
 | E-M3 | Briefs written by /rx-spawn, read by the worker | 1, 2 | ✅ |
 | E-M4 | Memory safe with several masters | 1, 4 | ✅ rev + merge |
-| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: subagents get a 25% column at the right edge, and the anchor and the right area split the other 75% equally |
+| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: subagents get a 25% column right next to their agent pane, and the anchor and the right area split the other 75% equally |
 | E-L2 | Equalize per column | 3 | ✅ |
 | E-L3 | Dashboard band 35% | 3, 6 | ✅ band on top; **simplified**: one equal share of the height, the whole column when alone |
 | E-L4 | Reuse ≤12 s, close 15 s, reclaim by key | 3 | ✅ |
