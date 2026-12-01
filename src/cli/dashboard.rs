@@ -931,6 +931,7 @@ struct DashHost {
     editor: Result<rexomp_client::editor::Editor, String>,
     gh_deadline: Duration,
     tasks_config: TasksConfig,
+    ask: bool,
     /// Per transcript: bytes read, tokens and dollars so far.
     usage: std::sync::Mutex<HashMap<PathBuf, (u64, u64, f64)>>,
     /// The enabled plugins, rebuilt when `plugins.enabled` changes.
@@ -1017,6 +1018,7 @@ impl DashHost {
             editor: rexomp_client::editor::Editor::from_config(&session.config),
             gh_deadline: timeouts.gh,
             tasks_config: TasksConfig::from(&session.config),
+            ask: session.config.ask_enabled(),
             usage: std::sync::Mutex::new(HashMap::new()),
             plugins: std::sync::Mutex::new(DashPlugins {
                 enabled: session.config.plugins_enabled(),
@@ -2102,6 +2104,7 @@ impl Host for DashHost {
             }
             "master" => Ok(Self::meta(json!({
                 "block": self.anchor.as_ref().filter(|_| self.view == "master"),
+                "ask": self.ask,
             }))),
             "masters" => {
                 let items = self.state()?.masters.iter().map(|m| json!({"id": m.id, "window": m.window, "last_active_at": m.last_active_at})).collect();

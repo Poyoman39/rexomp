@@ -116,6 +116,7 @@ impl Launch {
             memory: &ctx.dir.memory().display().to_string(),
             bin: &bin,
             slug,
+            ask: session.config.ask_enabled(),
         };
         let mut text = Prompt::render(role, &vars, &session.config_home.join("rexomp"));
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
@@ -400,6 +401,7 @@ impl MasterCli {
 
     /// `rexomp ask`: an agent pane beside the master that answers on the main checkout.
     pub(super) fn ask(
+        session: &Session,
         ctx: &Ctx<'_>,
         model: Option<&str>,
         text: Vec<String>,
@@ -407,6 +409,12 @@ impl MasterCli {
     ) -> Result<ExitCode, Failure> {
         if ctx.env.role.as_deref() != Some("master") {
             return Err(Failure::new(1, "ask is for the rexomp master"));
+        }
+        if !session.config.ask_enabled() {
+            return Err(Failure::new(
+                1,
+                "ask is disabled: rexomp config set ask.enabled true",
+            ));
         }
         let text = if text.is_empty() {
             Self::stdin()?

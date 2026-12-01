@@ -414,7 +414,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             MasterCli::master(&session, &ctx, new, model.as_deref(), console)
         }
         LifecycleCommand::Ask { model, text } => {
-            MasterCli::ask(&ctx, model.as_deref(), text, console)
+            MasterCli::ask(&session, &ctx, model.as_deref(), text, console)
         }
         LifecycleCommand::Setup {
             command: Some(SetupCommand::Detect { json }),
