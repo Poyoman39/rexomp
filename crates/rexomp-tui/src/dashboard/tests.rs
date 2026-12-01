@@ -205,7 +205,7 @@ fn work_pane() -> Dashboard {
         data(json!({"items": [{"line": "Fix the login redirect loop on expired sessions."}],
             "meta": {"kind": "[Fix]", "title": "Fix login", "branch": "fix-login", "slug": "fix-login",
                 "block": "block:w", "worktree": "/w/fix-login", "base": "origin/main",
-                "editor_label": "Open in Zed", "editor_kind": "editor"}})),
+                "editor_label": "Open in Zed", "editor_kind": "editor", "editor_ready": true}})),
     );
     dash.set_data(
         "builtin:worker.upstream",
@@ -430,4 +430,22 @@ fn table_columns_drop_by_order_before_the_name_falls_under_its_protection() {
     assert!(!row.contains("opus"), "{narrow}");
     assert!(!row.contains("open   open"), "{narrow}");
     assert!(row.contains("fix-login"), "{narrow}");
+}
+
+#[test]
+fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
+    let mut dash = work_pane();
+    let mut task = dash.data("builtin:worker.task").cloned().unwrap();
+    task.meta
+        .insert("editor_label".to_owned(), json!("Set editor.command"));
+    task.meta.insert("editor_ready".to_owned(), json!(false));
+    dash.set_data("builtin:worker.task", task);
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Set editor.command e"), "{screen}");
+    assert_eq!(dash.key("e"), None);
+    // The focus starts on the first button that works.
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
+    );
 }

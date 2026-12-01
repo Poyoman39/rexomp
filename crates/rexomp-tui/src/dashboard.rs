@@ -173,6 +173,8 @@ pub struct Dashboard {
     filter: String,
     typing: bool,
     pending_d: bool,
+    /// Keys of disabled buttons: they do nothing rather than fall through to a view key.
+    inert: Vec<String>,
     bindings: HashMap<String, Bound>,
     hits: Vec<Hit>,
 }
@@ -200,6 +202,7 @@ impl Dashboard {
             filter: String::new(),
             typing: false,
             pending_d: false,
+            inert: Vec::new(),
             bindings: HashMap::new(),
             hits: Vec::new(),
         }
@@ -295,6 +298,7 @@ impl Dashboard {
         self.bindings.clear();
         self.hits.clear();
         self.focusable.clear();
+        self.inert.clear();
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -1559,6 +1563,9 @@ impl Dashboard {
                     kind: b.kind,
                 };
                 button::draw(buf, rect, &face, self.look, state);
+                if !b.enabled {
+                    self.inert.push(b.key.clone());
+                }
                 if b.enabled {
                     self.focusable.push(b.bound.clone());
                     self.hits.push(Hit {
@@ -1750,6 +1757,9 @@ impl Dashboard {
             if let Some(bound) = pool.get(index.unwrap_or(0)).cloned() {
                 return self.fire(bound);
             }
+        }
+        if self.inert.iter().any(|k| k == key) && !self.bindings.contains_key(key) {
+            return None;
         }
         if key == "e" && !self.bindings.contains_key("e") {
             return Some(Request::EditDashboard);

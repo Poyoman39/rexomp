@@ -115,7 +115,7 @@ frame = "none"
 source = "builtin:worker.pr"
 height = { min = 3, max = 9, priority = 5 }
 buttons = [
-  { key = "e", label = "{source:worker.task/meta.editor_label}", kind = "{source:worker.task/meta.editor_kind}", action = "open_editor", target = "{source:worker.task/meta.worktree}" },
+  { key = "e", label = "{source:worker.task/meta.editor_label}", kind = "{source:worker.task/meta.editor_kind}", action = "open_editor", target = "{source:worker.task/meta.worktree}", enabled = "{source:worker.task/meta.editor_ready}" },
   { key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
   { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:worker.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
