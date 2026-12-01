@@ -16,6 +16,7 @@ use rexomp_client::lifecycle::init::InitFiles;
 use rexomp_client::lifecycle::{Console, Failure};
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
+use rexomp_config::SetupProgress;
 use rexomp_config::history::Versioned;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
@@ -36,8 +37,9 @@ use rexomp_tui::dashboard::Request;
 use rexomp_tui::data::SourceData;
 use rexomp_tui::def::{self, BUILTINS, Definitions};
 use rexomp_tui::shell::{self, CommandRunner, Host, ShellConfig};
-use rexomp_tui::templates;
+use rexomp_tui::templates::{self, PanelTemplate};
 use serde_json::{Value, json};
+use toml_edit::{DocumentMut, Item, Table};
 
 use super::lifecycle::Session;
 use super::master::MasterCli;
@@ -314,50 +316,13 @@ pub(super) fn run(
                 ExitCode::SUCCESS
             })
         }
-        DashboardCommand::Apply => {
-            let staged = files.staged();
-            if !files.staging_dir().is_dir() {
-                return Err(Failure::new(
-                    1,
-                    "nothing staged: `rexomp dashboard edit` starts a staged copy",
-                ));
+        DashboardCommand::Apply => match apply_staged(session, ctx, &files)? {
+            Staged::Applied(message) => {
+                console.out(&message);
+                Ok(ExitCode::SUCCESS)
             }
-            let def = Definitions::load(&Definitions::layers(&staged))
-                .map_err(|errors| Self_::errors(&errors))?;
-            let host = host("master", None);
-            for (id, source) in &def.sources {
-                CommandRunner::run(source, &host).map_err(|e| {
-                    Failure::new(
-                        1,
-                        format!("source {id} fails its dry run: {e}; not applied"),
-                    )
-                })?;
-            }
-            let mut changed = Vec::new();
-            for (live, staged) in files.live().iter().zip(&staged) {
-                let file = Versioned::new(live);
-                let now = file.read().map_err(|e| Failure::new(1, e.to_string()))?;
-                let next = fs::read_to_string(staged).ok();
-                if now == next {
-                    continue;
-                }
-                match &next {
-                    Some(text) => file.write(text, false),
-                    None => file.remove().map(drop),
-                }
-                .map_err(|e| Failure::new(1, e.to_string()))?;
-                changed.push(live.display().to_string());
-            }
-            if changed.is_empty() {
-                console.out("nothing to apply: the staged definition is the live one");
-            } else {
-                console.out(&format!(
-                    "applied {} (previous version kept; `rexomp dashboard undo` restores it)",
-                    changed.join(", ")
-                ));
-            }
-            Ok(ExitCode::SUCCESS)
-        }
+            Staged::DryRunFailed(reason) => Err(Failure::new(1, reason)),
+        },
         DashboardCommand::Undo => {
             let newest = files
                 .live()
@@ -538,6 +503,254 @@ pub(super) fn run(
     }
 }
 
+enum Staged {
+    Applied(String),
+    DryRunFailed(String),
+}
+
+fn apply_staged(
+    session: &Session,
+    ctx: &rexomp_client::lifecycle::Ctx<'_>,
+    files: &Files,
+) -> Result<Staged, Failure> {
+    if !files.staging_dir().is_dir() {
+        return Err(Failure::new(
+            1,
+            "nothing staged: `rexomp dashboard edit` starts a staged copy",
+        ));
+    }
+    let staged = files.staged();
+    let def = Definitions::load(&Definitions::layers(&staged))
+        .map_err(|errors| Self_::errors(&errors))?;
+    let host = DashHost::new(session, ctx, "master", None);
+    let failure = def.sources.iter().find_map(|(id, source)| {
+        CommandRunner::run(source, &host)
+            .err()
+            .map(|e| format!("source {id} fails its dry run: {e}; not applied"))
+    });
+    if let Some(reason) = failure {
+        return Ok(Staged::DryRunFailed(reason));
+    }
+    let changed = files
+        .live()
+        .iter()
+        .zip(&staged)
+        .map(|(live, staged)| {
+            let file = Versioned::new(live);
+            let now = file.read().map_err(|e| Failure::new(1, e.to_string()))?;
+            let next = fs::read_to_string(staged).ok();
+            if now == next {
+                return Ok(None);
+            }
+            match &next {
+                Some(text) => file.write(text, false),
+                None => file.remove().map(drop),
+            }
+            .map(|()| Some(live.display().to_string()))
+            .map_err(|e| Failure::new(1, e.to_string()))
+        })
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<_>, Failure>>()?;
+    Ok(Staged::Applied(if changed.is_empty() {
+        "nothing to apply: the staged definition is the live one".to_owned()
+    } else {
+        format!(
+            "applied {} (previous version kept; `rexomp dashboard undo` restores it)",
+            changed.join(", ")
+        )
+    }))
+}
+
+pub(super) fn apply_templates(
+    session: &Session,
+    ctx: &rexomp_client::lifecycle::Ctx<'_>,
+    picked: &[&PanelTemplate],
+    console: &mut dyn Console,
+) -> Result<String, Failure> {
+    let files = Files::new(session);
+    files.seed().map_err(|e| Failure::new(1, e.to_string()))?;
+    let global = files.staging_dir().join("dashboard.toml");
+    let text = stage_templates(&fs::read_to_string(&global).unwrap_or_default(), picked)
+        .map_err(|e| Failure::new(1, e))?;
+    fs::write(&global, text).map_err(|e| Failure::new(1, e.to_string()))?;
+    let names = picked
+        .iter()
+        .map(|template| template.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match apply_staged(session, ctx, &files)? {
+        Staged::Applied(message) => Ok(message),
+        Staged::DryRunFailed(reason) if ctx.env.rex_block.is_some() => {
+            MasterCli::dashboard(
+                ctx,
+                None,
+                &format!(
+                    "Finish setting up the staged templates {names}: fill in their user values, then run check and apply."
+                ),
+                console,
+            )?;
+            Ok(format!(
+                "{reason}: {names} left staged, the dashboard agent opened to finish them"
+            ))
+        }
+        Staged::DryRunFailed(reason) => Err(Failure::new(
+            1,
+            format!("{reason}: {names} left staged, `rexomp dashboard edit` finishes them"),
+        )),
+    }
+}
+
+pub(super) fn get_installed(session: &Session) -> Vec<String> {
+    let files = Files::new(session);
+    Definitions::load(&Definitions::layers(&Self_::with_fragments(
+        session,
+        files.live(),
+    )))
+    .map(|def| {
+        templates::TEMPLATES
+            .iter()
+            .filter(|template| {
+                template
+                    .panels
+                    .iter()
+                    .all(|id| def.panels.contains_key(*id))
+            })
+            .map(|template| template.name.to_owned())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, String> {
+    let text = std::iter::once(staged)
+        .chain(picked.iter().map(|template| template.toml))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut doc = text
+        .parse::<DocumentMut>()
+        .map_err(|e| format!("the staged dashboard.toml with the templates: {e}"))?;
+    let ids = picked
+        .iter()
+        .flat_map(|template| template.panels.iter().copied())
+        .collect::<Vec<_>>();
+    let master = doc
+        .entry("views")
+        .or_insert_with(get_implicit_table)
+        .as_table_mut()
+        .and_then(|views| {
+            views
+                .entry("master")
+                .or_insert_with(get_implicit_table)
+                .as_table_mut()
+        })
+        .ok_or("`views.master` is not a table in the staged dashboard.toml")?;
+    let layouts = match master.get_mut("layouts") {
+        Some(layouts) => layouts,
+        None => master.entry("layouts").or_insert(get_default_layouts()?),
+    };
+    get_roots(layouts).into_iter().for_each(|root| {
+        add_panels(root, &ids);
+    });
+    Ok(doc.to_string())
+}
+
+fn get_implicit_table() -> Item {
+    let mut table = Table::new();
+    table.set_implicit(true);
+    Item::Table(table)
+}
+
+fn get_default_layouts() -> Result<Item, String> {
+    def::DEFAULT
+        .parse::<DocumentMut>()
+        .map_err(|e| e.to_string())?
+        .get("views")
+        .and_then(|views| views.get("master"))
+        .and_then(|master| master.get("layouts"))
+        .cloned()
+        .ok_or_else(|| "the default dashboard has no master layouts".to_owned())
+}
+
+fn get_roots(layouts: &mut Item) -> Vec<&mut toml_edit::Value> {
+    match layouts {
+        Item::ArrayOfTables(tables) => tables
+            .iter_mut()
+            .filter_map(|table| table.get_mut("root").and_then(Item::as_value_mut))
+            .collect(),
+        Item::Value(toml_edit::Value::Array(array)) => array
+            .iter_mut()
+            .filter_map(|layout| layout.as_inline_table_mut()?.get_mut("root"))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn add_panels(root: &mut toml_edit::Value, ids: &[&str]) -> bool {
+    let missing = ids
+        .iter()
+        .copied()
+        .filter(|id| !has_panel(root, id))
+        .collect::<Vec<_>>();
+    !missing.is_empty() && (add_after_active(root, &missing) || add_to_first_col(root, &missing))
+}
+
+fn has_panel(value: &toml_edit::Value, id: &str) -> bool {
+    match value {
+        toml_edit::Value::Array(array) => array
+            .iter()
+            .any(|item| item.as_str() == Some(id) || has_panel(item, id)),
+        toml_edit::Value::InlineTable(table) => table.iter().any(|(_, item)| has_panel(item, id)),
+        _ => false,
+    }
+}
+
+fn add_after_active(value: &mut toml_edit::Value, ids: &[&str]) -> bool {
+    match value {
+        toml_edit::Value::Array(array)
+            if array.iter().any(|item| item.as_str() == Some("active")) =>
+        {
+            *array = array
+                .iter()
+                .flat_map(|item| {
+                    let after = if item.as_str() == Some("active") {
+                        ids
+                    } else {
+                        &[]
+                    };
+                    std::iter::once(item.clone())
+                        .chain(after.iter().map(|id| toml_edit::Value::from(*id)))
+                })
+                .collect();
+            true
+        }
+        toml_edit::Value::Array(array) => array.iter_mut().any(|item| add_after_active(item, ids)),
+        toml_edit::Value::InlineTable(table) => table
+            .iter_mut()
+            .any(|(_, item)| add_after_active(item, ids)),
+        _ => false,
+    }
+}
+
+fn add_to_first_col(value: &mut toml_edit::Value, ids: &[&str]) -> bool {
+    match value {
+        toml_edit::Value::InlineTable(table) => match table.get_mut("col") {
+            Some(toml_edit::Value::Array(col)) => {
+                *col = col
+                    .iter()
+                    .cloned()
+                    .chain(ids.iter().map(|id| toml_edit::Value::from(*id)))
+                    .collect();
+                true
+            }
+            _ => table
+                .iter_mut()
+                .any(|(_, item)| add_to_first_col(item, ids)),
+        },
+        toml_edit::Value::Array(array) => array.iter_mut().any(|item| add_to_first_col(item, ids)),
+        _ => false,
+    }
+}
+
 /// Helpers that format for the agent and the CLI.
 struct Self_;
 
@@ -702,6 +915,7 @@ struct DashHost {
     root: PathBuf,
     project: String,
     config_dir: PathBuf,
+    config_home: PathBuf,
     bin: PathBuf,
     view: String,
     slug: Option<String>,
@@ -788,6 +1002,7 @@ impl DashHost {
             root: session.root.clone(),
             project: session.project.clone(),
             config_dir: session.config_home.join("rexomp"),
+            config_home: session.config_home.clone(),
             bin: ctx.env.bin.clone(),
             view: view.to_owned(),
             slug,
@@ -956,6 +1171,30 @@ impl DashHost {
         } else {
             Err(out.stderr.trim().to_owned())
         }
+    }
+
+    fn setup_new(seen: Option<&str>) -> SourceData {
+        seen.map_or_else(SourceData::default, |seen| {
+            let items = rexomp_tui::onboarding::get_new_features(
+                seen,
+                env!("CARGO_PKG_VERSION"),
+                &super::onboard::get_key_pairs(),
+            )
+            .into_iter()
+            .map(|feature| {
+                json!({
+                    "kind": feature.kind,
+                    "name": feature.name,
+                    "since": feature.since,
+                    "description": feature.description,
+                })
+            })
+            .collect::<Vec<_>>();
+            SourceData {
+                meta: Self::meta(json!({"count": items.len(), "seen": seen})).meta,
+                ..Self::records(items)
+            }
+        })
     }
 
     fn records(items: Vec<Value>) -> SourceData {
@@ -1877,6 +2116,9 @@ impl Host for DashHost {
                 data.meta.insert("line".to_owned(), Value::String(line));
                 Ok(data)
             }
+            "setup.new" => Ok(Self::setup_new(
+                SetupProgress::load(&self.config_home).seen.as_deref(),
+            )),
             "worker.task" => self.worker_task(),
             "agent.todo" => self.todo(),
             "git.status" => self.git_status(),
@@ -1982,13 +2224,13 @@ impl Host for DashHost {
                         Err(out.stderr.trim().to_owned())
                     };
                 }
-                let out = System
-                    .run(
-                        &Cmd::new(&program, Duration::from_secs(30))
-                            .args(args)
-                            .cwd(self.run_cwd()),
-                    )
-                    .map_err(|e| e.to_string())?;
+                let cmd = self.anchor.iter().fold(
+                    Cmd::new(&program, Duration::from_secs(30))
+                        .args(args)
+                        .cwd(self.run_cwd()),
+                    |cmd, anchor| cmd.env("REXOMP_ANCHOR_BLOCK", anchor),
+                );
+                let out = System.run(&cmd).map_err(|e| e.to_string())?;
                 let first = |text: &str| text.lines().next().unwrap_or_default().to_owned();
                 if out.success() {
                     Ok(Some(first(&out.stdout)).filter(|t| !t.is_empty()))
@@ -2211,5 +2453,144 @@ impl Host for DashHost {
             "config" => self.config_dir.clone(),
             _ => self.root.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rexomp_tui::def::{DEFAULT, Definitions, LayerText};
+    use rexomp_tui::templates::get_template;
+    use toml_edit::{DocumentMut, Item};
+
+    use super::{DashHost, stage_templates};
+
+    fn get_ids(value: &toml_edit::Value) -> Vec<String> {
+        match value {
+            toml_edit::Value::Array(array) => array
+                .iter()
+                .flat_map(|item| {
+                    item.as_str()
+                        .map_or_else(|| get_ids(item), |id| vec![id.to_owned()])
+                })
+                .collect(),
+            toml_edit::Value::InlineTable(table) => {
+                table.iter().flat_map(|(_, item)| get_ids(item)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn get_layout_ids(text: &str) -> Vec<Vec<String>> {
+        let doc = text.parse::<DocumentMut>().unwrap();
+        doc["views"]["master"]["layouts"]
+            .as_array_of_tables()
+            .into_iter()
+            .flat_map(|tables| tables.iter())
+            .map(|table| {
+                table
+                    .get("root")
+                    .and_then(Item::as_value)
+                    .map(get_ids)
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_staged_file_without_layouts_gets_the_default_ones_with_the_template_after_active() {
+        let worktrees = get_template("worktrees").unwrap();
+        let staged =
+            stage_templates("[views.master]\nframe = \"rounded\"\n", &[worktrees]).unwrap();
+        let expected = get_layout_ids(DEFAULT)
+            .into_iter()
+            .map(|ids| {
+                ids.into_iter()
+                    .flat_map(|id| {
+                        let after = (id == "active").then(|| "worktrees".to_owned());
+                        std::iter::once(id).chain(after)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            expected
+                .iter()
+                .all(|ids| ids.contains(&"worktrees".to_owned()))
+        );
+        assert_eq!(get_layout_ids(&staged), expected);
+        let def = Definitions::load(&[
+            LayerText {
+                file: None,
+                text: DEFAULT.to_owned(),
+            },
+            LayerText {
+                file: None,
+                text: staged,
+            },
+        ])
+        .unwrap();
+        assert!(def.panels.contains_key("worktrees"));
+        assert_eq!(
+            def.views["master"].layouts.len(),
+            get_layout_ids(DEFAULT).len()
+        );
+    }
+
+    #[test]
+    fn existing_layouts_only_get_the_template_ids() {
+        let worktrees = get_template("worktrees").unwrap();
+        let staged = stage_templates(
+            "[[views.master.layouts]]\nwhen = \"width >= 100\"\nroot = { row = [{ col = [\"done\", \"active\"] }, { col = [\"usage\"] }] }\n\n[[views.master.layouts]]\nwhen = \"true\"\nroot = { row = [{ col = [\"done\"] }, { col = [\"usage\", \"worktrees\"] }] }\n",
+            &[worktrees],
+        )
+        .unwrap();
+        assert_eq!(
+            get_layout_ids(&staged),
+            [
+                vec!["done", "active", "worktrees", "usage"],
+                vec!["done", "usage", "worktrees"],
+            ]
+        );
+        let staged = stage_templates(
+            "[[views.master.layouts]]\nwhen = \"true\"\nroot = { row = [{ col = [\"done\"] }, { col = [\"usage\"] }] }\n",
+            &[worktrees],
+        )
+        .unwrap();
+        assert_eq!(
+            get_layout_ids(&staged),
+            [vec!["done", "worktrees", "usage"]]
+        );
+    }
+
+    #[test]
+    fn whats_new_lists_the_features_since_the_seen_version_and_nothing_on_a_first_run() {
+        assert!(DashHost::setup_new(None).items.is_empty());
+        let data = DashHost::setup_new(Some("0.9.0"));
+        assert_eq!(data.meta["count"], data.items.len());
+        assert_eq!(data.meta["seen"], "0.9.0");
+        assert!(
+            data.items
+                .iter()
+                .any(|item| item["kind"] == "template" && item["name"] == "worktrees")
+        );
+        assert!(
+            data.items
+                .iter()
+                .any(|item| item["kind"] == "setting" && item["name"] == "user.name")
+        );
+        let other = rexomp_config::keys()
+            .into_iter()
+            .filter(|key| key.choice == rexomp_config::Choice::Other)
+            .map(|key| key.path)
+            .collect::<Vec<_>>();
+        assert!(!other.is_empty());
+        assert!(data.items.iter().all(|item| {
+            item["kind"] != "setting" || !other.iter().any(|path| item["name"] == path.as_str())
+        }));
+        assert!(
+            DashHost::setup_new(Some(env!("CARGO_PKG_VERSION")))
+                .items
+                .is_empty()
+        );
     }
 }

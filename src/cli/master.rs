@@ -1,7 +1,7 @@
 //! `rexomp` (no arguments), `master`, `ask` and the agent launchers (§5.4, §10.1, §14):
 //! every agent runs omp with the launch package (`-e`), its rendered role prompt and its model role.
 
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use rexomp_client::lifecycle::master::{Focused, MasterCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
-use rexomp_client::setup::{Detect, DetectInput};
+use rexomp_client::setup::{Detect, DetectInput, Detected};
+use rexomp_config::SetupProgress;
 use rexomp_config::scripts::ProjectScripts;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::memory::MemoryKit;
@@ -351,6 +352,12 @@ impl MasterCli {
             .rex
             .window_rename(&master.rex_session, &master.window, "master");
         let _ = ctx.rex.block_rename(&block, "rexomp:master");
+        if SetupProgress::load(&session.config_home).seen.is_none()
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+        {
+            let _ = super::onboard::OnboardCli::show(session, ctx, false);
+        }
         Launch::band(ctx, &block, &["--view", "master"]);
         let mut omp = Launch::omp(
             session,
@@ -504,51 +511,65 @@ impl MasterCli {
         let file = dir.join(format!("{id}.md"));
         Atomic::create_new(&ctx.dir.tmp(), &file, text.as_bytes())
             .map_err(|e| Failure::new(1, e.to_string()))?;
+        let argv = [
+            ctx.env.bin.display().to_string(),
+            "_run-agent".to_owned(),
+            role.name().to_owned(),
+            file.display().to_string(),
+        ]
+        .into_iter()
+        .chain(
+            model
+                .into_iter()
+                .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
+        );
+        Self::open_pane(
+            ctx,
+            &block,
+            role.name(),
+            &format!("{}-{id}", role.name()),
+            label,
+            argv,
+        )
+    }
+
+    pub(super) fn open_pane(
+        ctx: &Ctx<'_>,
+        block: &str,
+        name: &str,
+        key: &str,
+        label: &str,
+        argv: impl IntoIterator<Item = String>,
+    ) -> Result<(), Failure> {
         let bin = ctx.env.bin.display().to_string();
-        let mut args = vec![
-            "pane".to_owned(),
-            "open".to_owned(),
-            "--kind".to_owned(),
-            "ask".to_owned(),
-            "--label".to_owned(),
-            label.to_owned(),
-            "--key".to_owned(),
-            format!("{}-{id}", role.name()),
-            "--".to_owned(),
-            "env".to_owned(),
-        ];
-        args.extend(
+        let args = [
+            "pane", "open", "--kind", "ask", "--label", label, "--key", key, "--", "env",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(
             ctx.env
                 .forward
                 .iter()
                 .map(|(key, value)| format!("{key}={value}")),
-        );
-        args.extend([
+        )
+        .chain([
             format!("REXOMP_STATE={}", ctx.dir.path().display()),
             format!("REXOMP_ROOT_PATH={}", ctx.root.display()),
             format!("REXOMP_MASTER_BLOCK={block}"),
-            bin.clone(),
-            "_run-agent".to_owned(),
-            role.name().to_owned(),
-            file.display().to_string(),
-        ]);
-        if let Some(model) = model {
-            args.extend(["--model".to_owned(), model.to_owned()]);
-        }
+        ])
+        .chain(argv);
         let output = System
             .run(&Cmd::new(&bin, PANE_DEADLINE).args(args))
             .map_err(|e| Failure::new(1, e.to_string()))?;
-        if !output.success() {
-            return Err(Failure::new(
+        if output.success() {
+            Ok(())
+        } else {
+            Err(Failure::new(
                 1,
-                format!(
-                    "could not open the {} pane: {}",
-                    role.name(),
-                    output.stderr.trim()
-                ),
-            ));
+                format!("could not open the {name} pane: {}", output.stderr.trim()),
+            ))
         }
-        Ok(())
     }
 
     /// An ask or setup pane's process: omp on the main checkout with that role and its guard.
@@ -600,21 +621,8 @@ impl MasterCli {
         ctx: &Ctx<'_>,
         json: bool,
     ) -> Result<ExitCode, Failure> {
-        let sources = rexomp_config::Sources::from_process(Some(rexomp_config::Project {
-            root: ctx.root.clone(),
-            name: ctx.project.clone(),
-        }))
-        .ok_or_else(|| Failure::new(1, "no home directory"))?;
-        let scripts = ProjectScripts::new(&sources).ok_or_else(|| Failure::new(1, "no project"))?;
-        let detected = Detect::run(&DetectInput {
-            project: &ctx.project,
-            root: &ctx.root,
-            config: &session.config,
-            config_home: &session.config_home,
-            scripts: &scripts,
-            runner: &System,
-            deadline: session.config.timeouts().omp_config,
-        });
+        let sources = Self::get_sources(ctx)?;
+        let detected = Self::get_detected(session, ctx, &sources)?;
         let mut detected =
             serde_json::to_value(&detected).map_err(|e| Failure::new(1, e.to_string()))?;
         detected["plugins"] = super::plugin::detect(session);
@@ -626,6 +634,31 @@ impl MasterCli {
         .map_err(|e| Failure::new(1, e.to_string()))?;
         println!("{text}");
         Ok(ExitCode::SUCCESS)
+    }
+
+    pub(super) fn get_sources(ctx: &Ctx<'_>) -> Result<rexomp_config::Sources, Failure> {
+        rexomp_config::Sources::from_process(Some(rexomp_config::Project {
+            root: ctx.root.clone(),
+            name: ctx.project.clone(),
+        }))
+        .ok_or_else(|| Failure::new(1, "no home directory"))
+    }
+
+    pub(super) fn get_detected(
+        session: &Session,
+        ctx: &Ctx<'_>,
+        sources: &rexomp_config::Sources,
+    ) -> Result<Detected, Failure> {
+        let scripts = ProjectScripts::new(sources).ok_or_else(|| Failure::new(1, "no project"))?;
+        Ok(Detect::run(&DetectInput {
+            project: &ctx.project,
+            root: &ctx.root,
+            config: &session.config,
+            config_home: &session.config_home,
+            scripts: &scripts,
+            runner: &System,
+            deadline: session.config.timeouts().omp_config,
+        }))
     }
 
     /// The extension's fallback when no core answers: record what must not be lost.
