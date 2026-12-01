@@ -59,6 +59,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`ask-optional.md`](decisions/product/ask-optional.md)
   - [`wrap-delivery-agnostic.md`](decisions/product/wrap-delivery-agnostic.md)
   - [`master-role.md`](decisions/product/master-role.md)
+  - [`fresh-master-session.md`](decisions/product/fresh-master-session.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

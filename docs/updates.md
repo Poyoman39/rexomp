@@ -4,7 +4,7 @@ rexomp updates itself when it was installed with the official installer. It neve
 
 ## How it works
 
-- When you launch `rexomp` (or `rexomp master`) yourself, it checks for a new release in the background, every time, like 0.x; while a check still runs, the next launch does not start another. Commands run by agents never check.
+- When you launch `rexomp` (or `rexomp master`, `rexomp resume`) yourself, it checks for a new release in the background, every time, like 0.x; while a check still runs, the next launch does not start another. Commands run by agents never check.
 - A release candidate (`1.0.0-rc.N`) follows the next candidates, then the final release. A release follows releases only. rexomp never installs an older version.
 - After an update that brings something new, the dashboard's what's new panel lists the new settings and dashboard templates: `o` goes through them, `x` dismisses. The master shows a dim line while the panel is there. `rexomp whats-new` prints the same in a terminal.
 - The background check writes to `~/.local/state/rexomp/updates/update.log` (`$XDG_STATE_HOME`).

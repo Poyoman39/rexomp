@@ -194,7 +194,7 @@ impl UpdateCli {
         Axo::new(false).receipt()
     }
 
-    /// At every interactive launch (`rexomp`, `rexomp master`): starts the detached check (unless
+    /// At every interactive launch (`rexomp`, `rexomp master`, `rexomp resume`): starts the detached check (unless
     /// one runs) and
     /// returns a warning to show once. Never waits on the network, never fails the launch.
     pub fn at_launch(config: &Config) -> Option<String> {
