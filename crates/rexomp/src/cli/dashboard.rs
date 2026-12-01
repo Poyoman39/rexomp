@@ -110,6 +110,9 @@ pub enum DashboardCommand {
     /// Mark a deploy todo done (the deploy panel's d1–d9).
     #[command(name = "deploy-done", hide = true)]
     DeployDone { id: String },
+    /// Hand the pings the masters hold over now: each master starts a turn with them.
+    #[command(name = "deliver-inbox", hide = true)]
+    DeliverInbox,
 }
 
 /// The definition files of a project (§18.2), live or staged.
@@ -465,6 +468,32 @@ pub(super) fn run(
                 };
                 console.out(text.trim_end());
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::DeliverInbox => {
+            let held = session.dir.path().join("inbox").join("held");
+            let mut masters = 0;
+            for master in fs::read_dir(&held)
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+            {
+                let has_pings = fs::read_dir(master.path())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .any(|e| e.path().extension().is_some_and(|x| x == "json"));
+                if has_pings {
+                    fs::write(master.path().join(".deliver"), "")
+                        .map_err(|e| Failure::new(1, e.to_string()))?;
+                    masters += 1;
+                }
+            }
+            console.out(&if masters == 0 {
+                "no held messages".to_owned()
+            } else {
+                format!("handed the held messages over to {masters} master(s)")
+            });
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::DeployDone { id } => {
@@ -932,6 +961,24 @@ impl DashHost {
         } else {
             format!("[{}] {}", worker.kind, worker.title)
         }
+    }
+
+    /// Pings a master holds for its next message (`inbox/held/<block>/`, `inbox.on_open`).
+    fn held(dir: &StateDir) -> Vec<PathBuf> {
+        let held = dir.path().join("inbox").join("held");
+        fs::read_dir(held)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .flat_map(|master| {
+                fs::read_dir(master.path())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+            })
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .collect()
     }
 
     /// Monday 00:00 local, in Unix milliseconds.
@@ -1729,9 +1776,10 @@ impl Host for DashHost {
             }
             "core.health" => {
                 let health = CoreHealth::read(&self.dir);
-                Ok(Self::meta(
-                    json!({"online": health.live.is_some(), "pending": health.pending, "banner": health.banner()}),
-                ))
+                Ok(Self::meta(json!({
+                    "online": health.live.is_some(), "pending": health.pending, "banner": health.banner(),
+                    "held": Self::held(&self.dir).len(),
+                })))
             }
             "masters" => {
                 let items = self.state()?.masters.iter().map(|m| json!({"id": m.id, "window": m.window, "last_active_at": m.last_active_at})).collect();

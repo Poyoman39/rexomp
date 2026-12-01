@@ -461,21 +461,16 @@ fn run_worker(
     let mut omp = Launch::omp(session, ctx, Role::Worker, slug, model, "")?;
     let memory = ctx.dir.memory().display().to_string();
     let brief = format!("Your brief is in {memory}/briefs/{slug}.md. Read it first, then start.");
-    let note = "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
     let resume = worker
         .omp_session_file
         .as_deref()
         .filter(|file| respawn && Path::new(file).is_file());
-    match (respawn, resume) {
-        (true, Some(file)) => omp.extend([
-            "--resume".to_owned(),
-            file.to_owned(),
-            "--".to_owned(),
-            note.to_owned(),
-        ]),
-        (true, None) => omp.extend(["--".to_owned(), format!("{brief}\n\n{note}")]),
-        (false, _) => omp.extend(["--".to_owned(), brief]),
-    }
+    let silent = !matches!(
+        rexomp_config::get(session.config.tree(), &["worker", "respawn_note"]).map(|n| &n.value),
+        Some(rexomp_config::Value::String(note)) if note == "message"
+    );
+    let (args, quiet_note) = WorkerStart::args(&brief, resume, respawn, silent);
+    omp.extend(args);
     let work_band = !matches!(
         rexomp_config::get(session.config.tree(), &["ui", "work_band"]).map(|n| &n.value),
         Some(rexomp_config::Value::Boolean(false))
@@ -488,10 +483,13 @@ fn run_worker(
             super::dashboard::band_pct(session, "worker"),
         );
     }
-    let vars = [
+    let mut vars = vec![
         ("REXOMP_SLUG", slug.to_owned()),
         ("REXOMP_WORKTREE_PATH", worker.worktree.clone()),
     ];
+    if let Some(note) = quiet_note {
+        vars.push(("REXOMP_RESPAWN_NOTE", note));
+    }
     Err(Launch::exec(
         ctx,
         omp,
@@ -499,6 +497,45 @@ fn run_worker(
         Role::Worker,
         &vars,
     ))
+}
+
+/// How a worker's omp starts: a spawn sends the brief (that is the task); a respawn resumes its
+/// session without a first message, the note joining its context silently
+/// (`worker.respawn_note = "message"` sends it instead, which starts a turn).
+struct WorkerStart;
+
+impl WorkerStart {
+    const NOTE: &str = "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
+
+    /// omp's trailing arguments, and the note for the extension to add as silent context.
+    fn args(
+        brief: &str,
+        resume: Option<&str>,
+        respawn: bool,
+        silent: bool,
+    ) -> (Vec<String>, Option<String>) {
+        match (respawn, resume) {
+            (true, Some(file)) if silent => (
+                vec!["--resume".to_owned(), file.to_owned()],
+                Some(Self::NOTE.to_owned()),
+            ),
+            (true, Some(file)) => (
+                vec![
+                    "--resume".to_owned(),
+                    file.to_owned(),
+                    "--".to_owned(),
+                    Self::NOTE.to_owned(),
+                ],
+                None,
+            ),
+            // No session to resume: the agent starts over from its brief.
+            (true, None) => (
+                vec!["--".to_owned(), format!("{brief}\n\n{}", Self::NOTE)],
+                None,
+            ),
+            (false, _) => (vec!["--".to_owned(), brief.to_owned()], None),
+        }
+    }
 }
 
 /// The Init pane's process.
@@ -519,4 +556,31 @@ fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
     )
     .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkerStart;
+
+    #[test]
+    fn a_respawn_resumes_without_a_first_message_unless_configured() {
+        let (args, note) = WorkerStart::args("brief", Some("/s.jsonl"), true, true);
+        assert_eq!(args, ["--resume", "/s.jsonl"]);
+        assert_eq!(note.as_deref(), Some(WorkerStart::NOTE));
+        let (args, note) = WorkerStart::args("brief", Some("/s.jsonl"), true, false);
+        assert_eq!(args, ["--resume", "/s.jsonl", "--", WorkerStart::NOTE]);
+        assert_eq!(note, None);
+    }
+
+    #[test]
+    fn a_spawn_sends_the_brief_and_a_respawn_without_a_session_starts_over_from_it() {
+        assert_eq!(
+            WorkerStart::args("brief", None, false, true),
+            (vec!["--".to_owned(), "brief".to_owned()], None)
+        );
+        let (args, note) = WorkerStart::args("brief", None, true, true);
+        assert_eq!(args[0], "--");
+        assert!(args[1].starts_with("brief\n\nrexomp: your tab was reopened"));
+        assert_eq!(note, None);
+    }
 }

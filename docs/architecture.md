@@ -406,7 +406,9 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
 5. **Recovery**: if a claim sits in `claimed/<m>/` and master `m` is dead (pid gone or block closed), the core or any live master's sweep searches that master's transcript (`omp_session_file`) for `REXOMP-PING <id>`.
    - Found → `done/`. Not found → back to `new/`.
    - This closes eclips' gap, where a crash between claim and send lost the ping. The result is effectively exactly-once **[INFERENCE: the user message text is persisted verbatim in the jsonl; verify in phase 4]**.
-6. With no master alive, messages wait in `new/` and are delivered at the next master start (Spec §2.5).
+6. With no master alive, messages wait in `new/` until the next master opens.
+7. **Opening starts no turn** (`inbox.on_open = "hold"`, the default): the messages waiting at open are claimed into `held/<m>/` and appended to the context with `sendMessage(…, { deliverAs: "nextTurn" })`, which adds them without a turn; a one-line notice (excluded from the context) says how many. They move to `done/` when the next turn starts. The dashboard header shows `N pending · i deliver`; `i` (`dashboard deliver-inbox`) drops `held/<m>/.deliver`, and the master starts a turn for them. Recovery keeps a held message held when the resumed transcript has it, else returns it to `new/`. Messages arriving after open are delivered live as above. `"deliver"` restores live delivery at open.
+8. A respawned worker resumes its session with no first message: the respawn note joins its context silently (`worker.respawn_note = "silent"`; `"message"` sends it, starting a turn).
 
 **What the master does on `REXOMP-PING <id> wrap …`** (prompt rule, kept from eclips Spec §2.5 and adapted to the tree):
 

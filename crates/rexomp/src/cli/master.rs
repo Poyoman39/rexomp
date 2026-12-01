@@ -357,7 +357,19 @@ impl MasterCli {
         if let Some(file) = resume {
             omp.extend(["--resume".to_owned(), file]);
         }
-        Err(Launch::exec(ctx, omp, &ctx.root, Role::Master, &[]))
+        let on_open = match rexomp_config::get(session.config.tree(), &["inbox", "on_open"])
+            .map(|n| &n.value)
+        {
+            Some(rexomp_config::Value::String(mode)) => mode.clone(),
+            _ => "hold".to_owned(),
+        };
+        Err(Launch::exec(
+            ctx,
+            omp,
+            &ctx.root,
+            Role::Master,
+            &[("REXOMP_INBOX_ON_OPEN", on_open)],
+        ))
     }
 
     /// The memory index and the work in flight, appended to the master's prompt (§6.3).
