@@ -60,8 +60,6 @@ enum DebugCommand {
         #[command(subcommand)]
         command: PaneAction,
     },
-    #[command(hide = true)]
-    ThemeDemo,
 }
 
 #[derive(Subcommand)]
@@ -104,15 +102,6 @@ pub fn run(args: Args) -> ExitCode {
         } => return with_ctx(|ctx| super::panes::layout(ctx, LayoutAction::Plan { anchor })),
         DebugCommand::Pane { command } => {
             return with_ctx(|ctx| super::panes::pane(ctx, command));
-        }
-        DebugCommand::ThemeDemo => {
-            return match rexomp_tui::theme_demo::run_theme_demo() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("rexomp: {error}");
-                    ExitCode::FAILURE
-                }
-            };
         }
     };
     let dir = match Shared::state_dir() {
