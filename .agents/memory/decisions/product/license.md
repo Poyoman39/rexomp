@@ -1,3 +1,5 @@
 # License
 
-Decided: Apache-2.0 (`LICENSE`, `license = "Apache-2.0"` in `Cargo.toml`). It replaced LGPL v3 in November 2026, with the consent of the repository owner, the only contributor at the time.
+Decided: LGPL v3 (`COPYING.LESSER`, plus `COPYING` for the GPL v3 it builds on), `license = "LGPL-3.0-only"` in `Cargo.toml`.
+
+Apache-2.0 was tried in November 2026 and reverted at the owner's request.
