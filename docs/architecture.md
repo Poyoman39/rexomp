@@ -367,7 +367,7 @@ File formats follow rexomp's `.agents/memory` conventions (verified in the repo)
 The summary format comes from eclips `/wrap` (Spec §1.2):
 
 - Line 1: `Result: success|cancelled|error`.
-- Then at most 5 paragraphs: goal, done, decisions, PR link and state, remains.
+- Then at most 5 paragraphs: goal, done, decisions, where the work landed, remains.
 - Last line: `omp session: <id>`.
 - `wrap` validates it before the PONR (§8.2).
 
@@ -567,11 +567,11 @@ Each step reports `wrap refused at <step>: <reason>; no ping sent` (Spec lesson 
    - line 1 is `Result: <r>` and matches;
    - non-empty body of at most 5 paragraphs;
    - a last line `omp session: <id>` is recommended, and its absence only warns.
-4. PR check when the result is `success`: `gh pr list --head <branch> --state all --limit 1 --json number,state` in the root, 5 s deadline.
+4. PR check when the result is `success`: `gh pr list --head <branch> --state all --limit 1 --json number,state` in the root, 5 s deadline. It only acts when the branch has a PR; no PR passes.
    - `OPEN` → refuse, exit 2: `PR #N is still open: merge it, or wrap with --result cancelled`. Never close the PR.
    - `CLOSED` → refuse, exit 2: `closed without merge: use --result cancelled`.
    - gh failure or timeout → warn and continue (Spec §2.4).
-5. Worktree checks, when the worktree exists:
+5. Worktree checks, when the worktree exists. For projects without PRs, the unpushed check is the guard: commits must reach a remote, or the base branch when the repo has no remote.
    - `git status --porcelain` non-empty → print it and exit 2.
    - Unpushed = `git log --oneline HEAD --not --remotes` (or `base..HEAD` with no remote).
      - Skipped when `gh pr view <branch> --json state` says `MERGED` (by branch, never HEAD; Spec lesson 9).
@@ -600,7 +600,7 @@ It is reached when `worktree remove` succeeds, or when the worktree was already 
 | 2 | Branch | `git branch -D <branch>` if it exists, **only for a branch rexomp created** (`branch_preexisting` false; a local branch made to track a remote-only branch counts as created). A reused local branch is the user's and is kept. The remote branch is always kept. |
 | 3 | State cleanup | Remove `inits/<slug>`, terms owned by the slug, handoffs and pane rows anchored at the block. Move the brief to `summaries/archive/<slug>.brief.md`. |
 | 4 | Registry | `status=wrapped, wrapped_at, result` |
-| 5 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
+| 5 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` (the `— PR #N` part only when the branch has a PR) to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
 | 6 | Ping | Inbox message `kind: "wrap"` (§6.4) |
 | 7 | `post_wrap` hooks | 10 s deadline each, logged. This is where tracker transitions run, for example the Notion plugin setting a status. |
 | 8 | sync-main | Run by the core, or by a detached `rexomp sync-main` (Spec lesson 15) |

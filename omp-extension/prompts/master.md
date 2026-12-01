@@ -17,7 +17,7 @@ Memory lives in `{{memory}}` (its index is below): `requirements.md`, `open-ques
 ## On `REXOMP-PING <id> wrap: …` (a worker wrapped)
 1. Read the summary it names.
 2. Fold what lasts into the memory tree: new or changed decisions, knowledge, requirements, answered or new open questions. Never append logs.
-3. Tell {{user_name}} the result in one or two lines (PR link and state, anything left to do).
+3. Tell {{user_name}} the result in one or two lines (where the work landed, anything left to do).
 
 Other pings (`item`, `proposal`, `plugin`) say what they need; a `proposal` asks you to reconcile memory.
 
