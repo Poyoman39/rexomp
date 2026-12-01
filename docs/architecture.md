@@ -2061,27 +2061,27 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 
 **Entry points:**
 
-- `/rx-dashboard <request>` in a master. It is an md command in the launch package that runs one bash call, `rexomp dashboard edit -- '<request>'`.
+- `/rx-dashboard <request>` in a master. It is an md command in the launch package that runs one bash call, `rexomp dashboard edit --stdin` with the request in a quoted heredoc.
 - `rexomp dashboard edit [request]` from any shell.
 - The dashboard's `edit_dashboard` action (key `e`).
 
 **Steps:**
 
-1. `dashboard edit` opens, **asynchronously**, a pane of kind `ask` anchored at the master, labelled `Dashboard: <request…>`. It runs `rexomp _run dashboard <request-file>` and returns at once, so the master keeps working (P1).
+1. `dashboard edit` opens, **asynchronously**, a pane of kind `ask` anchored at the master, labelled `Dashboard: <request…>`. It runs `rexomp _run-agent dashboard <request-file>` and returns at once, so the master keeps working (P1).
 2. The pane runs omp with role `dashboard`:
    - model `@rexomp-dashboard`, else the ask model;
    - ask-like config (yolo approvals);
    - prompt `dashboard.md`.
    The prompt contains:
    - the effective definition (with each panel's layer of origin);
-   - `rexomp dashboard schema` (JSON Schema plus the widget, format and action catalogs);
-   - `rexomp dashboard sources --sample` (every source with one cached sample row);
-   - three worked examples.
+   - `rexomp dashboard schema` (a text catalog of the definition keys, widgets, formats, styles, actions and built-in sources);
+   - `rexomp dashboard sources` (every source with one cached sample row);
+   - the staged files, the built-in default and a worked example.
 3. **Write scope** (extension guard, §14.4): only `$XDG_CONFIG_HOME/rexomp/dashboard/.staging/**` and `$XDG_CONFIG_HOME/rexomp/sources/**`. The repo, rexomp's source, memory and other config are blocked.
    - Limitation: like eclips' ask guard, it covers file tools, not arbitrary bash; see OQ-18.
 4. The agent edits a staging copy (`dashboard edit` seeds it from the current files) and runs **`rexomp dashboard check`**:
    - schema validation with line-precise errors;
-   - **dry run of every new or changed command source** (timeout, JSON shape against each bound widget);
+   - **dry run of every command source** (timeout, JSON shape);
    - a render of the result at 80, 130 and 200 columns to text, which the agent can read to check its work.
 5. `rexomp dashboard apply`:
    - refuses unless `check` passes;
@@ -2089,7 +2089,7 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
    - moves staging into place atomically;
    - live dashboards hot-reload (§18.2).
 6. The agent reports the diff in one or two lines. The pane stays open for follow-ups ("smaller", "move it left") and closes like any ask pane.
-7. `rexomp dashboard undo [N]` restores the Nth previous version (applied the same way). `rexomp dashboard diff [N]` shows changes.
+7. `rexomp dashboard undo` restores the previous version of the most recently changed file, and re-seeds staging from it; `rexomp dashboard history` lists versions; `rexomp dashboard diff` shows the last change.
 8. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
 
 Manual editing is first-class too: users may edit `dashboard.toml` directly. The same validation guards the live view (§18.1 invariant 3).
