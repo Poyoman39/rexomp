@@ -5,16 +5,23 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, List, ListItem, Paragraph, Wrap};
+use std::collections::HashSet;
 use std::iter;
 
 const INDENT: &str = "  ";
 
-fn build_entry_item(entry: &Entry, width: usize) -> ListItem<'static> {
-    let branch = if entry.worktree.is_some() {
+fn build_entry_item(entry: &Entry, width: usize, removing: &HashSet<String>) -> ListItem<'static> {
+    let is_removing = removing.contains(&entry.branch);
+    let branch = if is_removing {
+        entry.branch.clone().dark_gray()
+    } else if entry.worktree.is_some() {
         entry.branch.clone().light_green().bold()
     } else {
         entry.branch.clone().dark_gray()
     };
+    let removing_tag = is_removing
+        .then(|| Span::raw(format!("  {} removing…", ui::spinner())).dim())
+        .into_iter();
     let head = [Span::raw(INDENT), branch];
     let tail: Vec<Span<'static>> = entry
         .diffstat
@@ -57,7 +64,11 @@ fn build_entry_item(entry: &Entry, width: usize) -> ListItem<'static> {
         .into_iter()
         .flat_map(|task| [separator.dark_gray(), to_fitted(task, room).light_yellow()]);
     ListItem::new(Line::from(
-        head.into_iter().chain(task).chain(tail).collect::<Vec<_>>(),
+        head.into_iter()
+            .chain(removing_tag)
+            .chain(task)
+            .chain(tail)
+            .collect::<Vec<_>>(),
     ))
 }
 
@@ -243,7 +254,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             rows.iter()
                 .map(|row| match row {
                     WorktreeRow::Heading(title) => build_heading_item(title, worktree_width),
-                    WorktreeRow::Entry(entry) => build_entry_item(entry, worktree_width),
+                    WorktreeRow::Entry(entry) => {
+                        build_entry_item(entry, worktree_width, &app.removing)
+                    }
                 })
                 .collect()
         },
