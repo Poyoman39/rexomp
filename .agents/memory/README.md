@@ -2,7 +2,7 @@
 
 Decisions and context gathered while designing the project. One idea per file.
 
-The next architecture is described in [`docs/architecture.md`](../../docs/architecture.md) and built as `rexomp` until the cutover. A decision it changes states the new rule first and keeps the rule rexomp 0.x still follows under a `Superseded: rexomp 0.x` heading.
+rexomp 1.0's architecture is described in [`docs/architecture.md`](../../docs/architecture.md). A decision 1.0 changed states the 1.0 rule first and keeps the rule rexomp 0.x follows under a `Superseded: rexomp 0.x` heading; a decision about a 0.x-only feature starts with a `Status in rexomp 1.0:` line naming what replaces it.
 
 ## Goal
 

@@ -1,5 +1,11 @@
 # Work summary in worktree tabs
 
+Decided for rexomp 1.0: each worker tab has a Work pane (`ui.work_band`) with the Task, Progress (the agent's todo), Screenshots, Done (commits), In progress (uncommitted files) and Tasks sections, and the buttons Open in <editor> (`e`, `editor.command`), Open PR or Create PR (`p`), Address review (`r`), Rebase (`b`), Reinit (`i`), Wrap (`w`) and Delete (`d`). Selecting a changed file opens it in the editor.
+
+## Superseded: rexomp 0.x
+
+Still how rexomp 0.x works.
+
 Decided: every worktree tab shows a live, read-only summary of the work in a `Work` pane on the right of the tab's agent: the task given when the worktree was created (kept in `git config branch.<branch>.description`), the latest todo list of the tab's agent (read from its omp session file), the commits made since the branch forked with their diff totals, and the uncommitted changes grouped as in `git status`, under a branch line with the upstream ahead/behind counts. It refreshes every 2 seconds. The main tab does not get one.
 
 The summary is interactive: a button and the `e` key open the editor on the worktree, and selecting an uncommitted file opens it. The editor is `[editor] command` in the config, `zed` by default. The button is labelled with the editor's name taken from the command (`zed` gives "Open in Zed"); `code` gives "Open in VS Code" with the VS Code icon. This is how a task is handed over to the editor when it grows.

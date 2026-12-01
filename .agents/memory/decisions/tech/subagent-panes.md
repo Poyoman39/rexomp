@@ -6,7 +6,7 @@ Decided for rexomp (`docs/architecture.md` §13.2): subagent views stack in one 
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp.
+Still how rexomp 0.x works.
 
 Decided for rexomp 0.x: every omp that rexomp launches (the director tab, worktree tabs, setup) loads a small omp extension, embedded in the binary, written next to the plugin folder (`omp-plugin/rexomp-extension`) at each launch and passed with `-e <dir>`. Its hooks act only in subagent sessions (`ctx.agent.kind === "sub"`, not the `advisor`) when `REX_BLOCK` is set, so they cover task subagents and `/vibe` worker sessions alike.
 

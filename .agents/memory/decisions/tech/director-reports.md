@@ -4,7 +4,7 @@ Decided for rexomp (`docs/architecture.md` §6.4): reports go through the projec
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp.
+Still how rexomp 0.x works.
 
 Reports are omp agent-to-agent messages that the work tab's agent sends to `agent://<pid>` with `write`. The director is the foreground process of the Rex block labelled Director (`rex block call -b <block> process`), looked up on each `rexomp report`, so it survives a director restart. `rexomp report` only prints the address, because omp offers no CLI to send a message from outside an omp agent.
 

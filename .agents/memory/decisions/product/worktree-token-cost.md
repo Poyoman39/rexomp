@@ -1,5 +1,11 @@
 # Worktree token cost
 
+Decided for rexomp 1.0: the Work pane's Progress heading shows the worker's usage (`Progress · …`); dashboard rows show the model, not the cost.
+
+## Superseded: rexomp 0.x
+
+Still how rexomp 0.x works.
+
 Decided: each worktree shows the tokens and cost spent by its omp agent, for example `2.4M tokens · $3.12` (tokens compacted with `k`/`M`, cost with 2 decimals). No session file or zero usage shows nothing.
 
 - Work pane: in the `Progress` heading, `Progress · 2.4M tokens · $3.12`.

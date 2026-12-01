@@ -1,5 +1,7 @@
 # Clean merged worktrees
 
+Status in rexomp 1.0: 0.x only. `rexomp clean` is gone: `/rx-wrap` removes a worker's worktree and the branch rexomp created, `rexomp ls` shows a closed tab and `rexomp respawn` reopens it.
+
 Decided: `rexomp clean` also offers to remove worktrees whose pull request is merged.
 
 - Trigger: `rexomp clean`, after forgetting stale tab links.

@@ -1,5 +1,11 @@
 # Address review
 
+Decided for rexomp 1.0: the Work pane shows `Address review` (`r`) when the worker's pull request has unresolved review threads, and sends them to the worker's agent as one message. Dashboard rows have no such button.
+
+## Superseded: rexomp 0.x
+
+Still how rexomp 0.x works.
+
 Decided: a worktree whose pull request has unresolved review threads gets an "Address review" button (`r`) in the Worktrees panel, right after Open PR. It sends those comments to the worktree's omp agent so it fixes them. No options, no configuration.
 
 - The threads come from `gh api graphql` (`repository.pullRequest.reviewThreads`, first 100 threads and 100 comments per thread), keeping those where `isResolved` is false. They are read with the worktree's pull request, by the same background lookup and cache (`preview.pr_cache_seconds`). When `gh` fails, there are no threads and no button.

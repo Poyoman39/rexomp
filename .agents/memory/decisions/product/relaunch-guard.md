@@ -4,7 +4,7 @@ Decided for rexomp (`docs/architecture.md` §5.4): `rexomp` with no arguments me
 
 ## Superseded: rexomp 0.x
 
-Still how rexomp 0.x works, until the cutover to rexomp.
+Still how rexomp 0.x works.
 
 Launching `rexomp` in a Rex session it already set up creates nothing. It focuses the existing main tab and exits. It never duplicates the director, the preview or the session rename.
 

@@ -1,5 +1,7 @@
 # Issue sources
 
+Status in rexomp 1.0: 0.x only. `[notion]` and `[github]` are ignored with a note; the `issues` dashboard template reads tickets and review requests from command sources ([`dashboard-templates.md`](dashboard-templates.md)), and a built-in Notion source is deferred to a Notion plugin.
+
 Decided: the preview's issue panel is named "Issues". Each project picks its issue source in its own entry: Notion (`[notion]`) and/or GitHub (`[github]` with `repo = "owner/name"`). GitHub issues are read with the `gh` CLI: the open issues of the repo assigned to the current user, listed under a "GitHub · owner/name" heading.
 
 ```toml
