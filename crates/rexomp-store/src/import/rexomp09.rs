@@ -172,6 +172,7 @@ impl Rexomp09Import {
             wrapped_at: None,
             result: None,
             spawned_by: None,
+            wrap: None,
         }
     }
 

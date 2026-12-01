@@ -6,6 +6,7 @@ use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
 use crate::memory::MemoryKit;
 use crate::state::{Doc, Master, Pane, PaneKind, PaneState, Project, State, Worker, WorkerStatus};
+use crate::wrap::{WrapResult, WrapStep};
 
 /// Whole-text merge: clean only when one side kept the base, like a merge with one hunk.
 struct FakeKit;
@@ -98,6 +99,7 @@ fn worker(slug: &str, status: WorkerStatus) -> Box<Worker> {
         wrapped_at: None,
         result: None,
         spawned_by: None,
+        wrap: None,
     })
 }
 
@@ -315,7 +317,39 @@ fn key() -> impl Strategy<Value = String> {
 }
 
 fn op() -> BoxedStrategy<Op> {
-    prop_oneof![state_op(), memory_op()].boxed()
+    prop_oneof![state_op(), memory_op(), wrap_op()].boxed()
+}
+
+fn wrap_op() -> impl Strategy<Value = Op> {
+    let result = prop_oneof![
+        Just(WrapResult::Success),
+        Just(WrapResult::Cancelled),
+        Just(WrapResult::Error)
+    ];
+    let step = proptest::sample::select(WrapStep::ALL.to_vec());
+    prop_oneof![
+        (key(), key()).prop_map(|(slug, title)| Op::WorkerRenamed {
+            slug,
+            kind: "Fix".to_owned(),
+            title
+        }),
+        (key(), result.clone(), 0..4u64).prop_map(|(slug, result, at)| Op::WrapStarted {
+            slug,
+            result,
+            at
+        }),
+        (key(), result.clone(), 0..4u64).prop_map(|(slug, result, at)| Op::WrapCommitted {
+            slug,
+            result,
+            at
+        }),
+        (key(), step).prop_map(|(slug, step)| Op::WrapStepDone { slug, step }),
+        (key(), result, 0..4u64).prop_map(|(slug, result, at)| Op::WorkerWrapped {
+            slug,
+            result,
+            at
+        }),
+    ]
 }
 
 fn text() -> impl Strategy<Value = String> {
@@ -438,4 +472,85 @@ proptest! {
             prop_assert_eq!(serde_json::from_str::<Intent>(&text).unwrap(), intent);
         }
     }
+}
+
+#[test]
+fn a_wrap_records_its_steps_and_keeps_its_committed_result() {
+    let mut state = State::default();
+    let slug = || "a".to_owned();
+    let ops = [
+        intent(
+            1,
+            Op::WorkerSpawned {
+                worker: worker("a", WorkerStatus::Active),
+            },
+        ),
+        intent(
+            2,
+            Op::WrapStarted {
+                slug: slug(),
+                result: WrapResult::Success,
+                at: 2,
+            },
+        ),
+        intent(
+            3,
+            Op::WrapCommitted {
+                slug: slug(),
+                result: WrapResult::Success,
+                at: 3,
+            },
+        ),
+        intent(
+            4,
+            Op::WrapStarted {
+                slug: slug(),
+                result: WrapResult::Error,
+                at: 4,
+            },
+        ),
+        intent(
+            5,
+            Op::WrapStepDone {
+                slug: slug(),
+                step: WrapStep::Branch,
+            },
+        ),
+        intent(
+            6,
+            Op::WrapStepDone {
+                slug: slug(),
+                step: WrapStep::Branch,
+            },
+        ),
+        intent(
+            7,
+            Op::WorkerWrapped {
+                slug: slug(),
+                result: WrapResult::Success,
+                at: 7,
+            },
+        ),
+    ];
+    Reducer::fold(&mut state, &ops, &KIT);
+    let worker = &state.workers[0];
+    let wrap = worker.wrap.as_ref().unwrap();
+    assert_eq!(
+        (wrap.result, wrap.started_at, wrap.committed_at),
+        (WrapResult::Success, 2, Some(3))
+    );
+    assert_eq!(wrap.steps_done, [WrapStep::Branch]);
+    assert_eq!(
+        (worker.status, worker.wrapped_at, worker.result.as_deref()),
+        (WorkerStatus::Wrapped, Some(7), Some("success"))
+    );
+
+    let early = intent(
+        8,
+        Op::WrapStepDone {
+            slug: "b".to_owned(),
+            step: WrapStep::Ping,
+        },
+    );
+    assert!(Reducer::reduce(&mut state, &early, &KIT).is_err());
 }

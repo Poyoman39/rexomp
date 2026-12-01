@@ -1,5 +1,7 @@
 //! Format rules (refusals) and size budgets (warnings) of memory files (§6.1, §6.5).
 
+use rexomp_domain::wrap::WrapResult;
+
 use crate::tree::Kind;
 
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
@@ -20,8 +22,12 @@ impl Format {
     pub fn check(kind: Kind, content: &str) -> Report {
         let mut report = Report::default();
         if kind == Kind::Summary {
-            if let Err(errors) = Summary::validate(content) {
-                report.errors = errors;
+            match Summary::validate(content) {
+                Err(errors) => report.errors = errors,
+                Ok(summary) if summary.omp_session.is_none() => report
+                    .errors
+                    .push("the last line must be `omp session: <id>`".to_owned()),
+                Ok(_) => {}
             }
             return report;
         }
@@ -94,25 +100,19 @@ impl Format {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum WrapResult {
-    Success,
-    Cancelled,
-    Error,
-}
-
 /// A valid wrap summary (from eclips `/wrap`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Summary {
     pub result: WrapResult,
-    pub omp_session: String,
+    /// The last line `omp session: <id>`: required by `memory put`, only recommended by wrap.
+    pub omp_session: Option<String>,
 }
 
 impl Summary {
     pub const MAX_PARAGRAPHS: usize = 5;
 
-    /// Line 1 `Result: success|cancelled|error`, then at most 5 paragraphs, last line
-    /// `omp session: <id>`. Used by `memory put` and by wrap before its point of no return.
+    /// Line 1 `Result: success|cancelled|error`, then a non-empty body of at most 5 paragraphs,
+    /// then `omp session: <id>`. Used by `memory put` and by wrap before its point of no return.
     pub fn validate(text: &str) -> Result<Summary, Vec<String>> {
         let mut errors = Vec::new();
         let lines: Vec<&str> = text.trim_end().lines().collect();
@@ -120,10 +120,9 @@ impl Summary {
             .first()
             .and_then(|line| line.strip_prefix("Result:"))
             .map(str::trim)
+            .map(str::parse::<WrapResult>)
         {
-            Some("success") => Some(WrapResult::Success),
-            Some("cancelled") => Some(WrapResult::Cancelled),
-            Some("error") => Some(WrapResult::Error),
+            Some(Ok(result)) => Some(result),
             _ => {
                 errors.push("line 1 must be `Result: success|cancelled|error`".to_owned());
                 None
@@ -135,24 +134,22 @@ impl Summary {
             .and_then(|line| line.strip_prefix("omp session:"))
             .map(str::trim)
             .filter(|id| !id.is_empty());
-        if session.is_none() {
-            errors.push("the last line must be `omp session: <id>`".to_owned());
-        }
-        let body = lines
-            .get(1..lines.len().saturating_sub(1))
-            .unwrap_or_default()
-            .join("\n");
+        let end = lines.len() - usize::from(session.is_some());
+        let body = lines.get(1..end).unwrap_or_default().join("\n");
         let paragraphs = Format::paragraphs(&body).count();
+        if paragraphs == 0 {
+            errors.push("the summary has no body".to_owned());
+        }
         if paragraphs > Self::MAX_PARAGRAPHS {
             errors.push(format!(
                 "{paragraphs} paragraphs between the result and the session line; at most {}",
                 Self::MAX_PARAGRAPHS
             ));
         }
-        match (result, session) {
-            (Some(result), Some(session)) if errors.is_empty() => Ok(Summary {
+        match result {
+            Some(result) if errors.is_empty() => Ok(Summary {
                 result,
-                omp_session: session.to_owned(),
+                omp_session: session.map(str::to_owned),
             }),
             _ => Err(errors),
         }
@@ -214,16 +211,20 @@ mod tests {
             Summary::validate(ok),
             Ok(Summary {
                 result: WrapResult::Success,
-                omp_session: "abc123".to_owned()
+                omp_session: Some("abc123".to_owned())
             })
         );
         let six = format!("Result: error\n\n{}omp session: x", "p\n\n".repeat(6));
         assert_eq!(Summary::validate(&six).unwrap_err().len(), 1);
         let bad = Summary::validate("Result: maybe\nomp session:").unwrap_err();
-        assert_eq!(bad.len(), 2);
+        assert_eq!(bad.len(), 1);
         assert_eq!(
             Format::check(Kind::Summary, "Result: success").errors.len(),
             1
         );
+        // Wrap accepts a summary without the session line; `memory put` does not.
+        let no_session = "Result: cancelled\n\nNot needed after all.\n";
+        assert_eq!(Summary::validate(no_session).unwrap().omp_session, None);
+        assert_eq!(Format::check(Kind::Summary, no_session).errors.len(), 1);
     }
 }

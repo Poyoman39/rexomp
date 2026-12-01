@@ -15,14 +15,14 @@ pub mod state;
 /// Layout planner: pane placement, reuse and equalize as pure plans (§13).
 pub mod layout {}
 
-/// Spawn state machine and its refusals (§7).
-pub mod spawn {}
+/// Spawn rules and refusals (§7).
+pub mod spawn;
 
-/// Wrap state machine, resumable after each step (§8).
-pub mod wrap {}
+/// Wrap rules, resumable after each step (§8).
+pub mod wrap;
 
-/// Naming rules: slug, type, title, sentence case.
-pub mod naming {}
+/// Naming rules: slug, type, title, tab label.
+pub mod naming;
 
 /// View-models shared by the dashboard and the Work pane (§17).
 pub mod view {}

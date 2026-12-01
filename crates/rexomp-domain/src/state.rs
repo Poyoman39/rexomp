@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::OpId;
+use crate::wrap::{WrapResult, WrapStep};
 
 /// Everything the reducer may change. Each field is one state file ([`Doc`]).
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
@@ -135,6 +136,19 @@ pub struct Worker {
     /// The `WorkerSpawned` op that created this entry, so folding that op again is a no-op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawned_by: Option<OpId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<WrapProgress>,
+}
+
+/// A wrap in progress (§8): its result, and the steps done after the point of no return.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct WrapProgress {
+    pub result: WrapResult,
+    pub started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed_at: Option<u64>,
+    #[serde(default)]
+    pub steps_done: Vec<WrapStep>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::OpId;
 use crate::memory::{MemoryConflict, MemoryKit};
-use crate::state::{Doc, Master, Pane, PaneState, Project, State, Worker, WorkerStatus};
+use crate::state::{
+    Doc, Master, Pane, PaneState, Project, State, Worker, WorkerStatus, WrapProgress,
+};
+use crate::wrap::{WrapResult, WrapStep};
 
 /// One intent file: `intents/<id>.json`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -65,6 +68,32 @@ pub enum Op {
         window: String,
         tab: String,
     },
+    WorkerRenamed {
+        slug: String,
+        kind: String,
+        title: String,
+    },
+    /// Before the point of no return: stores the result for a resumed run.
+    WrapStarted {
+        slug: String,
+        result: WrapResult,
+        at: u64,
+    },
+    /// The worktree is removed: from here the wrap only goes forward.
+    WrapCommitted {
+        slug: String,
+        result: WrapResult,
+        at: u64,
+    },
+    WrapStepDone {
+        slug: String,
+        step: WrapStep,
+    },
+    WorkerWrapped {
+        slug: String,
+        result: WrapResult,
+        at: u64,
+    },
     PaneOpened {
         pane: Pane,
     },
@@ -117,7 +146,13 @@ impl Op {
             Op::MasterStarted { .. } | Op::MasterActive { .. } | Op::MasterEnded { .. } => {
                 Doc::Masters
             }
-            Op::WorkerSpawned { .. } | Op::WorkerTab { .. } => Doc::Workers,
+            Op::WorkerSpawned { .. }
+            | Op::WorkerTab { .. }
+            | Op::WorkerRenamed { .. }
+            | Op::WrapStarted { .. }
+            | Op::WrapCommitted { .. }
+            | Op::WrapStepDone { .. }
+            | Op::WorkerWrapped { .. } => Doc::Workers,
             Op::PaneOpened { .. } | Op::PaneStateSet { .. } | Op::PaneClosed { .. } => Doc::Panes,
             Op::DebugNoteSet { .. } | Op::DebugNoteRemoved { .. } => Doc::DebugNotes,
             Op::MemoryPut { .. }
@@ -135,6 +170,11 @@ impl Op {
             Op::MasterEnded { .. } => "MasterEnded",
             Op::WorkerSpawned { .. } => "WorkerSpawned",
             Op::WorkerTab { .. } => "WorkerTab",
+            Op::WorkerRenamed { .. } => "WorkerRenamed",
+            Op::WrapStarted { .. } => "WrapStarted",
+            Op::WrapCommitted { .. } => "WrapCommitted",
+            Op::WrapStepDone { .. } => "WrapStepDone",
+            Op::WorkerWrapped { .. } => "WorkerWrapped",
             Op::PaneOpened { .. } => "PaneOpened",
             Op::PaneStateSet { .. } => "PaneStateSet",
             Op::PaneClosed { .. } => "PaneClosed",
@@ -261,6 +301,95 @@ impl Reducer {
                 (worker.rex_session, worker.block, worker.window, worker.tab) = current;
                 Ok(effect)
             }
+            Op::WorkerRenamed { slug, kind, title } => {
+                let worker = Self::worker(state, slug)?;
+                let mut current = (
+                    std::mem::take(&mut worker.kind),
+                    std::mem::take(&mut worker.title),
+                );
+                let effect = Self::set(&mut current, (kind.clone(), title.clone()));
+                (worker.kind, worker.title) = current;
+                Ok(effect)
+            }
+            Op::WrapStarted { slug, result, at } => {
+                let worker = Self::worker(state, slug)?;
+                if worker
+                    .wrap
+                    .as_ref()
+                    .is_some_and(|wrap| wrap.committed_at.is_some())
+                {
+                    return Ok(Effect::Unchanged);
+                }
+                let next = WrapProgress {
+                    result: *result,
+                    started_at: worker.wrap.as_ref().map_or(*at, |wrap| wrap.started_at),
+                    committed_at: None,
+                    steps_done: Vec::new(),
+                };
+                Ok(Self::set(&mut worker.wrap, Some(next)))
+            }
+            Op::WrapCommitted { slug, result, at } => {
+                let worker = Self::worker(state, slug)?;
+                if worker.status == WorkerStatus::Wrapped {
+                    return Ok(Effect::Unchanged);
+                }
+                let previous = worker.wrap.take();
+                let next = WrapProgress {
+                    result: previous
+                        .as_ref()
+                        .filter(|wrap| wrap.committed_at.is_some())
+                        .map_or(*result, |wrap| wrap.result),
+                    started_at: previous.as_ref().map_or(*at, |wrap| wrap.started_at),
+                    committed_at: Some(
+                        previous
+                            .as_ref()
+                            .and_then(|wrap| wrap.committed_at)
+                            .unwrap_or(*at),
+                    ),
+                    steps_done: previous
+                        .as_ref()
+                        .map(|wrap| wrap.steps_done.clone())
+                        .unwrap_or_default(),
+                };
+                let changed =
+                    previous.as_ref() != Some(&next) || worker.status != WorkerStatus::Wrapping;
+                worker.wrap = Some(next);
+                worker.status = WorkerStatus::Wrapping;
+                Ok(if changed {
+                    Effect::Changed
+                } else {
+                    Effect::Unchanged
+                })
+            }
+            Op::WrapStepDone { slug, step } => {
+                let worker = Self::worker(state, slug)?;
+                let Some(wrap) = worker
+                    .wrap
+                    .as_mut()
+                    .filter(|wrap| wrap.committed_at.is_some())
+                else {
+                    return Err(Rejection::new(format!(
+                        "worker {slug} has no committed wrap"
+                    )));
+                };
+                if wrap.steps_done.contains(step) {
+                    return Ok(Effect::Unchanged);
+                }
+                wrap.steps_done.push(*step);
+                Ok(Effect::Changed)
+            }
+            Op::WorkerWrapped { slug, result, at } => {
+                let worker = Self::worker(state, slug)?;
+                let next = (
+                    WorkerStatus::Wrapped,
+                    Some(worker.wrapped_at.unwrap_or(*at)),
+                    Some(result.as_str().to_owned()),
+                );
+                let mut current = (worker.status, worker.wrapped_at, worker.result.take());
+                let effect = Self::set(&mut current, next);
+                (worker.status, worker.wrapped_at, worker.result) = current;
+                Ok(effect)
+            }
             Op::PaneOpened { pane } => {
                 match state.panes.iter_mut().find(|p| p.pane_id == pane.pane_id) {
                     Some(current) => Ok(Self::set(current, pane.clone())),
@@ -383,6 +512,14 @@ impl Reducer {
         }
         state.memory.insert(path.to_owned(), next);
         Ok(Effect::Changed)
+    }
+
+    fn worker<'s>(state: &'s mut State, slug: &str) -> Result<&'s mut Worker, Rejection> {
+        state
+            .workers
+            .iter_mut()
+            .find(|w| w.slug == slug)
+            .ok_or_else(|| Rejection::new(format!("no worker {slug}")))
     }
 
     fn set<T: PartialEq>(slot: &mut T, value: T) -> Effect {

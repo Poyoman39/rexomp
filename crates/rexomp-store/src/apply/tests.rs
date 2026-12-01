@@ -76,6 +76,7 @@ fn worker() -> Box<Worker> {
         wrapped_at: None,
         result: None,
         spawned_by: None,
+        wrap: None,
     })
 }
 
