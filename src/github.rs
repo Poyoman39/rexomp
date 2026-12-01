@@ -1,9 +1,9 @@
 use crate::Result;
 use crate::issue::{Issue, Origin, PanelSource};
 use crate::process::run;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Pr {
     pub number: u64,
@@ -15,7 +15,7 @@ pub struct Pr {
     status_check_rollup: Vec<Check>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Check {
     conclusion: Option<String>,
     state: Option<String>,
@@ -142,12 +142,12 @@ impl PanelSource for Issues<'_> {
     }
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Author {
     pub login: String,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewRequest {
     pub number: u64,

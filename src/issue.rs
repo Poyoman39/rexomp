@@ -1,12 +1,13 @@
 use crate::Result;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Origin {
     Notion,
     Github,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Issue {
     pub id: String,
     pub title: String,

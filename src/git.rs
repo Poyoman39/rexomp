@@ -1,5 +1,6 @@
 use crate::Result;
 use crate::process::run;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +10,7 @@ pub const DESCRIPTION: &str = "description";
 pub const TAB: &str = "rexomp-tab";
 pub const PORT: &str = "rexomp-port";
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Worktree {
     pub path: String,
     pub branch: Option<String>,

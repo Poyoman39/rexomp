@@ -1,4 +1,5 @@
 use super::actions;
+use super::cache;
 use super::worker::{self, Message};
 use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Github, Notion, Template};
@@ -12,7 +13,8 @@ use crate::{ticket, ui, whats_new, worktree};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -42,10 +44,11 @@ impl Panel {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum Row {
     Heading(String),
     Error(String),
-    Empty(&'static str),
+    Empty(String),
     Issue(Issue, Option<Pr>),
     Review(ReviewRequest),
 }
@@ -60,6 +63,7 @@ impl Row {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Entry {
     pub branch: String,
     pub worktree: Option<Worktree>,
@@ -71,8 +75,9 @@ pub struct Entry {
     pub task: Option<String>,
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum WorktreeRow {
-    Heading(&'static str),
+    Heading(String),
     Entry(Entry),
 }
 
@@ -137,8 +142,11 @@ pub struct App {
     extras: Option<Extras>,
     loading_extras: Option<String>,
     refreshing: bool,
+    refresh_queued: bool,
+    cache: Option<PathBuf>,
     pub loaded: bool,
     pub busy: Option<String>,
+    pub removing: HashSet<String>,
     pub assistant: Option<Vec<String>>,
     pub panel: Panel,
     pub rows: Vec<Row>,
@@ -159,6 +167,10 @@ fn text(result: crate::Result<String>) -> Result<String, String> {
     result.map_err(|error| error.to_string())
 }
 
+fn to_status(result: Result<String, String>) -> (String, bool) {
+    result.map_or_else(|error| (error, true), |message| (message, false))
+}
+
 impl App {
     pub fn new(
         notion: Option<Notion>,
@@ -169,7 +181,9 @@ impl App {
         theme: Theme,
     ) -> App {
         let (sender, receiver) = mpsc::channel();
-        App {
+        let cache = cache::path();
+        let cached = cache.as_deref().and_then(cache::read);
+        let mut app = App {
             titles: Vec::new(),
             linked: Arc::default(),
             notion,
@@ -183,8 +197,11 @@ impl App {
             extras: None,
             loading_extras: None,
             refreshing: false,
+            refresh_queued: false,
+            cache,
             loaded: false,
             busy: None,
+            removing: HashSet::new(),
             assistant: None,
             panel: Panel::Worktrees,
             rows: Vec::new(),
@@ -199,7 +216,12 @@ impl App {
             focus: Focus::at(Panel::Worktrees.index() * 2),
             focused: true,
             quit: false,
+        };
+        if let Some((rows, worktree_rows)) = cached {
+            app.refreshed(rows, Ok(worktree_rows));
+            app.loaded = true;
         }
+        app
     }
 
     pub fn sender(&self) -> Sender<Message> {
@@ -207,7 +229,19 @@ impl App {
     }
 
     pub fn pending(&self) -> bool {
-        !self.loaded || self.busy.is_some() || self.extras_loading()
+        !self.loaded || self.busy.is_some() || !self.removing.is_empty() || self.extras_loading()
+    }
+
+    pub fn get_busy_label(&self) -> Option<String> {
+        self.busy.clone().or_else(|| {
+            (!self.removing.is_empty()).then(|| {
+                format!(
+                    "Removing {} worktree{}",
+                    self.removing.len(),
+                    if self.removing.len() == 1 { "" } else { "s" }
+                )
+            })
+        })
     }
 
     pub fn extras_loading(&self) -> bool {
@@ -217,6 +251,7 @@ impl App {
 
     pub fn refresh(&mut self) {
         if self.refreshing {
+            self.refresh_queued = true;
             return;
         }
         self.refreshing = true;
@@ -224,15 +259,21 @@ impl App {
         let github = self.github.clone();
         let titles = self.titles.clone();
         let linked = Arc::clone(&self.linked);
+        let cache = self.cache.clone();
         worker::spawn(&self.sender, move || {
             let titles = if titles.is_empty() {
                 notion.as_ref().map(notion::titles).unwrap_or_default()
             } else {
                 titles
             };
+            let rows = issues::rows(notion.as_ref(), github.as_ref(), &titles, &linked);
+            let worktree_rows = entries::read_entries().map(entries::group);
+            if let (Some(path), Ok(worktree_rows)) = (&cache, &worktree_rows) {
+                cache::write(path, &rows, worktree_rows);
+            }
             Message::Refreshed {
-                rows: issues::rows(notion.as_ref(), github.as_ref(), &titles, &linked),
-                worktree_rows: entries::read_entries().map(entries::group),
+                rows,
+                worktree_rows,
                 titles,
             }
         });
@@ -259,6 +300,10 @@ impl App {
                 self.loaded = true;
                 self.titles = titles;
                 self.refreshed(rows, worktree_rows);
+                if self.refresh_queued {
+                    self.refresh_queued = false;
+                    self.refresh();
+                }
             }
             Message::Extras {
                 path,
@@ -293,9 +338,12 @@ impl App {
                 force,
                 result,
             } => {
+                let branch = worktree
+                    .branch
+                    .clone()
+                    .unwrap_or_else(|| worktree.path.clone());
                 match result {
                     Err(error) if !force => {
-                        self.busy = None;
                         self.status = Some((error, true));
                         self.modal = Some(Modal::Confirm {
                             question: "Force remove? Uncommitted changes will be lost".to_owned(),
@@ -305,8 +353,9 @@ impl App {
                             },
                         });
                     }
-                    result => self.report(result),
+                    result => self.status = Some(to_status(result)),
                 }
+                self.removing.remove(&branch);
                 self.refresh();
             }
             Message::Created { ticket, result } => {
@@ -478,7 +527,8 @@ impl App {
                 .unwrap_or_default(),
             Panel::Worktrees => {
                 let new = Button::new(KeyCode::Char('n'), "New worktree", Kind::New);
-                let standard = match self.entry() {
+                let entry = self.entry().filter(|_| !self.is_removing());
+                let standard = match entry {
                     Some(Entry {
                         worktree: Some(_), ..
                     }) => [
@@ -568,8 +618,16 @@ impl App {
             .get_entry()
     }
 
+    fn is_removing(&self) -> bool {
+        self.entry()
+            .is_some_and(|entry| self.removing.contains(&entry.branch))
+    }
+
     pub fn worktree(&self) -> Option<&Worktree> {
-        self.entry()?.worktree.as_ref()
+        self.entry()
+            .filter(|_| !self.is_removing())?
+            .worktree
+            .as_ref()
     }
 
     fn selectable(&self, panel: Panel) -> Vec<usize> {
@@ -616,7 +674,7 @@ impl App {
 
     fn report(&mut self, result: Result<String, String>) {
         self.busy = None;
-        self.status = Some(result.map_or_else(|error| (error, true), |message| (message, false)));
+        self.status = Some(to_status(result));
     }
 
     fn activate(&mut self) {
@@ -643,7 +701,10 @@ impl App {
     }
 
     fn close_tab(&mut self) {
-        let Some(entry) = self.entry().filter(|entry| entry.worktree.is_none()) else {
+        let Some(entry) = self
+            .entry()
+            .filter(|entry| entry.worktree.is_none() && !self.is_removing())
+        else {
             return;
         };
         let branch = entry.branch.clone();
@@ -674,7 +735,7 @@ impl App {
     pub(super) fn rebase(&mut self) {
         let Some(entry) = self
             .entry()
-            .filter(|entry| entry.worktree.is_some() && entry.behind > 0)
+            .filter(|entry| entry.worktree.is_some() && entry.behind > 0 && !self.is_removing())
         else {
             return;
         };
@@ -696,7 +757,12 @@ impl App {
     fn confirmed(&mut self, action: Confirmed) {
         match action {
             Confirmed::Remove { worktree, force } => {
-                self.start("Removing the worktree", move || Message::Removed {
+                let branch = worktree
+                    .branch
+                    .clone()
+                    .unwrap_or_else(|| worktree.path.clone());
+                self.removing.insert(branch);
+                worker::spawn(&self.sender, move || Message::Removed {
                     result: text(actions::remove(&worktree, force)),
                     worktree,
                     force,
