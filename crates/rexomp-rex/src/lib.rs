@@ -266,7 +266,16 @@ impl Rex for RexCli {
             &format!("session_id={session}"),
             &format!("window_id={window}"),
         ]);
-        self.run(&cmd).map(drop)
+        self.run(&cmd).map(drop).map_err(|error| match error {
+            PortError::Failed { stderr, .. }
+                if stderr
+                    .to_ascii_lowercase()
+                    .contains("not accepting actions") =>
+            {
+                PortError::RemoteControlOff
+            }
+            other => other,
+        })
     }
 }
 
