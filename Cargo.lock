@@ -2288,7 +2288,9 @@ dependencies = [
 name = "rexomp-client"
 version = "0.0.0"
 dependencies = [
+ "json5",
  "libc",
+ "rexomp-config",
  "rexomp-domain",
  "rexomp-exec",
  "rexomp-memory",

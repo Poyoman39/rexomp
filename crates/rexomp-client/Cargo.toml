@@ -12,7 +12,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+json5.workspace = true
 libc.workspace = true
+rexomp-config = { path = "../rexomp-config" }
 rexomp-domain = { path = "../rexomp-domain" }
 rexomp-exec = { path = "../rexomp-exec" }
 rexomp-memory = { path = "../rexomp-memory" }

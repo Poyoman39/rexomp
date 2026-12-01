@@ -13,6 +13,9 @@ pub mod memory;
 /// Connection, handshake, kick and subscriptions.
 pub mod rpc;
 
+/// Detection and script trials for the setup agent (§19).
+pub mod setup;
+
 /// The core as seen from a client: live over the socket, or from disk.
 pub mod health;
 
