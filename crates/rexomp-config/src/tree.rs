@@ -15,25 +15,16 @@ pub enum Layer {
         key: String,
     },
     ProjectDir(PathBuf),
-    Repo(PathBuf),
-    RepoLocal(PathBuf),
     /// One `REXOMP_<SECTION>__<KEY>` variable.
     Env(String),
 }
 
 impl Layer {
-    /// Repo files are written by the team, not the user: they may not make rexomp run code.
-    pub fn is_repo(&self) -> bool {
-        matches!(self, Layer::Repo(_) | Layer::RepoLocal(_))
-    }
-
     pub fn file(&self) -> Option<&Path> {
         match self {
-            Layer::Global(file)
-            | Layer::GlobalProject { file, .. }
-            | Layer::ProjectDir(file)
-            | Layer::Repo(file)
-            | Layer::RepoLocal(file) => Some(file),
+            Layer::Global(file) | Layer::GlobalProject { file, .. } | Layer::ProjectDir(file) => {
+                Some(file)
+            }
             Layer::Defaults | Layer::Env(_) => None,
         }
     }
@@ -44,8 +35,6 @@ impl Layer {
             Layer::Global(_) => "global",
             Layer::GlobalProject { .. } => "global project table",
             Layer::ProjectDir(_) => "project",
-            Layer::Repo(_) => "repo",
-            Layer::RepoLocal(_) => "repo-local",
             Layer::Env(_) => "env",
         }
     }

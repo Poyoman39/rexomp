@@ -89,8 +89,6 @@ impl Sources {
                     .join(&project.name)
                     .join("config.toml"),
             ));
-            layers.push(Layer::Repo(project.root.join(".rexomp.toml")));
-            layers.push(Layer::RepoLocal(project.root.join(".rexomp.local.toml")));
         }
         layers
     }

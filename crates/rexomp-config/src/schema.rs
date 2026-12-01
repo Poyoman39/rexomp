@@ -261,9 +261,7 @@ impl Check<'_> {
             let name = key.get_ref().as_ref();
             let at = self.offset(key);
             if name == "enabled" {
-                if self.layer.is_repo() {
-                    self.refuse_in_repo(at, "plugins.enabled");
-                } else if let Some(node) = self.value(value, &Kind::StrList, "plugins.enabled") {
+                if let Some(node) = self.value(value, &Kind::StrList, "plugins.enabled") {
                     tree.insert(name.to_owned(), node);
                 }
                 continue;
@@ -283,12 +281,6 @@ impl Check<'_> {
             let mut plugin = Tree::new();
             for (key, value) in in_file_order(settings) {
                 let setting = key.get_ref().as_ref();
-                let enables =
-                    setting == "enabled" && !matches!(value.get_ref(), DeValue::Boolean(false));
-                if self.layer.is_repo() && (setting == "command" || enables) {
-                    self.refuse_in_repo(self.offset(key), &join(&path, setting));
-                    continue;
-                }
                 let value = self.opaque(value);
                 plugin.insert(setting.to_owned(), value);
             }
@@ -301,14 +293,6 @@ impl Check<'_> {
             );
         }
         tree
-    }
-
-    fn refuse_in_repo(&mut self, at: Option<usize>, path: &str) {
-        self.report(
-            Severity::Warning,
-            at,
-            format!("`{path}` is not allowed in a repo file (it could run code), ignored"),
-        );
     }
 
     /// A plugin's own setting, kept as is: the plugin validates it.

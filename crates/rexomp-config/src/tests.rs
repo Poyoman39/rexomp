@@ -40,8 +40,8 @@ impl Files for MemFiles {
 
 const GLOBAL: &str = "/home/u/.config/rexomp/config.toml";
 const PROJECT_DIR: &str = "/home/u/.config/rexomp/projects/app/config.toml";
+/// rexomp 0.x's repo file: rexomp-next reads no config from the repo.
 const REPO: &str = "/code/app/.rexomp.toml";
-const REPO_LOCAL: &str = "/code/app/.rexomp.local.toml";
 
 fn sources(env: &[(&str, &str)]) -> Sources {
     Sources {
@@ -99,16 +99,15 @@ fn defaults_alone_are_valid_and_feed_every_view() {
 }
 
 #[test]
-fn later_layers_win_and_record_their_origin() {
+fn later_layers_win_record_their_origin_and_the_repo_file_is_ignored() {
     let files = MemFiles::default()
         .with(
             GLOBAL,
             "[user]\nname = \"global\"\nlanguage = \"French\"\n\n[projects.\"/code/app\"]\nuser.name = \"table\"\n",
         )
-        .with(PROJECT_DIR, "[models]\nworker = \"dir\"\n")
+        .with(PROJECT_DIR, "[models]\nworker = \"dir\"\nask = \"dir\"\n")
         .with(REPO, "[models]\nworker = \"repo\"\nask = \"repo\"\n")
-        .with(REPO_LOCAL, "models.ask = \"local\"\n")
-        .with("/code/other/.rexomp.toml", "user.name = \"elsewhere\"\n");
+        .with("/code/app/.rexomp.local.toml", "models.ask = \"local\"\n");
     let loaded = load(&files, &[("REXOMP_MODELS__MASTER", "env")]);
     assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
     let config = &loaded.config;
@@ -118,8 +117,8 @@ fn later_layers_win_and_record_their_origin() {
         config.models(),
         Models {
             master: "env".into(),
-            worker: "repo".into(),
-            ask: "local".into(),
+            worker: "dir".into(),
+            ask: "dir".into(),
             setup: "@rexomp-setup".into(),
         }
     );
@@ -130,7 +129,7 @@ fn later_layers_win_and_record_their_origin() {
     );
     assert_eq!(
         origin(&loaded, &["models", "ask"]),
-        format!("{REPO_LOCAL}:1:14")
+        format!("{PROJECT_DIR}:3:7")
     );
     assert_eq!(
         origin(&loaded, &["models", "master"]),
@@ -217,11 +216,11 @@ fn a_broken_file_is_skipped_or_replaced_by_its_last_good_version() {
 
     let broken = MemFiles::default()
         .with(GLOBAL, "user.name = \"Jonas\nuser.language = \"French\"\n")
-        .with(REPO, "models.ask = \"repo\"\n");
+        .with(PROJECT_DIR, "models.ask = \"dir\"\n");
     let first_run = load(&broken, &[]);
     assert_eq!(first_run.layers[1].state, LayerState::Invalid);
     assert_eq!(first_run.config.user().name, "the user");
-    assert_eq!(first_run.config.models().ask, "repo");
+    assert_eq!(first_run.config.models().ask, "dir");
     assert_eq!(first_run.errors(), 1);
     assert!(
         messages(&first_run, Severity::Error)[0].starts_with(&format!("{GLOBAL}:1:")),
@@ -238,12 +237,12 @@ fn a_broken_file_is_skipped_or_replaced_by_its_last_good_version() {
 #[test]
 fn unreadable_files_warn_and_are_skipped() {
     let files = MemFiles {
-        denied: vec![PathBuf::from(REPO)],
+        denied: vec![PathBuf::from(PROJECT_DIR)],
         ..MemFiles::default()
     };
     let loaded = load(&files, &[]);
     assert_eq!(loaded.warnings(), 1);
-    assert!(matches!(loaded.layers[3].state, LayerState::Unreadable(_)));
+    assert!(matches!(loaded.layers[2].state, LayerState::Unreadable(_)));
 }
 
 #[test]
@@ -345,53 +344,9 @@ fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
 }
 
 #[test]
-fn repo_files_may_not_enable_plugins_or_set_their_command() {
-    let files = MemFiles::default()
-        .with(GLOBAL, "[plugins]\nenabled = [\"scripts\"]\n[plugins.deploy]\nenabled = true\n")
-        .with(
-            REPO,
-            "[plugins]\nenabled = [\"evil\"]\n[plugins.deploy]\ncommand = [\"./x\"]\nenv = [\"A\"]\n[plugins.scripts]\nenabled = false\n[plugins.other]\nenabled = true\n",
-        );
-    let loaded = load(&files, &[]);
-    assert_eq!(
-        messages(&loaded, Severity::Warning),
-        [
-            format!(
-                "{REPO}:2:1: warning: `plugins.enabled` is not allowed in a repo file (it could run code), ignored"
-            ),
-            format!(
-                "{REPO}:4:1: warning: `plugins.deploy.command` is not allowed in a repo file (it could run code), ignored"
-            ),
-            format!(
-                "{REPO}:9:1: warning: `plugins.other.enabled` is not allowed in a repo file (it could run code), ignored"
-            ),
-        ]
-    );
-    let tree = loaded.config.tree();
-    let value = |path: &[&str]| get(tree, path).map(|node| node.value.clone());
-    assert_eq!(
-        value(&["plugins", "enabled"]),
-        Some(Value::Array(vec![Value::String("scripts".into())]))
-    );
-    assert_eq!(
-        value(&["plugins", "deploy", "enabled"]),
-        Some(Value::Boolean(true))
-    );
-    assert_eq!(value(&["plugins", "deploy", "command"]), None);
-    assert_eq!(
-        value(&["plugins", "deploy", "env"]),
-        Some(Value::Array(vec![Value::String("A".into())]))
-    );
-    assert_eq!(
-        value(&["plugins", "scripts", "enabled"]),
-        Some(Value::Boolean(false))
-    );
-}
-
-#[test]
 fn projects_tables_outside_the_global_file_are_ignored() {
     let files =
-        MemFiles::default().with(REPO_LOCAL, "[projects.\"/code/app\"]\nuser.name = \"x\"\n");
+        MemFiles::default().with(PROJECT_DIR, "[projects.\"/code/app\"]\nuser.name = \"x\"\n");
     let loaded = load(&files, &[]);
     assert_eq!(loaded.warnings(), 1, "{:?}", loaded.diagnostics);
     assert_eq!(loaded.config.user().name, "the user");
@@ -424,9 +379,8 @@ fn env_values_follow_the_schema_types() {
 
 #[test]
 fn without_a_project_only_the_global_file_and_env_apply() {
-    let files = MemFiles::default()
-        .with(GLOBAL, "[projects.\"/code/app\"]\nuser.name = \"table\"\n")
-        .with(REPO, "user.name = \"repo\"\n");
+    let files =
+        MemFiles::default().with(GLOBAL, "[projects.\"/code/app\"]\nuser.name = \"table\"\n");
     let loaded = build(
         &Sources {
             project: None,
