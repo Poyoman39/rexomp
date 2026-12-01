@@ -1,6 +1,6 @@
 # One tab per worktree
 
-Decided for rexomp 1.0: each worker has one tab in the project's Rex session, named `[Type] Title` (`rexomp rename` changes it); the master's tab is named `master`. A dashboard row jumps to its worker's tab, `rexomp ls` shows a closed tab and `rexomp respawn` reopens it. Work never opens a new Rex session.
+Decided for rexomp 1.0: each worker has one tab in the project's Rex session, named `[Type] Title` (`rexomp rename` changes it); the master's tab is named `rexomp - master`. A dashboard row jumps to its worker's tab, `rexomp ls` shows a closed tab and `rexomp respawn` reopens it. Work never opens a new Rex session.
 
 ## Superseded: rexomp 0.x
 

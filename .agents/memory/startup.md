@@ -3,7 +3,7 @@
 What `rexomp` does when the user launches it (`docs/architecture.md` §5.4, [`relaunch-guard.md`](decisions/product/relaunch-guard.md)).
 
 1. With a live master for the project, it focuses that master and exits.
-2. Otherwise, inside Rex, the current pane becomes the master: the tab is renamed `master`, the dashboard opens as a band beside it, and the master's omp resumes its last session. Outside Rex, it creates a Rex session for the project whose pane runs the master.
+2. Otherwise, inside Rex, the current pane becomes the master: the tab is renamed `rexomp - master`, the dashboard opens as a band beside it, and the master's omp resumes its last session. Outside Rex, it creates a Rex session for the project whose pane runs the master.
 3. The first launch of a project imports eclips' state once, read-only, when it exists; the first launch ever goes through onboarding.
 
 The master is an omp agent that never codes: it starts workers with `/rx-spawn`, each in its own worktree and tab, keeps the project's memory, and gets their pings when they wrap.
