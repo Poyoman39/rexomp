@@ -24,10 +24,7 @@ const FILES: [(&str, &str); 6] = [
         "skills/rexomp/SKILL.md",
         include_str!("../plugin/skills/rexomp/SKILL.md"),
     ),
-    (
-        "skills/rexomp-config/SKILL.md",
-        include_str!("../plugin/skills/rexomp-config/SKILL.md"),
-    ),
+    ("skills/rexomp-config/SKILL.md", ""),
 ];
 
 const EXTENSION_FILES: [(&str, &str); 2] = [
@@ -38,25 +35,41 @@ const EXTENSION_FILES: [(&str, &str); 2] = [
     ("rexomp.ts", include_str!("../plugin/extension/rexomp.ts")),
 ];
 
+fn build_rexomp_config_skill() -> String {
+    let skill_md = include_str!("../plugin/skills/rexomp-config/SKILL.md");
+    let config_docs = include_str!("../docs/configuration.md");
+    let config_start = config_docs.find("## The config file").unwrap_or(0);
+    let docs_slice = &config_docs[config_start..];
+    format!("{skill_md}\n{docs_slice}")
+}
+
 fn install(name: &str, files: &[(&str, &str)], exe: &str) -> Result<PathBuf> {
     let root = config::get_xdg_dir("XDG_DATA_HOME", ".local/share")?
         .join("omp-plugin")
         .join(name);
-    files.iter().try_for_each(|(name, text)| -> Result<()> {
-        let path = root.join(name);
-        fs::create_dir_all(path.parent().ok_or("no plugin directory")?)?;
-        let prompt = name
-            .strip_prefix("commands/")
-            .and_then(|file| file.strip_suffix(".md"))
-            .and_then(|command| config::tuning().prompts.get(command));
-        let text = prompt.map_or_else(|| text.to_string(), |prompt| format!("{text}\n\n{prompt}"));
-        let text = text.replace("{{rexomp}}", exe).replace(
-            "{{subagent_pane_percent}}",
-            &config::tuning().work.subagent_pane_percent.to_string(),
-        );
-        fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
-        Ok(())
-    })?;
+    let rexomp_config_skill = build_rexomp_config_skill();
+    files
+        .iter()
+        .try_for_each(|(file_name, text)| -> Result<()> {
+            let path = root.join(file_name);
+            fs::create_dir_all(path.parent().ok_or("no plugin directory")?)?;
+            let text = if *file_name == "skills/rexomp-config/SKILL.md" {
+                rexomp_config_skill.clone()
+            } else {
+                text.to_string()
+            };
+            let prompt = file_name
+                .strip_prefix("commands/")
+                .and_then(|file| file.strip_suffix(".md"))
+                .and_then(|command| config::tuning().prompts.get(command));
+            let text = prompt.map_or_else(|| text.clone(), |prompt| format!("{text}\n\n{prompt}"));
+            let text = text.replace("{{rexomp}}", exe).replace(
+                "{{subagent_pane_percent}}",
+                &config::tuning().work.subagent_pane_percent.to_string(),
+            );
+            fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
+            Ok(())
+        })?;
     Ok(root)
 }
 

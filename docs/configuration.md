@@ -19,9 +19,10 @@ Rexomp updates itself each time it starts. `rexomp update` (or `rexomp upgrade`)
 
 `Tab` / `Shift+Tab` move between lists and button rows, `↑↓` (or `j`/`k`) move in a list, `←→` (or `h`/`l`) pick a button, and `Enter` or `Space` presses it. Each button's letter works as a shortcut from anywhere. The footer shows the keys of the focused zone.
 
+To change Rexomp settings, use the rexomp-config skill.
+
 ## The config file
 
-To change Rexomp settings, use the rexomp-config skill.
 
 Settings live in a TOML file. The first one found wins: `./.rexomp.toml`, then `.rexomp.toml` at the git root, then `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME/rexomp/config.toml` if set). `REXOMP_NOTION_TOKEN` in the environment overrides `notion.token`. When none exists, `rexomp` offers to create one.
 
