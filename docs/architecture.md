@@ -2180,7 +2180,7 @@ GitHub Actions on `macos-latest` (arm64) and `ubuntu-latest`:
 - `cargo test --workspace`;
 - the dependency-rule test;
 - `bun build` and `bun test` for `omp-extension/`;
-- `cargo deny` (licenses: Apache-2.0-compatible).
+- `cargo deny` (licenses: LGPL-3.0-compatible).
 
 Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 
@@ -2231,7 +2231,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 
 | Phase | PRs | Content | Acceptance criteria | Parity rows |
 |---|---|---|---|---|
-| **0. Prerequisites** | 0a license, 0b skeleton | **The colleague's consent to relicense LGPL-3.0 → Apache-2.0** (given by the repository owner; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp-next` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.x behavior unchanged | E-T1 |
+| **0. Prerequisites** | 0a license, 0b skeleton | **License stays LGPL v3** (Apache-2.0 was tried, then reverted at the owner's request; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp-next` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.x behavior unchanged | E-T1 |
 | **1. Memory + store + config + minimal core** | 1a domain + reducer (idempotent ops), 1b store: intents, overlay reads, apply loop, journal, applied index, leader lock, autostart, 1c memory, 1d config, 1e imports | §6, §12.3–§12.6, §5.1 | Overlay read-your-writes tests; fault injection at each apply step (crash → replay → identical state); dup and late intents; rejected-op path; `memory get/put` concurrent-merge tests; eclips import of a real state dir copy produces the tree; config layering tests | E-M1…E-M4, E-C1, R-C1, R-C2 |
 | **2. Spawn + wrap (+ init, sync-main, respawn, reinit, init-wait, rename, ls)** | 2a exec + git + gh + minimal rex (window, split, block close, inspect), 2b spawn + init, 2c wrap, 2d the rest | §7–§9, hooks surface (Rust only), ping written to `inbox/new/` | Every refusal of Spec §1.1 and §2.4 reproduced by tests; interrupted wrap resumable at each step (fault injection); wrap never hangs with gh blackholed; spawn returns ≤500 ms + git; **with the core killed**: spawn, `ls` and wrap still work through intents and the overlay, and apply in order on restart | E-W1…E-W10, R-W1, R-W2 |
 | **3. Layout, pty, panes** | 3a full rex port + events + fixtures, 3b layout planner, 3c pane host + runner + term + view | §13, §15; confirm the `program_status` event name | Property tests green; in a scratch session: open L/R/band, reuse within 12 s, close at 15 s, equalize; service Ctrl-C exits 130; resize propagates; `kill -9` of term → pane HUP 129 | E-L1…E-L5, E-S1…E-S3 |
@@ -2340,7 +2340,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | # | Question | Evidence | Recommendation |
 |---|---|---|---|
 | OQ-1 | ~~`--plugin-dir` cannot load the extension~~ **closed** | Probe on omp 19.4.0 (§14.1) | Decided: `-e <embedded extension package dir>` |
-| OQ-2 | ~~Relicensing LGPL-3.0 → Apache-2.0~~ **closed** | `COPYING.LESSER`, README "LGPL v3", `decisions/product/license.md` | Decided: Apache-2.0, with the repository owner's consent (PR 0a) |
+| OQ-2 | ~~Relicensing LGPL-3.0 → Apache-2.0~~ **closed** | `COPYING.LESSER`, README "LGPL v3", `decisions/product/license.md` | Decided: stay LGPL v3. Apache-2.0 was tried in November 2026 and reverted at the owner's request |
 | OQ-3 | ~~Default worktree location~~ **closed** | — | Decided: Zed's location if `.zed/settings.json` defines one, else sibling `../<repo>-<slug>`; always overridable in rexomp config, globally or per project (§7.3) |
 | OQ-4 | ~~Single-writer core vs P1~~ **closed** | — | Decided: queue-only. Clients append intents; the core is the sole committer; reads overlay pending intents; effects run in the client (§5.1, §12.5) |
 | OQ-5 | ~~Memory location~~ **closed** | Jonas: rexomp is local and never writes repo files | Private state dir only (§6.2, P10) |
