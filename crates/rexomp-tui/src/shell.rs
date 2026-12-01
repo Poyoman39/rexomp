@@ -4,8 +4,10 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -142,12 +144,16 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
         }
     }));
     let input = tx.clone();
-    thread::spawn(move || {
-        while let Ok(event) = event::read() {
-            if input.send(Msg::Input(event)).is_err() {
-                break;
-            }
-        }
+    let stopped = Arc::new(AtomicBool::new(false));
+    let reading = Arc::clone(&stopped);
+    let reader = thread::spawn(move || {
+        iter::repeat_with(|| event::poll(READ_POLL))
+            .take_while(|_| !reading.load(Ordering::Relaxed))
+            .map_while(Result::ok)
+            .filter(|ready| *ready)
+            .map_while(|_| event::read().ok())
+            .map_while(|event| input.send(Msg::Input(event)).ok())
+            .for_each(drop);
     });
     let reload = tx.clone();
     let mut watcher = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {
@@ -180,6 +186,9 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
         DisableMouseCapture,
         LeaveAlternateScreen
     );
+    stopped.store(true, Ordering::Relaxed);
+    let _ = reader.join();
+    drain_events();
     let _ = terminal.show_cursor();
     let _ = disable_raw_mode();
     drop(watcher);
@@ -616,6 +625,19 @@ pub(crate) fn show_pointer(over: bool) -> io::Result<()> {
     let mut out = io::stdout();
     write!(out, "\x1b]22;{shape}\x07")?;
     out.flush()
+}
+
+const READ_POLL: Duration = Duration::from_millis(50);
+
+pub(crate) fn drain_events() {
+    iter::from_fn(|| {
+        event::poll(Duration::ZERO)
+            .ok()
+            .filter(|ready| *ready)
+            .map(|_| event::read())
+    })
+    .take_while(Result::is_ok)
+    .for_each(drop);
 }
 
 /// Writes `text` to the terminal's clipboard (OSC 52).

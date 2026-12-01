@@ -30,6 +30,22 @@ const RC1: &str = "1.0.0-rc.1";
 const RC2: &str = "1.0.0-rc.2";
 const V1_0_0: &str = "1.0.0";
 const V1_1_0: &str = "1.1.0";
+const V1_2_0: &str = "1.2.0";
+
+pub const COLOR_THEMES: [&str; 10] = [
+    "btop",
+    "classic",
+    "tokyo-night",
+    "catppuccin-mocha",
+    "gruvbox",
+    "nord",
+    "monochrome",
+    "phosphor",
+    "pistache",
+    "light",
+];
+
+pub const PANEL_COLORS: [&str; 2] = ["single", "rainbow"];
 
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
@@ -280,6 +296,18 @@ pub(crate) const ROOT: Fields = &[
                 Kind::Bool,
                 RC1,
                 "Nerd Font icons in the chrome; false shows the key letter instead; defaults to true.",
+            ),
+            (
+                "color_theme",
+                Kind::Enum(&COLOR_THEMES),
+                V1_2_0,
+                "Color theme of the dashboard and panes; defaults to btop.",
+            ),
+            (
+                "panel_colors",
+                Kind::Enum(&PANEL_COLORS),
+                V1_2_0,
+                "One border color for every panel, or a color per panel; defaults to single.",
             ),
             (
                 "screensaver",

@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ratatui::style::{Color, Modifier, Style};
+use rexomp_config::{COLOR_THEMES, PANEL_COLORS};
 
 pub struct Theme;
 
@@ -111,6 +112,11 @@ impl Theme {
         ACTIVE_PRESET.store(index.min(PRESETS.len() - 1), Ordering::Relaxed);
     }
 
+    pub fn apply_config(color_theme: Option<&str>, panel_colors: Option<&str>) {
+        Self::set_preset(get_preset_index(color_theme));
+        Self::set_rainbow(panel_colors == Some(PANEL_COLORS[1]));
+    }
+
     pub fn panel_border(index: usize) -> Style {
         let rainbow = Self::preset().rainbow;
         if Self::has_rainbow() && !rainbow.is_empty() {
@@ -202,7 +208,6 @@ static ACTIVE_PRESET: AtomicUsize = AtomicUsize::new(0);
 static RAINBOW: AtomicBool = AtomicBool::new(false);
 
 pub struct Preset {
-    pub name: &'static str,
     pub colors: [Color; 13],
     pub dim: &'static str,
     pub border: &'static str,
@@ -234,9 +239,13 @@ const fn rgb(hex: u32) -> Color {
     Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-pub const PRESETS: [Preset; 10] = [
+pub fn get_preset_index(name: Option<&str>) -> usize {
+    name.and_then(|name| COLOR_THEMES.iter().position(|theme| *theme == name))
+        .unwrap_or(0)
+}
+
+pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
     Preset {
-        name: "btop",
         colors: NAMED_COLORS,
         dim: "dim",
         border: "dim",
@@ -248,7 +257,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["cyan", "magenta", "green", "yellow", "blue", "red"],
     },
     Preset {
-        name: "classic",
         colors: NAMED_COLORS,
         dim: "dim",
         border: "cyan",
@@ -260,7 +268,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["cyan", "light-magenta", "yellow", "light-green"],
     },
     Preset {
-        name: "tokyo-night",
         colors: [
             rgb(0xf7768e),
             rgb(0x9ece6a),
@@ -286,7 +293,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["blue", "magenta", "cyan", "green", "light-yellow", "red"],
     },
     Preset {
-        name: "catppuccin-mocha",
         colors: [
             rgb(0xf38ba8),
             rgb(0xa6e3a1),
@@ -319,7 +325,6 @@ pub const PRESETS: [Preset; 10] = [
         ],
     },
     Preset {
-        name: "gruvbox",
         colors: [
             rgb(0xfb4934),
             rgb(0xb8bb26),
@@ -345,7 +350,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["yellow", "green", "cyan", "blue", "magenta", "light-yellow"],
     },
     Preset {
-        name: "nord",
         colors: [
             rgb(0xbf616a),
             rgb(0xa3be8c),
@@ -371,7 +375,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["cyan", "blue", "light-green", "magenta", "yellow"],
     },
     Preset {
-        name: "monochrome",
         colors: [
             rgb(0xeeeeee),
             rgb(0xbcbcbc),
@@ -397,7 +400,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["cyan", "white", "gray", "light-cyan"],
     },
     Preset {
-        name: "phosphor",
         colors: [
             rgb(0xccffcc),
             rgb(0x33ff33),
@@ -423,7 +425,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["green", "light-green", "cyan", "blue"],
     },
     Preset {
-        name: "pistache",
         colors: [
             rgb(0xd64848),
             rgb(0xb5bd68),
@@ -449,7 +450,6 @@ pub const PRESETS: [Preset; 10] = [
         rainbow: &["green", "light-magenta", "yellow", "light-cyan"],
     },
     Preset {
-        name: "light",
         colors: [
             rgb(0xdc322f),
             rgb(0x859900),
