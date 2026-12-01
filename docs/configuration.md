@@ -81,6 +81,7 @@ Tunable values, with their defaults.
 | `work.width_percent` | `40` | Width of the `Work` pane in a worktree tab |
 | `work.max_commits` | `3` | Commits listed under Done (`0` = all) |
 | `work.task_pane_percent` | `50` | Height of a task pane |
+| `work.subagent_pane_percent` | `30` | Size of a subagent pane |
 | `worktree.init_pane_percent` | `50` | Height of the `Init` pane |
 | `assistant.max_prepared` | `2` | Prepared worktrees alive at once |
 | `assistant.stuck_minutes` | `5` | Minutes a prepared worktree's agent waits without reporting before the director is told |

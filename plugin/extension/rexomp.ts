@@ -8,22 +8,41 @@ export default function rexomp(pi: ExtensionAPI) {
 	const isWatched = (ctx: ExtensionContext) =>
 		Boolean(parentBlock) && ctx.agent.kind === "sub" && ctx.agent.name !== "advisor";
 
+	const findColumn = () =>
+		pi
+			.exec("rex", ["block", "ls", "--json", "--short=false"])
+			.then((result) => {
+				const blocks: { block_id: string; window_id: string; label: string }[] = JSON.parse(result.stdout).blocks;
+				const window = blocks.find((block) => block.block_id === parentBlock)?.window_id;
+				const tab = blocks.filter((block) => block.window_id === window);
+				return (
+					tab.find((block) => block.label === "Work") ??
+					tab.find((block) => / · [●○] /.test(block.label))
+				)?.block_id;
+			})
+			.catch(() => undefined);
+
 	const openPane = (ctx: ExtensionContext) =>
-		pi.exec("rex", [
-			"split",
-			"-b",
-			parentBlock ?? "",
-			"--split",
-			"below",
-			"--focus=false",
-			"--json",
-			"--label",
-			`${ctx.agent.id} · ● working`,
-			"--",
-			"{{rexomp}}",
-			"view",
-			ctx.sessionManager.getSessionFile() ?? "",
-		])
+		findColumn()
+			.then((column) =>
+				pi.exec("rex", [
+					"split",
+					"-b",
+					column ?? parentBlock ?? "",
+					"--split",
+					column ? "below" : "right",
+					"--ratio",
+					"{{subagent_pane_percent}}",
+					"--focus=false",
+					"--json",
+					"--label",
+					`${ctx.agent.id} · ● working`,
+					"--",
+					"{{rexomp}}",
+					"view",
+					ctx.sessionManager.getSessionFile() ?? "",
+				]),
+			)
 			.then((result): string | undefined => JSON.parse(result.stdout).block_ids?.[0])
 			.catch(() => undefined);
 

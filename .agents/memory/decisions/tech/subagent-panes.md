@@ -2,7 +2,7 @@
 
 Decided for rexomp 0.x: every omp that rexomp launches (the director tab, worktree tabs, setup) loads a small omp extension, embedded in the binary, written next to the plugin folder (`omp-plugin/rexomp-extension`) at each launch and passed with `-e <dir>`. Its hooks act only in subagent sessions (`ctx.agent.kind === "sub"`, not the `advisor`) when `REX_BLOCK` is set, so they cover task subagents and `/vibe` worker sessions alike.
 
-- `agent_start`, first time for a session: `rex split` below the launching pane, without focus, labelled `<agent id> · ● working`, running `rexomp view <transcript>`. The transcript is `ctx.sessionManager.getSessionFile()`; `rexomp view` prints it and follows it live. The new block id is kept per session id.
+- `agent_start`, first time for a session: `rex split` without focus, sized by `work.subagent_pane_percent` (default 30), in the right column of the tab so the launching pane keeps its full height. The split goes below the tab's `Work` pane; with no `Work` pane, below an existing subagent pane of the tab; with neither, to the right of the launching pane. The pane is labelled `<agent id> · ● working`, running `rexomp view <transcript>`. The transcript is `ctx.sessionManager.getSessionFile()`; `rexomp view` prints it and follows it live. The new block id is kept per session id.
 - `agent_start` again: the pane is renamed `<agent id> · ● working`.
 - `agent_end`: renamed `<agent id> · ○ idle`.
 - `session_shutdown`: the pane is closed.

@@ -46,8 +46,11 @@ fn install(name: &str, files: &[(&str, &str)], exe: &str) -> Result<PathBuf> {
             .and_then(|file| file.strip_suffix(".md"))
             .and_then(|command| config::tuning().prompts.get(command));
         let text = prompt.map_or_else(|| text.to_string(), |prompt| format!("{text}\n\n{prompt}"));
-        fs::write(&path, text.replace("{{rexomp}}", exe))
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let text = text.replace("{{rexomp}}", exe).replace(
+            "{{subagent_pane_percent}}",
+            &config::tuning().work.subagent_pane_percent.to_string(),
+        );
+        fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(())
     })?;
     Ok(root)

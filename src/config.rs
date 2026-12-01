@@ -98,6 +98,7 @@ pub struct Work {
     pub width_percent: u8,
     pub max_commits: usize,
     pub task_pane_percent: u8,
+    pub subagent_pane_percent: u8,
 }
 
 impl Default for Work {
@@ -108,6 +109,7 @@ impl Default for Work {
             width_percent: 40,
             max_commits: 3,
             task_pane_percent: 50,
+            subagent_pane_percent: 30,
         }
     }
 }
