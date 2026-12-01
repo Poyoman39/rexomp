@@ -1928,20 +1928,27 @@ impl Host for DashHost {
                 Ok(Some("sent to the master".to_owned()))
             }
             Request::SendToAgent { block, text } => {
-                if block.is_empty() {
-                    return Err("no agent pane".to_owned());
-                }
                 let deadline = Duration::from_secs(5);
-                let send = System
-                    .run(&Cmd::new("rex", deadline).args(["block", "send", "-b", block, text]))
-                    .map_err(|e| e.to_string())?;
-                if !send.success() {
-                    return Err(format!("no agent pane: {}", send.stderr.trim()));
+                let sent = !block.is_empty()
+                    && System
+                        .run(&Cmd::new("rex", deadline).args(["block", "send", "-b", block, text]))
+                        .is_ok_and(|out| out.success());
+                if sent {
+                    let _ = System.run(
+                        &Cmd::new("rex", deadline)
+                            .args(["block", "send-key", "-b", block, "Enter"]),
+                    );
+                    return Ok(None);
                 }
-                let _ = System.run(
-                    &Cmd::new("rex", deadline).args(["block", "send-key", "-b", block, "Enter"]),
-                );
-                Ok(None)
+                // The agent's pane is gone: the master does what it does for a dead worker.
+                let slug = self.slug.as_deref().ok_or("no agent pane")?;
+                self.request(&Request::SendToMaster(format!(
+                    "The agent pane of worker {slug} is gone and the user asked it to run `{text}`: \
+                     respawn it with /rx-respawn {slug}, then have it run `{text}`."
+                )))?;
+                Ok(Some(format!(
+                    "{slug}'s agent is gone: asked the master to respawn it and run {text}"
+                )))
             }
             Request::Copy(text) => shell::copy(text)
                 .map(|()| Some("copied".to_owned()))

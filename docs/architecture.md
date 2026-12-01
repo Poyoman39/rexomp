@@ -2334,7 +2334,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-U4 | Tasks runner (Zed, pinned 1–9, filter) | 6 | ✅ Work pane |
 | R-U5 | Work summary pane | 6 | ✅ event-driven |
 | R-U7 | Preview rows grouped by state under headings (0.15) | 6 | ✅ dashboard `group_by` on the workers table |
-| R-U8 | Work pane Finish, Create PR and Delete buttons (0.15) | 6 | ✅ Work pane actions (`run`, wrap with confirm) |
+| R-U8 | Work pane Finish, Create PR and Delete buttons (0.15) | 6 | ✅ Finish sends `/rx-wrap`, Delete `/rx-wrap cancelled` to the worker's agent, each after a confirmation |
 | R-U9 | Removing state in worktree rows, parallel removals (0.15) | 6 | ✅ wrap progress shown in the row (`wrap.steps_done`) |
 | R-U10 | Existing branch reused by worktree creation (0.15) | 2 | ✅ spawn reuses a local or remote-only branch (§7.2) |
 | R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the L/R column rules (§13.2) |
