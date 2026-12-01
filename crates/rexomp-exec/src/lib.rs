@@ -1,5 +1,9 @@
-//! Subprocesses of rexomp-next (architecture §11, §12.1): deadlines, process groups, kill-on-drop
-//! and detached spawn.
+//! Subprocesses of rexomp-next (architecture §11, §12.1): deadlines, process groups and detached
+//! spawn.
+
+pub mod cmd;
+
+pub use cmd::{Cmd, ExecError, Output, Runner, System};
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
