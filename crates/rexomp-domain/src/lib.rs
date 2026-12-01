@@ -27,5 +27,5 @@ pub mod naming {}
 /// View-models shared by the dashboard and the Work pane (§17).
 pub mod view {}
 
-/// Traits of the Rex, git, gh and omp ports, implemented by the adapter crates and by fakes (§11).
-pub mod ports {}
+/// Traits of the Rex, git and gh ports, implemented by the adapter crates and by fakes (§11).
+pub mod ports;
