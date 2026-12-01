@@ -154,7 +154,27 @@ impl EclipsImport {
             }
         }
 
-        let mut report = ImportReport::default();
+        let mut proposal = None;
+        let items = Self::queue(dir, planned, dry_run, |item, intent| {
+            if item.target == MEMORY_TARGET {
+                proposal = Some(Self::propose_split(dir, intent.id)?);
+            }
+            Ok(())
+        })?;
+        if !dry_run {
+            Self::mark(dir, source, now)?;
+        }
+        Ok(ImportReport { items, proposal })
+    }
+
+    /// Links each planned intent (or only plans it with `dry_run`); `queued` runs for those linked now.
+    fn queue(
+        dir: &StateDir,
+        planned: Vec<Planned>,
+        dry_run: bool,
+        mut queued: impl FnMut(&Item, &Intent) -> Result<()>,
+    ) -> Result<Vec<Item>> {
+        let mut items = Vec::new();
         for Planned { mut item, intent } in planned {
             if let Some(intent) = intent {
                 item.outcome = if dry_run {
@@ -164,16 +184,13 @@ impl EclipsImport {
                 } else {
                     Outcome::Present
                 };
-                if item.target == MEMORY_TARGET && item.outcome == Outcome::Queued {
-                    report.proposal = Some(Self::propose_split(dir, intent.id)?);
+                if item.outcome == Outcome::Queued {
+                    queued(&item, &intent)?;
                 }
             }
-            report.items.push(item);
+            items.push(item);
         }
-        if !dry_run {
-            Self::mark(dir, source, now)?;
-        }
-        Ok(report)
+        Ok(items)
     }
 
     /// The automatic first-launch import (§6.6): runs once per state dir when eclips state exists.
@@ -418,7 +435,7 @@ impl EclipsImport {
     /// Same source and target, same id; the time part keeps ids roughly in source order.
     fn id(ms: u64, parts: &[&str]) -> OpId {
         let mut hasher = Sha256::new();
-        for part in ["eclips"].iter().chain(parts) {
+        for part in ["import"].iter().chain(parts) {
             hasher.update(part.as_bytes());
             hasher.update([0]);
         }
@@ -500,16 +517,22 @@ impl EclipsImport {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => other.at(path)?,
         };
-        let mtime = fs::metadata(path)
+        Ok(Some((content, Self::mtime(path))))
+    }
+
+    fn mtime(path: &Path) -> u64 {
+        fs::metadata(path)
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |elapsed| {
                 u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-            });
-        Ok(Some((content, mtime)))
+            })
     }
 }
+
+mod rexomp09;
+pub use rexomp09::Rexomp09Import;
 
 #[cfg(test)]
 mod tests;

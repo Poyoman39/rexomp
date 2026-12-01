@@ -21,6 +21,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rexomp-git = { path = "../rexomp-git" }
 rexomp-memory = { path = "../rexomp-memory" }
 tempfile.workspace = true
 
