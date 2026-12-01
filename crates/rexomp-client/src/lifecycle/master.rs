@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use rexomp_domain::ops::Op;
+use rexomp_domain::ports::PortError;
 use rexomp_domain::state::{Master, State};
 use rexomp_exec::Process;
 
@@ -45,9 +46,20 @@ impl MasterCommand {
             ));
             return Ok(Focused::Reported(master));
         };
-        ctx.rex
-            .select(&app.client_id, &master.rex_session, &master.window)?;
-        Ok(Focused::Selected(master))
+        match ctx
+            .rex
+            .select(&app.client_id, &master.rex_session, &master.window)
+        {
+            Ok(()) => Ok(Focused::Selected(master)),
+            Err(error @ PortError::RemoteControlOff) => {
+                console.out(&format!(
+                    "rexomp: {error}; the master of {} runs in Rex session {}, tab {}",
+                    ctx.project, master.rex_session, master.window
+                ));
+                Ok(Focused::Reported(master))
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The omp session to resume in `block`: the most recently active master's file that still

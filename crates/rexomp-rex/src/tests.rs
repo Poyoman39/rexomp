@@ -188,6 +188,23 @@ fn selects_a_session_window_in_an_app() {
 }
 
 #[test]
+fn a_refused_action_means_remote_control_is_off() {
+    let (cli, _) = rex(vec![failed(
+        "Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under General.",
+    )]);
+    assert_eq!(
+        cli.select("client:app", "session:s1", "window:w1"),
+        Err(PortError::RemoteControlOff)
+    );
+
+    let (cli, _) = rex(vec![failed("no such window")]);
+    assert!(matches!(
+        cli.select("client:app", "session:s1", "window:zz"),
+        Err(PortError::Failed { .. })
+    ));
+}
+
+#[test]
 fn reads_a_block_width_in_columns() {
     let size = r#"{"columns":104,"rows":73,"cell_width_px":14,"cell_height_px":28,
       "owner":"client:c1","desired":[{"client_id":"client:c1","columns":104,"rows":73}]}"#;

@@ -27,6 +27,8 @@ pub enum PortError {
     Parse { cmd: String, reason: String },
     #[error("{0}")]
     Refused(String),
+    #[error("Rex remote control is off: can't focus the tab")]
+    RemoteControlOff,
 }
 
 pub type PortResult<T> = Result<T, PortError>;

@@ -15,6 +15,7 @@ use rexomp_config::scripts::ProjectScripts;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
+use rexomp_domain::ports::PortError;
 use rexomp_domain::state::{Master, State, WorkerStatus};
 use rexomp_exec::{Cmd, Runner, System};
 use rexomp_memory::Kit;
@@ -300,13 +301,17 @@ impl MasterCli {
             .to_owned();
         let apps = ctx.rex.apps()?;
         match apps.first() {
-            Some(app) => {
-                ctx.rex.select(&app.client_id, &session, &window)?;
-                console.out(&format!(
+            Some(app) => match ctx.rex.select(&app.client_id, &session, &window) {
+                Ok(()) => console.out(&format!(
                     "rexomp: opened {} in a new Rex session",
                     ctx.project
-                ));
-            }
+                )),
+                Err(error @ PortError::RemoteControlOff) => console.out(&format!(
+                    "rexomp: {error}; {} runs in Rex session {session}, tab {window}",
+                    ctx.project
+                )),
+                Err(error) => return Err(error.into()),
+            },
             None => console.out(&format!(
                 "rexomp: started {} in Rex session {session}; no Rex app is connected",
                 ctx.project
