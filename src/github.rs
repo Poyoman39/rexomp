@@ -1,5 +1,6 @@
-use crate::notion::Ticket;
-use crate::{Result, run};
+use crate::Result;
+use crate::issue::{Issue, Origin, PanelSource};
+use crate::process::run;
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone)]
@@ -54,7 +55,7 @@ struct Linked {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Issue {
+struct Assigned {
     number: u64,
     title: String,
     url: String,
@@ -62,39 +63,51 @@ struct Issue {
     closed_by_pull_requests_references: Vec<Linked>,
 }
 
-pub fn issues(repo: &str) -> Result<Vec<(Ticket, Option<Pr>)>> {
-    let issues: Vec<Issue> = serde_json::from_str(&run(
-        "gh",
-        &[
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--assignee",
-            "@me",
-            "--state",
-            "open",
-            "--json",
-            "number,title,url,closedByPullRequestsReferences",
-        ],
-    )?)?;
-    Ok(issues
-        .into_iter()
-        .map(|issue| {
-            let linked = issue
-                .closed_by_pull_requests_references
-                .first()
-                .and_then(|linked| pr(&linked.url));
-            (
-                Ticket {
-                    id: issue.url.clone(),
-                    title: format!("#{} {}", issue.number, issue.title),
-                    url: issue.url,
-                },
-                linked,
-            )
-        })
-        .collect())
+pub struct Issues<'a>(pub &'a str);
+
+impl PanelSource for Issues<'_> {
+    type Item = (Issue, Option<String>);
+
+    fn get_heading(&self) -> String {
+        format!("GitHub · {}", self.0)
+    }
+
+    fn list(&self) -> Result<Vec<(Issue, Option<String>)>> {
+        let assigned: Vec<Assigned> = serde_json::from_str(&run(
+            "gh",
+            &[
+                "issue",
+                "list",
+                "--repo",
+                self.0,
+                "--assignee",
+                "@me",
+                "--state",
+                "open",
+                "--json",
+                "number,title,url,closedByPullRequestsReferences",
+            ],
+        )?)?;
+        Ok(assigned
+            .into_iter()
+            .map(|issue| {
+                let linked = issue
+                    .closed_by_pull_requests_references
+                    .into_iter()
+                    .next()
+                    .map(|linked| linked.url);
+                (
+                    Issue {
+                        id: issue.url.clone(),
+                        title: format!("#{} {}", issue.number, issue.title),
+                        url: issue.url,
+                        source: Origin::Github,
+                    },
+                    linked,
+                )
+            })
+            .collect())
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -112,22 +125,32 @@ pub struct ReviewRequest {
     pub author: Author,
 }
 
-pub fn get_review_requests(repo: &str) -> Result<Vec<ReviewRequest>> {
-    Ok(serde_json::from_str(&run(
-        "gh",
-        &[
-            "pr",
-            "list",
-            "--repo",
-            repo,
-            "--search",
-            "review-requested:@me",
-            "--state",
-            "open",
-            "--json",
-            "number,title,url,headRefName,author",
-        ],
-    )?)?)
+pub struct ReviewRequests<'a>(pub &'a str);
+
+impl PanelSource for ReviewRequests<'_> {
+    type Item = ReviewRequest;
+
+    fn get_heading(&self) -> String {
+        "Review requests".to_owned()
+    }
+
+    fn list(&self) -> Result<Vec<ReviewRequest>> {
+        Ok(serde_json::from_str(&run(
+            "gh",
+            &[
+                "pr",
+                "list",
+                "--repo",
+                self.0,
+                "--search",
+                "review-requested:@me",
+                "--state",
+                "open",
+                "--json",
+                "number,title,url,headRefName,author",
+            ],
+        )?)?)
+    }
 }
 
 impl Pr {

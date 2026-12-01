@@ -26,8 +26,8 @@ pub fn load() -> Result<Summary> {
     );
     Ok(Summary {
         prepared: worktree::is_prepared(&status.branch),
-        task: git::branch_config(&status.branch, "description"),
-        ticket: git::branch_config(&status.branch, "rexomp-ticket"),
+        task: git::branch_config(&status.branch, git::DESCRIPTION),
+        ticket: git::branch_config(&status.branch, git::TICKET),
         todo: session::read_todo(&root.canonicalize().unwrap_or_else(|_| root.clone())),
         root,
         status,

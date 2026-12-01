@@ -4,12 +4,15 @@ mod config;
 mod first_start;
 mod git;
 mod github;
+mod issue;
 mod notion;
 mod persona;
 mod plugin;
 mod preview;
+mod process;
 mod project;
 mod prompt;
+mod prompts;
 mod rex;
 mod screensaver;
 mod session;
@@ -26,7 +29,7 @@ mod zed;
 
 use clap::{Parser, Subcommand};
 use std::error::Error;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
@@ -132,22 +135,6 @@ enum WorktreeAction {
     },
 }
 
-fn run(program: &str, args: &[&str]) -> Result<String> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|error| format!("{program}: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{program} {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
-    Ok(String::from_utf8(output.stdout)?)
-}
-
 fn execute(action: Option<Action>) -> Result<()> {
     let config = config::load()?;
     persona::select(config.as_ref().and_then(|config| config.persona.as_ref()));
@@ -199,34 +186,18 @@ fn execute(action: Option<Action>) -> Result<()> {
                 )
                 .into());
             }
-            let plan = ticket
-                .as_deref()
-                .zip(active)
-                .filter(|_| !prepare)
-                .map(|(url, notion)| ticket::start_plan(notion, url))
-                .transpose()?
-                .flatten();
-            let approved = plan
-                .as_ref()
-                .map(|plan| prompt::approve(&plan.question(), yes))
-                .transpose()?
-                .unwrap_or(false);
-            worktree::new(&worktree::Request {
-                branch: &branch,
-                zed_tasks: zed_tasks.as_deref(),
-                task: task.as_deref(),
-                ticket: ticket.as_deref(),
-                prepare,
-                existing: false,
-            })?;
-            match (plan, active) {
-                (Some(plan), Some(notion)) if approved => {
-                    println!("{}", ticket::apply(notion, &plan)?)
-                }
-                (Some(_), _) => println!("Nothing written."),
-                _ => {}
-            }
-            Ok(())
+            worktree::new(
+                &worktree::Request {
+                    branch: &branch,
+                    zed_tasks: zed_tasks.as_deref(),
+                    task: task.as_deref(),
+                    ticket: ticket.as_deref(),
+                    prepare,
+                    existing: false,
+                },
+                active,
+                yes,
+            )
         }
         Some(Action::Ticket { action }) => match action {
             TicketAction::Show => ticket::show(notion_required()?),

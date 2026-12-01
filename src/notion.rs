@@ -1,5 +1,6 @@
 use crate::Result;
 use crate::config::{Notion, Source};
+use crate::issue::{Issue, Origin, PanelSource};
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, RequestBuilder};
 use serde::Deserialize;
@@ -21,11 +22,31 @@ struct Page {
     properties: HashMap<String, Property>,
 }
 
-#[derive(Clone)]
-pub struct Ticket {
-    pub id: String,
-    pub title: String,
-    pub url: String,
+pub type Ticket = Issue;
+
+enum Lookup<'a> {
+    Live { token: &'a str, source: &'a Source },
+    Fake(Vec<Issue>),
+}
+
+pub struct Board<'a> {
+    title: String,
+    lookup: Lookup<'a>,
+}
+
+impl PanelSource for Board<'_> {
+    type Item = Issue;
+
+    fn get_heading(&self) -> String {
+        self.title.clone()
+    }
+
+    fn list(&self) -> Result<Vec<Issue>> {
+        match &self.lookup {
+            Lookup::Live { token, source } => query(token, source),
+            Lookup::Fake(tickets) => Ok(tickets.clone()),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -140,7 +161,7 @@ pub fn comment(token: &str, id: &str, text: &str) -> Result<()> {
 }
 
 #[cfg(debug_assertions)]
-fn fake() -> Option<Vec<(String, Vec<Ticket>)>> {
+fn fake() -> Option<Vec<(String, Vec<Issue>)>> {
     let spec = std::env::var("REXOMP_NOTION_FAKE").ok()?;
     Some(
         spec.split(';')
@@ -149,10 +170,11 @@ fn fake() -> Option<Vec<(String, Vec<Ticket>)>> {
                 let tickets = tickets
                     .split('|')
                     .enumerate()
-                    .map(|(index, ticket)| Ticket {
+                    .map(|(index, ticket)| Issue {
                         id: format!("{title}-{index}"),
                         title: ticket.to_owned(),
                         url: "https://example.com".to_owned(),
+                        source: Origin::Notion,
                     })
                     .collect();
                 Some((title.to_owned(), tickets))
@@ -162,7 +184,7 @@ fn fake() -> Option<Vec<(String, Vec<Ticket>)>> {
 }
 
 #[cfg(not(debug_assertions))]
-fn fake() -> Option<Vec<(String, Vec<Ticket>)>> {
+fn fake() -> Option<Vec<(String, Vec<Issue>)>> {
     None
 }
 
@@ -183,7 +205,30 @@ pub fn titles(notion: &Notion) -> Vec<String> {
         .collect()
 }
 
-pub fn tickets(notion: &Notion) -> Vec<Result<Vec<Ticket>>> {
+pub fn get_boards<'a>(notion: &'a Notion, titles: &[String]) -> Vec<Board<'a>> {
+    if let Some(sources) = fake() {
+        return sources
+            .into_iter()
+            .map(|(title, tickets)| Board {
+                title,
+                lookup: Lookup::Fake(tickets),
+            })
+            .collect();
+    }
+    titles
+        .iter()
+        .zip(&notion.sources)
+        .map(|(title, source)| Board {
+            title: title.clone(),
+            lookup: Lookup::Live {
+                token: notion.token.as_deref().unwrap_or_default(),
+                source,
+            },
+        })
+        .collect()
+}
+
+pub fn tickets(notion: &Notion) -> Vec<Result<Vec<Issue>>> {
     if let Some(sources) = fake() {
         return sources
             .into_iter()
@@ -197,7 +242,7 @@ pub fn tickets(notion: &Notion) -> Vec<Result<Vec<Ticket>>> {
         .collect()
 }
 
-fn query(token: &str, source: &Source) -> Result<Vec<Ticket>> {
+fn query(token: &str, source: &Source) -> Result<Vec<Issue>> {
     Ok(call::<List<Page>>(
         Client::new()
             .post(format!("{API}/databases/{}/query", source.database))
@@ -206,7 +251,7 @@ fn query(token: &str, source: &Source) -> Result<Vec<Ticket>> {
     )?
     .results
     .into_iter()
-    .map(|page| Ticket {
+    .map(|page| Issue {
         title: page
             .properties
             .into_values()
@@ -214,6 +259,7 @@ fn query(token: &str, source: &Source) -> Result<Vec<Ticket>> {
             .map_or_else(|| "Untitled".to_owned(), |property| plain(property.title)),
         id: page.id,
         url: page.url,
+        source: Origin::Notion,
     })
     .collect())
 }

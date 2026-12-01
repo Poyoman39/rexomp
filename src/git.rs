@@ -1,5 +1,13 @@
-use crate::{Result, run};
+use crate::Result;
+use crate::process::run;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+pub const TICKET: &str = "rexomp-ticket";
+pub const PREPARED: &str = "rexomp-prepared";
+pub const DESCRIPTION: &str = "description";
+pub const TAB: &str = "rexomp-tab";
+pub const PORT: &str = "rexomp-port";
 
 #[derive(Clone)]
 pub struct Worktree {
@@ -105,21 +113,52 @@ pub fn set_branch_config(branch: &str, key: &str, value: &str) -> Result<()> {
     run("git", &["config", &format!("branch.{branch}.{key}"), value]).map(drop)
 }
 
-pub fn get_ticket_branches() -> Vec<(String, String)> {
+pub fn unset_branch_config(branch: &str, key: &str) -> Result<()> {
     run(
         "git",
-        &["config", "--get-regexp", r"^branch\..*\.rexomp-ticket$"],
+        &["config", "--unset", &format!("branch.{branch}.{key}")],
     )
-    .unwrap_or_default()
-    .lines()
-    .filter_map(|line| {
-        let (key, url) = line.split_once(' ')?;
-        let branch = key
-            .strip_prefix("branch.")?
-            .strip_suffix(".rexomp-ticket")?;
-        Some((url.to_owned(), branch.to_owned()))
-    })
-    .collect()
+    .map(drop)
+}
+
+fn read_branch_configs(pattern: &str) -> Vec<(String, String, String)> {
+    run("git", &["config", "--get-regexp", pattern])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (name, value) = line.split_once(' ')?;
+            let (branch, key) = name.strip_prefix("branch.")?.rsplit_once('.')?;
+            Some((branch.to_owned(), key.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+pub fn get_branch_configs(key: &str) -> Vec<(String, String)> {
+    read_branch_configs(&format!(r"^branch\..*\.{key}$"))
+        .into_iter()
+        .map(|(branch, _, value)| (branch, value))
+        .collect()
+}
+
+pub fn get_all_branch_configs() -> HashMap<String, HashMap<String, String>> {
+    read_branch_configs(r"^branch\.")
+        .into_iter()
+        .map(|(branch, key, value)| (branch, key, value.trim().to_owned()))
+        .filter(|(_, _, value)| !value.is_empty())
+        .fold(HashMap::new(), |mut configs, (branch, key, value)| {
+            configs
+                .entry(branch)
+                .or_insert_with(HashMap::new)
+                .insert(key, value);
+            configs
+        })
+}
+
+pub fn get_ticket_branches() -> Vec<(String, String)> {
+    get_branch_configs(TICKET)
+        .into_iter()
+        .map(|(branch, url)| (url, branch))
+        .collect()
 }
 
 pub fn get_github_repo() -> Option<String> {

@@ -111,8 +111,12 @@ fn load(notion: &Notion, url: &str) -> Result<Ticket> {
 
 fn current_url() -> Result<String> {
     let branch = git::status()?.branch;
-    git::branch_config(&branch, "rexomp-ticket").ok_or_else(|| {
-        format!("Branch {branch} has no ticket (git config branch.{branch}.rexomp-ticket)").into()
+    git::branch_config(&branch, git::TICKET).ok_or_else(|| {
+        format!(
+            "Branch {branch} has no ticket (git config branch.{branch}.{})",
+            git::TICKET
+        )
+        .into()
     })
 }
 

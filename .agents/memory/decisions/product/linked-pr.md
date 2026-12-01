@@ -6,3 +6,4 @@ Decided: a ticket row in the Issues panel ends with a compact summary of its lin
 - Notion ticket: the pull request of the branch whose `git config branch.<branch>.rexomp-ticket` is the ticket URL.
 
 Both are read by the background refresh, like the rest of the panel (see [`../tech/responsive-ui.md`](../tech/responsive-ui.md)).
+Linked pull request lookups are cached per branch or pull request URL for `preview.pr_cache_seconds`, the same duration as the worktree's own pull request cache.

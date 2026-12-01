@@ -4,21 +4,28 @@ use crate::button::{Button, Kind, Theme};
 use crate::config::{self, Github, Notion};
 use crate::git::{self, Worktree};
 use crate::github::{self, Pr, ReviewRequest};
-use crate::notion::{self, Ticket};
-use crate::rex::{self, Window};
-use crate::session::{self, State};
+use crate::issue::{Issue, Origin};
+use crate::notion;
+use crate::session::State;
 use crate::ui::{Focus, Nav, Zone};
 use crate::{ticket, ui, whats_new, worktree};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
-use std::iter;
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
-const NO_TICKETS: &str = "No open tickets";
+#[path = "entries.rs"]
+mod entries;
+#[path = "input.rs"]
+mod input;
+#[path = "issues.rs"]
+mod issues;
+
+type LinkedPrs = Mutex<HashMap<String, (Instant, Option<Pr>)>>;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Panel {
@@ -39,14 +46,14 @@ pub enum Row {
     Heading(String),
     Error(String),
     Empty(&'static str),
-    Ticket(Ticket, Option<Pr>),
+    Issue(Issue, Option<Pr>),
     Review(ReviewRequest),
 }
 
 impl Row {
     fn get_id(&self) -> Option<&str> {
         match self {
-            Row::Ticket(ticket, _) => Some(&ticket.id),
+            Row::Issue(issue, _) => Some(&issue.id),
             Row::Review(request) => Some(&request.url),
             Row::Heading(_) | Row::Error(_) | Row::Empty(_) => None,
         }
@@ -74,7 +81,7 @@ pub enum Modal {
     Input {
         title: String,
         text: String,
-        ticket: Option<Ticket>,
+        ticket: Option<Issue>,
     },
     Notice {
         text: String,
@@ -102,6 +109,7 @@ pub struct App {
     notion: Option<Notion>,
     github: Option<Github>,
     titles: Vec<String>,
+    linked: Arc<LinkedPrs>,
     zed_tasks: Option<PathBuf>,
     editor: String,
     pub theme: Theme,
@@ -127,156 +135,6 @@ pub struct App {
     pub quit: bool,
 }
 
-fn section(heading: String, items: crate::Result<Vec<Row>>, empty: &'static str) -> Vec<Row> {
-    iter::once(Row::Heading(heading))
-        .chain(items.map_or_else(
-            |error| vec![Row::Error(error.to_string())],
-            |items| {
-                if items.is_empty() {
-                    vec![Row::Empty(empty)]
-                } else {
-                    items
-                }
-            },
-        ))
-        .collect()
-}
-
-fn find_linked_pr(ticket: &Ticket, branches: &[(String, String)]) -> Option<Pr> {
-    branches
-        .iter()
-        .find(|(url, _)| *url == ticket.url)
-        .and_then(|(_, branch)| github::pr(branch))
-}
-
-fn notion_rows(notion: Option<&Notion>, titles: &[String]) -> Vec<Row> {
-    if notion.is_some_and(Notion::is_off) {
-        return vec![Row::Heading("Notion is off for this project.".to_owned())];
-    }
-    notion.map_or_else(
-        || {
-            vec![Row::Error(format!(
-                "No Notion settings: run `rexomp setup`, or add a [notion] section to {}.",
-                config::path().map_or_else(
-                    |_| "your config".to_owned(),
-                    |path| path.display().to_string()
-                )
-            ))]
-        },
-        |notion| {
-            let branches = git::get_ticket_branches();
-            titles
-                .iter()
-                .zip(notion::tickets(notion))
-                .flat_map(|(title, tickets)| {
-                    section(
-                        title.clone(),
-                        tickets.map(|tickets| {
-                            tickets
-                                .into_iter()
-                                .map(|ticket| {
-                                    let linked = find_linked_pr(&ticket, &branches);
-                                    Row::Ticket(ticket, linked)
-                                })
-                                .collect()
-                        }),
-                        NO_TICKETS,
-                    )
-                })
-                .collect()
-        },
-    )
-}
-
-fn rows(notion: Option<&Notion>, github: Option<&Github>, titles: &[String]) -> Vec<Row> {
-    let notion_hidden = github.is_some() && notion.is_none_or(Notion::is_off);
-    let notion_section = if notion_hidden {
-        Vec::new()
-    } else {
-        notion_rows(notion, titles)
-    };
-    let repo = github
-        .map(|github| github.repo.clone())
-        .or_else(git::get_github_repo);
-    notion_section
-        .into_iter()
-        .chain(github.into_iter().flat_map(|github| {
-            section(
-                format!("GitHub · {}", github.repo),
-                github::issues(&github.repo).map(|issues| {
-                    issues
-                        .into_iter()
-                        .map(|(ticket, linked)| Row::Ticket(ticket, linked))
-                        .collect()
-                }),
-                NO_TICKETS,
-            )
-        }))
-        .chain(
-            repo.and_then(|repo| github::get_review_requests(&repo).ok())
-                .into_iter()
-                .flat_map(|requests| {
-                    section(
-                        "Review requests".to_owned(),
-                        Ok(requests.into_iter().map(Row::Review).collect()),
-                        "No review requests",
-                    )
-                }),
-        )
-        .collect()
-}
-
-fn has_work_block(window: &Window, blocks: &[rex::Block]) -> bool {
-    blocks
-        .iter()
-        .any(|block| block.label == "Work" && block.window_id == window.window_id)
-}
-
-fn read_entries() -> Result<Vec<Entry>, String> {
-    let worktrees = git::worktrees().map_err(|error| error.to_string())?;
-    let windows = rex::windows().unwrap_or_default();
-    let blocks = rex::blocks().unwrap_or_default();
-    let main = worktrees.first().and_then(|worktree| worktree.branch.clone());
-    let opened: Vec<Entry> = worktrees
-        .into_iter()
-        .skip(1)
-        .map(|worktree| {
-            let branch = actions::name(&worktree);
-            let tab = worktree::find_tab(&branch, &windows).map(|window| window.window_id.clone());
-            let state = tab
-                .as_ref()
-                .and_then(|_| session::read_state(Path::new(&worktree.path)));
-            let diffstat = main
-                .as_deref()
-                .and_then(|main| git::diffstat(&worktree.path, main));
-            Entry {
-                branch,
-                worktree: Some(worktree),
-                tab,
-                state,
-                diffstat,
-            }
-        })
-        .collect();
-    let removed: Vec<Entry> = windows
-        .iter()
-        .filter(|window| has_work_block(window, &blocks))
-        .filter(|window| {
-            !opened
-                .iter()
-                .any(|entry| entry.tab.as_ref() == Some(&window.window_id))
-        })
-        .map(|window| Entry {
-            branch: worktree::to_branch(&window.label),
-            worktree: None,
-            tab: Some(window.window_id.clone()),
-            state: None,
-            diffstat: None,
-        })
-        .collect();
-    Ok(opened.into_iter().chain(removed).collect())
-}
-
 fn text(result: crate::Result<String>) -> Result<String, String> {
     result.map_err(|error| error.to_string())
 }
@@ -292,6 +150,7 @@ impl App {
         let (sender, receiver) = mpsc::channel();
         App {
             titles: Vec::new(),
+            linked: Arc::default(),
             notion,
             github,
             zed_tasks,
@@ -341,6 +200,7 @@ impl App {
         let notion = self.notion.clone();
         let github = self.github.clone();
         let titles = self.titles.clone();
+        let linked = Arc::clone(&self.linked);
         worker::spawn(&self.sender, move || {
             let titles = if titles.is_empty() {
                 notion.as_ref().map(notion::titles).unwrap_or_default()
@@ -348,8 +208,8 @@ impl App {
                 titles
             };
             Message::Refreshed {
-                rows: rows(notion.as_ref(), github.as_ref(), &titles),
-                entries: read_entries(),
+                rows: issues::rows(notion.as_ref(), github.as_ref(), &titles, &linked),
+                entries: entries::read_entries(),
                 titles,
             }
         });
@@ -424,12 +284,12 @@ impl App {
                 self.report(result);
                 self.refresh();
                 if let Some(ticket) =
-                    ticket.filter(|ticket| created && ticket.url.contains("notion.so"))
+                    ticket.filter(|ticket| created && ticket.source == Origin::Notion)
                     && let Some(notion) = self.notion.clone().filter(|notion| !notion.is_off())
                 {
                     self.start("Reading the ticket workflow", move || {
                         Message::Plan(
-                            ticket::start_plan(&notion, &ticket.url)
+                            worktree::get_start_plan(Some(&notion), &ticket.url)
                                 .map_err(|error| error.to_string()),
                         )
                     });
@@ -507,7 +367,7 @@ impl App {
         worker::spawn(&self.sender, move || {
             let branch = worktree.branch.clone().unwrap_or_default();
             Message::Extras {
-                ticket: git::branch_config(&branch, "rexomp-ticket"),
+                ticket: git::branch_config(&branch, git::TICKET),
                 pr: github::pr(&branch),
                 path: worktree.path,
             }
@@ -639,9 +499,9 @@ impl App {
         self.rows.get(self.states[0].selected()?)
     }
 
-    pub fn ticket(&self) -> Option<&Ticket> {
+    pub fn ticket(&self) -> Option<&Issue> {
         match self.get_selected_row()? {
-            Row::Ticket(ticket, _) => Some(ticket),
+            Row::Issue(issue, _) => Some(issue),
             _ => None,
         }
     }
@@ -765,7 +625,7 @@ impl App {
         }
     }
 
-    fn create(&mut self, branch: &str, ticket: Option<Ticket>) {
+    fn create(&mut self, branch: &str, ticket: Option<Issue>) {
         let branch = branch.trim().to_owned();
         if branch.is_empty() {
             return;
@@ -787,173 +647,5 @@ impl App {
             result: text(actions::start_review(&request, zed_tasks.as_deref())),
             ticket: None,
         });
-    }
-
-    pub fn key(&mut self, key: KeyEvent) {
-        if !key.is_press() {
-            return;
-        }
-        match self.modal.take() {
-            Some(modal) => self.modal_key(modal, key.code),
-            None => self.navigate(key.code),
-        }
-    }
-
-    fn modal_key(&mut self, modal: Modal, code: KeyCode) {
-        match modal {
-            Modal::Notice { text, scroll } => match code {
-                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => self.dismiss_notice(),
-                KeyCode::Up | KeyCode::Char('k') => {
-                    self.modal = Some(Modal::Notice {
-                        text,
-                        scroll: scroll.saturating_sub(1),
-                    })
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    self.modal = Some(Modal::Notice {
-                        text,
-                        scroll: scroll.saturating_add(1),
-                    })
-                }
-                _ => self.modal = Some(Modal::Notice { text, scroll }),
-            },
-            Modal::Confirm { question, action } => match code {
-                KeyCode::Char('y' | 'Y') => self.confirmed(action),
-                KeyCode::Char('n' | 'N') | KeyCode::Esc | KeyCode::Enter => {}
-                _ => self.modal = Some(Modal::Confirm { question, action }),
-            },
-            Modal::Input {
-                title,
-                mut text,
-                ticket,
-            } => match code {
-                KeyCode::Enter => self.create(&text, ticket),
-                KeyCode::Esc => {}
-                _ => {
-                    match code {
-                        KeyCode::Backspace => {
-                            text.pop();
-                        }
-                        KeyCode::Char(character) => text.push(character),
-                        _ => {}
-                    }
-                    self.modal = Some(Modal::Input {
-                        title,
-                        text,
-                        ticket,
-                    });
-                }
-            },
-        }
-    }
-
-    fn panel_key(&mut self, code: KeyCode) {
-        match (code, self.panel) {
-            (KeyCode::Char('q'), _) => self.quit = true,
-            (KeyCode::Up | KeyCode::Char('k'), _) => self.step(-1),
-            (KeyCode::Down | KeyCode::Char('j'), _) => self.step(1),
-            (KeyCode::Enter, _) => self.activate(),
-            (KeyCode::Char('n'), Panel::Worktrees) => {
-                self.modal = Some(Modal::Input {
-                    title: "New worktree branch".to_owned(),
-                    text: String::new(),
-                    ticket: None,
-                })
-            }
-            (KeyCode::Char('d'), Panel::Worktrees) => self.ask_remove(),
-            (KeyCode::Char('c'), Panel::Worktrees) => self.close_tab(),
-            (KeyCode::Char('e' | 't' | 'p'), Panel::Worktrees) => self.open_extra(code),
-            (KeyCode::Char('w'), Panel::Issues) => {
-                if let Some(request) = self.get_review_request().cloned() {
-                    self.start_review(request);
-                } else {
-                    self.modal = self.ticket().cloned().map(|ticket| Modal::Input {
-                        title: "Branch for this ticket".to_owned(),
-                        text: actions::slug(&ticket.title),
-                        ticket: Some(ticket),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub fn pointer(&mut self) {
-        let over = self.hover.is_some_and(|at| match self.modal {
-            None => self.areas.buttons.iter().any(|(area, _)| area.contains(at)),
-            Some(Modal::Confirm { .. }) => {
-                self.areas.yes.contains(at) || self.areas.no.contains(at)
-            }
-            Some(_) => false,
-        });
-        if over != self.pointer {
-            self.pointer = over;
-            crate::button::pointer(over);
-        }
-    }
-
-    pub fn mouse(&mut self, mouse: MouseEvent) {
-        if mouse.kind == MouseEventKind::Moved {
-            self.hover = self.focused.then(|| Position::new(mouse.column, mouse.row));
-            return;
-        }
-        match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                self.click(Position::new(mouse.column, mouse.row))
-            }
-            MouseEventKind::ScrollUp if self.modal.is_none() => self.step(-1),
-            MouseEventKind::ScrollDown if self.modal.is_none() => self.step(1),
-            _ => {}
-        }
-    }
-
-    fn click(&mut self, at: Position) {
-        if let Some(modal) = self.modal.take() {
-            match modal {
-                Modal::Confirm { action, .. } if self.areas.yes.contains(at) => {
-                    self.confirmed(action)
-                }
-                Modal::Confirm { .. } if self.areas.no.contains(at) => {}
-                Modal::Notice { .. } => self.dismiss_notice(),
-                modal => self.modal = Some(modal),
-            }
-            return;
-        }
-        if let Some(code) = self
-            .areas
-            .buttons
-            .iter()
-            .find(|(area, _)| area.contains(at))
-            .map(|(_, code)| *code)
-        {
-            return self.panel_key(code);
-        }
-        let Some(panel) = [Panel::Issues, Panel::Worktrees]
-            .into_iter()
-            .find(|panel| self.areas.panels[panel.index()].contains(at))
-        else {
-            return;
-        };
-        self.panel = panel;
-        self.focus.set(panel.index() * 2);
-        let Some(row) = ui::clicked_row(
-            &self.states[panel.index()],
-            self.areas.lists[panel.index()],
-            at.y,
-        ) else {
-            return;
-        };
-        if !self.selectable(panel).contains(&row) {
-            return;
-        }
-        self.states[panel.index()].select(Some(row));
-        let now = Instant::now();
-        let double = self.last_click.is_some_and(|(time, clicked, index)| {
-            clicked == panel && index == row && now.duration_since(time) < DOUBLE_CLICK
-        });
-        self.last_click = Some((now, panel, row));
-        if double {
-            self.activate();
-        }
     }
 }

@@ -5,7 +5,6 @@ use std::net::TcpStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const PORT: &str = "rexomp-port";
 const FIRST_PORT: u16 = 8000;
 const PORT_STEP: usize = 10;
 const START_TIMEOUT: Duration = Duration::from_secs(120);
@@ -19,22 +18,18 @@ fn read_settings() -> Result<&'static Run> {
 }
 
 fn resolve_port(branch: &str) -> Result<u16> {
-    if let Some(stored) = git::branch_config(branch, PORT) {
+    if let Some(stored) = git::branch_config(branch, git::PORT) {
         return Ok(stored.parse()?);
     }
-    let taken: Vec<u16> = crate::run(
-        "git",
-        &["config", "--get-regexp", &format!("^branch\\..*\\.{PORT}$")],
-    )
-    .unwrap_or_default()
-    .lines()
-    .filter_map(|line| line.split_once(' ')?.1.trim().parse().ok())
-    .collect();
+    let taken: Vec<u16> = git::get_branch_configs(git::PORT)
+        .into_iter()
+        .filter_map(|(_, value)| value.trim().parse().ok())
+        .collect();
     let port = (FIRST_PORT..=u16::MAX)
         .step_by(PORT_STEP)
         .find(|port| !taken.contains(port))
         .ok_or("No free port left for this worktree")?;
-    git::set_branch_config(branch, PORT, &port.to_string())?;
+    git::set_branch_config(branch, git::PORT, &port.to_string())?;
     Ok(port)
 }
 

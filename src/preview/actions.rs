@@ -1,7 +1,8 @@
 use crate::git::{self, Worktree};
 use crate::github::ReviewRequest;
-use crate::notion::Ticket;
-use crate::{Result, config, rex, run, worktree};
+use crate::issue::Issue;
+use crate::process::run;
+use crate::{Result, config, prompts, rex, worktree};
 use std::path::Path;
 
 pub fn name(worktree: &Worktree) -> String {
@@ -16,7 +17,7 @@ pub fn name(worktree: &Worktree) -> String {
 
 pub fn open_worktree(worktree: &Worktree) -> Result<String> {
     let branch = name(worktree);
-    let label = worktree::tab_label(&branch);
+    let label = worktree::tab_label(&branch, worktree::is_prepared(&branch));
     match worktree::tab(&branch)? {
         Some(window) => rex::focus(&window).map(|()| format!("Focused {label}")),
         None => worktree::open(&branch, &worktree.path, None).map(|_| format!("Opened {label}")),
@@ -33,9 +34,9 @@ fn to_report(created: worktree::Created) -> String {
 pub fn new_worktree(
     branch: &str,
     zed_tasks: Option<&Path>,
-    ticket: Option<&Ticket>,
+    ticket: Option<&Issue>,
 ) -> Result<String> {
-    let task = ticket.map(|ticket| format!("Work on this issue: {}", ticket.title));
+    let task = ticket.map(|ticket| prompts::build_issue_task(&ticket.title));
     worktree::create(&worktree::Request {
         branch,
         zed_tasks,
@@ -48,10 +49,7 @@ pub fn new_worktree(
 }
 
 pub fn start_review(request: &ReviewRequest, zed_tasks: Option<&Path>) -> Result<String> {
-    let task = format!(
-        "Review pull request #{} {}: {}",
-        request.number, request.title, request.url
-    );
+    let task = prompts::build_review_task(request.number, &request.title, &request.url);
     worktree::create(&worktree::Request {
         branch: &request.head_ref_name,
         zed_tasks,
@@ -91,7 +89,7 @@ pub fn close_tab(window: &str, branch: &str) -> Result<String> {
     Ok(format!("Closed the tab of {branch}"))
 }
 
-pub fn open_ticket(ticket: &Ticket) -> Result<String> {
+pub fn open_ticket(ticket: &Issue) -> Result<String> {
     run("open", &[&ticket.url])?;
     Ok(format!("Opened {}", ticket.title))
 }

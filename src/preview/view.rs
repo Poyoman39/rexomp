@@ -236,8 +236,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             }
             Row::Error(error) => ListItem::new(Line::from(to_fitted(error, width)).red()),
             Row::Empty(text) => ListItem::new(Line::from(format!("  {text}")).dark_gray()),
-            Row::Ticket(ticket, linked) => build_row_item(
-                &ticket.title,
+            Row::Issue(issue, linked) => build_row_item(
+                &issue.title,
                 linked
                     .as_ref()
                     .map(|pr| format!("  {}", pr.to_compact()).dark_gray()),
