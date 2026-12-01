@@ -611,3 +611,123 @@ fn init_wait_reports_the_exit_and_reinit_refuses_what_it_cannot_restart() {
     assert_eq!(&lines.out[1..], ["step 1", "failed"]);
     assert!(Init::restart(&ctx, "nope", &mut Lines::default()).is_err());
 }
+
+mod master {
+    use rexomp_domain::ports::AppClient;
+    use rexomp_domain::state::Master;
+    use rexomp_store::apply::Applier;
+
+    use super::super::fakes::{CLOCK, Lines, MASTER, Scratch};
+    use super::super::master::{Focused, MasterCommand};
+    use super::Kit;
+
+    const DEAD: u32 = 0x7fff_fff0;
+
+    fn master(id: &str, pid: u32, active: u64, file: Option<&str>) -> Master {
+        Master {
+            id: id.to_owned(),
+            block: id.to_owned(),
+            rex_session: "session:s".to_owned(),
+            window: format!("window:{id}"),
+            pid: Some(pid),
+            omp_session_file: file.map(str::to_owned),
+            started_at: 1,
+            last_active_at: active,
+            dashboard_block: None,
+        }
+    }
+
+    #[test]
+    fn focuses_the_most_recently_active_live_master_or_says_where_it_runs() {
+        let s = Scratch::new();
+        let ctx = s.master();
+        let me = std::process::id();
+        let state = rexomp_domain::state::State {
+            masters: vec![
+                master("m1", me, 10, None),
+                master("m2", me, 30, None),
+                master("m3", DEAD, 99, None),
+            ],
+            ..Default::default()
+        };
+        let live = MasterCommand::live(&state, Some("m1"));
+        assert_eq!(
+            live.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["m2"]
+        );
+        let live = MasterCommand::live(&state, None);
+        assert_eq!(live[0].id, "m2");
+
+        let mut console = Lines::default();
+        let focused = MasterCommand::focus(&ctx, live[0].clone(), &mut console).unwrap();
+        assert!(matches!(focused, Focused::Reported(_)));
+        assert!(console.out[0].contains("no Rex app is connected"));
+        assert!(s.rex.selected.lock().unwrap().is_empty());
+
+        s.rex.apps.lock().unwrap().push(AppClient {
+            client_id: "client:app".to_owned(),
+            label: "Rex".to_owned(),
+        });
+        let focused = MasterCommand::focus(&ctx, live[0].clone(), &mut console).unwrap();
+        assert!(matches!(focused, Focused::Selected(_)));
+        assert_eq!(
+            s.rex.selected.lock().unwrap()[0],
+            (
+                "client:app".to_owned(),
+                "session:s".to_owned(),
+                "window:m2".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn resumes_the_latest_master_session_no_live_process_holds() {
+        let s = Scratch::new();
+        let file = |name: &str| {
+            let path = s.base.join(name);
+            std::fs::write(&path, "{}").unwrap();
+            path.display().to_string()
+        };
+        let (old, held, gone) = (
+            file("old.jsonl"),
+            file("held.jsonl"),
+            s.base.join("gone.jsonl").display().to_string(),
+        );
+        let me = std::process::id();
+        let state = rexomp_domain::state::State {
+            masters: vec![
+                master("m1", DEAD, 10, Some(&old)),
+                master("m2", me, 50, Some(&held)),
+                master("m3", DEAD, 90, Some(&gone)),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            MasterCommand::resume_file(&state, "block:new").as_deref(),
+            Some(old.as_str())
+        );
+        // The pane that held a session resumes it even though its pid is alive (it is us).
+        assert_eq!(
+            MasterCommand::resume_file(&state, "m2").as_deref(),
+            Some(held.as_str())
+        );
+    }
+
+    #[test]
+    fn registering_queues_the_master_with_its_rex_place() {
+        let s = Scratch::new();
+        let ctx = s.master();
+        let registered =
+            MasterCommand::register(&ctx, MASTER, Some("/t.jsonl".to_owned())).unwrap();
+        assert_eq!(registered.pid, Some(std::process::id()));
+        let mut applier = Applier::open(&s.dir, &CLOCK, &Kit).unwrap();
+        applier.drain().unwrap();
+        let state = applier.state();
+        assert_eq!(state.masters.len(), 1);
+        assert_eq!(
+            state.masters[0].omp_session_file.as_deref(),
+            Some("/t.jsonl")
+        );
+        assert!(!state.masters[0].rex_session.is_empty());
+    }
+}

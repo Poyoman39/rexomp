@@ -88,6 +88,9 @@ pub struct FakeRex {
     pub down: Mutex<bool>,
     /// Rex up, but opening windows fails.
     pub no_windows: Mutex<bool>,
+    pub apps: Mutex<Vec<AppClient>>,
+    /// `(client, session, window)` of each `session.select`; never a real app here.
+    pub selected: Mutex<Vec<(String, String, String)>>,
 }
 
 impl FakeRex {
@@ -302,9 +305,16 @@ impl Rex for FakeRex {
         }
     }
     fn apps(&self) -> PortResult<Vec<AppClient>> {
-        Ok(Vec::new())
+        self.up()?;
+        Ok(self.apps.lock().unwrap().clone())
     }
-    fn select(&self, _: &str, _: &str, _: &str) -> PortResult<()> {
+    fn select(&self, client: &str, session: &str, window: &str) -> PortResult<()> {
+        self.up()?;
+        self.selected.lock().unwrap().push((
+            client.to_owned(),
+            session.to_owned(),
+            window.to_owned(),
+        ));
         Ok(())
     }
 }

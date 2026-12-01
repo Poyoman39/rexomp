@@ -5,6 +5,7 @@
 
 pub mod init;
 pub mod ls;
+pub mod master;
 pub mod rename;
 pub mod respawn;
 pub mod spawn;
