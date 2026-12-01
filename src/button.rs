@@ -26,6 +26,7 @@ pub enum Kind {
     Browser,
     Start,
     Rebase,
+    Finish,
 }
 
 impl Kind {
@@ -42,6 +43,7 @@ impl Kind {
             Kind::Browser => '\u{f03cc}',
             Kind::Start => '\u{f14de}',
             Kind::Rebase => '\u{f419}',
+            Kind::Finish => '\u{f0211}',
         }
     }
 
@@ -56,6 +58,7 @@ impl Kind {
             Kind::Task => (196, 124, 32),
             Kind::Start => (150, 70, 172),
             Kind::Rebase => (190, 70, 120),
+            Kind::Finish => (36, 140, 110),
         }
     }
 }

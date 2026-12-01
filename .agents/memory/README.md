@@ -50,6 +50,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`worktree-current-task.md`](decisions/product/worktree-current-task.md)
   - [`worktree-existing-branch.md`](decisions/product/worktree-existing-branch.md)
   - [`worktree-groups.md`](decisions/product/worktree-groups.md)
+  - [`work-pane-finish-buttons.md`](decisions/product/work-pane-finish-buttons.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

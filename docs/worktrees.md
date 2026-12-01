@@ -23,6 +23,13 @@ zed_tasks = ".zed/tasks.json"
 
 The `Work` pane (`rexomp status`) sits on the right of each worktree tab. It shows the task, the agent's todo list, the last commits since the base branch (`work.max_commits`), the uncommitted changes and the pull request, with buttons to open the editor, the ticket or the PR. `Enter` on a file opens it in the editor.
 
+More buttons talk to the tab's `Agent` pane, or act on the worktree:
+
+- `Rebase` (`b`), shown when the branch is behind main: asks the agent to rebase on main.
+- `Finish` (`f`): sends `/rexomp:finish` to the agent.
+- `Create PR` (`p`), shown instead of `Open PR` when the branch has no pull request: asks the agent to push the branch and open one with `gh pr create`.
+- `Delete` (`d`): after a confirmation, removes the worktree, deletes its local branch (the remote branch stays) and closes the tab. It refuses when the worktree has uncommitted files or unpushed commits, or has no upstream and commits that are not on main.
+
 ## Tasks
 
 The `Work` pane lists the project's tasks: `Enter` or a click runs the selected one, `/` filters them, and pinned tasks get buttons with keys `1`–`9`. A task runs in its own pane in the tab's right column, from a shell so a server can be stopped with Ctrl-C and started again; `hide = "on_success"` runs it as the pane's program and closes the pane when it succeeds. Tasks use Zed's fields (`label`, `command`, `args`, `cwd`, `env`, `allow_concurrent_runs`, `reveal`, `hide`) and see `ZED_MAIN_GIT_WORKTREE`/`ZED_WORKTREE_ROOT` (also `REXOMP_MAIN_WORKTREE`/`REXOMP_WORKTREE_ROOT`). Tasks with the `create_worktree` hook are not listed: they are the worktree init.

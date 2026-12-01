@@ -92,7 +92,7 @@ pub fn remove(worktree: &Worktree, force: bool) -> Result<String> {
     if let Some(window) = worktree::tab(&name(worktree))? {
         rex::close_window(&window)?;
     }
-    git::remove_worktree(&worktree.path, force)?;
+    git::remove_worktree(&git::root()?, &worktree.path, force)?;
     Ok(format!("Removed {}", worktree.path))
 }
 

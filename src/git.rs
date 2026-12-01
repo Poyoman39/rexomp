@@ -104,24 +104,38 @@ pub fn diffstat(path: &str, main: &str) -> Option<String> {
     ))
 }
 
+fn count(path: &str, range: &str) -> Option<usize> {
+    run("git", &["-C", path, "rev-list", "--count", range])
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 pub fn behind(path: &str, main: &str) -> Option<usize> {
+    count(path, &format!("HEAD..{main}"))
+}
+
+pub fn ahead(path: &str, main: &str) -> Option<usize> {
+    count(path, &format!("{main}..HEAD"))
+}
+
+pub fn remove_worktree(root: &Path, path: &str, force: bool) -> Result<()> {
+    let root = root.to_string_lossy();
+    let flags: &[&str] = if force { &["--force"] } else { &[] };
     run(
         "git",
-        &["-C", path, "rev-list", "--count", &format!("HEAD..{main}")],
+        &[&["-C", &root, "worktree", "remove"], flags, &[path]].concat(),
     )
-    .ok()?
-    .trim()
-    .parse()
-    .ok()
+    .map(drop)
 }
 
-pub fn remove_worktree(path: &str, force: bool) -> Result<()> {
-    let flags: &[&str] = if force { &["--force"] } else { &[] };
-    run("git", &[&["worktree", "remove"], flags, &[path]].concat()).map(drop)
-}
-
-pub fn delete_branch(branch: &str) -> Result<()> {
-    run("git", &["branch", "-D", branch]).map(drop)
+pub fn delete_branch(root: &Path, branch: &str) -> Result<()> {
+    run(
+        "git",
+        &["-C", &root.to_string_lossy(), "branch", "-D", branch],
+    )
+    .map(drop)
 }
 
 pub fn branch_config(branch: &str, key: &str) -> Option<String> {

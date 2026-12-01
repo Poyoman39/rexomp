@@ -6,10 +6,10 @@ use ratatui::crossterm::event::{
     KeyCode, KeyEvent, MouseEvent,
 };
 use ratatui::crossterm::execute;
-use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
+use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, ListState, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use std::io;
 use std::iter;
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const SPINNER: Duration = Duration::from_millis(100);
 pub const MESSAGES: Duration = Duration::from_millis(250);
+pub const MODAL_HEIGHT: u16 = 6;
 
 pub fn spawn<M: Send + 'static>(sender: &Sender<M>, job: impl FnOnce() -> M + Send + 'static) {
     let sender = sender.clone();
@@ -173,6 +174,56 @@ pub fn nearest(items: &[usize], previous: Option<usize>) -> Option<usize> {
 
 pub fn clicked_row(state: &ListState, area: Rect, y: u16) -> Option<usize> {
     (y >= area.y && y < area.bottom()).then(|| state.offset() + usize::from(y - area.y))
+}
+
+pub fn modal(frame: &mut Frame, height: u16) -> (Rect, Block<'static>) {
+    let [row] = Layout::vertical([Constraint::Length(height)])
+        .flex(Flex::Center)
+        .areas(frame.area());
+    let [area] = Layout::horizontal([Constraint::Percentage(80)])
+        .flex(Flex::Center)
+        .areas(row);
+    frame.render_widget(Clear, area);
+    (
+        area,
+        Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Color::Yellow),
+    )
+}
+
+pub fn confirm(frame: &mut Frame, question: &str, hover: Option<Position>) -> (Rect, Rect) {
+    let (area, block) = modal(frame, MODAL_HEIGHT);
+    let inner = block.inner(area);
+    frame.render_widget(
+        Paragraph::new(format!("{question} [y/N]"))
+            .wrap(Wrap { trim: true })
+            .block(block.title(" Confirm ")),
+        area,
+    );
+    let y = inner.bottom().saturating_sub(1);
+    let yes_area = Rect::new(inner.x, y, 7, 1);
+    let no_area = Rect::new(inner.x + 10, y, 6, 1);
+    let hovered = |area: Rect| hover.is_some_and(|at| area.contains(at));
+    let yes = Line::from("[ Yes ]").green();
+    let no = Line::from("[ No ]").red().bold();
+    let yes = if hovered(yes_area) {
+        yes.reversed().bold()
+    } else {
+        yes
+    };
+    let no = if hovered(no_area) { no.reversed() } else { no };
+    frame.render_widget(yes, yes_area);
+    frame.render_widget(no, no_area);
+    (yes_area, no_area)
+}
+
+pub fn answer(code: KeyCode) -> Option<bool> {
+    match code {
+        KeyCode::Char('y' | 'Y') => Some(true),
+        KeyCode::Char('n' | 'N') | KeyCode::Esc | KeyCode::Enter => Some(false),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

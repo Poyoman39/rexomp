@@ -1,10 +1,10 @@
 use super::app::{App, Entry, Modal, Panel, Row, WorktreeRow};
 use crate::{button, loading, ui};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, List, ListItem, Paragraph, Wrap};
 use std::iter;
 
 const INDENT: &str = "  ";
@@ -148,66 +148,27 @@ fn panel(frame: &mut Frame, app: &mut App, panel: Panel, area: Rect, items: Vec<
     }
 }
 
-fn centered(area: Rect, height: u16) -> Rect {
-    let [row] = Layout::vertical([Constraint::Length(height)])
-        .flex(Flex::Center)
-        .areas(area);
-    let [column] = Layout::horizontal([Constraint::Percentage(80)])
-        .flex(Flex::Center)
-        .areas(row);
-    column
-}
-
 fn modal(frame: &mut Frame, app: &mut App) {
     let Some(modal) = &app.modal else {
         return;
     };
-    let height = match modal {
-        Modal::Notice { .. } => frame.area().height.saturating_sub(4),
-        _ => 6,
-    };
-    let area = centered(frame.area(), height);
-    frame.render_widget(Clear, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Color::Yellow);
-    let inner = block.inner(area);
     match modal {
         Modal::Confirm { question, .. } => {
-            frame.render_widget(
-                Paragraph::new(format!("{question} [y/N]"))
-                    .wrap(Wrap { trim: true })
-                    .block(block.title(" Confirm ")),
-                area,
-            );
-            let y = inner.bottom().saturating_sub(1);
-            app.areas.yes = Rect::new(inner.x, y, 7, 1);
-            app.areas.no = Rect::new(inner.x + 10, y, 6, 1);
-            let hovered = |area: Rect| app.hover.is_some_and(|at| area.contains(at));
-            let yes = Line::from("[ Yes ]").green();
-            let no = Line::from("[ No ]").red().bold();
-            let yes = if hovered(app.areas.yes) {
-                yes.reversed().bold()
-            } else {
-                yes
-            };
-            let no = if hovered(app.areas.no) {
-                no.reversed()
-            } else {
-                no
-            };
-            frame.render_widget(yes, app.areas.yes);
-            frame.render_widget(no, app.areas.no);
+            (app.areas.yes, app.areas.no) = ui::confirm(frame, question, app.hover);
         }
-        Modal::Input { title, text, .. } => frame.render_widget(
-            Paragraph::new(vec![
-                Line::from(format!("{text}█")),
-                Line::from("Enter to create, Esc to cancel").dark_gray(),
-            ])
-            .block(block.title(format!(" {title} "))),
-            area,
-        ),
+        Modal::Input { title, text, .. } => {
+            let (area, block) = ui::modal(frame, ui::MODAL_HEIGHT);
+            frame.render_widget(
+                Paragraph::new(vec![
+                    Line::from(format!("{text}█")),
+                    Line::from("Enter to create, Esc to cancel").dark_gray(),
+                ])
+                .block(block.title(format!(" {title} "))),
+                area,
+            )
+        }
         Modal::Notice { text, scroll } => {
+            let (area, block) = ui::modal(frame, frame.area().height.saturating_sub(4));
             frame.render_widget(
                 Paragraph::new(text.clone())
                     .wrap(Wrap { trim: false })

@@ -2,6 +2,7 @@ use crate::rex::{Block, Window};
 use crate::{Result, first_start, git, github, plugin, prompt, prompts, rex, worktree};
 use std::env;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 
 const SUFFIX: &str = " - rexomp";
@@ -113,23 +114,14 @@ pub fn clean() -> Result<()> {
     if stale.is_empty() && merged.is_empty() {
         println!("Nothing to clean.");
     }
+    let root = git::root()?;
     merged
         .iter()
-        .try_for_each(|(branch, path)| clean_merged(branch, path))
+        .try_for_each(|(branch, path)| clean_merged(&root, branch, path))
 }
 
-fn get_keep_reason(path: &str) -> Option<String> {
-    match (git::uncommitted(path), git::unpushed(path)) {
-        (Err(error), _) => Some(format!("its status cannot be read ({error})")),
-        (Ok(count), _) if count > 0 => Some(format!("it has {count} uncommitted files")),
-        (_, None) => Some("it has no upstream".to_owned()),
-        (_, Some(count)) if count > 0 => Some(format!("it has {count} unpushed commits")),
-        _ => None,
-    }
-}
-
-fn clean_merged(branch: &str, path: &str) -> Result<()> {
-    if let Some(reason) = get_keep_reason(path) {
+fn clean_merged(root: &Path, branch: &str, path: &str) -> Result<()> {
+    if let Some(reason) = worktree::get_keep_reason(path, None) {
         println!("Kept {branch}: its PR is merged but {reason}.");
         return Ok(());
     }
@@ -141,8 +133,8 @@ fn clean_merged(branch: &str, path: &str) -> Result<()> {
     if let Some(window) = worktree::tab(branch)? {
         rex::close_window(&window)?;
     }
-    git::remove_worktree(path, false)?;
-    git::delete_branch(branch)?;
+    git::remove_worktree(root, path, false)?;
+    git::delete_branch(root, branch)?;
     println!("Removed {branch}.");
     Ok(())
 }

@@ -88,6 +88,11 @@ pub fn build_rebase_prompt(main: &str) -> String {
     format!("Rebase this branch on {main} and resolve any conflicts.")
 }
 
+pub const FINISH: &str = "/rexomp:finish";
+
+pub const CREATE_PR: &str =
+    "Push this branch and open a pull request for it with gh pr create, then tell me its URL.";
+
 pub fn build_review_task(number: u64, title: &str, url: &str) -> String {
     format!("Review pull request #{number} {title}: {url}")
 }

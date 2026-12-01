@@ -36,10 +36,10 @@ impl App {
                 }
                 _ => self.modal = Some(Modal::Notice { text, scroll }),
             },
-            Modal::Confirm { question, action } => match code {
-                KeyCode::Char('y' | 'Y') => self.confirmed(action),
-                KeyCode::Char('n' | 'N') | KeyCode::Esc | KeyCode::Enter => {}
-                _ => self.modal = Some(Modal::Confirm { question, action }),
+            Modal::Confirm { question, action } => match ui::answer(code) {
+                Some(true) => self.confirmed(action),
+                Some(false) => {}
+                None => self.modal = Some(Modal::Confirm { question, action }),
             },
             Modal::Input {
                 title,

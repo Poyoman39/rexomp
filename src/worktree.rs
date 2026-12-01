@@ -124,7 +124,18 @@ pub fn forget_tab(branch: &str) -> Result<()> {
     git::unset_branch_config(branch, git::TAB)
 }
 
-pub fn ask_rebase(blocks: &[rex::Block], window: Option<&str>, main: &str) -> Result<String> {
+pub fn get_keep_reason(path: &str, main: Option<&str>) -> Option<String> {
+    match (git::uncommitted(path), git::unpushed(path)) {
+        (Err(error), _) => Some(format!("its status cannot be read ({error})")),
+        (Ok(count), _) if count > 0 => Some(format!("it has {count} uncommitted files")),
+        (_, None) if main.and_then(|main| git::ahead(path, main)) == Some(0) => None,
+        (_, None) => Some("it has no upstream".to_owned()),
+        (_, Some(count)) if count > 0 => Some(format!("it has {count} unpushed commits")),
+        _ => None,
+    }
+}
+
+pub fn ask_agent(blocks: &[rex::Block], window: Option<&str>, text: &str) -> Result<()> {
     let agent = window
         .and_then(|window| {
             blocks
@@ -132,7 +143,11 @@ pub fn ask_rebase(blocks: &[rex::Block], window: Option<&str>, main: &str) -> Re
                 .find(|block| block.window_id == window && block.label == AGENT)
         })
         .ok_or("No agent pane in this tab")?;
-    rex::send(&agent.block_id, &prompts::build_rebase_prompt(main))?;
+    rex::send(&agent.block_id, text)
+}
+
+pub fn ask_rebase(blocks: &[rex::Block], window: Option<&str>, main: &str) -> Result<String> {
+    ask_agent(blocks, window, &prompts::build_rebase_prompt(main))?;
     Ok(format!("Asked the agent to rebase on {main}"))
 }
 

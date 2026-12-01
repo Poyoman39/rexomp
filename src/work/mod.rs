@@ -6,14 +6,14 @@ use crate::config::Tasks;
 use crate::github::{self, Pr};
 use crate::ui::{Focus, Nav, Screen, Zone};
 use crate::zed::Task;
-use crate::{Result, config, git, rex, tasks, ui, worktree};
+use crate::{Result, config, git, prompts, rex, tasks, ui, worktree};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::ListState;
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 use summary::Summary;
@@ -56,6 +56,7 @@ pub struct App {
     rows: Vec<Row>,
     state: ListState,
     pr: Option<Pr>,
+    pr_known: bool,
     pr_checked: Option<Instant>,
     status: Option<(String, bool)>,
     busy: Option<String>,
@@ -63,6 +64,9 @@ pub struct App {
     sender: Sender<Message>,
     receiver: Receiver<Message>,
     buttons: Vec<(Rect, KeyCode)>,
+    confirm: Option<String>,
+    yes: Rect,
+    no: Rect,
     list: Rect,
     focus: Focus,
     focused: bool,
@@ -127,7 +131,10 @@ impl App {
                 self.summary = *summary;
                 self.rebuild();
             }
-            Message::Pr(pr) => self.pr = pr,
+            Message::Pr(pr) => {
+                self.pr = pr;
+                self.pr_known = true;
+            }
             Message::Done(result) => {
                 self.busy = None;
                 self.status =
@@ -170,6 +177,42 @@ impl App {
         });
     }
 
+    fn ask(&mut self, busy: &str, text: &'static str, done: &'static str) {
+        self.busy = Some(busy.to_owned());
+        ui::spawn(&self.sender, move || {
+            Message::Done(
+                ask_agent(text)
+                    .map(|()| done.to_owned())
+                    .map_err(|error| error.to_string()),
+            )
+        });
+    }
+
+    fn ask_delete(&mut self) {
+        self.confirm = self.summary.as_ref().ok().map(|summary| {
+            format!(
+                "Delete the worktree and the local branch {}, then close this tab?",
+                summary.status.branch
+            )
+        });
+    }
+
+    fn delete(&mut self) {
+        let Ok(summary) = &self.summary else {
+            return;
+        };
+        let root = self.main.clone();
+        let path = summary.root.to_string_lossy().into_owned();
+        let branch = summary.status.branch.clone();
+        let main = summary.main.clone();
+        self.busy = Some(format!("Deleting {branch}"));
+        ui::spawn(&self.sender, move || {
+            Message::Done(
+                delete(&root, &path, &branch, main.as_deref()).map_err(|error| error.to_string()),
+            )
+        });
+    }
+
     fn pinned_index(&self, digit: char) -> Option<usize> {
         let name = self
             .pinned
@@ -198,8 +241,24 @@ impl App {
             self.run_task(index, &root.to_string_lossy());
             return;
         }
-        if code == KeyCode::Char('b') {
-            return self.rebase();
+        match code {
+            KeyCode::Char('b') => return self.rebase(),
+            KeyCode::Char('f') => {
+                return self.ask(
+                    "Asking the agent to finish",
+                    prompts::FINISH,
+                    "Asked the agent to finish",
+                );
+            }
+            KeyCode::Char('p') if self.pr_known && self.pr.is_none() => {
+                return self.ask(
+                    "Asking the agent to open a pull request",
+                    prompts::CREATE_PR,
+                    "Asked the agent to open a pull request",
+                );
+            }
+            KeyCode::Char('d') => return self.ask_delete(),
+            _ => {}
         }
         let Ok(summary) = &self.summary else {
             return;
@@ -308,6 +367,13 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode) {
+        if let Some(question) = self.confirm.take() {
+            return match ui::answer(code) {
+                Some(true) => self.delete(),
+                Some(false) => {}
+                None => self.confirm = Some(question),
+            };
+        }
         if self.typing {
             return self.filter_key(code);
         }
@@ -327,6 +393,14 @@ impl App {
     }
 
     fn click(&mut self, at: Position) {
+        if let Some(question) = self.confirm.take() {
+            if self.yes.contains(at) {
+                self.delete();
+            } else if !self.no.contains(at) {
+                self.confirm = Some(question);
+            }
+            return;
+        }
         if let Some(code) = self
             .buttons
             .iter()
@@ -349,9 +423,10 @@ impl App {
     }
 
     fn pointer(&mut self) {
-        let over = self
-            .hover
-            .is_some_and(|at| self.buttons.iter().any(|(area, _)| area.contains(at)));
+        let over = self.hover.is_some_and(|at| match self.confirm {
+            Some(_) => self.yes.contains(at) || self.no.contains(at),
+            None => self.buttons.iter().any(|(area, _)| area.contains(at)),
+        });
         if over != self.pointer {
             self.pointer = over;
             button::pointer(over);
@@ -413,15 +488,34 @@ impl Screen for App {
     }
 }
 
-fn ask_rebase(main: &str) -> Result<String> {
-    let blocks = rex::blocks()?;
-    let window = env::var("REX_BLOCK").ok().and_then(|here| {
+fn window(blocks: &[rex::Block]) -> Option<String> {
+    env::var("REX_BLOCK").ok().and_then(|here| {
         blocks
             .iter()
             .find(|block| block.block_id == here)
             .map(|block| block.window_id.clone())
-    });
-    worktree::ask_rebase(&blocks, window.as_deref(), main)
+    })
+}
+
+fn ask_rebase(main: &str) -> Result<String> {
+    let blocks = rex::blocks()?;
+    worktree::ask_rebase(&blocks, window(&blocks).as_deref(), main)
+}
+
+fn ask_agent(text: &str) -> Result<()> {
+    let blocks = rex::blocks()?;
+    worktree::ask_agent(&blocks, window(&blocks).as_deref(), text)
+}
+
+fn delete(root: &Path, path: &str, branch: &str, main: Option<&str>) -> Result<String> {
+    if let Some(reason) = worktree::get_keep_reason(path, main) {
+        return Err(format!("Not deleted: {reason}").into());
+    }
+    let window = window(&rex::blocks()?).ok_or("No Rex tab found for this pane")?;
+    git::remove_worktree(root, path, false)?;
+    git::delete_branch(root, branch)?;
+    rex::close_window(&window)?;
+    Ok(format!("Deleted {branch}"))
 }
 
 pub fn run(
@@ -448,6 +542,7 @@ pub fn run(
         rows: Vec::new(),
         state: ListState::default(),
         pr: None,
+        pr_known: false,
         pr_checked: None,
         status: warning.or(theme_warning).map(|warning| (warning, true)),
         busy: None,
@@ -455,6 +550,9 @@ pub fn run(
         sender,
         receiver,
         buttons: Vec::new(),
+        confirm: None,
+        yes: Rect::default(),
+        no: Rect::default(),
         list: Rect::default(),
         focus: Focus::default(),
         focused: true,

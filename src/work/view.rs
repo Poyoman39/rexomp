@@ -245,10 +245,16 @@ pub fn buttons(app: &App) -> Vec<Button> {
     [
         Some(ui::editor_button(&app.editor)),
         ticket.then(|| Button::new(KeyCode::Char('t'), "Open ticket", Kind::Ticket)),
-        app.pr
-            .as_ref()
-            .map(|_| Button::new(KeyCode::Char('p'), "Open PR", Kind::Pr)),
+        app.pr.as_ref().map_or_else(
+            || {
+                app.pr_known
+                    .then(|| Button::new(KeyCode::Char('p'), "Create PR", Kind::Pr))
+            },
+            |_| Some(Button::new(KeyCode::Char('p'), "Open PR", Kind::Pr)),
+        ),
         behind.then(|| Button::new(KeyCode::Char('b'), "Rebase", Kind::Rebase)),
+        Some(Button::new(KeyCode::Char('f'), "Finish", Kind::Finish)),
+        Some(Button::new(KeyCode::Char('d'), "Delete", Kind::Remove)),
     ]
     .into_iter()
     .flatten()
@@ -314,4 +320,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         format!("{} · / filter tasks · q quit", ui::zone_keys(app.zone()))
     };
     frame.render_widget(Line::from(keys).dark_gray(), footer);
+    if let Some(question) = &app.confirm {
+        (app.yes, app.no) = ui::confirm(frame, question, app.hover);
+    }
 }
