@@ -6,6 +6,7 @@ use rexomp_config::edit::{ConfigEdit, Scope};
 use rexomp_config::{Choice, SetupProgress, Sources, Value};
 use rexomp_plugin::builtin;
 use rexomp_plugin::manifest::SettingKind;
+use rexomp_tui::button::Look;
 use rexomp_tui::onboarding::{
     self, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice,
 };
@@ -61,6 +62,7 @@ impl OnboardCli {
             installed: super::dashboard::get_installed(session),
             seen: progress.seen,
             current: VERSION.to_owned(),
+            look: get_look(session),
         };
         let mut host = Host {
             session,
@@ -163,6 +165,12 @@ fn to_setting_choice(choice: Choice) -> Option<SettingChoice> {
         )),
         Choice::Other => None,
     }
+}
+
+fn get_look(session: &Session) -> Look {
+    let style = get_current(session, "ui.button_style");
+    let icons = get_current(session, "ui.icons").and_then(|raw| raw.parse().ok());
+    Look::from_config(style.as_deref(), icons).0
 }
 
 fn get_current(session: &Session, path: &str) -> Option<String> {

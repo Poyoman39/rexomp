@@ -5,3 +5,5 @@ Decided: in rexomp 1.0, the first launch (no `seen` in `$XDG_CONFIG_HOME/rexomp/
 The steps are `settings` (scalar config keys, after detection), `templates` (built-in dashboard templates with a live preview) and `theme`, a slot for dashboard themes that shows a placeholder and is skipped until themes ship. `s` skips everything; `q` or Esc stops for later, keeps the finished steps, and the next launch resumes at the first unfinished one.
 
 The `settings` step shows the selected key's schema description (and an Enum's values) as a dim line under the list; Zed's user `tasks.json` under `$XDG_CONFIG_HOME/zed/` is suggested for `worktree.tasks.zed_tasks`.
+
+Right or Tab continues to the next step (as Enter on Continue does), Left or Shift-Tab shows the previous step again; Continue is a clickable button.
