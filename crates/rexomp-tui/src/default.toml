@@ -34,8 +34,8 @@ group_by = "group"
 groups = ["Working", "Waiting", "Finished", "Open", "No tab", "Removing"]
 number_rows = true
 row_keys = "digits"
-# A worker being removed ignores actions (rexomp 0.16).
-row_action = { action = "jump", target = "{worker}", when = "status != 'removing'" }
+# A worker being removed (rexomp 0.16) or without a tab ignores actions.
+row_action = { action = "jump", target = "{worker}", when = "status != 'removing' && tab != 'closed'" }
 height = { min = 2, max = "rows", priority = 3 }
 header_row = true
 hint = "¹⁻⁹ jump"
@@ -76,7 +76,6 @@ source = "builtin:workers.done_week"
 sort = [{ field = "wrapped_at", order = "desc" }]
 number_rows = true
 row_keys = "digits"
-row_action = { action = "jump", target = "{worker}" }
 height = { min = 1, max = "rows", priority = 2 }
 header_row = true
 hint = "¹⁻⁹ jump"

@@ -27,7 +27,7 @@ fn master() -> Dashboard {
              "pr_state": "OPEN", "tab": "open", "age": 754, "model": "anthropic/claude-opus-4-5-20251101",
              "activity": "Running the tests", "worker": "session:s|window:1", "created_at": 1},
             {"slug": "add-export", "name": "add-export", "status": "waiting", "group": "Waiting", "dot": "●",
-             "pr_state": null, "tab": "closed", "age": 8040, "model": "sonnet-4-5", "activity": "Waits for your answer",
+             "pr_state": null, "tab": "open", "age": 8040, "model": "sonnet-4-5", "activity": "Waits for your answer",
              "worker": "session:s|window:2", "created_at": 2},
         ])),
     );
@@ -91,7 +91,7 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
             "│   Working                                                                    │",
             "│ 1 ● fix-login  open open     12m opus-4-5   Running the tests                │",
             "│   Waiting                                                                    │",
-            "│ 2 ● add-export -    closed  2h14 sonnet-4-5 Waits for your answer            │",
+            "│ 2 ● add-export -    open    2h14 sonnet-4-5 Waits for your answer            │",
             "╰──────────────────────────────────────────────────────────────────────────────╯",
         ],
         "{narrow}"
@@ -147,10 +147,8 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
         dash.key("1"),
         Some(Request::Jump("session:s|window:1".to_owned()))
     );
-    assert_eq!(
-        dash.key("3"),
-        Some(Request::Jump("session:s|window:3".to_owned()))
-    );
+    // A done worker's tab is closed: its row has no jump.
+    assert_eq!(dash.key("3"), None);
     assert_eq!(dash.key("9"), None);
     assert_eq!(dash.click(10, 6, NOW), None);
     assert_eq!(
@@ -164,6 +162,17 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     assert_eq!(dash.key("e"), Some(Request::EditDashboard));
     assert_eq!(dash.key("?"), None);
     assert!(dash.help);
+
+    dash.set_data(
+        "builtin:workers.active",
+        records(json!([
+            {"slug": "fix-login", "name": "fix-login", "status": "idle", "group": "No tab", "dot": "●",
+             "tab": "closed", "age": 754, "worker": "session:s|window:1", "created_at": 1},
+        ])),
+    );
+    dash.help = false;
+    render(&mut dash, 80, 22);
+    assert_eq!(dash.key("1"), None);
 }
 
 #[test]
