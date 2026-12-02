@@ -28,6 +28,7 @@ use rexomp_config::{COLOR_THEMES, PANEL_COLORS};
 pub struct Setting {
     pub path: String,
     pub since: String,
+    pub simple: bool,
     pub choice: SettingChoice,
     pub current: Option<String>,
     pub detected: Option<String>,
@@ -52,6 +53,8 @@ pub struct Feature {
 pub trait OnboardingHost {
     fn set(&mut self, path: &str, raw: &str) -> Result<String, String>;
     fn apply_templates(&mut self, names: &[&str]) -> Result<String, String>;
+    fn open_config(&mut self) -> Result<String, String>;
+    fn open_defaults(&mut self) -> Result<String, String>;
     fn mark_done(&mut self, step: &str);
     fn finish(&mut self);
 }
@@ -135,7 +138,7 @@ pub fn run(input: OnboardingInput, host: &mut dyn OnboardingHost) -> io::Result<
 struct Step {
     name: &'static str,
     title: &'static str,
-    footer: &'static str,
+    footer: fn(&Wizard) -> &'static str,
     rows: fn(&Wizard) -> usize,
     press: fn(&mut Wizard, KeyCode, &mut dyn OnboardingHost) -> Option<Outcome>,
     next: fn(&mut Wizard, &mut dyn OnboardingHost) -> Option<Outcome>,
@@ -148,8 +151,14 @@ const STEPS: [Step; 3] = [
     Step {
         name: "settings",
         title: "Settings",
-        footer: "↑↓ move · ⏎ change · ←→ step · s skip all · q later",
-        rows: |wizard| wizard.settings.len() + usize::from(!wizard.settings.is_empty()),
+        footer: |wizard| {
+            if wizard.advanced {
+                ADVANCED_FOOTER
+            } else {
+                SIMPLE_FOOTER
+            }
+        },
+        rows: |wizard| wizard.get_shown_settings().len() + usize::from(!wizard.settings.is_empty()),
         press: Wizard::press_settings,
         next: Wizard::advance,
         moved: |_| {},
@@ -159,7 +168,7 @@ const STEPS: [Step; 3] = [
     Step {
         name: "templates",
         title: "Dashboard templates",
-        footer: "↑↓ move · ␣ pick · ⏎ apply · ←→ step · s skip all · q later",
+        footer: |_| "↑↓ move · ␣ pick · ⏎ apply · ←→ step · s skip all · q later",
         rows: |wizard| wizard.templates.len(),
         press: Wizard::press_templates,
         next: Wizard::apply_templates,
@@ -170,7 +179,7 @@ const STEPS: [Step; 3] = [
     Step {
         name: "theme",
         title: "Color theme",
-        footer: "↑↓ move · ␣ toggle · ⏎ save · ←→ step · s skip all · q later",
+        footer: |_| "↑↓ move · ␣ toggle · ⏎ save · ←→ step · s skip all · q later",
         rows: |wizard| {
             if wizard.theme_settings.is_empty() {
                 0
@@ -188,7 +197,25 @@ const STEPS: [Step; 3] = [
 
 const INPUT_FOOTER: &str = "⏎ confirm · esc cancel";
 
+const SIMPLE_FOOTER: &str =
+    "↑↓ move · ⏎ change · a advanced · c config · d defaults · ←→ step · s skip all · q later";
+
+const ADVANCED_FOOTER: &str =
+    "↑↓ move · ⏎ change · a simple · c config · d defaults · ←→ step · s skip all · q later";
+
 const CONTINUE: &str = "Continue";
+
+const SETTINGS_BUTTONS: [(&str, &str, Action); 2] = [
+    ("c", "Open config", Action::OpenConfig),
+    ("d", "Open defaults", Action::OpenDefaults),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Continue,
+    OpenConfig,
+    OpenDefaults,
+}
 
 const THEME_KEYS: [&str; 2] = ["ui.color_theme", "ui.panel_colors"];
 
@@ -249,7 +276,8 @@ struct Wizard {
     pointer: Option<(u16, u16)>,
     pointing: bool,
     look: Look,
-    continue_area: Option<Rect>,
+    button_areas: Vec<(Rect, Action)>,
+    advanced: bool,
     current: String,
     mode: Mode,
     theme_settings: Vec<Setting>,
@@ -409,7 +437,8 @@ impl Wizard {
             pointer: None,
             pointing: false,
             look: input.look,
-            continue_area: None,
+            button_areas: Vec::new(),
+            advanced: false,
             mode: get_mode(input.seen, &input.current),
             current: input.current,
             theme_settings,
@@ -511,10 +540,24 @@ impl Wizard {
     }
 
     fn press_settings(&mut self, key: KeyCode, host: &mut dyn OnboardingHost) -> Option<Outcome> {
-        if !matches!(key, KeyCode::Enter | KeyCode::Char(' ')) {
-            return None;
+        match key {
+            KeyCode::Char('a') => {
+                self.advanced = !self.advanced;
+                self.cursor = 0;
+                None
+            }
+            KeyCode::Char('c') => self.run_action(Action::OpenConfig, host),
+            KeyCode::Char('d') => self.run_action(Action::OpenDefaults, host),
+            KeyCode::Enter | KeyCode::Char(' ') => self.change_setting(host),
+            _ => None,
         }
-        let Some(setting) = self.settings.get(self.cursor) else {
+    }
+
+    fn change_setting(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        let Some(setting) = self
+            .get_setting_index()
+            .and_then(|index| self.settings.get(index))
+        else {
             return self.advance(host);
         };
         match get_next_value(setting) {
@@ -524,8 +567,41 @@ impl Wizard {
         None
     }
 
+    fn get_shown_settings(&self) -> Vec<(usize, &Setting)> {
+        self.settings
+            .iter()
+            .enumerate()
+            .filter(|(_, setting)| self.advanced || setting.simple)
+            .collect()
+    }
+
+    fn get_setting_index(&self) -> Option<usize> {
+        self.get_shown_settings()
+            .get(self.cursor)
+            .map(|(index, _)| *index)
+    }
+
+    fn run_action(&mut self, action: Action, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        match action {
+            Action::Continue => STEPS
+                .get(self.step)
+                .and_then(|step| (step.next)(self, host)),
+            Action::OpenConfig => {
+                self.status = Some(host.open_config());
+                None
+            }
+            Action::OpenDefaults => {
+                self.status = Some(host.open_defaults());
+                None
+            }
+        }
+    }
+
     fn set_value(&mut self, raw: String, host: &mut dyn OnboardingHost) {
-        let Some(setting) = self.settings.get_mut(self.cursor) else {
+        let Some(setting) = self
+            .get_setting_index()
+            .and_then(|index| self.settings.get_mut(index))
+        else {
             return;
         };
         let result = host.set(&setting.path, &raw);
@@ -679,13 +755,16 @@ impl Wizard {
 
     fn click(&mut self, x: u16, y: u16, host: &mut dyn OnboardingHost) -> Option<Outcome> {
         self.move_pointer(x, y);
-        let hit = self.input.is_none()
-            && self
-                .continue_area
-                .is_some_and(|area| has_point(area, self.pointer));
-        hit.then(|| STEPS.get(self.step))
+        self.input
+            .is_none()
+            .then(|| {
+                self.button_areas
+                    .iter()
+                    .find(|(area, _)| has_point(*area, self.pointer))
+                    .map(|(_, action)| *action)
+            })
             .flatten()
-            .and_then(|step| (step.next)(self, host))
+            .and_then(|action| self.run_action(action, host))
     }
 
     fn track_pointer(&mut self) -> Option<bool> {
@@ -695,8 +774,9 @@ impl Wizard {
             .and_then(|preview| preview.dashboard.as_ref().ok())
             .is_some_and(Dashboard::has_pointer_target)
             || self
-                .continue_area
-                .is_some_and(|area| has_point(area, self.pointer));
+                .button_areas
+                .iter()
+                .any(|(area, _)| has_point(*area, self.pointer));
         (over != self.pointing).then(|| {
             self.pointing = over;
             over
@@ -795,7 +875,9 @@ impl Wizard {
             spans: vec![(
                 format!(
                     " {}",
-                    self.input.as_ref().map_or(step.footer, |_| INPUT_FOOTER)
+                    self.input
+                        .as_ref()
+                        .map_or((step.footer)(self), |_| INPUT_FOOTER)
                 ),
                 Theme::dim(),
             )],
@@ -814,31 +896,44 @@ impl Wizard {
             area.width.saturating_sub(2),
             area.height.saturating_sub(7),
         );
-        self.continue_area = None;
+        self.button_areas.clear();
         (step.draw)(self, body, buf, now);
     }
 
-    fn draw_continue(&mut self, area: Rect, y: u16, selected: bool, buf: &mut Buffer) {
-        let rect = Rect::new(area.x, y, button::width(CONTINUE), button::HEIGHT);
-        if rect.right() > area.right() || rect.bottom() > area.bottom() {
-            return;
-        }
+    fn draw_continue(&mut self, area: Rect, y: u16, selected: bool, buf: &mut Buffer) -> u16 {
         let face = Face {
             key: "Enter",
             label: CONTINUE,
             kind: Theme::button_kind("start").unwrap_or(BUTTON_KINDS[0].1),
         };
+        self.draw_button(area, (area.x, y), face, selected, Action::Continue, buf)
+    }
+
+    fn draw_button(
+        &mut self,
+        area: Rect,
+        (x, y): (u16, u16),
+        face: Face<'_>,
+        selected: bool,
+        action: Action,
+        buf: &mut Buffer,
+    ) -> u16 {
+        let rect = Rect::new(x, y, button::width(face.label), button::HEIGHT);
+        if rect.right() > area.right() || rect.bottom() > area.bottom() {
+            return x;
+        }
         let state = State {
             hover: has_point(rect, self.pointer),
             selected,
             ..State::default()
         };
         button::draw(buf, rect, &face, self.look, state);
-        self.continue_area = Some(rect);
+        self.button_areas.push((rect, action));
+        rect.right() + 1
     }
 
-    fn get_setting_line(&self, index: usize, setting: &Setting, column: usize) -> Line {
-        let selected = index == self.cursor;
+    fn get_setting_line(&self, row: usize, index: usize, setting: &Setting, column: usize) -> Line {
+        let selected = row == self.cursor;
         let value = match (
             self.input.as_ref().filter(|_| selected),
             &setting.current,
@@ -871,19 +966,20 @@ impl Wizard {
     }
 
     fn draw_settings(&mut self, area: Rect, buf: &mut Buffer, _now: u64) {
-        let column = self
-            .settings
+        let shown = self.get_shown_settings();
+        let column = shown
             .iter()
-            .map(|setting| width(&setting.path))
+            .map(|(_, setting)| width(&setting.path))
             .max()
             .unwrap_or(0)
             .min(usize::from(area.width) / 2);
-        let next = self.settings.len();
-        let lines = self
-            .settings
+        let next = shown.len();
+        let lines: Vec<Line> = shown
             .iter()
             .enumerate()
-            .map(|(index, setting)| self.get_setting_line(index, setting, column));
+            .map(|(row, (index, setting))| self.get_setting_line(row, *index, setting, column))
+            .collect();
+        let selected = shown.get(self.cursor).map(|(index, _)| *index);
         let list = Rect {
             height: area
                 .height
@@ -892,15 +988,25 @@ impl Wizard {
             ..area
         };
         draw_rows(
-            lines,
+            lines.into_iter(),
             get_offset(self.cursor.min(next.saturating_sub(1)), list.height),
             list,
             buf,
         );
-        let shown = u16::try_from(next).map_or(list.height, |rows| rows.min(list.height));
-        let button_y = list.y + shown + HELP_ROWS;
-        self.draw_continue(area, button_y, self.cursor == next, buf);
-        let Some(setting) = self.settings.get(self.cursor) else {
+        let rows = u16::try_from(next).map_or(list.height, |rows| rows.min(list.height));
+        let button_y = list.y + rows + HELP_ROWS;
+        let after_continue = self.draw_continue(area, button_y, self.cursor == next, buf);
+        SETTINGS_BUTTONS
+            .iter()
+            .fold(after_continue, |x, (key, label, action)| {
+                let face = Face {
+                    key,
+                    label,
+                    kind: Theme::button_kind("editor").unwrap_or(BUTTON_KINDS[0].1),
+                };
+                self.draw_button(area, (x, button_y), face, false, *action, buf)
+            });
+        let Some(setting) = selected.and_then(|index| self.settings.get(index)) else {
             return;
         };
         let values = match &setting.choice {
@@ -909,7 +1015,7 @@ impl Wizard {
         };
         iter::once(setting.description.as_str())
             .chain(values.as_deref())
-            .zip(list.y + shown + 1..button_y)
+            .zip(list.y + rows + 1..button_y)
             .for_each(|(text, y)| {
                 Line {
                     spans: vec![(format!("  {text}"), Theme::dim())],

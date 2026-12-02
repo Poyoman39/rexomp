@@ -1,5 +1,10 @@
+use std::fs::{self, OpenOptions, Permissions};
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::ExitCode;
 
+use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::Detected;
 use rexomp_config::edit::{ConfigEdit, Scope};
@@ -44,8 +49,9 @@ impl OnboardCli {
             .unwrap_or_default();
         let settings = get_entries()
             .into_iter()
-            .map(|(path, choice, since, description)| Setting {
+            .map(|(path, choice, since, simple, description)| Setting {
                 choice,
+                simple,
                 current: get_current(session, &path),
                 detected: found
                     .iter()
@@ -109,16 +115,17 @@ impl OnboardCli {
 pub(super) fn get_key_pairs() -> Vec<(String, String, String)> {
     get_entries()
         .into_iter()
-        .map(|(path, _, since, description)| (path, since, description))
+        .map(|(path, _, since, _, description)| (path, since, description))
         .collect()
 }
 
-fn get_entries() -> Vec<(String, SettingChoice, String, String)> {
+fn get_entries() -> Vec<(String, SettingChoice, String, bool, String)> {
     let config_keys = rexomp_config::keys().into_iter().filter_map(|key| {
         Some((
             key.path,
             to_setting_choice(key.choice)?,
             key.since.to_owned(),
+            key.simple,
             key.description.to_owned(),
         ))
     });
@@ -135,6 +142,7 @@ fn get_entries() -> Vec<(String, SettingChoice, String, String)> {
                         SettingKind::Str => SettingChoice::Text,
                     },
                     setting.since,
+                    matches!(setting.kind, SettingKind::Bool),
                     setting.description,
                 )
             })
@@ -201,11 +209,33 @@ fn save_seen(session: &Session) -> std::io::Result<()> {
     .save(&session.config_home)
 }
 
+fn write_read_only(file: &Path, text: &str) -> io::Result<()> {
+    fs::remove_file(file).or_else(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            Ok(())
+        } else {
+            Err(e)
+        }
+    })?;
+    fs::write(file, text)?;
+    fs::set_permissions(file, Permissions::from_mode(0o444))
+}
+
 struct Host<'s, 'c> {
     session: &'s Session,
     ctx: &'s Ctx<'c>,
     sources: Sources,
     record: bool,
+}
+
+impl Host<'_, '_> {
+    fn open_in_editor(&self, file: &Path) -> Result<String, String> {
+        Editor::from_config(&self.session.config)?.open(
+            file,
+            &self.session.root,
+            &self.session.dir.logs().join("editor.log"),
+        )
+    }
 }
 
 impl OnboardingHost for Host<'_, '_> {
@@ -224,6 +254,24 @@ impl OnboardingHost for Host<'_, '_> {
             .collect::<Vec<_>>();
         super::dashboard::apply_templates(self.session, self.ctx, &picked, &mut Silent)
             .map_err(|e| e.message)
+    }
+
+    fn open_config(&mut self) -> Result<String, String> {
+        let edit = ConfigEdit::new(&self.sources, Scope::Global)
+            .ok_or_else(|| "no global config file".to_owned())?;
+        let file = edit.file();
+        file.parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| OpenOptions::new().create(true).append(true).open(file))
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        self.open_in_editor(file)
+    }
+
+    fn open_defaults(&mut self) -> Result<String, String> {
+        let file = self.session.dir.path().join("defaults.toml");
+        write_read_only(&file, &rexomp_config::render_defaults())
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        self.open_in_editor(&file)
     }
 
     fn mark_done(&mut self, step: &str) {

@@ -41,6 +41,16 @@ impl OnboardingHost for Recorder {
         }
     }
 
+    fn open_config(&mut self) -> Result<String, String> {
+        self.calls.push("open config".to_owned());
+        Ok("opened config".to_owned())
+    }
+
+    fn open_defaults(&mut self) -> Result<String, String> {
+        self.calls.push("open defaults".to_owned());
+        Ok("opened defaults".to_owned())
+    }
+
     fn mark_done(&mut self, step: &str) {
         self.calls.push(format!("done {step}"));
     }
@@ -59,6 +69,7 @@ fn build_setting(
     Setting {
         path: path.to_owned(),
         since: "1.0.0-rc.1".to_owned(),
+        simple: true,
         choice,
         current: current.map(str::to_owned),
         detected: detected.map(str::to_owned),
@@ -376,7 +387,7 @@ fn the_settings_step_shows_current_values_and_detected_suggestions() {
     assert!(text.contains("ui.icons         true"), "{text}");
     assert!(text.contains("zed (detected)"), "{text}");
     assert!(
-        text.contains("↑↓ move · ⏎ change · ←→ step · s skip all · q later"),
+        text.contains("↑↓ move · ⏎ change · a advanced · c config · d defaults · ←→ step"),
         "{text}"
     );
     assert!(text.contains("theme"), "{text}");
@@ -469,6 +480,49 @@ fn clicking_the_continue_button_continues() {
     assert_eq!(wizard.click(x, y, &mut host), None);
     assert_eq!(host.calls, ["done settings"]);
     assert_eq!(super::STEPS[wizard.step].name, "templates");
+}
+
+#[test]
+fn simple_mode_hides_advanced_settings_until_a_toggles_them() {
+    let mut wizard = Wizard::new(OnboardingInput {
+        settings: vec![
+            Setting {
+                simple: false,
+                ..build_setting("models.master", SettingChoice::Text, None, None)
+            },
+            build_setting("ui.icons", SettingChoice::Bool, Some("true"), None),
+        ],
+        templates: Vec::new(),
+        done: Vec::new(),
+        installed: Vec::new(),
+        seen: None,
+        look: Look::default(),
+        current: "1.0.0-rc.1".to_owned(),
+    });
+    let mut host = Recorder::default();
+    let simple = render(&mut wizard, 100);
+    assert!(!simple.contains("models.master"), "{simple}");
+    assert_eq!(wizard.press(KeyCode::Enter, &mut host), None);
+    assert_eq!(host.calls, ["set ui.icons=false"]);
+    press_all(&mut wizard, &mut host, &[KeyCode::Down, KeyCode::Char('a')]);
+    let advanced = render(&mut wizard, 100);
+    assert!(advanced.contains("models.master"), "{advanced}");
+    assert!(advanced.contains("a simple"), "{advanced}");
+    press_all(&mut wizard, &mut host, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(host.calls, ["set ui.icons=false", "set ui.icons=true"]);
+}
+
+#[test]
+fn open_config_and_defaults_report_through_the_status_line() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder::default();
+    assert_eq!(wizard.press(KeyCode::Char('c'), &mut host), None);
+    assert_eq!(wizard.status, Some(Ok("opened config".to_owned())));
+    let buf = render_buffer(&mut wizard, 100);
+    let (x, y) = find_text(&buf, "Open defaults");
+    assert_eq!(wizard.click(x, y, &mut host), None);
+    assert_eq!(host.calls, ["open config", "open defaults"]);
+    assert_eq!(super::STEPS[wizard.step].name, "settings");
 }
 
 fn to_keys(pairs: &[(&str, &str)]) -> Vec<(String, String, String)> {

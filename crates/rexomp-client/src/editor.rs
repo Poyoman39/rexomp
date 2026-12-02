@@ -1,8 +1,10 @@
 //! The editor (`editor.command`, `editor.name`): run directly, never through a shell, so a shell
 //! alias such as `alias code=/Applications/Zed.app/Contents/MacOS/cli` is invisible to it.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use rexomp_exec::Detached;
 use serde::Serialize;
 
 /// What the file system says; tests answer from a table.
@@ -85,6 +87,17 @@ impl Editor {
             },
             &RealFs,
         )
+    }
+
+    pub fn open(&self, path: &Path, cwd: &Path, log: &Path) -> Result<String, String> {
+        let (program, args) = self.argv.split_first().ok_or("no editor.command")?;
+        let args = args
+            .iter()
+            .map(OsStr::new)
+            .chain(std::iter::once(path.as_os_str()));
+        Detached::spawn(Path::new(program), args, &[], cwd, log)
+            .map_err(|e| format!("{program}: {e}; fix it with {}", Self::FIX))?;
+        Ok(format!("Opened {} in {}", path.display(), self.name))
     }
 
     fn find(program: &str, lookup: &Lookup<'_>, probe: &dyn Probe) -> Option<PathBuf> {

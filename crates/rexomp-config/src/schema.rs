@@ -24,7 +24,7 @@ pub(crate) enum Kind {
     Plugins,
 }
 
-pub(crate) type Fields = &'static [(&'static str, Kind, &'static str, &'static str)];
+pub(crate) type Fields = &'static [(&'static str, Kind, &'static str, bool, &'static str)];
 
 const RC1: &str = "1.0.0-rc.1";
 const RC2: &str = "1.0.0-rc.2";
@@ -60,16 +60,19 @@ pub(crate) const ROOT: Fields = &[
                 "name",
                 Kind::Str,
                 RC1,
+                true,
                 "Your name as the agents address you; defaults to \"the user\".",
             ),
             (
                 "language",
                 Kind::Str,
                 RC1,
+                true,
                 "Language the agents answer in; defaults to English.",
             ),
         ]),
         RC1,
+        false,
         "Who you are, for the agents' prompts.",
     ),
     (
@@ -79,34 +82,40 @@ pub(crate) const ROOT: Fields = &[
                 "master",
                 Kind::Str,
                 RC1,
+                false,
                 "omp model role of the master agent; defaults to @rexomp.",
             ),
             (
                 "rexomp_tab",
                 Kind::Str,
                 RC1,
+                false,
                 "omp model role of the rexompTabs; defaults to @rexomp-tab.",
             ),
             (
                 "ask",
                 Kind::Str,
                 RC1,
+                false,
                 "omp model role of the ask agents; defaults to @rexomp-ask.",
             ),
             (
                 "setup",
                 Kind::Str,
                 RC1,
+                false,
                 "omp model role of the setup agent; defaults to @rexomp-setup, else omp's default model.",
             ),
             (
                 "dashboard",
                 Kind::Str,
                 RC1,
+                false,
                 "omp model role of the dashboard agent; defaults to @rexomp-dashboard, else omp's default model.",
             ),
         ]),
         RC1,
+        false,
         "omp model roles rexomp uses, each only when the role exists in omp.",
     ),
     (
@@ -115,9 +124,11 @@ pub(crate) const ROOT: Fields = &[
             "branch_template",
             Kind::Str,
             RC1,
+            false,
             "Template of a new rexompTab's branch name; defaults to {slug}.",
         )]),
         RC1,
+        false,
         "How new rexompTabs are spawned.",
     ),
     // Shared with rexomp 0.x, same meaning: the personas plugin's name of a persona.
@@ -127,9 +138,11 @@ pub(crate) const ROOT: Fields = &[
             "name",
             Kind::Str,
             RC1,
+            false,
             "Persona of the personas plugin the agents take on; empty for none.",
         )]),
         RC1,
+        false,
         "The persona the agents take on.",
     ),
     (
@@ -138,9 +151,11 @@ pub(crate) const ROOT: Fields = &[
             "respawn_note",
             Kind::Enum(&["silent", "message"]),
             RC1,
+            true,
             "How a reopened rexompTab gets its note: silent joins the context, message starts a turn; defaults to silent.",
         )]),
         RC1,
+        false,
         "How rexompTabs behave.",
     ),
     (
@@ -149,9 +164,11 @@ pub(crate) const ROOT: Fields = &[
             "on_open",
             Kind::Enum(&["hold", "deliver"]),
             RC1,
+            true,
             "Pings waiting when a master opens: hold adds them without a turn, deliver starts one; defaults to hold.",
         )]),
         RC1,
+        false,
         "How pings reach a master.",
     ),
     (
@@ -161,12 +178,14 @@ pub(crate) const ROOT: Fields = &[
                 "location",
                 Kind::Enum(&["auto", "sibling", "zed"]),
                 RC1,
+                true,
                 "Where new worktrees go: auto follows the project's Zed settings, sibling next to the root, zed in Zed's layout; defaults to auto.",
             ),
             (
                 "dir",
                 Kind::Str,
                 RC1,
+                false,
                 "Base directory of either layout, with ~ or relative to the root.",
             ),
             (
@@ -176,36 +195,48 @@ pub(crate) const ROOT: Fields = &[
                         "zed_tasks",
                         Kind::Str,
                         RC1,
+                        false,
                         "Path to Zed's tasks.json whose tasks show in the Work pane; defaults to the worktree's .zed/tasks.json.",
                     ),
                     (
                         "pinned",
                         Kind::StrList,
                         RC1,
+                        false,
                         "Labels of the tasks bound to keys 1–9 in the Work pane.",
                     ),
                     (
                         "list",
                         Kind::TableList(&[
-                            ("label", Kind::Str, RC1, "Name of the task."),
-                            ("command", Kind::Str, RC1, "Program the task runs."),
-                            ("args", Kind::StrList, RC1, "Arguments of the command."),
+                            ("label", Kind::Str, RC1, false, "Name of the task."),
+                            ("command", Kind::Str, RC1, false, "Program the task runs."),
+                            (
+                                "args",
+                                Kind::StrList,
+                                RC1,
+                                false,
+                                "Arguments of the command.",
+                            ),
                             (
                                 "cwd",
                                 Kind::Str,
                                 RC1,
+                                false,
                                 "Directory the task runs in, relative to the worktree.",
                             ),
                         ]),
                         RC1,
+                        false,
                         "Your own tasks, shown in the Work pane with Zed's.",
                     ),
                 ]),
                 RC1,
+                false,
                 "Tasks shown in the Work pane.",
             ),
         ]),
         RC1,
+        false,
         "Where worktrees go and the tasks they run.",
     ),
     (
@@ -215,16 +246,19 @@ pub(crate) const ROOT: Fields = &[
                 "command",
                 Kind::Str,
                 RC1,
+                false,
                 "Command that opens the editor, run without a shell; unset: zed on PATH, else Zed.app's cli.",
             ),
             (
                 "name",
                 Kind::Str,
                 RC1,
+                false,
                 "Label of the editor; unset: derived from the program.",
             ),
         ]),
         RC1,
+        false,
         "The editor the Work pane opens.",
     ),
     (
@@ -234,52 +268,61 @@ pub(crate) const ROOT: Fields = &[
                 "rex_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of Rex calls, in ms; defaults to 3000.",
             ),
             (
                 "git_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of git commands, in ms; defaults to 5000.",
             ),
             (
                 "git_worktree_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of git worktree commands, in ms; defaults to 60000.",
             ),
             (
                 "fetch_interactive_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of a fetch you wait for, in ms; defaults to 3000.",
             ),
             (
                 "fetch_background_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of a background fetch, in ms; defaults to 30000.",
             ),
             (
                 "gh_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of gh calls, in ms; defaults to 5000.",
             ),
             (
                 "omp_config_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of reading omp's config, in ms; defaults to 5000.",
             ),
             (
                 "omp_usage_ms",
                 TIMEOUT,
                 RC1,
+                false,
                 "Deadline of omp usage queries, in ms; defaults to 20000.",
             ),
         ]),
         RC1,
+        false,
         "Deadlines of external calls, in milliseconds.",
     ),
     (
@@ -289,24 +332,28 @@ pub(crate) const ROOT: Fields = &[
                 "button_style",
                 Kind::Enum(&["top-icon", "outline", "pill", "notch", "two-tone"]),
                 RC1,
+                true,
                 "Design of the dashboard buttons; defaults to two-tone.",
             ),
             (
                 "icons",
                 Kind::Bool,
                 RC1,
+                true,
                 "Nerd Font icons in the chrome; false shows the key letter instead; defaults to true.",
             ),
             (
                 "color_theme",
                 Kind::Enum(&COLOR_THEMES),
                 V1_2_0,
+                true,
                 "Color theme of the dashboard and panes; defaults to btop.",
             ),
             (
                 "panel_colors",
                 Kind::Enum(&PANEL_COLORS),
                 V1_2_0,
+                true,
                 "One border color for every panel, or a color per panel; defaults to single.",
             ),
             (
@@ -316,38 +363,45 @@ pub(crate) const ROOT: Fields = &[
                         "enabled",
                         Kind::Bool,
                         RC1,
+                        true,
                         "Shows the screensaver when idle; defaults to true.",
                     ),
                     (
                         "idle_minutes",
                         Kind::Int { min: 1, max: 1440 },
                         RC1,
+                        false,
                         "Idle minutes before the screensaver starts; defaults to 10.",
                     ),
                 ]),
                 RC1,
+                false,
                 "The screensaver shown when idle.",
             ),
             (
                 "work_band",
                 Kind::Bool,
                 RC1,
+                true,
                 "Adds the Work pane band to a rexompTab's Rex tab; defaults to true.",
             ),
             (
                 "subagent_pane_percent",
                 Kind::Int { min: 10, max: 50 },
                 V1_0_0,
+                false,
                 "Width of the subagent column beside an agent pane, in percent of the tab; never under 30 columns; defaults to 18.",
             ),
         ]),
         RC1,
+        false,
         "Look of the dashboard and panes.",
     ),
     (
         "plugins",
         Kind::Plugins,
         RC1,
+        false,
         "Enabled plugins and each plugin's own settings.",
     ),
     (
@@ -356,9 +410,11 @@ pub(crate) const ROOT: Fields = &[
             "enabled",
             Kind::Bool,
             V1_1_0,
+            true,
             "Enables /rx-ask and rexomp ask, an ask pane beside the master opened only on demand; defaults to false.",
         )]),
         V1_1_0,
+        false,
         "The ask pane beside the master.",
     ),
     (
@@ -367,9 +423,11 @@ pub(crate) const ROOT: Fields = &[
             "auto",
             Kind::Bool,
             RC2,
+            true,
             "Checks for a new release in the background at every launch; defaults to true. REXOMP_NO_UPDATE=1 also turns it off.",
         )]),
         RC2,
+        false,
         "Self-update of an installed rexomp.",
     ),
 ];
@@ -378,6 +436,7 @@ pub(crate) const ROOT: Fields = &[
 pub struct KeyInfo {
     pub path: String,
     pub since: &'static str,
+    pub simple: bool,
     pub choice: Choice,
     pub description: &'static str,
 }
@@ -397,11 +456,12 @@ pub fn keys() -> Vec<KeyInfo> {
 fn collect_keys(fields: Fields, prefix: &str) -> Vec<KeyInfo> {
     fields
         .iter()
-        .flat_map(|(name, kind, since, description)| match kind {
+        .flat_map(|(name, kind, since, simple, description)| match kind {
             Kind::Table(nested) => collect_keys(nested, &join(prefix, name)),
             _ => vec![KeyInfo {
                 path: join(prefix, name),
                 since,
+                simple: *simple,
                 choice: to_choice(kind),
                 description,
             }],
@@ -451,8 +511,8 @@ pub(crate) fn kind_at(path: &[String]) -> Option<&'static Kind> {
 fn field(fields: Fields, name: &str) -> Option<&'static Kind> {
     fields
         .iter()
-        .find(|(key, _, _, _)| *key == name)
-        .map(|(_, kind, _, _)| kind)
+        .find(|(key, _, _, _, _)| *key == name)
+        .map(|(_, kind, _, _, _)| kind)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -523,8 +583,8 @@ impl Check<'_> {
             }
             let full = join(path, name);
             let at = self.offset(key);
-            match fields.iter().find(|(field, _, _, _)| *field == name) {
-                Some((_, kind, _, _)) => {
+            match fields.iter().find(|(field, _, _, _, _)| *field == name) {
+                Some((_, kind, _, _, _)) => {
                     if let Some(node) = self.value(value, kind, &full) {
                         tree.insert(name.to_owned(), node);
                     }
@@ -758,6 +818,7 @@ mod tests {
             Some(KeyInfo {
                 path: "user.name".to_owned(),
                 since: "1.0.0-rc.1",
+                simple: true,
                 choice: Choice::Text,
                 description: "Your name as the agents address you; defaults to \"the user\".",
             })
@@ -778,5 +839,14 @@ mod tests {
                 .is_some_and(|key| key.description.contains("Zed's tasks.json"))
         );
         assert!(all.iter().all(|key| !key.description.is_empty()));
+    }
+
+    #[test]
+    fn simple_keys_are_every_bool_and_enum_plus_the_user_name_and_language() {
+        keys().iter().for_each(|key| {
+            let expected = matches!(key.choice, Choice::Bool | Choice::Enum(_))
+                || ["user.name", "user.language"].contains(&key.path.as_str());
+            assert_eq!(key.simple, expected, "{}", key.path);
+        });
     }
 }
