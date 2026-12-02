@@ -90,6 +90,7 @@ pub enum LayoutAction {
 pub enum Kind {
     Agent,
     Ask,
+    Onboarding,
     Service,
     Init,
     Band,
@@ -100,6 +101,7 @@ impl From<Kind> for PaneKind {
         match kind {
             Kind::Agent => PaneKind::Agent,
             Kind::Ask => PaneKind::Ask,
+            Kind::Onboarding => PaneKind::Onboarding,
             Kind::Service => PaneKind::Service,
             Kind::Init => PaneKind::Init,
             Kind::Band => PaneKind::Band,

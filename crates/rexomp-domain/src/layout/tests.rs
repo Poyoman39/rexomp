@@ -228,10 +228,21 @@ impl World {
         let anchor_right = anchor.x + anchor.w;
         assert!(anchor.x.abs() < EPS, "anchor at the left edge");
         assert!((anchor.w - width).abs() < 0.01, "anchor width {}", anchor.w);
+        let stack = self.column(Column::Stack);
+        let home = if stack.is_empty() { 1.0 } else { 0.5 };
         assert!(
-            anchor.y.abs() < EPS && (anchor.h - 1.0).abs() < EPS,
-            "anchor height"
+            (anchor.y + anchor.h - 1.0).abs() < EPS && (anchor.h - home).abs() < 0.01,
+            "anchor height {}",
+            anchor.h
         );
+        assert!(stack.iter().all(|rect| {
+            (rect.x - anchor.x).abs() < EPS
+                && (rect.w - anchor.w).abs() < EPS
+                && rect.y + rect.h <= anchor.y + EPS
+                && (rect.h - 0.5 / stack.len() as f64).abs() < 0.01
+        }));
+        let column: f64 = stack.iter().map(|rect| rect.h).sum::<f64>() + anchor.h;
+        assert!((column - 1.0).abs() < EPS, "anchor column fills {column}");
         assert!(l.iter().all(|agent| {
             (agent.x - anchor_right).abs() < EPS && (agent.w - (1.0 - area)).abs() < 0.01
         }));
@@ -429,10 +440,10 @@ fn an_r_pane_opened_after_agents_goes_right_of_the_agent_column() {
 }
 
 #[test]
-fn an_ask_alone_opens_the_narrow_column_next_to_the_agent() {
+fn onboarding_alone_opens_the_narrow_column_next_to_the_agent() {
     let mut world = World::new();
     assert_eq!(
-        world.open(PaneKind::Ask, None),
+        world.open(PaneKind::Onboarding, None),
         LayoutOp::Split {
             target: ANCHOR.to_owned(),
             side: Side::Right,
@@ -440,16 +451,16 @@ fn an_ask_alone_opens_the_narrow_column_next_to_the_agent() {
         }
     );
     world.check();
-    let ask = world.rect(&world.panes[0].block);
-    assert!((ask.x - 0.82).abs() < EPS && (ask.w - 0.18).abs() < EPS);
+    let onboarding = world.rect(&world.panes[0].block);
+    assert!((onboarding.x - 0.82).abs() < EPS && (onboarding.w - 0.18).abs() < EPS);
 }
 
 #[test]
-fn asks_and_subagents_share_the_column_and_services_stay_under_the_band() {
+fn onboarding_and_subagents_share_the_column_and_services_stay_under_the_band() {
     let mut world = World::new();
     world.band();
     world.open(PaneKind::Agent, None);
-    world.open(PaneKind::Ask, None);
+    world.open(PaneKind::Onboarding, None);
     world.open(PaneKind::Agent, None);
     world.open(PaneKind::Service, None);
     world.open(PaneKind::Init, None);
@@ -462,6 +473,102 @@ fn asks_and_subagents_share_the_column_and_services_stay_under_the_band() {
     let r = world.column(Column::R);
     assert_eq!(r.len(), 2);
     assert!(r.iter().all(|rect| (rect.x - 0.59).abs() < EPS));
+}
+
+#[test]
+fn in_column_mode_ask_panes_stack_above_the_anchor_sharing_half_its_height() {
+    let mut world = World::new();
+    world.band();
+    world.open(PaneKind::Agent, None);
+    assert_eq!(
+        world.open(PaneKind::Ask, None),
+        LayoutOp::Split {
+            target: ANCHOR.to_owned(),
+            side: Side::Above,
+            ratio: 50,
+        }
+    );
+    assert_eq!(world.panes[2].col, Some(Column::Stack));
+    world.check();
+    let first = world.panes[2].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Ask, None),
+        LayoutOp::Split {
+            target: first,
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    world.check();
+    assert!([2, 3].iter().zip([0.0, 0.25]).all(|(index, y)| {
+        let ask = world.rect(&world.panes[*index].block);
+        (ask.y - y).abs() < EPS
+            && (ask.h - 0.25).abs() < EPS
+            && ask.x.abs() < EPS
+            && (ask.w - 0.41).abs() < EPS
+    }));
+    let anchor = world.rect(ANCHOR);
+    assert!((anchor.y - 0.5).abs() < EPS && (anchor.h - 0.5).abs() < EPS);
+    let agent = world.rect(&world.panes[1].block);
+    assert!((agent.x - 0.41).abs() < EPS && (agent.w - 0.18).abs() < EPS);
+    assert!(agent.y.abs() < EPS && (agent.h - 1.0).abs() < EPS);
+    assert_eq!(
+        Layout::arrangement(&world.sim.view(), &world.panes, ANCHOR, Arrangement::Top),
+        Arrangement::Column
+    );
+    let agent = world.panes[1].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Agent, None),
+        LayoutOp::Split {
+            target: agent,
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    let band = world.panes[0].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Service, None),
+        LayoutOp::Split {
+            target: band,
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    world.check();
+}
+
+#[test]
+fn in_column_mode_later_panes_open_beside_the_whole_anchor_column() {
+    let mut world = World::new();
+    world.open(PaneKind::Ask, None);
+    world.fit = TOP;
+    let LayoutOp::NewSplit {
+        dir, side, ratio, ..
+    } = world.open(PaneKind::Agent, None)
+    else {
+        panic!("expected a new split");
+    };
+    assert_eq!(
+        (dir, side, ratio),
+        (Dir::Horizontal, Place::After, Some(0.82))
+    );
+    assert_eq!(world.panes[1].col, Some(Column::L));
+    world.check();
+    let LayoutOp::NewSplit {
+        dir, side, ratio, ..
+    } = world.open(PaneKind::Service, None)
+    else {
+        panic!("expected a new split");
+    };
+    assert_eq!((dir, side, ratio), (Dir::Horizontal, Place::After, None));
+    world.check();
+    world.band();
+    world.check();
+    world.open(PaneKind::Ask, None);
+    world.check();
+    let agent = world.rect(&world.panes[1].block);
+    assert!((agent.x - 0.41).abs() < EPS && (agent.w - 0.18).abs() < EPS);
+    assert!((agent.h - 1.0).abs() < EPS);
 }
 
 #[test]
@@ -550,13 +657,13 @@ fn in_top_mode_agents_share_a_strip_above_the_anchor() {
 }
 
 #[test]
-fn in_top_mode_asks_go_below_the_band() {
+fn in_top_mode_onboarding_goes_below_the_band() {
     let mut world = World::with(TOP);
     world.band();
     world.open(PaneKind::Agent, None);
     let band = world.panes[0].block.clone();
     assert_eq!(
-        world.open(PaneKind::Ask, None),
+        world.open(PaneKind::Onboarding, None),
         LayoutOp::Split {
             target: band,
             side: Side::Below,
@@ -564,8 +671,90 @@ fn in_top_mode_asks_go_below_the_band() {
         }
     );
     assert_eq!(world.panes[2].col, Some(Column::R));
-    let ask = world.rect(&world.panes[2].block);
-    assert!((ask.x - 0.5).abs() < EPS && (ask.y - 0.5).abs() < EPS);
+    let onboarding = world.rect(&world.panes[2].block);
+    assert!((onboarding.x - 0.5).abs() < EPS && (onboarding.y - 0.5).abs() < EPS);
+}
+
+#[test]
+fn in_top_mode_ask_panes_stack_below_the_anchor_sharing_half_its_height() {
+    let mut world = World::with(TOP);
+    world.band();
+    world.open(PaneKind::Agent, None);
+    assert_eq!(
+        world.open(PaneKind::Ask, None),
+        LayoutOp::Split {
+            target: ANCHOR.to_owned(),
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    assert_eq!(world.panes[2].col, Some(Column::Stack));
+    let first = world.panes[2].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Ask, None),
+        LayoutOp::Split {
+            target: first,
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    let strip = world.rect(&world.panes[1].block);
+    assert!(strip.x.abs() < EPS && (strip.w - 0.5).abs() < EPS);
+    assert!(strip.y.abs() < EPS && (strip.h - 0.1).abs() < EPS);
+    let anchor = world.rect(ANCHOR);
+    assert!((anchor.y - 0.1).abs() < EPS && (anchor.h - 0.45).abs() < EPS);
+    assert!([2, 3].iter().zip([0.55, 0.775]).all(|(index, y)| {
+        let ask = world.rect(&world.panes[*index].block);
+        (ask.y - y).abs() < EPS
+            && (ask.h - 0.225).abs() < EPS
+            && ask.x.abs() < EPS
+            && (ask.w - 0.5).abs() < EPS
+    }));
+    let band = world.rect(&world.panes[0].block);
+    assert!((band.x - 0.5).abs() < EPS && (band.h - 1.0).abs() < EPS);
+    assert_eq!(
+        Layout::arrangement(&world.sim.view(), &world.panes, ANCHOR, Arrangement::Column),
+        Arrangement::Top
+    );
+    let strip = world.panes[1].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Agent, None),
+        LayoutOp::Split {
+            target: strip,
+            side: Side::Right,
+            ratio: 50,
+        }
+    );
+}
+
+#[test]
+fn in_top_mode_the_strip_and_the_right_area_span_the_anchor_and_its_stack() {
+    let mut world = World::with(TOP);
+    world.open(PaneKind::Ask, None);
+    world.fit = COLUMN;
+    let LayoutOp::NewSplit {
+        dir, side, ratio, ..
+    } = world.open(PaneKind::Agent, None)
+    else {
+        panic!("expected a new split");
+    };
+    assert_eq!(
+        (dir, side, ratio),
+        (Dir::Vertical, Place::Before, Some(0.1))
+    );
+    assert_eq!(world.panes[1].col, Some(Column::L));
+    world.band();
+    world.open(PaneKind::Service, None);
+    let strip = world.rect(&world.panes[1].block);
+    assert!(strip.y.abs() < EPS && (strip.h - 0.1).abs() < EPS && (strip.w - 0.5).abs() < EPS);
+    let anchor = world.rect(ANCHOR);
+    assert!((anchor.y - 0.1).abs() < EPS && (anchor.h - 0.45).abs() < EPS);
+    let ask = world.rect(&world.panes[0].block);
+    assert!((ask.y - 0.55).abs() < EPS && (ask.h - 0.45).abs() < EPS && (ask.w - 0.5).abs() < EPS);
+    let band = world.rect(&world.panes[2].block);
+    assert!((band.x - 0.5).abs() < EPS && band.y.abs() < EPS && (band.h - 0.5).abs() < EPS);
+    let service = world.rect(&world.panes[3].block);
+    assert!((service.x - 0.5).abs() < EPS && (service.y - 0.5).abs() < EPS);
 }
 
 #[test]
@@ -606,7 +795,7 @@ fn a_done_ask_pane_is_never_handed_to_a_subagent_nor_the_reverse() {
     world.tick(1_000);
     assert!(matches!(
         world.open(PaneKind::Agent, Some("a")),
-        LayoutOp::Split { .. }
+        LayoutOp::Split { .. } | LayoutOp::NewSplit { .. }
     ));
     world.done(0);
     world.tick(1_000);
@@ -754,6 +943,7 @@ fn step() -> impl Strategy<Value = Step> {
         Just(PaneKind::Agent),
         Just(PaneKind::Agent),
         Just(PaneKind::Ask),
+        Just(PaneKind::Onboarding),
         Just(PaneKind::Service),
         Just(PaneKind::Init),
     ];

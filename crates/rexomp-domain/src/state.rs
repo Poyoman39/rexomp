@@ -168,6 +168,8 @@ pub struct WrapProgress {
 pub enum Column {
     L,
     R,
+    /// The anchor's own column: above the anchor in `column`, below it in `top`.
+    Stack,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -175,7 +177,9 @@ pub enum Column {
 pub enum PaneKind {
     Agent,
     Service,
+    /// `/rx-ask`, `/rx-config` and `/rx-dashboard` agents.
     Ask,
+    Onboarding,
     Init,
     Band,
 }

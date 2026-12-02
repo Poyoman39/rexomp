@@ -224,7 +224,7 @@ impl Issues {
         viewed.or_else(|| {
             runner
                 .run(
-                    &Cmd::new("git", GH_DEADLINE)
+                    &Cmd::git(GH_DEADLINE)
                         .args(["remote", "get-url", "origin"])
                         .cwd(&self.root),
                 )

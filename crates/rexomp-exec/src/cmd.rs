@@ -35,6 +35,14 @@ impl Cmd {
         }
     }
 
+    /// `git` with machine-readable output, no prompt, and reads that never take the index lock.
+    pub fn git(deadline: Duration) -> Cmd {
+        Cmd::new("git", deadline)
+            .env("LC_ALL", "C")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+    }
+
     pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Cmd {
         self.args.push(arg.as_ref().to_owned());
         self

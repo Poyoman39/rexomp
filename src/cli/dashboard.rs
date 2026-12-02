@@ -1338,7 +1338,7 @@ impl DashHost {
 
     fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, String> {
         let out = System
-            .run(&Cmd::new("git", self.git_deadline).cwd(cwd).args(args))
+            .run(&Cmd::git(self.git_deadline).cwd(cwd).args(args))
             .map_err(|e| e.to_string())?;
         if out.success() {
             Ok(out.stdout)

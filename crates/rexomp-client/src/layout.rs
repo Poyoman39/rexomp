@@ -100,6 +100,7 @@ impl LayoutExec {
         for kind in [
             PaneKind::Agent,
             PaneKind::Ask,
+            PaneKind::Onboarding,
             PaneKind::Service,
             PaneKind::Init,
             PaneKind::Band,

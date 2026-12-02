@@ -260,6 +260,7 @@ struct Children<'a> {
     anchor: Rect,
     l: Vec<(&'a Pane, Rect)>,
     r: Vec<(&'a Pane, Rect)>,
+    stack: Vec<(&'a Pane, Rect)>,
     band: Option<&'a Pane>,
 }
 
@@ -268,17 +269,32 @@ impl Children<'_> {
         match col {
             Column::L => &self.l,
             Column::R => &self.r,
+            Column::Stack => &self.stack,
         }
     }
 
+    /// L panes over the anchor's width are the strip, else the column; with no L pane, a stack
+    /// below the anchor means `top`. Read from x for L panes, as a stack above the anchor moves its y.
     fn placed(&self) -> Option<Arrangement> {
-        self.l.first().map(|(_, rect)| {
-            if rect.y < self.anchor.y {
+        let strip = self
+            .l
+            .first()
+            .map(|(_, rect)| rect.x + rect.w / 2.0 < self.anchor.x + self.anchor.w);
+        let below = self.stack.first().map(|(_, rect)| rect.y > self.anchor.y);
+        strip.or(below).map(|top| {
+            if top {
                 Arrangement::Top
             } else {
                 Arrangement::Column
             }
         })
+    }
+
+    /// The anchor's column: the anchor first, then its stack top to bottom.
+    fn home<'b>(&'b self, anchor: &'b str) -> Vec<&'b str> {
+        std::iter::once(anchor)
+            .chain(self.stack.iter().map(|(p, _)| p.block.as_str()))
+            .collect()
     }
 }
 
@@ -348,8 +364,9 @@ impl Layout {
 
     pub fn column(kind: PaneKind, arrangement: Arrangement) -> Option<Column> {
         match (kind, arrangement) {
-            (PaneKind::Agent, _) | (PaneKind::Ask, Arrangement::Column) => Some(Column::L),
-            (PaneKind::Ask, Arrangement::Top) | (PaneKind::Service | PaneKind::Init, _) => {
+            (PaneKind::Agent, _) | (PaneKind::Onboarding, Arrangement::Column) => Some(Column::L),
+            (PaneKind::Ask, _) => Some(Column::Stack),
+            (PaneKind::Onboarding, Arrangement::Top) | (PaneKind::Service | PaneKind::Init, _) => {
                 Some(Column::R)
             }
             (PaneKind::Band, _) => None,
@@ -361,6 +378,7 @@ impl Layout {
             anchor: tree.rect(anchor).unwrap_or_default(),
             l: Vec::new(),
             r: Vec::new(),
+            stack: Vec::new(),
             band: None,
         };
         for pane in panes.iter().filter(|p| p.anchor == anchor) {
@@ -370,10 +388,11 @@ impl Layout {
             match pane.col {
                 Some(Column::L) => children.l.push((pane, rect)),
                 Some(Column::R) => children.r.push((pane, rect)),
+                Some(Column::Stack) => children.stack.push((pane, rect)),
                 None => children.band = Some(pane),
             }
         }
-        for column in [&mut children.l, &mut children.r] {
+        for column in [&mut children.l, &mut children.r, &mut children.stack] {
             column.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
         }
         children
@@ -449,21 +468,28 @@ impl Layout {
                 ratio: 50,
             }]);
         }
+        let home = children.home(&req.anchor);
         let op = match (column, children.band) {
-            (Column::L, _) if strip => LayoutOp::Split {
+            (Column::Stack, _) => LayoutOp::Split {
                 target: req.anchor.clone(),
-                side: Side::Above,
-                ratio: fit.strip_percent,
+                side: if arrangement == Arrangement::Top {
+                    Side::Below
+                } else {
+                    Side::Above
+                },
+                ratio: 50,
             },
-            (Column::L, band) => LayoutOp::Split {
-                target: req.anchor.clone(),
-                side: Side::Right,
-                ratio: if band.is_none() && children.r.is_empty() {
+            (Column::L, _) if strip => Self::beside(tree, &home, Side::Above, fit.strip_percent),
+            (Column::L, band) => Self::beside(
+                tree,
+                &home,
+                Side::Right,
+                if band.is_none() && children.r.is_empty() {
                     fit.percent
                 } else {
                     50
                 },
-            },
+            ),
             (Column::R, Some(band)) => LayoutOp::Split {
                 target: band.block.clone(),
                 side: Side::Below,
@@ -474,17 +500,35 @@ impl Layout {
         Ok(vec![op])
     }
 
-    fn plan_right_area(tree: &Node, children: &Children<'_>, anchor: &str) -> LayoutOp {
-        let agents: Vec<&str> = children.l.iter().map(|(p, _)| p.block.as_str()).collect();
-        let Some(first) = agents.first() else {
+    /// A new pane on `side` of the whole anchor column (`home`, anchor first), with `ratio`
+    /// percent; a split of the anchor alone when it has no stack.
+    fn beside(tree: &Node, home: &[&str], side: Side, ratio: u8) -> LayoutOp {
+        let Some(split) = tree.split_holding(home) else {
             return LayoutOp::Split {
-                target: anchor.to_owned(),
-                side: Side::Right,
-                ratio: 50,
+                target: home[0].to_owned(),
+                side,
+                ratio,
             };
         };
-        let area: Vec<&str> = std::iter::once(anchor)
-            .chain(agents.iter().copied())
+        let (dir, place, before) = match side {
+            Side::Left => (Dir::Horizontal, Place::Before, ratio),
+            Side::Right => (Dir::Horizontal, Place::After, 100 - ratio),
+            Side::Above => (Dir::Vertical, Place::Before, ratio),
+            Side::Below => (Dir::Vertical, Place::After, 100 - ratio),
+        };
+        LayoutOp::NewSplit {
+            anchor: split.to_owned(),
+            dir,
+            side: place,
+            ratio: Some(f64::from(before) / 100.0),
+        }
+    }
+
+    fn plan_right_area(tree: &Node, children: &Children<'_>, anchor: &str) -> LayoutOp {
+        let area: Vec<&str> = children
+            .home(anchor)
+            .into_iter()
+            .chain(children.l.iter().map(|(p, _)| p.block.as_str()))
             .collect();
         match tree.split_holding(&area) {
             Some(split) => LayoutOp::NewSplit {
@@ -494,7 +538,11 @@ impl Layout {
                 ratio: None,
             },
             None => LayoutOp::Split {
-                target: (*first).to_owned(),
+                target: children
+                    .l
+                    .first()
+                    .map_or(anchor, |(p, _)| p.block.as_str())
+                    .to_owned(),
                 side: Side::Right,
                 ratio: 50,
             },
@@ -504,7 +552,8 @@ impl Layout {
     /// Equal shares (Spec §4.2 rule 5, simplified): the agent column sits right of the anchor
     /// with `percent` of the width, the anchor and the right area share the rest equally, and
     /// every pane of a column the same height, the band counting as one pane on top of the right
-    /// column. Ratios are the before part's leaf count over all leaves, so Rex's rounding leaves
+    /// column. The anchor keeps half of its own column's height and its stack shares the other
+    /// half. Ratios are the before part's leaf count over all leaves, so Rex's rounding leaves
     /// any spare cell to the first pane.
     pub fn plan_equalize(view: &RexView, panes: &[Pane], anchor: &str, fit: Fit) -> Vec<LayoutOp> {
         let Some(tree) = view.tree_of(anchor) else {
@@ -514,6 +563,7 @@ impl Layout {
         let top = children.placed() == Some(Arrangement::Top);
         let l: Vec<&str> = children.l.iter().map(|(p, _)| p.block.as_str()).collect();
         let r: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
+        let home = children.home(anchor);
         let band = children.band.map(|p| p.block.as_str());
         let right: Vec<&str> = r.iter().copied().chain(band).collect();
         let area = if l.is_empty() || top {
@@ -521,8 +571,14 @@ impl Layout {
         } else {
             1.0 - f64::from(fit.percent) / 100.0
         };
-        let stack = if top { Dir::Horizontal } else { Dir::Vertical };
+        let strip = if top { Dir::Horizontal } else { Dir::Vertical };
         let inside = |set: &[&str], side: &[&str]| side.iter().all(|b| set.contains(b));
+        let exactly = |set: &[&str], side: &[&str]| side.len() == set.len() && inside(set, side);
+        let weight = |side: &[&str]| {
+            side.iter()
+                .map(|b| if *b == anchor { home.len() - 1 } else { 1 })
+                .sum::<usize>() as f64
+        };
         let mut splits = Vec::new();
         tree.splits(&mut splits);
         splits
@@ -531,15 +587,13 @@ impl Layout {
                 let (before, after) = (split.before.as_slice(), split.after.as_slice());
                 let leaves = (before.len() + after.len()) as f64;
                 let target = match split.dir {
-                    _ if split.dir == stack && inside(&l, before) && inside(&l, after) => {
+                    _ if split.dir == strip && inside(&l, before) && inside(&l, after) => {
                         Some(before.len() as f64 / leaves)
                     }
-                    Dir::Vertical
-                        if top
-                            && before.len() == l.len()
-                            && inside(&l, before)
-                            && after == [anchor] =>
-                    {
+                    Dir::Vertical if inside(&home, before) && inside(&home, after) => {
+                        Some(weight(before) / (weight(before) + weight(after)))
+                    }
+                    Dir::Vertical if top && exactly(&l, before) && exactly(&home, after) => {
                         Some(f64::from(fit.strip_percent) / 100.0)
                     }
                     Dir::Vertical if inside(&r, before) && inside(&r, after) => {
@@ -548,9 +602,7 @@ impl Layout {
                     Dir::Vertical if band.is_some_and(|b| before == [b]) && inside(&r, after) => {
                         Some(1.0 / (1 + r.len()) as f64)
                     }
-                    Dir::Horizontal
-                        if before == [anchor] && after.len() == l.len() && inside(&l, after) =>
-                    {
+                    Dir::Horizontal if exactly(&home, before) && exactly(&l, after) => {
                         if right.is_empty() {
                             Some(area)
                         } else {
@@ -558,9 +610,8 @@ impl Layout {
                         }
                     }
                     Dir::Horizontal
-                        if before.contains(&anchor)
-                            && before.len() == l.len() + 1
-                            && before.iter().all(|b| *b == anchor || l.contains(b))
+                        if before.len() == home.len() + l.len()
+                            && before.iter().all(|b| home.contains(b) || l.contains(b))
                             && !after.is_empty()
                             && inside(&right, after) =>
                     {
