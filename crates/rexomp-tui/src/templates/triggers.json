@@ -1,8 +1,8 @@
 {
   "builtin:triggers": {
     "items": [
-      { "id": "pr-reviews", "source": "builtin:github.pr_review", "action": "spawn", "every": "2m", "file": "/Users/me/.config/rexomp/triggers/pr-reviews.toml", "last_run": 1764590280000, "error": null, "seen": 14 },
-      { "id": "notion-tickets", "source": "builtin:notion.assigned", "action": "notify", "every": "5m", "file": "/Users/me/.config/rexomp/triggers/notion-tickets.toml", "last_run": 1764589800000, "error": "notion: 401 unauthorized", "seen": 3 },
+      { "id": "pr-reviews", "source": "builtin:github.pr_review", "action": "spawn", "every": "2m", "file": "/Users/me/.config/rexomp/triggers/pr-reviews.toml", "last_run": 1764590340000, "next_run": 1764590460000, "error": null, "seen": 14, "fired": 3 },
+      { "id": "notion-tickets", "source": "builtin:notion.assigned", "action": "notify", "every": "15m", "file": "/Users/me/.config/rexomp/triggers/notion-tickets.toml", "last_run": 1764589800000, "next_run": 1764590700000, "error": "notion: 401 unauthorized", "seen": 3, "fired": 0 },
       { "id": "slack", "file": "/Users/me/.config/rexomp/triggers/slack.toml", "error": "unknown source builtin:slack.mentions" }
     ]
   }
