@@ -14,6 +14,7 @@ pub struct PanelTemplate {
     pub toml: &'static str,
     pub panels: &'static [&'static str],
     pub since: &'static str,
+    pub revision: u32,
     sample: &'static str,
 }
 
@@ -24,6 +25,7 @@ pub const TEMPLATES: [PanelTemplate; 3] = [
         toml: include_str!("templates/issues.toml"),
         panels: &["issues"],
         since: "1.0.0",
+        revision: 1,
         sample: include_str!("templates/issues.json"),
     },
     PanelTemplate {
@@ -32,6 +34,7 @@ pub const TEMPLATES: [PanelTemplate; 3] = [
         toml: include_str!("templates/worktrees.toml"),
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
+        revision: 1,
         sample: include_str!("templates/worktrees.json"),
     },
     PanelTemplate {
@@ -40,6 +43,7 @@ pub const TEMPLATES: [PanelTemplate; 3] = [
         toml: include_str!("templates/actions.toml"),
         panels: &["actions"],
         since: "1.0.0-rc.2",
+        revision: 1,
         sample: include_str!("templates/actions.json"),
     },
 ];
@@ -48,6 +52,17 @@ const PREVIEW_VIEW: &str = "preview";
 
 pub fn get_template(name: &str) -> Option<&'static PanelTemplate> {
     TEMPLATES.iter().find(|template| template.name == name)
+}
+
+pub fn get_outdated(
+    installed: &[String],
+    recorded: &HashMap<String, u32>,
+) -> Vec<&'static PanelTemplate> {
+    TEMPLATES
+        .iter()
+        .filter(|template| installed.iter().any(|name| name == template.name))
+        .filter(|template| recorded.get(template.name).copied().unwrap_or(0) < template.revision)
+        .collect()
 }
 
 impl PanelTemplate {
@@ -133,7 +148,9 @@ mod tests {
     use ratatui::layout::Rect;
     use ratatui::style::Color;
 
-    use super::{PREVIEW_VIEW, TEMPLATES, get_template};
+    use std::collections::HashMap;
+
+    use super::{PREVIEW_VIEW, TEMPLATES, get_outdated, get_template};
     use crate::dashboard::{Dashboard, Request};
     use crate::text::{plain, width};
 
@@ -360,5 +377,23 @@ mod tests {
                 .collect();
             assert!(stray.is_empty(), "{}: {stray:?}", template.name);
         });
+    }
+
+    #[test]
+    fn an_installed_template_is_outdated_below_its_revision_or_without_one() {
+        let installed = vec!["issues".to_owned(), "worktrees".to_owned()];
+        let names = |recorded: &[(&str, u32)]| {
+            let recorded = recorded
+                .iter()
+                .map(|(name, revision)| ((*name).to_owned(), *revision))
+                .collect::<HashMap<_, _>>();
+            get_outdated(&installed, &recorded)
+                .iter()
+                .map(|template| template.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&[("issues", 0), ("worktrees", 1)]), ["issues"]);
+        assert_eq!(names(&[("issues", 1)]), ["worktrees"]);
+        assert!(names(&[("issues", 1), ("worktrees", 1), ("actions", 0)]).is_empty());
     }
 }

@@ -6,7 +6,8 @@ rexomp updates itself when it was installed with the official installer. It neve
 
 - When you launch `rexomp` (or `rexomp master`, `rexomp resume`) yourself, it checks for a new release in the background, every time, like 0.x; while a check still runs, the next launch does not start another. Commands run by agents never check.
 - A release candidate (`1.0.0-rc.N`) follows the next candidates, then the final release. A release follows releases only. rexomp never installs an older version.
-- After an update that brings something new, the dashboard's what's new panel lists the new settings and dashboard templates: `o` goes through them, `x` dismisses. The master shows a dim line while the panel is there. `rexomp whats-new` prints the same in a terminal.
+- After an update that brings something new, the dashboard's what's new panel lists the new settings and dashboard templates, and the installed templates upgraded to a new revision (under Upgraded templates): `o` goes through them, `x` dismisses. The master shows a dim line while the panel is there. `rexomp whats-new` prints the same in a terminal.
+- Installed dashboard templates upgrade themselves: when a built-in template changed since you installed it, the next master launch opens the dashboard agent beside the master, which merges the new version into your panel keeping your customizations, checks and applies it without asking anything. `rexomp dashboard undo` restores the previous one. If it cannot, your panel stays as it was, an item in the master's inbox says why, and the next launch tries again.
 - The background check writes to `~/.local/state/rexomp/updates/update.log` (`$XDG_STATE_HOME`).
 
 ## Commands
@@ -42,4 +43,4 @@ rexomp 0.16 installs 1.0 like any other update. Afterwards:
 
 ## For maintainers
 
-What's new comes from the `since` version of each config key and built-in template (architecture §19). The policy is described in [architecture §20.3](architecture.md#203-release-and-self-update).
+What's new comes from the `since` version of each config key and built-in template, plus the templates upgraded by a new `revision` (architecture §19). The policy is described in [architecture §20.3](architecture.md#203-release-and-self-update).

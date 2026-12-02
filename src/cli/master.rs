@@ -365,6 +365,16 @@ impl MasterCli {
                 &session.config_home.join("rexomp").join("dashboard"),
             ))
             .for_each(|failure| eprintln!("rexomp: warning: {failure}"));
+        if let Some(text) = super::dashboard::get_upgrade_request(session) {
+            let _ = Self::agent_pane(
+                ctx,
+                Role::Dashboard,
+                "Dashboard: upgrade templates",
+                &text,
+                None,
+            )
+            .map_err(|failure| eprintln!("rexomp: warning: {}", failure.message));
+        }
         // Display-only lines for the master (§20.3): a receipt warning, what's new.
         let notices = UpdateCli::notices(&session.config, &session.config_home).join("\n");
         Err(Launch::exec(

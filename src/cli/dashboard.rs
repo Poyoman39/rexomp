@@ -129,6 +129,8 @@ pub enum DashboardCommand {
     /// Hand the pings the masters hold over now: each master starts a turn with them.
     #[command(name = "deliver-inbox", hide = true)]
     DeliverInbox,
+    #[command(name = "upgrade-failed", hide = true)]
+    UpgradeFailed { template: String, reason: String },
 }
 
 /// The definition files of a project (§18.2), live or staged.
@@ -458,7 +460,10 @@ pub(super) fn run(
         }
         DashboardCommand::Templates { name: None } => {
             templates::TEMPLATES.iter().for_each(|template| {
-                console.out(&format!("{}  {}", template.name, template.description))
+                console.out(&format!(
+                    "{}  (revision {})  {}",
+                    template.name, template.revision, template.description
+                ))
             });
             Ok(ExitCode::SUCCESS)
         }
@@ -481,6 +486,18 @@ pub(super) fn run(
                 rexomp_tui::text::plain(&buf)
             };
             print!("{text}");
+            Ok(ExitCode::SUCCESS)
+        }
+        DashboardCommand::UpgradeFailed { template, reason } => {
+            let message = InboxMessage {
+                id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
+                kind: MessageKind::Item,
+                from: "dashboard".to_owned(),
+                text: format!("Dashboard template {template} was not upgraded: {reason}"),
+                reference: None,
+            };
+            Inbox::post(&session.dir, &message).map_err(|e| Failure::new(1, e.to_string()))?;
+            console.out("sent to the master");
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::DeliverInbox => {
@@ -540,6 +557,8 @@ fn apply_staged(
     if let Some(reason) = failure {
         return Ok(Staged::DryRunFailed(reason));
     }
+    let global = files.dir.join("dashboard.toml");
+    let before = fs::read_to_string(&global).unwrap_or_default();
     let changed = files
         .live()
         .iter()
@@ -562,6 +581,26 @@ fn apply_staged(
         })
         .filter_map(Result::transpose)
         .collect::<Result<Vec<_>, Failure>>()?;
+    let upgraded = get_upgraded(&before, &fs::read_to_string(&global).unwrap_or_default());
+    if !upgraded.is_empty() {
+        let progress = SetupProgress::load(&session.config_home);
+        let names = progress
+            .upgraded
+            .iter()
+            .cloned()
+            .chain(
+                upgraded
+                    .into_iter()
+                    .filter(|name| !progress.upgraded.contains(name)),
+            )
+            .collect();
+        SetupProgress {
+            upgraded: names,
+            ..progress
+        }
+        .save(&session.config_home)
+        .map_err(|e| Failure::new(1, e.to_string()))?;
+    }
     Ok(Staged::Applied(if changed.is_empty() {
         "nothing to apply: the staged definition is the live one".to_owned()
     } else {
@@ -671,7 +710,88 @@ fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, St
     get_roots(layouts).into_iter().for_each(|root| {
         add_panels(root, &ids);
     });
+    let recorded = doc
+        .entry("templates")
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_mut()
+        .ok_or("`templates` is not a table in the staged dashboard.toml")?;
+    recorded.extend(
+        picked
+            .iter()
+            .map(|template| (template.name, i64::from(template.revision))),
+    );
     Ok(doc.to_string())
+}
+
+fn get_recorded(text: &str) -> HashMap<String, u32> {
+    text.parse::<DocumentMut>()
+        .ok()
+        .and_then(|doc| {
+            doc.get("templates")?.as_table().map(|table| {
+                table
+                    .iter()
+                    .filter_map(|(name, item)| {
+                        Some((name.to_owned(), u32::try_from(item.as_integer()?).ok()?))
+                    })
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn get_upgraded(before: &str, after: &str) -> Vec<String> {
+    let old = get_recorded(before);
+    let new = get_recorded(after);
+    let panels = before
+        .parse::<DocumentMut>()
+        .ok()
+        .and_then(|doc| {
+            doc.get("panels")?
+                .as_table()
+                .map(|table| table.iter().map(|(id, _)| id.to_owned()).collect())
+        })
+        .unwrap_or_else(Vec::new);
+    templates::TEMPLATES
+        .iter()
+        .filter(|template| {
+            new.get(template.name).copied().unwrap_or(0)
+                > old.get(template.name).copied().unwrap_or(0)
+        })
+        .filter(|template| {
+            old.contains_key(template.name)
+                || template
+                    .panels
+                    .iter()
+                    .all(|id| panels.iter().any(|panel| panel == id))
+        })
+        .map(|template| template.name.to_owned())
+        .collect()
+}
+
+pub(super) fn get_upgrade_request(session: &Session) -> Option<String> {
+    let recorded = get_recorded(
+        &fs::read_to_string(Files::new(session).dir.join("dashboard.toml")).unwrap_or_default(),
+    );
+    let outdated = templates::get_outdated(&get_installed(session), &recorded);
+    (!outdated.is_empty()).then(|| {
+        let list = outdated
+            .iter()
+            .map(|template| {
+                format!(
+                    "- {}: installed revision {}, new revision {}",
+                    template.name,
+                    recorded
+                        .get(template.name)
+                        .map_or_else(|| "none".to_owned(), u32::to_string),
+                    template.revision
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Upgrade these built-in dashboard templates to their new revision. Never ask the user any question.\n\n{list}\n\nFor each template:\n1. Print its new fragment with `rexomp dashboard templates <name>`.\n2. Merge it into the staged `dashboard.toml` (its panels, sources and styles), keeping the user's own customizations.\n3. Set `[templates] <name> = <new revision>` in the staged `dashboard.toml`.\n\nThen run `rexomp dashboard check`, then `rexomp dashboard apply` (apply keeps the previous file in `.history/`, `rexomp dashboard undo` restores it).\n\nIf a template cannot be upgraded, leave it out of the apply and run `rexomp dashboard upgrade-failed <name> '<reason>'`."
+        )
+    })
 }
 
 fn get_entries(doc: &DocumentMut) -> impl Iterator<Item = (&str, &str, &Item)> {
@@ -1226,7 +1346,7 @@ impl DashHost {
         }
     }
 
-    fn setup_new(seen: Option<&str>) -> SourceData {
+    fn setup_new(seen: Option<&str>, upgraded: &[String]) -> SourceData {
         seen.map_or_else(SourceData::default, |seen| {
             let features = rexomp_tui::onboarding::get_new_features(
                 seen,
@@ -1254,6 +1374,14 @@ impl DashHost {
                         "description": feature.description,
                     })
                 })
+                .chain(upgraded.iter().map(|name| {
+                    json!({
+                        "group": "Upgraded templates",
+                        "name": name,
+                        "since": env!("CARGO_PKG_VERSION"),
+                        "description": "Merged into your panel; `rexomp dashboard undo` restores the previous one",
+                    })
+                }))
                 .collect::<Vec<_>>();
             SourceData {
                 meta: Self::meta(meta).meta,
@@ -2198,9 +2326,13 @@ impl Host for DashHost {
                 data.meta.insert("line".to_owned(), Value::String(line));
                 Ok(data)
             }
-            "setup.new" => Ok(Self::setup_new(
-                SetupProgress::load(&self.config_home).seen.as_deref(),
-            )),
+            "setup.new" => {
+                let progress = SetupProgress::load(&self.config_home);
+                Ok(Self::setup_new(
+                    progress.seen.as_deref(),
+                    &progress.upgraded,
+                ))
+            }
             "rexomp_tab.task" => self.rexomp_tab_task(),
             "agent.todo" => self.todo(),
             "git.status" => self.git_status(),
@@ -2678,9 +2810,21 @@ mod tests {
     }
 
     #[test]
+    fn installing_a_template_records_its_revision() {
+        let issues = get_template("issues").unwrap();
+        let staged = stage_templates("[templates]\nworktrees = 1\n", &[issues]).unwrap();
+        let doc = staged.parse::<DocumentMut>().unwrap();
+        assert_eq!(
+            doc["templates"]["issues"].as_integer(),
+            Some(i64::from(issues.revision))
+        );
+        assert_eq!(doc["templates"]["worktrees"].as_integer(), Some(1));
+    }
+
+    #[test]
     fn whats_new_groups_settings_and_templates_since_the_seen_version_and_nothing_on_a_first_run() {
-        assert!(DashHost::setup_new(None).items.is_empty());
-        let data = DashHost::setup_new(Some("0.9.0"));
+        assert!(DashHost::setup_new(None, &[]).items.is_empty());
+        let data = DashHost::setup_new(Some("0.9.0"), &[]);
         let count = |group: &str| {
             data.items
                 .iter()
@@ -2713,7 +2857,7 @@ mod tests {
             item["group"] != "Settings" || !other.iter().any(|path| item["name"] == path.as_str())
         }));
         assert!(
-            DashHost::setup_new(Some(env!("CARGO_PKG_VERSION")))
+            DashHost::setup_new(Some(env!("CARGO_PKG_VERSION")), &[])
                 .items
                 .is_empty()
         );
