@@ -18,7 +18,7 @@ pub struct PanelTemplate {
     sample: &'static str,
 }
 
-pub const TEMPLATES: [PanelTemplate; 3] = [
+pub const TEMPLATES: [PanelTemplate; 4] = [
     PanelTemplate {
         name: "issues",
         description: "Your issues from the built-in issues plugin: a section per Notion source, the repo's GitHub issues and the PRs awaiting your review",
@@ -45,6 +45,15 @@ pub const TEMPLATES: [PanelTemplate; 3] = [
         since: "1.0.0-rc.2",
         revision: 1,
         sample: include_str!("templates/actions.json"),
+    },
+    PanelTemplate {
+        name: "triggers",
+        description: "Your triggers: source → action, last run, seen count and the last error, and the files that do not load",
+        toml: include_str!("templates/triggers.toml"),
+        panels: &["triggers"],
+        since: "1.6.0",
+        revision: 1,
+        sample: include_str!("templates/triggers.json"),
     },
 ];
 
@@ -332,6 +341,42 @@ mod tests {
         assert_eq!(dash.key("a"), Some(send("/rx-ask")));
         assert_eq!(dash.key("e"), Some(Request::EditDashboard));
         assert_eq!(dash.key("s"), Some(send("/rx-config")));
+    }
+
+    #[test]
+    fn the_triggers_preview_shows_rows_and_load_errors_and_explains_the_feature_when_empty() {
+        let text = plain(
+            &get_template("triggers")
+                .unwrap()
+                .render_preview(130, 20, NOW)
+                .unwrap(),
+        );
+        let row = |id: &str| {
+            text.lines()
+                .find(|line| line.contains(id))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(
+            row("pr-reviews").contains("builtin:github.pr_review → spawn"),
+            "{text}"
+        );
+        assert!(row("pr-reviews").contains("14 seen"), "{text}");
+        assert!(
+            row("notion-tickets").contains("notion: 401 unauthorized"),
+            "{text}"
+        );
+        assert!(
+            row("slack").contains("unknown source builtin:slack.mentions"),
+            "{text}"
+        );
+        let mut dash = build_preview("triggers");
+        dash.set_data(
+            "builtin:triggers",
+            serde_json::from_str(r#"{ "items": [] }"#).unwrap(),
+        );
+        let screen = render_screen(&mut dash);
+        assert!(screen.contains("rexomp trigger set <id>"), "{screen}");
     }
 
     #[test]
