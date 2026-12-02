@@ -310,7 +310,7 @@ impl Scripts {
         }
         let value: Value = serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
         let base = runner
-            .run(&Cmd::new("git", GIT_TIMEOUT).cwd(root).args([
+            .run(&Cmd::git(GIT_TIMEOUT).cwd(root).args([
                 "rev-parse",
                 "--abbrev-ref",
                 "origin/HEAD",

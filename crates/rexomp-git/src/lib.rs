@@ -49,13 +49,7 @@ impl GitCli {
     }
 
     fn cmd(&self, repo: &Path, deadline: Duration) -> Cmd {
-        Cmd::new("git", deadline)
-            .arg("-C")
-            .arg(repo)
-            // Machine-readable output, no prompt, and reads never take the index lock.
-            .env("LC_ALL", "C")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
+        Cmd::git(deadline).arg("-C").arg(repo)
     }
 
     fn local<I, S>(&self, repo: &Path, args: I) -> Cmd

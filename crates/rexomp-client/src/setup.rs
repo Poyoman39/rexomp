@@ -214,7 +214,7 @@ impl Detect {
         if files.is_empty() {
             return files;
         }
-        let tracked = Cmd::new("git", deadline)
+        let tracked = Cmd::git(deadline)
             .cwd(root)
             .args(["ls-files", "--"])
             .args(&files);
@@ -272,7 +272,7 @@ impl ScriptTrial<'_> {
         let base = std::env::temp_dir().join(format!("rexomp-init-test-{}", std::process::id()));
         let worktree = base.join(self.project);
         fs::create_dir_all(&base)?;
-        let add = Cmd::new("git", self.git_deadline)
+        let add = Cmd::git(self.git_deadline)
             .cwd(self.root)
             .args(["worktree", "add", "--quiet", "--detach"])
             .arg(&worktree)
@@ -292,13 +292,13 @@ impl ScriptTrial<'_> {
                 ..trial
             });
         }
-        let remove = Cmd::new("git", self.git_deadline)
+        let remove = Cmd::git(self.git_deadline)
             .cwd(self.root)
             .args(["worktree", "remove", "--force"])
             .arg(&worktree);
         let _ = runner.run(&remove);
         let _ = fs::remove_dir_all(&base);
-        let prune = Cmd::new("git", self.git_deadline)
+        let prune = Cmd::git(self.git_deadline)
             .cwd(self.root)
             .args(["worktree", "prune"]);
         let _ = runner.run(&prune);
