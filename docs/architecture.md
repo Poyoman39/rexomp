@@ -448,12 +448,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
 
 ### 6.6 Migration from eclips
 
-`rexomp import eclips` runs automatically and non-destructively on a project's first launch when `~/.local/state/eclips/<p>/` exists. The eclips dir is never modified.
-
-- `sessions/<slug>.md` → `summaries/<slug>.md`, unchanged.
-- `briefs/*` → `briefs/*`.
-- `workers.json` wrapped entries → `work/done/<week>.md` lines, generated.
-- `memory.md` → `knowledge/eclips-memory.md`, kept verbatim, plus an inbox message `kind: "proposal"`: "split eclips-memory.md into decisions, knowledge, requirements and open questions, then remove it". The split needs judgment, so the master does it once.
+eclips support was removed after the cutover; Jonas was its only user.
 
 ### 6.7 Extension points
 
@@ -636,7 +631,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
 | `rexomp memory get/put/rm/mv` | §6.5 | new |
-| `rexomp import eclips` and `rexomp import rexomp09` | §6.6, §12.6 | new |
+| `rexomp import rexomp09` | §12.6 | new |
 | `rexomp doctor [--json] [--reset-tty]` | One read-only pass, each probe with its own deadline, side by side (about 1 s at worst, core down or hung): versions (rexomp, omp, the Rex CLI), install kind (release receipt or dev) with update channel and auto-update state; core status (as `core status`); every plugin's state (running, stopped, crashed, broken by the breaker, not loaded, disabled) with why one is not loaded (manifest error, API major, command missing, not installed) and a crashed plugin's last stderr line; the last 20 `warn`/`error` lines of `core.log`; the config files loaded and invalid values (`file:line:col`); whether the terminal was left raw, with the `--reset-tty` hint; the state, config, log and socket paths. `--json` for machines. Exit 0 when healthy, 1 when something is wrong now (rejected intents and the last error are shown, not counted). `--reset-tty` puts a terminal left raw back (echo, line editing, cursor, main screen) and changes nothing else | new |
 | `rexomp core status` | Pending intents (count, oldest age), rejected intents, core pid and version, last crash and log tail; works with the core down | new |
 
@@ -1140,14 +1135,6 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
 
 ### 12.6 Imports
 
-- `rexomp import eclips [--project <name|path>] [--dry-run]` (automatic on first launch, non-destructive):
-  - `workers.json` maps one-to-one, with `status`, `result` and `links: []`;
-  - `master.json` → `masters.json` (a dead master record keeps `omp_session_file` for resume);
-  - `panes.json` rows are dropped (they are ephemeral);
-  - `workers/<slug>.session` → `workers[].omp_session_file`;
-  - memory as in §6.6;
-  - `~/.config/eclips/config` `user_name` and `language` → printed as a TOML snippet to paste. Nothing is written into the user's config.
-  - `~/.config/eclips/projects/<p>/*.sh` are not copied: the setup agent (`/rx-config`) offers them and writes them with `rexomp project script set --from`.
 - `rexomp import rexomp09`: for each worktree with `git config branch.<b>.rexomp-*`, create an `active` worker:
   - the description becomes the brief;
   - `rexomp-ticket` becomes a `links[]` entry with source `url`;
@@ -2253,7 +2240,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
    - Zed `.zed/tasks.json`, Zed's user `tasks.json` (`$XDG_CONFIG_HOME/zed/tasks.json`, suggested for `worktree.tasks.zed_tasks`) and the worktree directory;
    - the default branch;
    - `gh auth status`;
-   - eclips or rexomp 0.x state to import.
+   - rexomp 0.x state to import.
 3. **Steps**, in order (step names are these exact strings):
    - `settings`: the scalar config keys (kinds Str, Bool, Enum; Int, lists, tables and plugins are left to `/rx-config`). Bool toggles, Enum cycles its values, Str is typed inline. Each change is written at once through the `rexomp config set` path (global scope, validated, with history). A dim line under the list shows the selected key's schema description, and its values for an Enum.
    - `templates`: the built-in dashboard templates, with an instant live preview of the highlighted one by the real renderer. The picked fragments are written through the dashboard staging, `check` and `apply` path with history (§18.6). A template whose command sources fail their dry run is left staged and handed to the dashboard agent to fill the user values.
@@ -2286,7 +2273,7 @@ All unit tests are fast: no sleeps, a `Clock` trait, no real subprocesses.
 | Layer | What | How |
 |---|---|---|
 | `domain` | reducer, layout planner, spawn and wrap state machines (including resume after each step), naming (slug, type, title, sentenceCase), activity fallback, width helpers, deploy JSON → records, dashboard expression language | plain unit tests; `proptest` for layout invariants (§13.6) |
-| `store` / `memory` | atomic writes, journal replay, intents drain, migrations N→N+1 with fixtures, 3-way merge and conflicts, eclips and rexomp09 imports | tempdir fixtures |
+| `store` / `memory` | atomic writes, journal replay, intents drain, migrations N→N+1 with fixtures, 3-way merge and conflicts, rexomp09 import | tempdir fixtures |
 | ports | porcelain-v2 parsing, `rex` JSON fixtures (captured from the real Rex), gh JSON | fixture files; `FakeRex`, `FakeGit`, `FakeGh` |
 | `core` | inbox exactly-once (two fake masters, crash between claim and send), two cores racing on the lock, plugin timeout, crash and circuit breaker, hook guarantees (§16.4) | in-process with fakes and a scripted fake plugin |
 | `pty` | signal defaults (child sees SIGINT), SIGWINCH propagation, exit codes 129 and 143, owner death → HUP | real pty, with `sh -c` children; runs in about 1 s |
@@ -2492,7 +2479,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | OQ-11 | Plugin permissions are not a sandbox | No OS sandbox planned | Document plugins as trusted code; repo plugins need user-config enablement |
 | OQ-12 | ~~Service pane after exit~~ **closed** | — | Decided: stays 15 s, any key closes it |
 | OQ-13 | ~~Dev-server port allocation for parallel worktrees~~ **deferred** | Open in rexomp `open-questions.md` | Deferred after 1.0, signed off by Jonas; then: a `pre_spawn` hook plus an env var `PORT` from a per-project pool |
-| OQ-14 | ~~Model role names~~ **closed** | — | Decided: `@rexomp`, `@rexomp-worker`, `@rexomp-ask`; the eclips import prints the mapping |
+| OQ-14 | ~~Model role names~~ **closed** | — | Decided: `@rexomp`, `@rexomp-worker`, `@rexomp-ask` |
 | OQ-15 | Rex `program_status` change event name and payload | Only the method is verified | Confirm in phase 3 with `rex events -s S --json` |
 | OQ-16 | ~~omp transcript contains the ping text verbatim~~ **closed** | Verified in phase 5 on omp 19.4.0: a `sendUserMessage` ping is in the session jsonl with its `REXOMP-PING <id>` marker | Recovery searches the transcript as designed (§6.4) |
 | OQ-17 | ~~Session label~~ **closed** | — | Decided: `<project>` |
