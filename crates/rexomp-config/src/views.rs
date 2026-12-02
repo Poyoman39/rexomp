@@ -32,9 +32,9 @@ pub struct Models {
     pub master: String,
     pub worker: String,
     pub ask: String,
-    /// The setup agent; falls back to the ask model when omp lacks this role.
+    /// The setup agent; falls back to omp's default model when omp lacks this role.
     pub setup: String,
-    /// The dashboard agent; falls back to the ask model too.
+    /// The dashboard agent; falls back to omp's default model too.
     pub dashboard: String,
 }
 
