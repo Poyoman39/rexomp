@@ -189,6 +189,18 @@ impl Launch {
         role: Role,
         vars: &[(&str, String)],
     ) -> Failure {
+        let (program, mut command) = Self::command(ctx, omp, cwd, role, vars);
+        let error = command.exec();
+        Failure::new(1, format!("cannot run {program}: {error}"))
+    }
+
+    fn command(
+        ctx: &Ctx<'_>,
+        omp: Vec<String>,
+        cwd: &Path,
+        role: Role,
+        vars: &[(&str, String)],
+    ) -> (String, std::process::Command) {
         let argv = AgentCommand::from_env(omp);
         let bin = ctx.env.bin.display().to_string();
         let path = match (ctx.env.bin.parent(), std::env::var("PATH")) {
@@ -211,8 +223,7 @@ impl Launch {
         for (key, value) in vars {
             command.env(key, value);
         }
-        let error = command.exec();
-        Failure::new(1, format!("cannot run {}: {error}", argv[0]))
+        (argv[0].clone(), command)
     }
 }
 
@@ -377,7 +388,7 @@ impl MasterCli {
         }
         // Display-only lines for the master (§20.3): a receipt warning, what's new.
         let notices = UpdateCli::notices(&session.config, &session.config_home).join("\n");
-        Err(Launch::exec(
+        let (program, mut command) = Launch::command(
             ctx,
             omp,
             &ctx.root,
@@ -386,7 +397,23 @@ impl MasterCli {
                 ("REXOMP_INBOX_ON_OPEN", on_open),
                 ("REXOMP_NOTICES", notices),
             ],
-        ))
+        );
+        let status = rexomp_exec::Attached::status(&mut command)
+            .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
+        if let Ok(state) = ctx.state() {
+            for pane in state.panes.iter().filter(|pane| pane.anchor == block) {
+                let _ = ctx.rex.block_close(&pane.block);
+            }
+        }
+        println!("rexomp: run `rexomp resume` to resume this session");
+        let code = {
+            use std::os::unix::process::ExitStatusExt;
+            status
+                .code()
+                .or_else(|| status.signal().map(|signal| 128 + signal))
+                .unwrap_or(1)
+        };
+        Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
     }
 
     /// The memory index and the work in flight, appended to the master's prompt (§6.3).
