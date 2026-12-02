@@ -7,19 +7,22 @@ title_style = "bold light-magenta"
 sort = [{ field = "created_at", order = "asc" }]
 group_by = "group"
 groups = ["Working", "Waiting", "Finished", "Open", "No tab", "Removing"]
-row_action = { action = "jump", target = "{worker}", when = "status != 'removing'" }
+row_action = [
+  { action = "jump", target = "{worker}", when = "status != 'removing' && tab != 'closed'" },
+  { action = "run", command = ["rexomp", "respawn", "{slug}"], when = "status != 'removing' && tab == 'closed'" },
+]
 height = { min = 4, max = "rows", priority = 3 }
 columns = [
   { field = "branch", style = { by = "status", map = { removing = "dark-gray" }, default = "light-green" }, parts = [{ text = "  {branch}", style = "bold" }, { text = "{task| · }", style = "dark-gray" }, { text = "{task}", style = "light-yellow" }], flex = 1, max = "content", protect = 20, min = 8 },
   { field = "files", parts = [{ text = "{files| {files}}", style = "dark-gray" }, { text = "{files| +{added}}", style = "green dim" }, { text = "{files| -{deleted}}", style = "red dim" }], drop = 2 },
-  { field = "usage", parts = [{ text = "{usage| {usage}}", style = "gray" }], drop = 1 },
-  { field = "behind", parts = [{ text = "{behind| ↓{behind}}", style = "yellow" }] },
 ]
 buttons = [
   { key = "t", label = "Open tab", kind = "tab", row = true, action = "jump", target = "{worker}", when = "status != 'removing' && tab != 'closed'" },
   { key = "t", label = "Respawn", kind = "tab", row = true, action = "run", command = ["rexomp", "respawn", "{slug}"], when = "status != 'removing' && tab == 'closed'" },
-  { key = "z", label = "Open in Zed", kind = "editor", row = true, action = "open_editor", target = "{worktree}" },
-  { key = "b", label = "Rebase", kind = "rebase", row = true, action = "send_to_agent", target = "{block}", text = "Rebase this branch on {base} and resolve any conflicts.", when = "behind > 0", confirm = "Ask the agent of {branch} to rebase on {base} ({behind} commits behind)?" },
+  { key = "e", label = "Open in Zed", kind = "editor", row = true, action = "open_editor", target = "{worktree}" },
+  { key = "p", label = "Open PR", kind = "pr", row = true, action = "run", command = ["gh", "pr", "view", "--web", "{branch}"], when = "pr_state != null" },
+  { key = "b", label = "Rebase", kind = "rebase", row = true, action = "send_to_agent", target = "{block}", text = "Rebase this branch on {base} and resolve any conflicts.", when = "behind > 0 && tab != 'closed'", confirm = "Ask the agent of {branch} to rebase on {base} ({behind} commits behind)?" },
   { key = "n", label = "New worktree", kind = "new", action = "send_to_master", text = "The user wants a new worker: ask them what it should do, then spawn it." },
-  { key = "d", label = "Remove", kind = "remove", row = true, action = "send_to_agent", target = "{block}", text = "/rx-wrap cancelled", confirm = "Wrap {branch} as cancelled?" },
+  { key = "d", label = "Remove", kind = "remove", row = true, action = "send_to_agent", target = "{block}", text = "/rx-wrap cancelled", when = "tab != 'closed'", confirm = "Wrap {branch} as cancelled?" },
+  { key = "d", label = "Remove", kind = "remove", row = true, action = "send_to_master", text = "The user wants to remove the worker {slug} (branch {branch}) as cancelled: wrap it.", when = "tab == 'closed'", confirm = "Wrap {branch} as cancelled?" },
 ]
