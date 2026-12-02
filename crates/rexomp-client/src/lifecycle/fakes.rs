@@ -191,6 +191,13 @@ impl Rex for FakeRex {
             windows: Vec::new(),
         })
     }
+    fn session_rename(&self, session: &str, label: &str) -> PortResult<()> {
+        self.renamed
+            .lock()
+            .unwrap()
+            .push((session.to_owned(), label.to_owned()));
+        Ok(())
+    }
     fn block_ls(&self, _: &str) -> PortResult<Vec<Block>> {
         self.up()?;
         Ok(self

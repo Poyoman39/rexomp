@@ -352,6 +352,9 @@ impl MasterCli {
         let _ = super::shared::Shared::nudge_core(ctx.dir, true);
         let _ = ctx
             .rex
+            .session_rename(&master.rex_session, &format!("{} - rexomp", ctx.project));
+        let _ = ctx
+            .rex
             .window_rename(&master.rex_session, &master.window, "rexomp - master");
         let _ = ctx.rex.block_rename(&block, "rexomp:master");
         if SetupProgress::load(&session.config_home).seen.is_none()

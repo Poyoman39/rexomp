@@ -227,6 +227,7 @@ pub struct AppClient {
 pub trait Rex {
     fn block_inspect(&self, block: &str) -> PortResult<BlockPlace>;
     fn session_inspect(&self, session: &str) -> PortResult<SessionInfo>;
+    fn session_rename(&self, session: &str, label: &str) -> PortResult<()>;
     fn block_ls(&self, session: &str) -> PortResult<Vec<Block>>;
     fn window_new(&self, session: &str, terminal: &Terminal) -> PortResult<Created>;
     fn window_rename(&self, session: &str, window: &str, label: &str) -> PortResult<()>;

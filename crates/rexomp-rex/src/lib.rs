@@ -133,6 +133,11 @@ impl Rex for RexCli {
         self.json(&cmd, Parse::session)
     }
 
+    fn session_rename(&self, session: &str, label: &str) -> PortResult<()> {
+        self.run(&self.cmd(["session", "rename", session, label]))
+            .map(drop)
+    }
+
     fn block_ls(&self, session: &str) -> PortResult<Vec<Block>> {
         let cmd = self.cmd(["block", "ls", "-s", session, "--json", "--short=false"]);
         self.json(&cmd, Parse::blocks)
