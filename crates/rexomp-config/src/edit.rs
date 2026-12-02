@@ -237,7 +237,7 @@ impl<'a> ConfigEdit<'a> {
         }
         let mut table = Table::new();
         // In schema order, so every entry reads the same.
-        for (name, kind, _, _) in fields {
+        for (name, kind, _, _, _) in fields {
             let Some(value) = object.get(*name) else {
                 continue;
             };

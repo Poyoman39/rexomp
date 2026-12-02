@@ -569,3 +569,22 @@ fn render_shows_origins_and_redacts_secrets() {
     assert!(shown.contains("regions = [\"eu\", \"us\"]"), "{shown}");
     assert!(!shown.contains("t0p"));
 }
+
+#[test]
+fn render_defaults_stamps_the_version_describes_each_key_and_loads_cleanly() {
+    let shown = render_defaults();
+    assert!(
+        shown.starts_with(&format!("v = \"{}\"\n", version::current())),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "[user]\n# Your name as the agents address you; defaults to \"the user\".\nname = \"the user\"\n"
+        ),
+        "{shown}"
+    );
+    assert!(shown.contains("[ui.screensaver]\n"), "{shown}");
+    assert!(shown.contains("\n# color_theme =\n"), "{shown}");
+    let loaded = load(&MemFiles::default().with(GLOBAL, &shown), &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+}

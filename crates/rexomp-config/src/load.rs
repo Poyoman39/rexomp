@@ -187,7 +187,7 @@ fn timed_out(sources: &Sources, deadline: Duration) -> Loaded {
     }
 }
 
-fn defaults(diagnostics: &mut Vec<Diagnostic>) -> Tree {
+pub(crate) fn defaults(diagnostics: &mut Vec<Diagnostic>) -> Tree {
     let mut check = Check {
         layer: Layer::Defaults,
         text: DEFAULTS,

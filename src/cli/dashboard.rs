@@ -2372,29 +2372,16 @@ impl Host for DashHost {
                     Err(out.stderr.trim().to_owned())
                 }
             }
-            Request::OpenEditor(path) => {
-                let editor = self.editor.as_ref().map_err(Clone::clone)?;
-                let (program, args) = editor.argv.split_first().ok_or("no editor.command")?;
-                let args: Vec<&str> = args
-                    .iter()
-                    .map(String::as_str)
-                    .chain(std::iter::once(path.as_str()))
-                    .collect();
-                Detached::spawn(
-                    Path::new(program),
-                    args,
-                    &[],
+            Request::OpenEditor(path) => self
+                .editor
+                .as_ref()
+                .map_err(Clone::clone)?
+                .open(
+                    Path::new(path),
                     &self.run_cwd(),
                     &self.dir.logs().join("editor.log"),
                 )
-                .map_err(|e| {
-                    format!(
-                        "{program}: {e}; fix it with {}",
-                        rexomp_client::editor::Editor::FIX
-                    )
-                })?;
-                Ok(Some(format!("Opened {path} in {}", editor.name)))
-            }
+                .map(Some),
             Request::Quit => Ok(None),
             Request::Plugin {
                 action,

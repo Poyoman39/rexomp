@@ -1,8 +1,12 @@
 //! The merged tree as TOML, optionally with each value's origin as a trailing comment.
 
 use std::fmt::Write;
+use std::iter;
 
-use crate::tree::{Node, Tree, Value};
+use crate::load;
+use crate::schema::{Fields, Kind, ROOT};
+use crate::tree::{self, Node, Tree, Value};
+use crate::version;
 
 /// Values under keys that look secret are replaced, so the output is safe to paste.
 const SECRET_HINTS: &[&str] = &["token", "secret", "password", "key"];
@@ -11,6 +15,42 @@ pub fn render(tree: &Tree, origins: bool) -> String {
     let mut out = String::new();
     section(&mut out, tree, &mut Vec::new(), origins);
     out
+}
+
+pub fn render_defaults() -> String {
+    let tree = load::defaults(&mut Vec::new());
+    let header = format!("v = {}\n\n", toml::Value::String(version::current()));
+    build_sections(&[], header, ROOT, &tree).join("\n")
+}
+
+fn build_sections(path: &[&str], header: String, fields: Fields, tree: &Tree) -> Vec<String> {
+    let leaves: String = fields
+        .iter()
+        .filter(|(_, kind, _, _, _)| !matches!(kind, Kind::Table(_)))
+        .map(|(name, _, _, _, description)| build_leaf(path, name, description, tree))
+        .collect();
+    let nested = fields.iter().flat_map(|(name, kind, _, _, description)| {
+        let child: Vec<&str> = path.iter().copied().chain(iter::once(*name)).collect();
+        match kind {
+            Kind::Table(fields) => build_sections(
+                &child,
+                format!("# {description}\n[{}]\n", child.join(".")),
+                fields,
+                tree,
+            ),
+            _ => Vec::new(),
+        }
+    });
+    iter::once(header + &leaves).chain(nested).collect()
+}
+
+fn build_leaf(path: &[&str], name: &str, description: &str, tree: &Tree) -> String {
+    let full: Vec<&str> = path.iter().copied().chain(iter::once(name)).collect();
+    let line = tree::get(tree, &full).map_or_else(
+        || format!("# {name} ="),
+        |node| format!("{name} = {}", inline(&node.value)),
+    );
+    format!("# {description}\n{line}\n")
 }
 
 fn section(out: &mut String, table: &Tree, path: &mut Vec<String>, origins: bool) {
