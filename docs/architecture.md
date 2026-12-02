@@ -572,35 +572,35 @@ Each step reports `wrap refused at <step>: <reason>; no ping sent` (Spec lesson 
    - Unpushed = `git log --oneline HEAD --not --remotes` (or `base..HEAD` with no remote).
      - Skipped when `gh pr view <branch> --json state` says `MERGED` (by branch, never HEAD; Spec lesson 9).
      - If gh fails and commits look unpushed: exit 2 with `could not confirm the PR is merged (gh: <err>); retry or push`.
-   - If the worktree is already gone: check the local branch for unpushed commits and print `already gone; finishing the interrupted wrap`.
+   - If the worktree is already gone, or half removed (the path exists without `<wt>/.git`): check the local branch for unpushed commits from the root and print `already gone; finishing the interrupted wrap`.
 6. `pre_wrap` hooks (§16.4), with a 5 s deadline each:
    - A veto `{reason, guide?}` gives exit 2, with the guide printed for the agent. This replaces rexomp's `on_finish.require/guide`.
    - A required hook that fails or times out gives exit 2 with `hook <id> did not answer`.
    - A non-required one is skipped with a warning.
 7. Queue `WrapStarted{slug, result}`, so the result is stored for a resumed run.
 8. Close every child pane anchored at the worker block: services, init, subagent views. Services get the runner's stop escalation (§15.3, at most 5 s), so their processes leave the worktree. Errors are ignored.
-9. `cd <root>`, then `git worktree remove <wt>`. **Never `--force`.**
-   - Failure → exit 1: `worktree remove failed: <stderr>; no ping sent, pane left open`.
 
 ### 8.3 Point of no return
 
-It is reached when `worktree remove` succeeds, or when the worktree was already gone.
+It is reached once every check above passed, the result is stored and the child panes are closed. The worktree is still there: nothing is lost, since the checks proved it holds no uncommitted or unpushed work.
 
 - Queue `WrapCommitted{slug, result, at, steps: [...]}`.
 - From here every step is **best effort, idempotent, and recorded** in `wrap.steps_done`. A failed step prints `wrap step failed: X (continuing)`.
-- The core resumes pending steps after a crash, and so does any later `rexomp wrap --slug S` (P9).
+- The core resumes pending steps after a crash, and so does any later `rexomp wrap --slug S` (P9). A wrap committed before the worktree step existed resumes it as a no-op, the worktree being already gone.
+- The ping never waits for filesystem cleanup: a worktree removal that is slow or fails cannot keep the master from hearing of the wrap.
 
 | # | Step | Detail |
 |---|---|---|
-| 1 | Leftovers | `rm -rf` only if the path equals exactly the recorded worktree path, is not the root by realpath, and is inside the location policy's parent dir. Then `git worktree prune`. (Spec lesson 16) |
-| 2 | Branch | `git branch -D <branch>` if it exists, **only for a branch rexomp created** (`branch_preexisting` false; a local branch made to track a remote-only branch counts as created). A reused local branch is the user's and is kept. The remote branch is always kept. |
-| 3 | State cleanup | Remove `inits/<slug>`, terms owned by the slug, handoffs and pane rows anchored at the block. Move the brief to `summaries/archive/<slug>.brief.md`. |
-| 4 | Registry | `status=wrapped, wrapped_at, result` |
-| 5 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` (the `— PR #N` part only when the branch has a PR) to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
-| 6 | Ping | Inbox message `kind: "wrap"` (§6.4) |
-| 7 | `post_wrap` hooks | 10 s deadline each, logged. This is where tracker transitions run, for example the Notion plugin setting a status. |
-| 8 | sync-main | Run by the core, or by a detached `rexomp sync-main` (Spec lesson 15) |
-| 9 | Close own pane | Last: `rex block close <worker block>`, which closes the tab with it. When run from the main checkout, close the worker block if it is still alive. |
+| 1 | Registry | `status=wrapped, wrapped_at, result` |
+| 2 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` (the `— PR #N` part only when the branch has a PR) to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
+| 3 | Ping | Inbox message `kind: "wrap"` (§6.4) |
+| 4 | Worktree | When the recorded path exists, and passes the Leftovers guard: rename it to `<parent>/.rexomp-trash/<slug>-<millis>` (same filesystem, instant), `git worktree prune` in the root, then a detached `rm -rf` of the trash dir, logged to `logs/trash.log`. **Never `git worktree remove --force`.** A failed rename fails the step. |
+| 5 | Leftovers | `rm -rf` only of a directory git no longer knows as a worktree (no `<wt>/.git`), and only if the path equals exactly the recorded worktree path, is not the root by realpath, and is inside the location policy's parent dir. Then `git worktree prune`. (Spec lesson 16) |
+| 6 | Branch | `git branch -D <branch>` if it exists, **only for a branch rexomp created** (`branch_preexisting` false; a local branch made to track a remote-only branch counts as created). A reused local branch is the user's and is kept. The remote branch is always kept. After the worktree step: git refuses to delete a branch checked out in a worktree. |
+| 7 | State cleanup | Remove `inits/<slug>`, terms owned by the slug, handoffs and pane rows anchored at the block. Move the brief to `summaries/archive/<slug>.brief.md`. |
+| 8 | `post_wrap` hooks | 10 s deadline each, logged. This is where tracker transitions run, for example the Notion plugin setting a status. |
+| 9 | sync-main | Run by the core, or by a detached `rexomp sync-main` (Spec lesson 15) |
+| 10 | Close own pane | Last: `rex block close <worker block>`, which closes the tab with it. When run from the main checkout, close the worker block if it is still alive. |
 
 Only the summary, the registry entry, the done-log line and memory outlive a wrap.
 
@@ -819,25 +819,22 @@ sequenceDiagram
   else timeout
     CLI->>CLI: warn, continue
   end
-  CLI->>Git: status --porcelain / unpushed
+  CLI->>Git: status --porcelain / unpushed (worktree without .git: branch from the root)
   CLI->>Pl: pre_wrap (5 s each, veto → exit 2)
   CLI->>FS: append intent WrapStarted
   CLI->>Rex: close child panes (effect)
-  CLI->>Git: worktree remove (no --force)
-  alt fails
-    CLI-->>W: exit 1 "no ping sent, pane left open"
-  else PONR
-    CLI->>FS: append intent WrapCommitted (records the removal)
-    loop best-effort, each step = effect + intent StepDone
-      CLI->>Git: prune, branch -D
-      CLI->>FS: intents: cleanup, registry wrapped, done-log line
-      CLI->>FS: ping: inbox/new/<ulid>.json (create-only)
-      CLI--)Pl: post_wrap (10 s, logged, via core or in-client)
-      CLI--)Core: sync-main (core, or detached `rexomp sync-main`)
-    end
-    CLI--)Core: intents.kick (if reachable)
-    CLI->>Rex: block close own block (last)
+  CLI->>FS: append intent WrapCommitted (PONR)
+  loop best-effort, each step = effect + intent StepDone
+    CLI->>FS: intents: registry wrapped, done-log line
+    CLI->>FS: ping: inbox/new/<ulid>.json (create-only)
+    CLI->>Git: rename worktree to .rexomp-trash, prune, detached rm -rf
+    CLI->>Git: branch -D
+    CLI->>FS: intents: cleanup
+    CLI--)Pl: post_wrap (10 s, logged, via core or in-client)
+    CLI--)Core: sync-main (core, or detached `rexomp sync-main`)
   end
+  CLI--)Core: intents.kick (if reachable)
+  CLI->>Rex: block close own block (last)
 ```
 
 ### 10.7 Respawn
