@@ -1989,6 +1989,7 @@ columns = [                                   # table/list only
 ]
 keys = { c = { action = "refresh" } }         # panel-local keys
 row_action = { action = "jump", target = "{row.worker}" }     # Enter / double-click on a row / its number key
+# row_action may be a list of actions: a row gets the first one whose `when` holds, none when no `when` holds.
 row_keys = "digits"                           # digits | "d" (d1–d9) | none
 
 # Command source: any executable printing JSON (§18.4).

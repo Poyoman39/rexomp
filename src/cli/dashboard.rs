@@ -852,7 +852,7 @@ footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused
 keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
 root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \"fill\" | N columns | {{ pct, min, max, fit = \"width - need\" }}.\n\n\
 [panels.<id>] title, widget, source, filter (expr), sort = [{{field, order = asc|desc}}], height = {{ min, max = N|\"rows\"|\"rows+N\", priority }}, \
-number_rows, row_keys = digits|d|none, row_action, keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
+number_rows, row_keys = digits|d|none, row_action (one action, or a list: the first whose `when` holds), keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
 overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
 filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \

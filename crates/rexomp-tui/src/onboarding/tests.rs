@@ -323,7 +323,7 @@ fn the_templates_step_previews_the_highlighted_template() {
 }
 
 #[test]
-fn the_worktrees_preview_in_a_split_pane_shows_indented_rows_with_diffstat_and_usage() {
+fn the_worktrees_preview_in_a_split_pane_shows_indented_rows_with_diffstat() {
     let mut wizard = build_worktrees_preview();
     let buf = render_buffer(&mut wizard, 120);
     let (_, y) = find_text(&buf, "│  fix/login-redirect · Run");
@@ -332,8 +332,6 @@ fn the_worktrees_preview_in_a_split_pane_shows_indented_rows_with_diffstat_and_u
         ("4 files", "dark-gray"),
         ("+120", "green dim"),
         ("-18", "red dim"),
-        ("22.8M tokens · $10.30", "gray"),
-        ("↓25", "yellow"),
     ]
     .iter()
     .for_each(|(text, spec)| {

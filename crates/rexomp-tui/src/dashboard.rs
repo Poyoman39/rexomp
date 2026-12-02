@@ -884,6 +884,19 @@ impl Dashboard {
         })
     }
 
+    fn holds(
+        &self,
+        spec: &ActionSpec,
+        row: Option<&Record>,
+        data: &SourceData,
+        now: u64,
+    ) -> bool {
+        spec.when.as_ref().is_none_or(|when| {
+            let when = Template::render(when, &self.vars(Some(data), row, now, 0));
+            Expr::parse(&when).is_ok_and(|e| e.eval(&Either { row, data }).truthy())
+        })
+    }
+
     /// An action bound to a row (or to the panel when `row` is `None`), its templates filled.
     fn bind(
         &self,
@@ -892,14 +905,10 @@ impl Dashboard {
         data: &SourceData,
         now: u64,
     ) -> Option<Bound> {
-        let vars = self.vars(Some(data), row, now, 0);
-        if let Some(when) = &spec.when {
-            let when = Template::render(when, &vars);
-            let holds = Expr::parse(&when).is_ok_and(|e| e.eval(&Either { row, data }).truthy());
-            if !holds {
-                return None;
-            }
+        if !self.holds(spec, row, data, now) {
+            return None;
         }
+        let vars = self.vars(Some(data), row, now, 0);
         let fill = |text: &Option<String>| {
             text.as_deref()
                 .map(|t| Template::render(t, &vars))
@@ -1145,7 +1154,8 @@ impl Dashboard {
                 line,
                 bound: panel
                     .row_action
-                    .as_ref()
+                    .iter()
+                    .find(|spec| self.holds(spec, Some(row), &data, now))
                     .and_then(|spec| self.bind(spec, Some(row), &data, now)),
                 keyed: true,
                 heading: false,
@@ -1252,7 +1262,8 @@ impl Dashboard {
                 );
                 let bound = panel
                     .row_action
-                    .as_ref()
+                    .iter()
+                    .find(|spec| self.holds(spec, Some(row), data, now))
                     .and_then(|spec| self.bind(spec, Some(row), data, now));
                 Row {
                     keyed: bound.is_some(),
