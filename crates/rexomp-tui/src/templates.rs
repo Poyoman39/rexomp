@@ -48,11 +48,11 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
     },
     PanelTemplate {
         name: "triggers",
-        description: "Your triggers: id → action, next run countdown, events fired this session, last run, seen count and the last error, and the files that do not load",
+        description: "Your triggers: id → action, next run countdown, events fired this session and the last error, and the files that do not load",
         toml: include_str!("templates/triggers.toml"),
         panels: &["triggers"],
         since: "1.6.0",
-        revision: 2,
+        revision: 3,
         sample: include_str!("templates/triggers.json"),
     },
 ];
@@ -361,7 +361,7 @@ mod tests {
         assert!(!row("pr-reviews").contains("builtin:"), "{text}");
         assert!(row("pr-reviews").contains("next in 1m"), "{text}");
         assert!(row("pr-reviews").contains("3 fired"), "{text}");
-        assert!(row("pr-reviews").contains("14 seen"), "{text}");
+        assert!(!row("pr-reviews").contains("seen"), "{text}");
         assert!(!row("notion-tickets").contains("fired"), "{text}");
         assert!(
             row("notion-tickets").contains("notion: 401 unauthorized"),
