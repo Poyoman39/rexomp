@@ -48,7 +48,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
 
-- **Guided first run.** Onboarding walks you through settings and dashboard templates, and a what's new panel shows what a new version added.
+- **Optional onboarding.** The first launch runs on defaults and offers `rexomp onboard`, which walks you through settings, dashboard templates and theme; a what's new panel shows what a new version added.
 
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
 

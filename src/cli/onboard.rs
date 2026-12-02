@@ -209,7 +209,7 @@ fn to_text(value: &Value) -> Option<String> {
     }
 }
 
-fn save_seen(session: &Session) -> std::io::Result<()> {
+pub(super) fn save_seen(session: &Session) -> std::io::Result<()> {
     SetupProgress {
         seen: Some(VERSION.to_owned()),
         done: Vec::new(),

@@ -37,7 +37,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releas
 
 rexomp 0.16 installs 1.0 like any other update. Afterwards:
 
-- the first 1.0 launch goes through onboarding (settings and dashboard templates), as a fresh install does;
+- the first 1.0 launch opens on defaults and, as for a fresh install, shows one line offering onboarding (`rexomp onboard`: settings, dashboard templates and theme);
 - 0.x commands keep working where 1.0 has an equivalent (`doctor`, `setup`, `view`, `update` run the same command, `repair` runs `rexomp`); the others print one line saying what replaces them;
 - 0.x's files (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) and its tables in `config.toml` are left untouched and ignored.
 

@@ -222,17 +222,17 @@ impl UpdateCli {
 
     /// The master's one-line notices: a receipt warning, then what's new (§19's `setup.new`).
     pub fn notices(config: &Config, config_home: &Path) -> Vec<String> {
-        let mut notices: Vec<String> = Self::at_launch(config).into_iter().collect();
-        let seen = SetupProgress::load(config_home).seen;
-        if let Some(seen) = seen.as_deref() {
-            let count = Self::new_features(seen).len();
-            if count > 0 {
-                notices.push(format!(
+        let news = match SetupProgress::load(config_home).seen.as_deref() {
+            None => Some(format!(
+                "Welcome to rexomp {VERSION}: it runs on defaults. `rexomp onboard --pane` goes through the settings, dashboard templates and theme."
+            )),
+            Some(seen) => Some(Self::new_features(seen).len())
+                .filter(|count| *count > 0)
+                .map(|count| format!(
                     "rexomp {VERSION}: {count} new since {seen}. The dashboard's what's new panel lists them (o goes through them, x dismisses)."
-                ));
-            }
-        }
-        notices
+                )),
+        };
+        Self::at_launch(config).into_iter().chain(news).collect()
     }
 
     fn new_features(seen: &str) -> Vec<Feature> {
@@ -255,7 +255,7 @@ impl UpdateCli {
     fn whats_new_text(seen: Option<&str>, features: &[Feature]) -> String {
         let Some(seen) = seen else {
             return format!(
-                "rexomp {VERSION}: the first `rexomp` launch goes through the settings and templates (`rexomp onboard`)."
+                "rexomp {VERSION}: `rexomp onboard` goes through the settings, dashboard templates and theme."
             );
         };
         if features.is_empty() {

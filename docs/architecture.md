@@ -2285,7 +2285,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
 
 ## 19. Onboarding
 
-1. **First run**: when `$XDG_CONFIG_HOME/rexomp/setup.toml` has no `seen`, the master pane runs only the onboarding TUI, before the dashboard band opens. This overrides the "no prompt in the launch path" principle (P1, P8) for the first run only. Zero-config still holds otherwise: `s` skips everything and records `seen`, `q`/Esc means later (finished steps are kept, the next launch resumes at the first unfinished step). rexomp works with defaults, and missing optional settings never block launch.
+1. **First run**: when `$XDG_CONFIG_HOME/rexomp/setup.toml` has no `seen`, the master opens directly on defaults (built-in dashboard, no templates installed), shows one display-only line offering onboarding (`REXOMP_NOTICES`), and records `seen` as the current version, so the line shows once. Onboarding is never forced: `rexomp onboard [--pane]` runs the TUI. In it, `s` skips everything and records `seen`, `q`/Esc means later (finished steps are kept, the next `rexomp onboard` resumes at the first unfinished step). rexomp works with defaults, and missing optional settings never block launch.
 2. **Detect before asking** (`rexomp setup detect --json`):
    - omp model roles (`omp config get modelRoles`);
    - the editor (`$VISUAL`/`$EDITOR`, `zed` on PATH);
@@ -2365,7 +2365,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   | `preview`, `worktree …`, `report`, `status`, `clean`, `ticket …`, `setup slack`, `project start\|open`, `loading-demo`, `eclips-demo` | one line on stderr naming what replaces it, exit 1 |
 
   0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.
-- **What's new** is §19's: the `whats_new` panel lists the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user goes through the first-run onboarding, as a fresh install does. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), and `rexomp whats-new` prints the list in a terminal and marks nothing.
+- **What's new** is §19's: the `whats_new` panel lists the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user gets the same first-launch notice as a fresh install. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), and `rexomp whats-new` prints the list in a terminal and marks nothing.
 - axoupdater costs +5.4 MB and about +14 s of build (OQ-8, closed: kept; a curl adapter behind the `Updater` port is the fallback).
 
 ### 20.4 Platforms
