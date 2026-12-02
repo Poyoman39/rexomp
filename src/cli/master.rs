@@ -370,19 +370,39 @@ impl MasterCli {
                 &session.config_home.join("rexomp").join("dashboard"),
             ))
             .for_each(|failure| eprintln!("rexomp: warning: {failure}"));
-        if let Some(text) = super::dashboard::get_upgrade_request(session) {
-            let _ = Self::agent_pane(
+        let seen = SetupProgress::load(&session.config_home).seen;
+        let upgrading = super::dashboard::get_upgrade_request(session).and_then(|(names, text)| {
+            let version = env!("CARGO_PKG_VERSION");
+            let label = match seen.as_deref() {
+                Some(from) if from != version => {
+                    format!("⬆️ rexomp {from} → {version} · dashboard update")
+                }
+                _ => format!("⬆️ rexomp {version} · dashboard update"),
+            };
+            Self::agent_pane(
                 ctx,
                 Role::Dashboard,
-                "⬆️ Dashboard: upgrade templates",
+                &label,
                 &text,
                 None,
+                &["REXOMP_UPGRADE_PANE=1"],
             )
-            .map_err(|failure| eprintln!("rexomp: warning: {}", failure.message));
-        }
+            .map_err(|failure| eprintln!("rexomp: warning: {}", failure.message))
+            .ok()
+            .map(|()| names)
+        });
         // Display-only lines for the master (§20.3): a receipt warning, what's new.
-        let notices = UpdateCli::notices(&session.config, &session.config_home).join("\n");
-        if SetupProgress::load(&session.config_home).seen.is_none() {
+        let notices = UpdateCli::notices(&session.config, &session.config_home)
+            .into_iter()
+            .chain(upgrading.map(|names| {
+                format!(
+                    "Dashboard update: rexomp is upgrading the {} template(s) in the pane above, automatically; nothing to do. `rexomp dashboard undo` restores the previous version.",
+                    names.join(", ")
+                )
+            }))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if seen.is_none() {
             let _ = super::onboard::save_seen(session)
                 .map_err(|error| eprintln!("rexomp: warning: {error}"));
         }
@@ -463,7 +483,7 @@ impl MasterCli {
             ));
         }
         let label = Self::label("Ask", &text);
-        Self::agent_pane(ctx, Role::Ask, &label, &text, model)?;
+        Self::agent_pane(ctx, Role::Ask, &label, &text, model, &[])?;
         console.out(&format!("ask opened in the master tab: {label}"));
         Ok(ExitCode::SUCCESS)
     }
@@ -487,7 +507,7 @@ impl MasterCli {
         } else {
             Self::label("Config", &text)
         };
-        Self::agent_pane(ctx, Role::Setup, &label, &text, model)?;
+        Self::agent_pane(ctx, Role::Setup, &label, &text, model, &[])?;
         console.out(&format!("setup opened beside this pane: {label}"));
         Ok(ExitCode::SUCCESS)
     }
@@ -505,7 +525,7 @@ impl MasterCli {
         } else {
             Self::label("Dashboard", text)
         };
-        Self::agent_pane(ctx, Role::Dashboard, &label, text, model)?;
+        Self::agent_pane(ctx, Role::Dashboard, &label, text, model, &[])?;
         console.out(&format!(
             "the dashboard agent opened beside the master: {label}"
         ));
@@ -536,6 +556,7 @@ impl MasterCli {
         label: &str,
         text: &str,
         model: Option<&str>,
+        env: &[&str],
     ) -> Result<(), Failure> {
         let block = ctx
             .env
@@ -548,18 +569,20 @@ impl MasterCli {
         let file = dir.join(format!("{id}.md"));
         Atomic::create_new(&ctx.dir.tmp(), &file, text.as_bytes())
             .map_err(|e| Failure::new(1, e.to_string()))?;
-        let argv = [
-            ctx.env.bin.display().to_string(),
-            "_run-agent".to_owned(),
-            role.name().to_owned(),
-            file.display().to_string(),
-        ]
-        .into_iter()
-        .chain(
-            model
-                .into_iter()
-                .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
-        );
+        let argv = env
+            .iter()
+            .map(|entry| (*entry).to_owned())
+            .chain([
+                ctx.env.bin.display().to_string(),
+                "_run-agent".to_owned(),
+                role.name().to_owned(),
+                file.display().to_string(),
+            ])
+            .chain(
+                model
+                    .into_iter()
+                    .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
+            );
         Self::open_pane(
             ctx,
             &block,
