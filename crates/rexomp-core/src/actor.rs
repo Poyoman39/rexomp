@@ -31,6 +31,7 @@ use rexomp_store::status::SpawnStamp;
 use serde_json::json;
 
 use crate::plugins::{Hosting, MakePlugins};
+use crate::scheduler::{Scheduler, TriggerSetup};
 use crate::server::{Hub, Server, SocketFile};
 
 /// Backstop for a missed fs event (P5).
@@ -105,6 +106,7 @@ pub enum Event {
     /// `intents.kick` or an intent the core queued itself.
     Kick,
     InboxChanged,
+    TriggersChanged,
     Rex(RexEvent),
     Stop,
 }
@@ -129,6 +131,7 @@ impl Core {
         clock: &dyn Clock,
         on_leader: impl FnOnce(),
         plugins: Option<Box<MakePlugins>>,
+        triggers: Option<TriggerSetup>,
     ) -> Result<Exit, CoreError> {
         let Some(_leader) = Leader::try_acquire(dir)? else {
             return Ok(Exit::Lost);
@@ -137,10 +140,12 @@ impl Core {
         tracing::info!(pid = std::process::id(), dir = %dir.path().display(), "core started");
         let (events, inbox) = mpsc::channel();
 
-        let watcher = Self::watch(dir, &events);
         let hub = Arc::new(Hub::default());
         let hosting = Hosting::new(Arc::clone(&hub), dir.clone(), plugins);
         hosting.reload();
+        let scheduler =
+            triggers.map(|setup| Scheduler::new(setup, dir.clone(), Arc::clone(&hosting)));
+        let watcher = Self::watch(dir, &events, scheduler.as_ref().map(Scheduler::root));
         let rex: Arc<dyn Rex + Send + Sync> = Arc::new(RexCli::new(RexCli::DEADLINE));
         let server = Arc::new(Server {
             dir: dir.clone(),
@@ -189,6 +194,7 @@ impl Core {
             rex: rex.as_ref(),
             events: &events,
             followers: BTreeMap::new(),
+            scheduler,
         };
         let exit = looped.serve(&inbox);
         signal_handle.close();
@@ -203,19 +209,30 @@ impl Core {
     }
 
     /// Watches `intents/` and `inbox/new/`; without a watch the sweep still catches everything.
-    fn watch(dir: &StateDir, events: &Sender<Event>) -> Option<notify::RecommendedWatcher> {
+    fn watch(
+        dir: &StateDir,
+        events: &Sender<Event>,
+        triggers: Option<&Path>,
+    ) -> Option<notify::RecommendedWatcher> {
         let inbox = dir.inbox_new();
         let _ = fs::create_dir_all(&inbox);
         let _ = fs::create_dir_all(dir.intents());
+        let triggers = triggers.filter(|path| fs::create_dir_all(path).is_ok());
         let sender = events.clone();
         // FSEvents reports resolved paths (`/private/var/…`), so compare against the resolved dir.
         let inbox_path = fs::canonicalize(&inbox).unwrap_or_else(|_| inbox.clone());
+        let triggers_path =
+            triggers.map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            let into_inbox = event
-                .as_ref()
-                .is_ok_and(|event| event.paths.iter().any(|path| path.starts_with(&inbox_path)));
-            let _ = sender.send(if into_inbox {
+            let into = |root: &Path| {
+                event
+                    .as_ref()
+                    .is_ok_and(|event| event.paths.iter().any(|path| path.starts_with(root)))
+            };
+            let _ = sender.send(if into(&inbox_path) {
                 Event::InboxChanged
+            } else if triggers_path.as_deref().is_some_and(into) {
+                Event::TriggersChanged
             } else {
                 Event::Changed
             });
@@ -223,6 +240,9 @@ impl Core {
         .and_then(|mut watcher| {
             watcher.watch(&dir.intents(), RecursiveMode::NonRecursive)?;
             watcher.watch(&inbox, RecursiveMode::NonRecursive)?;
+            triggers
+                .map(|path| watcher.watch(path, RecursiveMode::Recursive))
+                .transpose()?;
             Ok(watcher)
         });
         match watcher {
@@ -243,6 +263,7 @@ struct Loop<'a> {
     rex: &'a dyn Rex,
     events: &'a Sender<Event>,
     followers: BTreeMap<String, Follower>,
+    scheduler: Option<Scheduler>,
 }
 
 impl Loop<'_> {
@@ -258,6 +279,7 @@ impl Loop<'_> {
         let mut sessions_dirty = false;
         let mut blocked: Option<String> = None;
         let mut inbox_dirty = true;
+        let mut triggers_dirty = false;
         let empty = State::default();
         loop {
             match Self::drain(
@@ -326,6 +348,15 @@ impl Loop<'_> {
                     return Exit::Idle;
                 }
             }
+            if std::mem::take(&mut triggers_dirty)
+                && let Some(scheduler) = self.scheduler.as_mut()
+            {
+                scheduler.reload();
+            }
+            let next_poll = self
+                .scheduler
+                .as_mut()
+                .and_then(|scheduler| scheduler.tick(Instant::now()));
             let wait = if backoff.is_zero() {
                 SWEEP
                     .saturating_sub(last_sweep.elapsed())
@@ -333,6 +364,7 @@ impl Loop<'_> {
             } else {
                 backoff
             };
+            let wait = next_poll.map_or(wait, |next| wait.min(next.max(Duration::from_millis(10))));
             let first = match inbox.recv_timeout(wait) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -343,6 +375,7 @@ impl Loop<'_> {
                     Event::Stop => return Exit::Stopped,
                     Event::Changed | Event::Kick => {}
                     Event::InboxChanged => inbox_dirty = true,
+                    Event::TriggersChanged => triggers_dirty = true,
                     Event::Rex(event) => self.on_rex(event, state),
                 }
             }

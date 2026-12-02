@@ -38,6 +38,10 @@ Rexomp updates itself in the background at launch. `update.auto = false`, or `RE
 
 `/rx-dashboard` edits `~/.config/rexomp/dashboard/dashboard.toml` (or `projects/<project>.toml`) over the built-in default; `rexomp dashboard schema` lists what a definition may hold.
 
+## Triggers
+
+Triggers bring events to the master on their own; none runs until you add one. Ask any rexomp agent ("tell me when someone comments on my PRs", "open a rexompTab for each new review on my PRs"), and it writes `~/.config/rexomp/triggers/<id>.toml` (or `projects/<project>/<id>.toml` for one project) with `rexomp trigger set`. Sources: `builtin:github.pr_review` (new reviews and comments on your open PRs) and `builtin:notion.assigned` (new tickets in the Issues plugin's Notion sources). `action = "notify"` makes the master tell you and propose what to do; `action = "spawn"` makes it open a rexompTab right away from the trigger's brief template. The first poll only records what already exists, so enabling a trigger never floods the inbox. `rexomp trigger list` shows each trigger's last run, last error and seen count. See architecture §16.9.
+
 ## Plugins
 
 Plugins live in `~/.config/rexomp/plugins/<name>/`. The built-ins `personas`, `scripts`, `usage` and `zed` are plugins too. `rexomp plugin list|info|enable|disable|logs|setup`; a plugin's commands are `rexomp <plugin> <command>` and `/rx-<plugin>-<command>`. See architecture §16.

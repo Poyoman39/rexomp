@@ -12,4 +12,4 @@ pub mod server;
 pub mod plugins;
 
 /// Scheduler of cached jobs: PR, usage, deploy, work sources.
-pub mod scheduler {}
+pub mod scheduler;

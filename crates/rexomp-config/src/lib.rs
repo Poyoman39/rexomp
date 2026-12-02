@@ -14,6 +14,7 @@ mod schema;
 pub mod scripts;
 mod setup;
 mod tree;
+pub mod triggers;
 pub mod version;
 mod views;
 

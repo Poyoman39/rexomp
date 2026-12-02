@@ -2310,6 +2310,7 @@ name = "rexomp-config"
 version = "1.5.0"
 dependencies = [
  "json5",
+ "rexomp-domain",
  "semver",
  "serde_json",
  "tempfile",
@@ -2322,11 +2323,14 @@ dependencies = [
 name = "rexomp-core"
 version = "1.5.0"
 dependencies = [
+ "fastrand",
  "libc",
  "notify",
  "rexomp-client",
+ "rexomp-config",
  "rexomp-domain",
  "rexomp-exec",
+ "rexomp-gh",
  "rexomp-memory",
  "rexomp-plugin",
  "rexomp-proto",

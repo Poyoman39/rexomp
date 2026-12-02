@@ -1,6 +1,6 @@
 ---
 name: rx-config
-description: Read and change rexomp settings (name, language, models, worktree location, editor, timeouts, persona, plugins) and this project's init, init-cleanup and deploy scripts when the user asks. Any rexomp agent.
+description: Read and change rexomp settings (name, language, models, worktree location, editor, timeouts, persona, plugins), triggers, and this project's init, init-cleanup and deploy scripts when the user asks. Any rexomp agent.
 ---
 # rx-config
 
@@ -51,6 +51,25 @@ Notion setup, when the user asks. Show this plan first, announce each step, ask 
 7. Connect it to each source database (`...` → Connections → Rexomp, on the source itself).
 8. Set the keys, then add one `issues_<id>` sub-panel per source to the `issues` template in the dashboard (copy `issues_stories`, source `plugin:issues/notion.<id>`).
 9. Query each source and compare its count with what its view shows.
+
+## Triggers
+A trigger polls a built-in source and posts each new event to the master's inbox; none runs until the user asks for one ("tell me when someone comments on my PRs", "open a rexompTab for each new Notion ticket"). One TOML file per trigger, its id the file name (`[a-z0-9_-]+`): `~/.config/rexomp/triggers/<id>.toml`, or `--project` for `triggers/projects/<project>/<id>.toml`, which replaces a global trigger with the same id. The core reloads them on change.
+- `rexomp trigger list [--json]`: every trigger with its last run, last error and seen count, and the files that do not load.
+- `rexomp trigger set <id> [--project]` with the TOML on stdin: validated (an invalid file is refused, nothing written), stamped with `v`, previous version kept. `rexomp trigger rm <id> [--project]`.
+- Keys: `source` (required), `every` (`30s`, `2m`, `1h`; default `2m`), `action` (`notify`, the default: the master tells the user and proposes what to do; `spawn`: the master opens a rexompTab right away without asking), and for `spawn` only `brief` (required), `title` and `type` (`Feat`, `Fix`, `Chore`, `Refactor`, `Docs`, `Test`, `Perf`), templates with `{field}` placeholders from the event.
+- Sources and their fields:
+  - `builtin:github.pr_review`: new reviews and review or issue comments by others on the user's open PRs in this repo (`gh`). Fields `number`, `title`, `url`, `pr_url`, `author`, `kind` (`review`|`comment`), `state`, `body`.
+  - `builtin:notion.assigned`: new tickets in the Issues plugin's Notion sources (set those up first, see Issues plugin). Fields `id`, `title`, `url`, `source`.
+- The first poll only records the events already there, so nothing old is posted.
+```sh
+rexomp trigger set pr-comments <<'EOF'
+source = "builtin:github.pr_review"
+action = "spawn"
+brief = "Address the new {kind} by {author} on PR #{number} ({url}):\n{body}"
+title = "Address review on PR #{number}"
+type = "Fix"
+EOF
+```
 
 ## Try (only when the user asks)
 - `rexomp project script test init [--keep] [--timeout <s>]`: runs init.sh in a throwaway worktree of HEAD, streaming its output; removed afterwards unless `--keep`.

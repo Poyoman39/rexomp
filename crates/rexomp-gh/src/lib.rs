@@ -1,11 +1,14 @@
 //! gh port of rexomp (architecture §8.2): the domain's [`Gh`] over the gh CLI, 5 s deadline.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rexomp_domain::ports::{Gh, PortError, PortResult, Pr};
+use rexomp_domain::trigger::Event;
 use rexomp_exec::{Cmd, ExecError, Runner, System};
+use serde_json::Value;
 
 pub struct GhCli {
     runner: Arc<dyn Runner>,
@@ -31,15 +34,70 @@ impl GhCli {
                 "gh pr lookup needs a branch name, not {branch:?}"
             )));
         }
-        Ok(Cmd::new("gh", self.deadline)
-            .cwd(repo)
+        Ok(self
+            .gh(repo)
             .args([
                 "pr", "list", "--head", branch, "--state", "all", "--limit", "1",
             ])
-            .args(["--json", "number,state,url,title"])
+            .args(["--json", "number,state,url,title"]))
+    }
+
+    pub fn pr_activity_cmd(&self, repo: &Path) -> Cmd {
+        self.gh(repo).args([
+            "pr",
+            "list",
+            "--author",
+            "@me",
+            "--state",
+            "open",
+            "--limit",
+            "100",
+            "--json",
+            "number,title,url,author,reviews,comments",
+        ])
+    }
+
+    fn gh(&self, repo: &Path) -> Cmd {
+        Cmd::new("gh", self.deadline)
+            .cwd(repo)
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env("NO_COLOR", "1"))
+            .env("NO_COLOR", "1")
+    }
+
+    pub fn pr_activity(&self, repo: &Path) -> PortResult<Vec<Event>> {
+        let cmd = self.pr_activity_cmd(repo);
+        Self::parse_activity(&cmd.to_string(), &self.stdout(&cmd)?)
+    }
+
+    pub fn parse_activity(cmd: &str, stdout: &str) -> PortResult<Vec<Event>> {
+        let prs: Vec<Value> = serde_json::from_str(stdout).map_err(|error| PortError::Parse {
+            cmd: cmd.to_owned(),
+            reason: error.to_string(),
+        })?;
+        Ok(prs.iter().flat_map(to_activity).collect())
+    }
+
+    fn stdout(&self, cmd: &Cmd) -> PortResult<String> {
+        let output = self.runner.run(cmd).map_err(|error| match error {
+            ExecError::Timeout { cmd, after } => PortError::Timeout {
+                cmd,
+                after_ms: u64::try_from(after.as_millis()).unwrap_or(u64::MAX),
+            },
+            ExecError::Spawn { cmd, source } => PortError::Unavailable {
+                cmd,
+                reason: source.to_string(),
+            },
+        })?;
+        if output.success() {
+            Ok(output.stdout)
+        } else {
+            Err(PortError::Failed {
+                cmd: cmd.to_string(),
+                code: output.code,
+                stderr: output.stderr.trim().to_owned(),
+            })
+        }
     }
 
     pub fn parse(cmd: &str, stdout: &str) -> PortResult<Option<Pr>> {
@@ -54,25 +112,76 @@ impl GhCli {
 impl Gh for GhCli {
     fn pr_for_branch(&self, repo: &Path, branch: &str) -> PortResult<Option<Pr>> {
         let cmd = self.pr_list_cmd(repo, branch)?;
-        let output = self.runner.run(&cmd).map_err(|error| match error {
-            ExecError::Timeout { cmd, after } => PortError::Timeout {
-                cmd,
-                after_ms: u64::try_from(after.as_millis()).unwrap_or(u64::MAX),
-            },
-            ExecError::Spawn { cmd, source } => PortError::Unavailable {
-                cmd,
-                reason: source.to_string(),
-            },
-        })?;
-        if !output.success() {
-            return Err(PortError::Failed {
-                cmd: cmd.to_string(),
-                code: output.code,
-                stderr: output.stderr.trim().to_owned(),
-            });
-        }
-        Self::parse(&cmd.to_string(), &output.stdout)
+        Self::parse(&cmd.to_string(), &self.stdout(&cmd)?)
     }
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn to_activity(pr: &Value) -> Vec<Event> {
+    let number = pr["number"].as_u64().unwrap_or_default().to_string();
+    let (title, pr_url, owner) = (
+        text(&pr["title"]),
+        text(&pr["url"]),
+        text(&pr["author"]["login"]),
+    );
+    let reviews = pr["reviews"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|review| {
+            (
+                "review",
+                review,
+                text(&review["state"]).to_lowercase().replace('_', " "),
+            )
+        });
+    let comments = pr["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|comment| ("comment", comment, String::new()));
+    reviews
+        .chain(comments)
+        .filter(|(_, item, state)| {
+            text(&item["author"]["login"]) != owner
+                && state != "pending"
+                && item["id"].as_str().is_some_and(|id| !id.is_empty())
+        })
+        .map(|(kind, item, state)| {
+            let author = text(&item["author"]["login"]);
+            let url = item["url"]
+                .as_str()
+                .filter(|url| !url.is_empty())
+                .map_or_else(|| pr_url.clone(), str::to_owned);
+            let what = if state.is_empty() {
+                kind.to_owned()
+            } else {
+                format!("{kind} ({state})")
+            };
+            let fields = [
+                ("number", number.clone()),
+                ("title", title.clone()),
+                ("url", url.clone()),
+                ("pr_url", pr_url.clone()),
+                ("author", author.clone()),
+                ("kind", kind.to_owned()),
+                ("state", state),
+                ("body", text(&item["body"])),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect::<BTreeMap<_, _>>();
+            Event {
+                id: format!("{kind}:{}", text(&item["id"])),
+                summary: format!("{what} by @{author} on PR #{number} \"{title}\""),
+                url,
+                fields,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -172,5 +281,42 @@ mod tests {
             garbled.pr_for_branch(Path::new("/r"), "b"),
             Err(PortError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn activity_on_my_prs_skips_my_own_and_pending_items() {
+        let json = r#"[{"number":12,"title":"Fix login","url":"https://x/pull/12","author":{"login":"me"},
+            "reviews":[
+                {"id":"PRR_1","author":{"login":"bob"},"state":"CHANGES_REQUESTED","body":"nope"},
+                {"id":"PRR_2","author":{"login":"me"},"state":"COMMENTED","body":"reply"},
+                {"id":"PRR_3","author":{"login":"bob"},"state":"PENDING","body":""}],
+            "comments":[{"id":"IC_1","author":{"login":"ann"},"body":"why?","url":"https://x/pull/12#issuecomment-1"}]}]"#;
+        let events = GhCli::parse_activity("gh", json).unwrap();
+        let seen: Vec<(&str, &str, &str)> = events
+            .iter()
+            .map(|event| {
+                (
+                    event.id.as_str(),
+                    event.url.as_str(),
+                    event.summary.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "review:PRR_1",
+                    "https://x/pull/12",
+                    "review (changes requested) by @bob on PR #12 \"Fix login\""
+                ),
+                (
+                    "comment:IC_1",
+                    "https://x/pull/12#issuecomment-1",
+                    "comment by @ann on PR #12 \"Fix login\""
+                ),
+            ]
+        );
+        assert_eq!(events[1].fields["body"], "why?");
     }
 }

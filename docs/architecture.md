@@ -395,7 +395,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
 
 **Delivery rule: claim by atomic rename, with staggered notification.**
 
-1. The writer (wrap, the assistant, a plugin) creates the message: tmp file, then rename into `new/`.
+1. The writer (wrap, the assistant, a plugin, a trigger, §16.9) creates the message: tmp file, then rename into `new/`.
 2. The core notifies the **preferred master** first (the most recently active live one), then the other live masters 2 s later. The notification is `inbox.available`.
 3. Each master's extension that sees a message tries `rename(new/X, claimed/<master-id>/X)`. Exactly one rename succeeds. Losers do nothing.
    - The same claim runs from `fs.watch(new/)` and from a 15 s `ctx.setInterval` sweep, so delivery works with the core down (Spec §5.2).
@@ -1131,6 +1131,7 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
 | `asks/<ts>-<pid>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
 | `cache/` | `pr.json`, `usage.json`, `rex-view.json`, `model-roles.json`, `panels/<plugin>/<panel>.json` | core | TUIs (first frame), CLI |
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
+| `triggers/<id>.json` | `{schema, seen?: [≤500 event ids], last_run_ms?, last_error?}` (§16.9) | core | core, `rexomp trigger list` |
 | `sync-main.json` | `{at,result,reason,old,new}` | sync-main | dashboard |
 | `memory/…` | §6 | §6 | §6 |
 | `memory.json` | `{schema,seq,done:{<week>:{<slug>:line}}}`: commit point of every memory op; the markdown under `memory/` is written just before it | core | core, overlay |
@@ -1814,6 +1815,35 @@ Item links live in `rexomp_tabs[].links`, which are generic.
 - new items from enabled sources pass the `Seen` dedupe and the "ignore items present on first enable" rule;
 - each becomes an inbox message `kind: "item"`;
 - the master decides, respecting `max_prepared` with `spawn --prepared` (Study §3).
+
+### 16.9 Triggers
+
+Triggers bring events to the master on their own: opt-in built-in sources, polled by the core, each new event one inbox message (`kind: "item"`). Nothing runs until a trigger file enables a source.
+
+**Files**: one trigger per file, its id the file name (`[a-z0-9_-]+`), hot-reloaded and layered like dashboard definitions (§18.2):
+
+| Layer (later wins) | Path |
+|---|---|
+| Global | `$XDG_CONFIG_HOME/rexomp/triggers/<id>.toml` |
+| Per project | `$XDG_CONFIG_HOME/rexomp/triggers/projects/<project>/<id>.toml`, replacing the global file with the same id |
+
+```toml
+v = "1.5"                                   # rexomp version the file was written for (§12.3)
+source = "builtin:github.pr_review"         # or builtin:notion.assigned
+every = "2m"                                # default 2m
+action = "spawn"                            # notify (default) | spawn
+brief = "Address the new {kind} by {author} on PR #{number} ({url}):\n{body}"   # spawn only, required
+title = "Address review on PR #{number}"    # spawn only, optional
+type = "Fix"                                # spawn only, optional
+```
+
+- Agents write them with `rexomp trigger set <id> [--project]` (TOML on stdin, validated, `v` stamped, previous version kept in `.history/`) and `rexomp trigger rm <id> [--project]`; `rexomp trigger list [--json]` shows each trigger's last run, last error and seen count, and the files that do not load. An unknown key, source, action or template field refuses the file. Templates fill `{field}` from the event; an unknown field is refused at load.
+- Sources and their fields:
+  - `builtin:github.pr_review`: new reviews and review or issue comments on the user's open PRs in the project repo, from one `gh pr list --author @me --state open --json number,title,url,author,reviews,comments` in the root, with the `timeouts.gh_ms` deadline. The user's own items and pending reviews are skipped. Fields `number`, `title`, `url` (the comment's, else the PR's), `pr_url`, `author`, `kind` (`review`|`comment`), `state`, `body`.
+  - `builtin:notion.assigned`: new tickets in the `issues` plugin's Notion sources (`plugins.issues.notion.<id>`), fetched through the plugin the core hosts, so its token resolution applies and the token never leaves it. Event id: the page URL. Fields `id` (the ticket ref), `title`, `url`, `source`.
+- **Scheduler**: the core loads the files at start and on every change of `triggers/` (fs notify), keeps a trigger's last valid definition while its file is invalid, and polls each trigger every `every` on its own thread, skipping a round while the previous poll still runs. Triggers run only while the core does.
+- **Seen**: `$STATE/triggers/<id>.json` keeps the ids seen (≤500, the current ones first). The first successful poll only records them, so enabling a trigger never floods the inbox; later polls post the unseen ones, once. A failed poll records `last_error` and changes nothing else; an event whose post failed stays unseen and is posted on the next poll.
+- **Messages**: `from = "trigger:<id>"`, `ref` = the event URL. `notify`: `trigger <id> notify: <event>`; the master reports it and proposes what to do. `spawn`: `trigger <id> spawn: <event>` then `type:`, `title:` and `brief:` lines with the rendered templates; the master opens a rexompTab right away with that brief, without asking, then tells the user in one line.
 
 ---
 

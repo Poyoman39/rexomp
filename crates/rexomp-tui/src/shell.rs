@@ -28,7 +28,7 @@ use ratatui::crossterm::terminal::{
 use crate::button::Look;
 use crate::dashboard::{Dashboard, Request};
 use crate::data::SourceData;
-use crate::def::{self, CommandSource, Definition, Definitions};
+use crate::def::{CommandSource, Definition, Definitions};
 
 /// At most this many fetches at once (§18.4).
 const CONCURRENT: usize = 4;
@@ -456,7 +456,7 @@ impl Loop {
                 Some(source) => source
                     .every
                     .as_deref()
-                    .and_then(def::duration)
+                    .and_then(rexomp_domain::duration::parse)
                     .unwrap_or(DEFAULT_EVERY),
                 None => self.host.every(id.strip_prefix("builtin:").unwrap_or(&id)),
             };
@@ -508,7 +508,7 @@ impl CommandRunner {
         let timeout = source
             .timeout
             .as_deref()
-            .and_then(def::duration)
+            .and_then(rexomp_domain::duration::parse)
             .unwrap_or(DEFAULT_TIMEOUT)
             .min(HARD_TIMEOUT);
         let output = Self::output(source, host, timeout)?;

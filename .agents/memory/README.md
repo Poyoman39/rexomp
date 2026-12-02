@@ -65,6 +65,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`wrap-always-pings.md`](decisions/product/wrap-always-pings.md)
   - [`rexomp-tab-naming.md`](decisions/product/rexomp-tab-naming.md)
   - [`settings-simple-mode.md`](decisions/product/settings-simple-mode.md)
+  - [`triggers.md`](decisions/product/triggers.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

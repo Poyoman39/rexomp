@@ -1,0 +1,54 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::atomic::Atomic;
+use crate::error::{At, Result};
+use crate::paths::StateDir;
+
+pub const SCHEMA: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriggerRecord {
+    pub schema: u32,
+    #[serde(default)]
+    pub seen: Option<Vec<String>>,
+    #[serde(default)]
+    pub last_run_ms: Option<u64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+impl Default for TriggerRecord {
+    fn default() -> TriggerRecord {
+        TriggerRecord {
+            schema: SCHEMA,
+            seen: None,
+            last_run_ms: None,
+            last_error: None,
+        }
+    }
+}
+
+impl TriggerRecord {
+    pub fn file(dir: &StateDir, id: &str) -> PathBuf {
+        dir.triggers().join(format!("{id}.json"))
+    }
+
+    pub fn read(dir: &StateDir, id: &str) -> TriggerRecord {
+        fs::read_to_string(Self::file(dir, id))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn write(&self, dir: &StateDir, id: &str) -> Result<()> {
+        let path = Self::file(dir, id);
+        let parent = dir.triggers();
+        fs::create_dir_all(&parent).at(&parent)?;
+        fs::create_dir_all(dir.tmp()).at(&dir.tmp())?;
+        let bytes = serde_json::to_vec_pretty(self).at(&path)?;
+        Atomic::write(&dir.tmp(), &path, &bytes).at(&path)
+    }
+}
