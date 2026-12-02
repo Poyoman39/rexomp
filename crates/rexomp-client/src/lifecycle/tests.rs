@@ -574,10 +574,8 @@ fn a_wrap_whose_worktree_is_already_gone_finishes() {
     spawn(&scratch, "w").unwrap();
     commit_and_push(&scratch, "w");
     put_summary(&scratch.master(), "w", SUMMARY);
-    scratch
-        .git
-        .worktree_remove(&scratch.root, &scratch.worktree("w"))
-        .unwrap();
+    fs::remove_dir_all(scratch.worktree("w")).unwrap();
+    scratch.git.worktree_prune(&scratch.root).unwrap();
     let mut lines = Lines::default();
     let args = WrapArgs {
         result: Some(WrapResult::Success),
@@ -588,6 +586,80 @@ fn a_wrap_whose_worktree_is_already_gone_finishes() {
         WrapOutcome::Wrapped
     );
     assert!(lines.out.iter().any(|line| line.contains("already gone")));
+    assert_wrapped(&scratch);
+}
+
+#[test]
+fn a_half_removed_worktree_counts_as_gone_and_wraps() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    commit_and_push(&scratch, "w");
+    put_summary(&scratch.master(), "w", SUMMARY);
+    // git killed mid-removal: `.git` gone, ignored files left. Real git status would fail here.
+    let worktree = scratch.worktree("w");
+    fs::remove_file(worktree.join(".git")).unwrap();
+    fs::create_dir_all(worktree.join("lemapp/node_modules/x")).unwrap();
+    scratch.git.with(|git| git.dirty.insert(worktree.clone()));
+    assert_eq!(
+        wrap(&scratch, "w", WrapResult::Success).unwrap(),
+        WrapOutcome::Wrapped
+    );
+    assert_wrapped(&scratch);
+}
+
+#[test]
+fn the_ping_goes_out_before_the_worktree_is_touched() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    commit_and_push(&scratch, "w");
+    put_summary(&scratch.master(), "w", SUMMARY);
+    let block = block_of(&scratch, "w");
+    let args = WrapArgs {
+        result: Some(WrapResult::Success),
+        slug: None,
+    };
+    let mut seen = Vec::new();
+    WrapCommand::run_until(
+        &scratch.worker("w", &block),
+        &args,
+        &mut Lines::default(),
+        &mut |step| {
+            if step == WrapStep::Worktree {
+                seen.push((pings(&scratch), scratch.worktree("w").join(".git").exists()));
+            }
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!(seen, [(1, true)]);
+}
+
+#[test]
+fn a_failed_worktree_removal_still_pings_and_a_later_wrap_finishes_it() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    commit_and_push(&scratch, "w");
+    put_summary(&scratch.master(), "w", SUMMARY);
+    let blocker = scratch.base.join(".rexomp-trash");
+    fs::write(&blocker, "").unwrap();
+    let outcome = wrap(&scratch, "w", WrapResult::Success).unwrap();
+    assert_eq!(
+        outcome,
+        WrapOutcome::Partial(vec![WrapStep::Worktree, WrapStep::Branch])
+    );
+    assert_eq!(outcome.code(), 3);
+    assert_eq!(pings(&scratch), 1);
+    assert!(scratch.worktree("w").join(".git").exists());
+
+    fs::remove_file(&blocker).unwrap();
+    let args = WrapArgs {
+        result: None,
+        slug: Some("w"),
+    };
+    assert_eq!(
+        WrapCommand::run(&scratch.shell(), &args, &mut Lines::default()).unwrap(),
+        WrapOutcome::Wrapped
+    );
     assert_wrapped(&scratch);
 }
 

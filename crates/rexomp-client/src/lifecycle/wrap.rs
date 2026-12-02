@@ -1,6 +1,7 @@
-//! `wrap` (§8, E-W4…E-W6): refusals before the point of no return change nothing; `git worktree
-//! remove` is the point of no return; after it every step is best effort, recorded, and resumed
-//! by any later `wrap --slug`, from any directory.
+//! `wrap` (§8, E-W4…E-W6): refusals before the point of no return change nothing; once every
+//! check passed, `WrapCommitted` is the point of no return; after it every step, the worktree's
+//! removal included, is best effort, recorded, and resumed by any later `wrap --slug`, from any
+//! directory.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -153,7 +154,8 @@ impl WrapCommand {
         }
 
         let worktree = PathBuf::from(&worker.worktree);
-        let present = exists(&worktree);
+        // Without `.git`, a worktree git half removed is no longer one: it counts as gone.
+        let present = exists(&worktree) && exists(&worktree.join(".git"));
         let unpushed = if present {
             let status = ctx.git.status(&worktree)?;
             if !status.clean() {
@@ -219,16 +221,6 @@ impl WrapCommand {
             .filter(|pane| Some(&pane.anchor) == worker.block.as_ref())
         {
             let _ = ctx.rex.block_close(&pane.block);
-        }
-        if present {
-            ctx.git
-                .worktree_remove(&ctx.root, &worktree)
-                .map_err(|error| {
-                    Failure::new(
-                        1,
-                        format!("worktree remove failed: {error}; no ping sent, pane left open"),
-                    )
-                })?;
         }
         ctx.queue(Op::WrapCommitted {
             slug: slug.clone(),
@@ -305,9 +297,17 @@ impl WrapCommand {
     ) -> Result<(), Failure> {
         let slug = &worker.slug;
         match step {
-            WrapStep::Leftovers => {
+            WrapStep::Worktree => {
                 let worktree = PathBuf::from(&worker.worktree);
                 if exists(&worktree) {
+                    Self::guard(&ctx.root, &worktree)?;
+                    Self::trash(ctx, &worktree, slug)?;
+                }
+            }
+            // Only what git no longer knows as a worktree: a full one goes through `Worktree`.
+            WrapStep::Leftovers => {
+                let worktree = PathBuf::from(&worker.worktree);
+                if exists(&worktree) && !exists(&worktree.join(".git")) {
                     Self::guard(&ctx.root, &worktree)?;
                     fs::remove_dir_all(&worktree)
                         .map_err(|e| Failure::new(1, format!("{}: {e}", worktree.display())))?;
@@ -398,6 +398,29 @@ impl WrapCommand {
                 format!("refusing to remove {}", worktree.display()),
             ));
         }
+        Ok(())
+    }
+
+    /// Moves the worktree to `<parent>/.rexomp-trash/<slug>-<millis>` (one rename on the same
+    /// filesystem, so it cannot hang), prunes it from git, and deletes it in the background.
+    fn trash(ctx: &Ctx<'_>, worktree: &Path, slug: &str) -> Result<(), Failure> {
+        let failed =
+            |path: &Path, e: std::io::Error| Failure::new(1, format!("{}: {e}", path.display()));
+        let bin = worktree.with_file_name(".rexomp-trash");
+        fs::create_dir_all(&bin).map_err(|e| failed(&bin, e))?;
+        let trash = bin.join(format!("{slug}-{}", ctx.now()));
+        fs::rename(worktree, &trash).map_err(|e| failed(worktree, e))?;
+        ctx.git.worktree_prune(&ctx.root)?;
+        ctx.dir.create()?;
+        let log = ctx.dir.logs().join("trash.log");
+        Detached::spawn(
+            Path::new("/bin/rm"),
+            [std::ffi::OsStr::new("-rf"), trash.as_os_str()],
+            &[],
+            &ctx.root,
+            &log,
+        )
+        .map_err(|e| Failure::new(1, format!("deleting {}: {e}", trash.display())))?;
         Ok(())
     }
 

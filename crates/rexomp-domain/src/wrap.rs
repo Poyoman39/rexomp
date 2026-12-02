@@ -47,42 +47,47 @@ impl FromStr for WrapResult {
     }
 }
 
-/// Steps after the point of no return, in order. Closing the worker's own pane is not recorded:
-/// it always comes last and may end the process running the wrap.
+/// Steps after the point of no return, in order: the ping never waits for filesystem cleanup.
+/// Closing the worker's own pane is not recorded: it always comes last and may end the process
+/// running the wrap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WrapStep {
-    Leftovers,
-    Branch,
-    Cleanup,
     Registry,
     DoneLog,
     Ping,
+    Worktree,
+    Leftovers,
+    /// After `Worktree`: git refuses to delete a branch checked out in a worktree.
+    Branch,
+    Cleanup,
     /// `post_wrap` plugin hooks (§16.4): tracker transitions.
     Hooks,
     SyncMain,
 }
 
 impl WrapStep {
-    pub const ALL: [WrapStep; 8] = [
-        WrapStep::Leftovers,
-        WrapStep::Branch,
-        WrapStep::Cleanup,
+    pub const ALL: [WrapStep; 9] = [
         WrapStep::Registry,
         WrapStep::DoneLog,
         WrapStep::Ping,
+        WrapStep::Worktree,
+        WrapStep::Leftovers,
+        WrapStep::Branch,
+        WrapStep::Cleanup,
         WrapStep::Hooks,
         WrapStep::SyncMain,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            WrapStep::Leftovers => "remove leftovers",
-            WrapStep::Branch => "delete the local branch",
-            WrapStep::Cleanup => "clean up state",
             WrapStep::Registry => "mark wrapped",
             WrapStep::DoneLog => "done log",
             WrapStep::Ping => "ping the master",
+            WrapStep::Worktree => "remove the worktree",
+            WrapStep::Leftovers => "remove leftovers",
+            WrapStep::Branch => "delete the local branch",
+            WrapStep::Cleanup => "clean up state",
             WrapStep::Hooks => "post_wrap hooks",
             WrapStep::SyncMain => "sync-main",
         }
@@ -261,8 +266,20 @@ mod tests {
     fn steps_resume_in_order() {
         assert_eq!(Wrap::pending(&[]), WrapStep::ALL);
         assert_eq!(
-            Wrap::pending(&[WrapStep::Branch, WrapStep::Leftovers]),
+            Wrap::pending(&[WrapStep::DoneLog, WrapStep::Registry]),
             WrapStep::ALL[2..]
+        );
+        // A wrap committed before the `worktree` step existed resumes it first.
+        assert_eq!(
+            Wrap::pending(&[WrapStep::Leftovers, WrapStep::Branch, WrapStep::Cleanup]),
+            [
+                WrapStep::Registry,
+                WrapStep::DoneLog,
+                WrapStep::Ping,
+                WrapStep::Worktree,
+                WrapStep::Hooks,
+                WrapStep::SyncMain
+            ]
         );
         assert_eq!("cancelled".parse::<WrapResult>(), Ok(WrapResult::Cancelled));
         assert!("ok".parse::<WrapResult>().is_err());

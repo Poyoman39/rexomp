@@ -260,9 +260,6 @@ mod tests {
         ) -> PortResult<()> {
             unreachable!()
         }
-        fn worktree_remove(&self, _: &Path, _: &Path) -> PortResult<()> {
-            unreachable!()
-        }
         fn worktree_prune(&self, _: &Path) -> PortResult<()> {
             unreachable!()
         }

@@ -146,14 +146,6 @@ impl Git for GitCli {
         self.ok(&cmd).map(drop)
     }
 
-    fn worktree_remove(&self, repo: &Path, path: &Path) -> PortResult<()> {
-        let cmd = self
-            .cmd(repo, self.deadlines.worktree)
-            .args(["worktree", "remove"])
-            .arg(path);
-        self.ok(&cmd).map(drop)
-    }
-
     fn worktree_prune(&self, repo: &Path) -> PortResult<()> {
         self.ok(&self.local(repo, ["worktree", "prune"])).map(drop)
     }

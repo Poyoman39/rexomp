@@ -100,8 +100,6 @@ pub trait Git {
         branch: &str,
         start: &WorktreeStart,
     ) -> PortResult<()>;
-    /// `git worktree remove <path>`, never `--force` (§8.2).
-    fn worktree_remove(&self, repo: &Path, path: &Path) -> PortResult<()>;
     fn worktree_prune(&self, repo: &Path) -> PortResult<()>;
     fn branch_exists(&self, repo: &Path, branch: &str) -> PortResult<bool>;
     /// `git branch -D <branch>`.

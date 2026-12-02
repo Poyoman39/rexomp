@@ -86,16 +86,12 @@ fn worktrees_branches_status_and_removal() {
     let status = git_port.status(&wt).unwrap();
     assert_eq!(status.branch.as_deref(), Some("feat/x"));
     assert_eq!(status.untracked, ["new file.txt"]);
-    // Never `--force`: a dirty worktree is refused.
-    assert!(matches!(
-        git_port.worktree_remove(&repo, &wt),
-        Err(PortError::Failed { .. })
-    ));
-    fs::remove_file(wt.join("new file.txt")).unwrap();
-    git_port.worktree_remove(&repo, &wt).unwrap();
+    // The wrap moves the worktree away; prune then forgets it and frees the branch.
+    fs::rename(&wt, repo.parent().unwrap().join("trash")).unwrap();
+    git_port.worktree_prune(&repo).unwrap();
+    assert_eq!(git_port.worktrees(&repo).unwrap().len(), 1);
     git_port.branch_delete(&repo, "feat/x").unwrap();
     assert!(!git_port.branch_exists(&repo, "feat/x").unwrap());
-    git_port.worktree_prune(&repo).unwrap();
 }
 
 #[test]

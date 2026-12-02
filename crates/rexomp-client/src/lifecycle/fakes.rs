@@ -437,27 +437,25 @@ impl Git for FakeGit {
         }
         state.starts.push((branch.to_owned(), start.clone()));
         fs::create_dir_all(path).unwrap();
+        fs::write(path.join(".git"), "gitdir: fake\n").unwrap();
         state.worktrees.insert(path.to_owned(), branch.to_owned());
         Ok(())
     }
-    fn worktree_remove(&self, _: &Path, path: &Path) -> PortResult<()> {
-        let mut state = self.state.lock().unwrap();
-        if state.dirty.contains(path) {
-            return Err(Self::failed(
-                "contains modified or untracked files, use --force",
-            ));
-        }
-        state.worktrees.remove(path);
-        fs::remove_dir_all(path).map_err(|e| Self::failed(&e.to_string()))
-    }
+    /// Forgets worktrees whose `.git` is gone, as git does.
     fn worktree_prune(&self, _: &Path) -> PortResult<()> {
+        let mut state = self.state.lock().unwrap();
+        state.worktrees.retain(|path, _| path.join(".git").exists());
         Ok(())
     }
     fn branch_exists(&self, _: &Path, branch: &str) -> PortResult<bool> {
         Ok(self.state.lock().unwrap().branches.contains(branch))
     }
     fn branch_delete(&self, _: &Path, branch: &str) -> PortResult<()> {
-        self.state.lock().unwrap().branches.remove(branch);
+        let mut state = self.state.lock().unwrap();
+        if state.worktrees.values().any(|b| b == branch) {
+            return Err(Self::failed("cannot delete branch used by worktree"));
+        }
+        state.branches.remove(branch);
         Ok(())
     }
     fn branch_name_valid(&self, _: &Path, branch: &str) -> PortResult<bool> {
