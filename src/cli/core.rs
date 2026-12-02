@@ -92,6 +92,7 @@ fn run_core(dir: &StateDir) -> ExitCode {
         &SystemClock,
         announce,
         super::plugin::PluginCli::maker(dir),
+        super::trigger::TriggerCli::setup(),
     ) {
         Ok(Exit::Lost | Exit::Stopped | Exit::Idle) => ExitCode::SUCCESS,
         Err(error) => {

@@ -122,6 +122,23 @@ impl Hosting {
         }
     }
 
+    pub fn sources(&self, plugin: &str) -> Result<Vec<String>, String> {
+        let hosted = self.hosted().ok_or("plugins are not loaded")?;
+        hosted
+            .plugins
+            .data_list(plugin)
+            .map(|list| list.sources.into_iter().map(|source| source.id).collect())
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn fetch(&self, plugin: &str, source: &str) -> Result<Value, String> {
+        let hosted = self.hosted().ok_or("plugins are not loaded")?;
+        hosted
+            .plugins
+            .fetch(plugin, source, Value::Null)
+            .map_err(|error| error.to_string())
+    }
+
     fn invalidate(&self, plugin: &str) {
         if let Some(hosted) = self.hosted() {
             hosted

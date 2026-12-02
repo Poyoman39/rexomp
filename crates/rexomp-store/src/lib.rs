@@ -16,4 +16,5 @@ pub mod migrate;
 pub mod overlay;
 pub mod paths;
 pub mod status;
+pub mod triggers;
 pub use error::{Result, StoreError};

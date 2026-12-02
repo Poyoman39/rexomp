@@ -5,6 +5,7 @@
 
 pub mod calendar;
 pub mod clock;
+pub mod duration;
 pub mod expr;
 pub mod ids;
 pub mod inbox;
@@ -12,6 +13,7 @@ pub mod memory;
 /// Ops and the idempotent reducer that applies them to the state (§12.5).
 pub mod ops;
 pub mod state;
+pub mod trigger;
 
 /// Layout planner: pane placement, reuse and equalize as pure plans (§13).
 pub mod layout;

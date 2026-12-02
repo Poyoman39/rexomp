@@ -203,6 +203,10 @@ impl StateDir {
     pub fn inbox_new(&self) -> PathBuf {
         self.path.join("inbox").join("new")
     }
+
+    pub fn triggers(&self) -> PathBuf {
+        self.path.join("triggers")
+    }
 }
 
 #[cfg(test)]

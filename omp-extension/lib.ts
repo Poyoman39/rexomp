@@ -225,7 +225,8 @@ export interface InboxMessage {
 
 /** The text a master receives; recovery finds `REXOMP-PING <id>` in its transcript (§6.4). */
 export function pingText(message: InboxMessage, memory: string): string {
-	const ref = message.ref ? ` (${join(memory, message.ref)})` : "";
+	const target = message.ref && (/^[a-z]+:\/\//.test(message.ref) ? message.ref : join(memory, message.ref));
+	const ref = target ? ` (${target})` : "";
 	return `REXOMP-PING ${message.id} ${message.kind}: ${message.text}${ref}`;
 }
 

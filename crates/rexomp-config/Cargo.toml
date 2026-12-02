@@ -10,6 +10,7 @@ license.workspace = true
 
 [dependencies]
 json5.workspace = true
+rexomp-domain = { path = "../rexomp-domain" }
 semver.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

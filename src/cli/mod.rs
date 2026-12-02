@@ -15,5 +15,6 @@ pub mod plugin;
 mod probe;
 pub mod project;
 mod shared;
+pub mod trigger;
 pub mod trust;
 pub mod update;

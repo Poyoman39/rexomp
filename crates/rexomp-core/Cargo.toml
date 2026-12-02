@@ -12,11 +12,14 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+fastrand.workspace = true
 libc.workspace = true
 notify.workspace = true
 rexomp-domain = { path = "../rexomp-domain" }
 rexomp-exec = { path = "../rexomp-exec" }
 rexomp-client = { path = "../rexomp-client" }
+rexomp-config = { path = "../rexomp-config" }
+rexomp-gh = { path = "../rexomp-gh" }
 rexomp-memory = { path = "../rexomp-memory" }
 rexomp-plugin = { path = "../rexomp-plugin" }
 rexomp-proto = { path = "../rexomp-proto" }

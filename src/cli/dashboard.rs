@@ -2359,7 +2359,7 @@ impl Host for DashHost {
                         .find(|s| s.id == source)?
                         .refresh_every
                         .as_deref()
-                        .and_then(def::duration)
+                        .and_then(rexomp_domain::duration::parse)
                 })
                 .unwrap_or(PLUGIN_EVERY);
         }

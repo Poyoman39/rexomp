@@ -132,6 +132,10 @@ describe("pings and index", () => {
 		const text = pingText({ id: "01ABC", kind: "wrap", from: "w", text: "w wrapped", ref: "summaries/w.md" }, "/m");
 		expect(text).toBe("REXOMP-PING 01ABC wrap: w wrapped (/m/summaries/w.md)");
 	});
+	test("a URL ref is kept as is", () => {
+		const text = pingText({ id: "01ABD", kind: "item", from: "trigger:t", text: "trigger t notify: x", ref: "https://x/pull/1" }, "/m");
+		expect(text).toBe("REXOMP-PING 01ABD item: trigger t notify: x (https://x/pull/1)");
+	});
 	test("the index is capped on a line boundary", () => {
 		const index = Array.from({ length: 100 }, (_, i) => `- line ${i} ${"x".repeat(30)}`).join("\n");
 		const capped = capIndex(index, 200);

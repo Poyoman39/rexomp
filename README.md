@@ -34,6 +34,7 @@ Installing from a checkout: [Development](docs/development.md).
 - **One master agent per project.** It spawns rexompTabs, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
 - **One tab and one worktree per rexompTab.** Each rexompTab gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits and pull request, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
 - **Start work from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Start work` asks the master for a rexompTab.
+- **Triggers.** Opt in to new reviews and comments on your pull requests, or new Notion tickets, and the master tells you about each one or opens a rexompTab for it right away. → [Triggers](docs/configuration.md#triggers)
 - **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
 - **Guided first run.** Onboarding walks you through settings and dashboard templates, and a what's new panel shows what a new version added.
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.

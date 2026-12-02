@@ -1,0 +1,339 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use rexomp_domain::trigger::{
+    Action, DEFAULT_EVERY, Source, SpawnTemplates, Trigger, placeholders,
+};
+use toml::{Table, Value};
+use toml_edit::DocumentMut;
+
+use crate::history::Versioned;
+use crate::migrate::stamped;
+
+const KEYS: [&str; 7] = ["v", "source", "every", "action", "brief", "title", "type"];
+const SPAWN_KEYS: [&str; 3] = ["brief", "title", "type"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Defined {
+    pub trigger: Trigger,
+    pub file: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriggerError {
+    pub id: String,
+    pub file: PathBuf,
+    pub message: String,
+}
+
+impl fmt::Display for TriggerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.file.display(), self.message)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Loaded {
+    pub triggers: Vec<Defined>,
+    pub errors: Vec<TriggerError>,
+}
+
+pub struct TriggerFiles {
+    user: PathBuf,
+    project: PathBuf,
+}
+
+impl TriggerFiles {
+    pub fn new(config_dir: &Path, project: &str) -> TriggerFiles {
+        let user = config_dir.join("triggers");
+        TriggerFiles {
+            project: user.join("projects").join(project),
+            user,
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.user
+    }
+
+    pub fn file(&self, id: &str, project: bool) -> PathBuf {
+        let dir = if project { &self.project } else { &self.user };
+        dir.join(format!("{id}.toml"))
+    }
+
+    pub fn load(&self) -> Loaded {
+        let files: BTreeMap<String, PathBuf> = [&self.user, &self.project]
+            .into_iter()
+            .flat_map(|dir| toml_files(dir))
+            .filter_map(|file| Some((file.file_stem()?.to_str()?.to_owned(), file)))
+            .collect();
+        let (triggers, errors): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .map(|(id, file)| {
+                std::fs::read_to_string(&file)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| parse(&id, &text))
+                    .map(|trigger| Defined {
+                        trigger,
+                        file: file.clone(),
+                    })
+                    .map_err(|message| TriggerError { id, file, message })
+            })
+            .partition(Result::is_ok);
+        Loaded {
+            triggers: triggers.into_iter().filter_map(Result::ok).collect(),
+            errors: errors.into_iter().filter_map(Result::err).collect(),
+        }
+    }
+
+    pub fn set(&self, id: &str, text: &str, project: bool) -> Result<PathBuf, String> {
+        let doc = text
+            .parse::<DocumentMut>()
+            .map_err(|error| format!("invalid TOML: {}", error.message().trim()))?;
+        let text = stamped(doc).to_string();
+        parse(id, &text)?;
+        let file = self.file(id, project);
+        Versioned::new(&file)
+            .write(&text, false)
+            .map_err(|error| format!("{}: {error}", file.display()))?;
+        Ok(file)
+    }
+
+    pub fn remove(&self, id: &str, project: bool) -> Result<Option<PathBuf>, String> {
+        let file = self.file(id, project);
+        Versioned::new(&file)
+            .remove()
+            .map(|removed| removed.then_some(file.clone()))
+            .map_err(|error| format!("{}: {error}", file.display()))
+    }
+}
+
+fn toml_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "toml"))
+}
+
+pub fn parse(id: &str, text: &str) -> Result<Trigger, String> {
+    if !is_id(id) {
+        return Err(format!(
+            "trigger id {id:?}: use lowercase letters, digits, `-` and `_`"
+        ));
+    }
+    let table = text
+        .parse::<Table>()
+        .map_err(|error| format!("invalid TOML: {}", error.message().trim()))?;
+    if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
+        return Err(format!(
+            "unknown key `{key}` (expected {})",
+            KEYS.join(", ")
+        ));
+    }
+    text_of(&table, "v")?;
+    let names = || {
+        Source::ALL
+            .iter()
+            .map(|source| source.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let source = text_of(&table, "source")?
+        .ok_or_else(|| format!("`source` is missing (one of {})", names()))
+        .and_then(|name| {
+            Source::parse(&name)
+                .ok_or_else(|| format!("unknown source {name:?} (one of {})", names()))
+        })?;
+    let every = text_of(&table, "every")?
+        .map(|every| {
+            rexomp_domain::duration::parse(&every)
+                .filter(|duration| !duration.is_zero())
+                .ok_or_else(|| format!("every: {every:?} is not a duration (30s, 2m, 1h)"))
+        })
+        .transpose()?
+        .unwrap_or(DEFAULT_EVERY);
+    let action = match text_of(&table, "action")?.as_deref().unwrap_or("notify") {
+        "notify" => to_notify(&table),
+        "spawn" => to_spawn(&table, source),
+        other => Err(format!("action: {other:?} is not notify or spawn")),
+    }?;
+    Ok(Trigger {
+        id: id.to_owned(),
+        source,
+        every,
+        action,
+    })
+}
+
+fn to_notify(table: &Table) -> Result<Action, String> {
+    match SPAWN_KEYS.iter().find(|key| table.contains_key(**key)) {
+        Some(key) => Err(format!("`{key}` needs action = \"spawn\"")),
+        None => Ok(Action::Notify),
+    }
+}
+
+fn to_spawn(table: &Table, source: Source) -> Result<Action, String> {
+    let brief = text_of(table, "brief")?.ok_or("action = \"spawn\" needs a `brief` template")?;
+    let title = text_of(table, "title")?;
+    let kind = text_of(table, "type")?;
+    let templates = [
+        ("brief", Some(&brief)),
+        ("title", title.as_ref()),
+        ("type", kind.as_ref()),
+    ];
+    let unknown = templates.iter().find_map(|(key, template)| {
+        template
+            .and_then(|template| {
+                placeholders(template).find(|name| !source.fields().contains(name))
+            })
+            .map(|name| (key, name.to_owned()))
+    });
+    match unknown {
+        Some((key, name)) => Err(format!(
+            "{key}: unknown field {{{name}}} (fields of {}: {})",
+            source.name(),
+            source.fields().join(", ")
+        )),
+        None => Ok(Action::Spawn(SpawnTemplates { brief, title, kind })),
+    }
+}
+
+fn text_of(table: &Table, key: &str) -> Result<Option<String>, String> {
+    match table.get(key) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("`{key}` must be a string")),
+    }
+}
+
+fn is_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use rexomp_domain::trigger::{Action, Source, SpawnTemplates};
+
+    use super::{TriggerFiles, parse};
+    use crate::version::current;
+
+    const SPAWN: &str = r#"
+source = "builtin:github.pr_review"
+every = "5m"
+action = "spawn"
+brief = "fix the comments on PR #{number}"
+title = "Address review on PR #{number}"
+type = "Fix"
+"#;
+
+    #[test]
+    fn a_spawn_trigger_parses_with_its_templates() {
+        let trigger = parse("pr-comments", SPAWN).unwrap();
+        assert_eq!(trigger.source, Source::GithubPrReview);
+        assert_eq!(trigger.every, Duration::from_secs(300));
+        assert_eq!(
+            trigger.action,
+            Action::Spawn(SpawnTemplates {
+                brief: "fix the comments on PR #{number}".to_owned(),
+                title: Some("Address review on PR #{number}".to_owned()),
+                kind: Some("Fix".to_owned()),
+            })
+        );
+        let notify = parse(
+            "tickets",
+            "v = \"1.5\"\nsource = \"builtin:notion.assigned\"",
+        )
+        .unwrap();
+        assert_eq!(
+            (notify.action, notify.every),
+            (Action::Notify, Duration::from_secs(120))
+        );
+    }
+
+    #[test]
+    fn bad_definitions_say_what_is_wrong() {
+        let error = |id: &str, text: &str| parse(id, text).unwrap_err();
+        assert!(error("x", "").contains("`source` is missing"));
+        assert!(error("x", "source = \"builtin:slack.mentions\"").contains("unknown source"));
+        assert!(
+            error("x", "source = \"builtin:notion.assigned\"\ncolor = 1")
+                .contains("unknown key `color`")
+        );
+        assert!(
+            error("x", "source = \"builtin:notion.assigned\"\nevery = \"0s\"")
+                .contains("not a duration")
+        );
+        assert!(
+            error("x", "source = \"builtin:notion.assigned\"\nbrief = \"b\"")
+                .contains("needs action = \"spawn\"")
+        );
+        assert!(
+            error(
+                "x",
+                "source = \"builtin:notion.assigned\"\naction = \"spawn\""
+            )
+            .contains("needs a `brief`")
+        );
+        assert!(
+            error(
+                "x",
+                "source = \"builtin:notion.assigned\"\naction = \"spawn\"\nbrief = \"PR #{number}\""
+            )
+            .contains("unknown field {number}")
+        );
+        assert!(error("Bad Id", SPAWN).contains("trigger id"));
+    }
+
+    #[test]
+    fn the_project_layer_replaces_a_user_trigger_and_bad_files_are_reported() {
+        let config = tempfile::tempdir().unwrap();
+        let files = TriggerFiles::new(config.path(), "app");
+        files
+            .set("reviews", "source = \"builtin:github.pr_review\"", false)
+            .unwrap();
+        files
+            .set("tickets", "source = \"builtin:notion.assigned\"", false)
+            .unwrap();
+        files
+            .set(
+                "reviews",
+                "source = \"builtin:github.pr_review\"\nevery = \"10m\"",
+                true,
+            )
+            .unwrap();
+        std::fs::write(files.file("broken", false), "source = 1").unwrap();
+        let loaded = files.load();
+        let ids: Vec<(&str, Duration)> = loaded
+            .triggers
+            .iter()
+            .map(|defined| (defined.trigger.id.as_str(), defined.trigger.every))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("reviews", Duration::from_secs(600)),
+                ("tickets", Duration::from_secs(120))
+            ]
+        );
+        assert_eq!(loaded.triggers[0].file, files.file("reviews", true));
+        assert_eq!(loaded.errors.len(), 1);
+        assert_eq!(loaded.errors[0].id, "broken");
+        let written = std::fs::read_to_string(files.file("tickets", false)).unwrap();
+        assert!(written.starts_with(&format!("v = \"{}\"", current())));
+        assert!(files.set("bad", "source = \"nope\"", false).is_err());
+        assert!(!files.file("bad", false).exists());
+        assert_eq!(
+            files.remove("tickets", false).unwrap(),
+            Some(files.file("tickets", false))
+        );
+        assert_eq!(files.remove("tickets", false).unwrap(), None);
+    }
+}

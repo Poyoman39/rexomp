@@ -588,24 +588,6 @@ pub struct CommandSource {
     pub remove: bool,
 }
 
-/// `10s`, `2m`, `1h`, or plain seconds.
-pub fn duration(text: &str) -> Option<std::time::Duration> {
-    let text = text.trim();
-    let (number, unit) = text.split_at(
-        text.find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(text.len()),
-    );
-    let n: u64 = number.parse().ok()?;
-    let secs = match unit {
-        "" | "s" => n,
-        "m" => n * 60,
-        "h" => n * 3600,
-        "ms" => return Some(std::time::Duration::from_millis(n)),
-        _ => return None,
-    };
-    Some(std::time::Duration::from_secs(secs))
-}
-
 /// One problem, located when possible.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DefError {
@@ -1068,7 +1050,7 @@ impl Definitions {
             }
             for (name, value) in [("every", &source.every), ("timeout", &source.timeout)] {
                 if let Some(value) = value
-                    && duration(value).is_none()
+                    && rexomp_domain::duration::parse(value).is_none()
                 {
                     bad(format!("{name}: {value:?} is not a duration (10s, 2m, 1h)"));
                 }

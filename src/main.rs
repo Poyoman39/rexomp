@@ -26,6 +26,7 @@ enum Command {
     Import(cli::import::Args),
     Project(cli::project::Args),
     Plugin(cli::plugin::Args),
+    Trigger(cli::trigger::Args),
     #[command(about = "Review this repo's .rexomp/ scripts and let them run")]
     Trust,
     #[command(flatten)]
@@ -68,6 +69,7 @@ fn main() -> ExitCode {
         Command::Import(args) => cli::import::run(args),
         Command::Project(args) => cli::project::run(args),
         Command::Plugin(args) => cli::plugin::run(args),
+        Command::Trigger(args) => cli::trigger::run(args),
         Command::Trust => cli::trust::run(),
         Command::Lifecycle(command) => cli::lifecycle::run(command),
         Command::Panes(command) => cli::panes::run(command),

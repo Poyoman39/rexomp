@@ -68,7 +68,7 @@ fn migrated(text: &str) -> Option<DocumentMut> {
     Some(doc)
 }
 
-fn stamped(mut doc: DocumentMut) -> DocumentMut {
+pub(crate) fn stamped(mut doc: DocumentMut) -> DocumentMut {
     let current = Value::from(version::current());
     match doc.get_mut("v").and_then(Item::as_value_mut) {
         Some(v) => {
