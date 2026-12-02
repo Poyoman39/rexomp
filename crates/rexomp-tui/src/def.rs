@@ -792,15 +792,16 @@ impl Definitions {
                 ),
             }
         }
-        for key in merged
-            .keys()
-            .filter(|k| !["v", "views", "panels", "sources", "styles"].contains(&k.as_str()))
-        {
+        for key in merged.keys().filter(|k| {
+            !["v", "views", "panels", "sources", "styles", "templates"].contains(&k.as_str())
+        }) {
             error(
                 "",
                 "",
                 Some(key),
-                format!("unknown key `{key}` (expected v, views, panels, sources, styles)"),
+                format!(
+                    "unknown key `{key}` (expected v, views, panels, sources, styles, templates)"
+                ),
             );
         }
         let definition = Definition {

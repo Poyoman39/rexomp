@@ -8,6 +8,30 @@ use toml::{Table, Value};
 pub struct SetupProgress {
     pub seen: Option<String>,
     pub done: Vec<String>,
+    pub upgraded: Vec<String>,
+}
+
+fn get_strings(table: &Table, key: &str) -> Vec<String> {
+    table
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn to_entry(key: &str, items: &[String]) -> Option<(String, Value)> {
+    (!items.is_empty()).then(|| {
+        (
+            key.to_owned(),
+            Value::Array(items.iter().cloned().map(Value::String).collect()),
+        )
+    })
 }
 
 impl SetupProgress {
@@ -21,17 +45,8 @@ impl SetupProgress {
             .and_then(|text| text.parse::<Table>().ok())
             .map(|table| SetupProgress {
                 seen: table.get("seen").and_then(Value::as_str).map(str::to_owned),
-                done: table
-                    .get("done")
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                done: get_strings(&table, "done"),
+                upgraded: get_strings(&table, "upgraded"),
             })
             .unwrap_or_default()
     }
@@ -44,12 +59,8 @@ impl SetupProgress {
             .seen
             .iter()
             .map(|seen| ("seen".to_owned(), Value::String(seen.clone())))
-            .chain((!self.done.is_empty()).then(|| {
-                (
-                    "done".to_owned(),
-                    Value::Array(self.done.iter().cloned().map(Value::String).collect()),
-                )
-            }))
+            .chain(to_entry("done", &self.done))
+            .chain(to_entry("upgraded", &self.upgraded))
             .collect::<Table>();
         let tmp = parent.join(format!(".setup.{}.tmp", std::process::id()));
         fs::write(&tmp, table.to_string())?;
@@ -67,6 +78,7 @@ mod tests {
         let progress = SetupProgress {
             seen: Some("1.0.0-rc.1".to_owned()),
             done: vec!["settings".to_owned(), "templates".to_owned()],
+            upgraded: vec!["issues".to_owned()],
         };
         progress.save(home.path()).unwrap();
         assert_eq!(SetupProgress::load(home.path()), progress);

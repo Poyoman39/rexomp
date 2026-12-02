@@ -10,7 +10,7 @@ Releases are built on a maintainer's Mac, not on CI. On a fresh Mac you need:
 
 The tag is annotated (`git tag -m`), so a `tag.gpgsign = true` git config signs it instead of failing.
 
-1. Set `since` to the new version on every config key (`crates/rexomp-config/src/schema.rs`) and built-in dashboard template (`crates/rexomp-tui/src/templates.rs`) it adds, so the what's new panel lists them. See [Updates](updates.md).
+1. Set `since` to the new version on every config key (`crates/rexomp-config/src/schema.rs`) and built-in dashboard template (`crates/rexomp-tui/src/templates.rs`) it adds, so the what's new panel lists them. Bump a template's `revision` whenever its TOML changes, so installed copies get upgraded. See [Updates](updates.md).
 2. Bump `version` in `Cargo.toml`; for a pre-release, point README's release-candidate install line at the new tag. Run `cargo build`, commit `Release X.Y.Z` (with the `since` and README changes) and push to `main`.
 3. Write the GitHub release notes to a file, starting with `## What's new in X.Y.Z`.
 4. Run `scripts/release.sh X.Y.Z --notes-file <file>` (the version is `[workspace.package]`'s; a version with a `-`, such as `1.0.0-rc.1`, is published as a GitHub pre-release, never "latest", and checked at its own installer URL). It checks the tree, runs clippy, builds the four targets, the installer and the manifest, tags `vX.Y.Z`, creates the GitHub release with every artifact and checks the installer URL.

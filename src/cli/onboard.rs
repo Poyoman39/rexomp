@@ -205,6 +205,7 @@ fn save_seen(session: &Session) -> std::io::Result<()> {
     SetupProgress {
         seen: Some(VERSION.to_owned()),
         done: Vec::new(),
+        upgraded: Vec::new(),
     }
     .save(&session.config_home)
 }
@@ -285,6 +286,7 @@ impl OnboardingHost for Host<'_, '_> {
                     .chain(std::iter::once(step.to_owned()))
                     .collect(),
                 seen: progress.seen,
+                upgraded: progress.upgraded,
             }
             .save(&self.session.config_home);
         }
