@@ -1,7 +1,9 @@
 //! Parsers of `rex … --json` outputs; field names follow Rex's API schemas.
 
 use rexomp_domain::layout::{Dir, Node, Rect, RexView, ViewWindow};
-use rexomp_domain::ports::{AppClient, Block, BlockPlace, Created, SessionInfo, WindowInfo};
+use rexomp_domain::ports::{
+    AppClient, Block, BlockPlace, BlockSize, Created, SessionInfo, WindowInfo,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -115,6 +117,7 @@ struct RawView {
 #[derive(Deserialize)]
 struct RawSize {
     columns: u16,
+    rows: u16,
 }
 
 pub struct Parse;
@@ -189,9 +192,12 @@ impl Parse {
             .collect())
     }
 
-    pub fn columns(text: &str) -> Result<u16, String> {
+    pub fn size(text: &str) -> Result<BlockSize, String> {
         let raw: RawSize = Self::from(text)?;
-        Ok(raw.columns)
+        Ok(BlockSize {
+            columns: raw.columns,
+            rows: raw.rows,
+        })
     }
 
     /// `session.view`: every block of each window, and the tiled layer's layout tree.

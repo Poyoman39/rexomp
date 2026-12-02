@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rexomp_domain::layout::sim::Sim;
-use rexomp_domain::layout::{Dir, Layout, Place, RexView};
+use rexomp_domain::layout::{Dir, Layout, Place, RexView, SubagentLayout};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_domain::ports::{
-    AppClient, Block, BlockPlace, Change, Created, FetchOutcome, Gh, Git, PortError, PortResult,
-    Pr, PrState, Rex, SessionInfo, Side, Status, Terminal, WorktreeEntry, WorktreeStart,
+    AppClient, Block, BlockPlace, BlockSize, Change, Created, FetchOutcome, Gh, Git, PortError,
+    PortResult, Pr, PrState, Rex, SessionInfo, Side, Status, Terminal, WorktreeEntry,
+    WorktreeStart,
 };
 use rexomp_memory::Kit;
 use rexomp_plugin::api::{Context, NoServices};
@@ -27,6 +28,7 @@ pub const SESSION: &str = "session:s";
 pub const MASTER: &str = "block:master";
 pub const CLOCK: FixedClock = FixedClock(1_764_547_200_000);
 const TAB_COLUMNS: u16 = 240;
+const TAB_ROWS: u16 = 60;
 
 #[derive(Default, Debug)]
 pub struct Lines {
@@ -93,6 +95,7 @@ pub struct FakeRex {
     pub down: Mutex<bool>,
     /// Rex up, but opening windows fails.
     pub no_windows: Mutex<bool>,
+    pub unshown: Mutex<bool>,
     pub apps: Mutex<Vec<AppClient>>,
     /// `(client, session, window)` of each `session.select`; never a real app here.
     pub selected: Mutex<Vec<(String, String, String)>>,
@@ -316,14 +319,23 @@ impl Rex for FakeRex {
             Err(Self::missing(block))
         }
     }
-    fn block_columns(&self, block: &str) -> PortResult<u16> {
+    fn block_size(&self, block: &str) -> PortResult<BlockSize> {
         self.up()?;
+        if *self.unshown.lock().unwrap() {
+            return Ok(BlockSize {
+                columns: 80,
+                rows: 24,
+            });
+        }
         let rect = self
             .view()
             .tree_of(block)
             .and_then(|tree| tree.rect(block))
             .ok_or_else(|| Self::missing(block))?;
-        Ok((rect.w * f64::from(TAB_COLUMNS)).round() as u16)
+        Ok(BlockSize {
+            columns: (rect.w * f64::from(TAB_COLUMNS)).round() as u16,
+            rows: (rect.h * f64::from(TAB_ROWS)).round() as u16,
+        })
     }
     fn apps(&self) -> PortResult<Vec<AppClient>> {
         self.up()?;
@@ -659,6 +671,7 @@ impl Scratch {
             },
             env,
             subagent_pane_percent: Layout::DEFAULT_AGENT_COLUMN_PERCENT,
+            subagent_layout: SubagentLayout::Auto,
             plugins: &self.plugins,
         }
     }

@@ -18,7 +18,7 @@ use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_config::{Config, Loader, Sources, Value};
-use rexomp_domain::layout::Layout;
+use rexomp_domain::layout::{Layout, SubagentLayout};
 use rexomp_domain::state::RexompTabStatus;
 use rexomp_domain::wrap::WrapResult;
 use rexomp_exec::Detached;
@@ -302,6 +302,12 @@ impl Session {
                 _ => None,
             })
             .unwrap_or(Layout::DEFAULT_AGENT_COLUMN_PERCENT),
+            subagent_layout: rexomp_config::get(self.config.tree(), &["ui", "subagent_layout"])
+                .and_then(|node| match &node.value {
+                    Value::String(name) => SubagentLayout::from_name(name),
+                    _ => None,
+                })
+                .unwrap_or_default(),
             plugins: &self.plugins,
         })
     }

@@ -4,6 +4,8 @@ Status in rexomp 1.0: the 0.x extension and `omp-plugin/` dir are gone; the 1.0 
 
 Decided for rexomp (`docs/architecture.md` §13.2): subagent views and ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column right next to the anchor agent pane, in master and rexompTabs alike, left of the band (dashboard or Work pane); the anchor and the band keep their full height, with services and the init below the band, right of the agent column. The column is 18% of the tab width by default (`ui.subagent_pane_percent`, 10 to 50), never under 30 columns and at most 50% of the tab. Only subagent panes are reused: an ask pane is never handed to a subagent, nor the reverse. The panes are planned from block IDs by the layout planner, reused within 12 s and closed 15 s after done; closing one keeps the column for the others.
 
+Decided for rexomp 1.5: `ui.subagent_layout` chooses where subagent views open: `column` (the column above), `top` (side by side in a strip about 6 rows high, at most half the tab, directly above the anchor and as wide as it; ask panes then go to the right area with services and the init, under the band, which keeps its full height) or `auto`, the default: `top` in tabs under 200 columns, `column` otherwise or when the width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor, which counts as unknown, so a rexompTab opened in the background still gets the column on a wide screen. Only an anchor without subagent or ask panes in its column takes that choice; once it has some, their place wins, so resizing the tab or changing the setting never moves open panes.
+
 ## Superseded: rexomp 0.x
 
 Still how rexomp 0.x works.

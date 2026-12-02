@@ -188,6 +188,12 @@ pub struct Created {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BlockSize {
+    pub columns: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
     Right,
     Left,
@@ -261,7 +267,7 @@ pub trait Rex {
     ) -> PortResult<()>;
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()>;
     fn block_close(&self, block: &str) -> PortResult<()>;
-    fn block_columns(&self, block: &str) -> PortResult<u16>;
+    fn block_size(&self, block: &str) -> PortResult<BlockSize>;
     fn apps(&self) -> PortResult<Vec<AppClient>>;
     /// Show `window` of `session` in the app `client` (`do session.select`).
     fn select(&self, client: &str, session: &str, window: &str) -> PortResult<()>;
