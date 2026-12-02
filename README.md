@@ -58,7 +58,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 Pistache is a Branchiosaurus Rex: half π, half T-rex, all appetite. Leave your screen alone for a while and it eats your letters, never your code. Its arms are too short to push to main, so it lets you do that. *Piii-RAWR!*
 
-<img src="assets/screenshots/pistache-asleep.png" alt="Pistache asleep" width="240">
+<img src="assets/pistache-asleep.png" alt="Pistache asleep" width="240">
 
 ---
 
