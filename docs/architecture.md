@@ -2161,7 +2161,7 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 
 1. `dashboard edit` opens, **asynchronously**, a pane of kind `ask` anchored at the master, labelled `Dashboard: <request…>`. It runs `rexomp _run-agent dashboard <request-file>` and returns at once, so the master keeps working (P1).
 2. The pane runs omp with role `dashboard`:
-   - model `@rexomp-dashboard`, else the ask model;
+   - model `@rexomp-dashboard`, else omp's default model;
    - ask-like config (yolo approvals);
    - prompt `dashboard.md`.
    The prompt contains:
