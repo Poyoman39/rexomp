@@ -6,7 +6,7 @@
 pub mod rpc;
 
 /// Major version of the client-core protocol; clients with another major stop using RPC (§12.7).
-pub const PROTOCOL_MAJOR: u32 = 1;
+pub const PROTOCOL_MAJOR: u32 = 2;
 
 /// Plugin API major; the core refuses plugins built for another one (§16.2).
 pub const PLUGIN_API: u32 = 1;

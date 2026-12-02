@@ -7,11 +7,14 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
+use rexomp_exec::Process;
 use rexomp_proto::rpc::{
     AgentReport, ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe,
     Version, method,
 };
 use rexomp_store::paths::StateDir;
+
+use crate::core::CoreProcess;
 
 /// Connecting gives up after this (§5.1).
 const CONNECT: Duration = Duration::from_millis(50);
@@ -27,10 +30,21 @@ pub struct CoreLink {
 impl CoreLink {
     /// Connects and says hello; `None` when there is no compatible core.
     pub fn connect(dir: &StateDir, client: ClientHello) -> Option<CoreLink> {
-        Self::connect_at(&dir.socket(), client)
+        let (link, major) = Self::hello_at(&dir.socket(), client)?;
+        if major < Version::CURRENT.major
+            && let Some(pid) = CoreProcess::running(dir)
+        {
+            let _ = Process::terminate(pid);
+        }
+        (major == Version::CURRENT.major).then_some(link)
     }
 
     pub fn connect_at(socket: &Path, client: ClientHello) -> Option<CoreLink> {
+        Self::hello_at(socket, client)
+            .and_then(|(link, major)| (major == Version::CURRENT.major).then_some(link))
+    }
+
+    fn hello_at(socket: &Path, client: ClientHello) -> Option<(CoreLink, u32)> {
         let stream = UnixStream::connect(socket).ok()?;
         stream.set_write_timeout(Some(CONNECT)).ok()?;
         stream.set_read_timeout(Some(REPLY)).ok()?;
@@ -47,7 +61,7 @@ impl CoreLink {
                 client,
             },
         )?;
-        (hello.protocol.major == Version::CURRENT.major).then_some(link)
+        Some((link, hello.protocol.major))
     }
 
     pub fn call<T: for<'de> serde::Deserialize<'de>>(

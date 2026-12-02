@@ -448,7 +448,7 @@ mod tests {
             serde_json::from_str::<Message>(&line).unwrap()
         };
         let hello = call(Message::request(1, method::HELLO, hello()));
-        assert_eq!(hello.result.unwrap()["protocol"]["major"], 1);
+        assert_eq!(hello.result.unwrap()["protocol"]["major"], 2);
         assert_eq!(
             call(Message::request(2, "no.such", ())).error.unwrap().code,
             super::METHOD_NOT_FOUND

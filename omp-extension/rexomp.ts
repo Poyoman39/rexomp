@@ -114,7 +114,7 @@ function link(): boolean {
 		};
 		s.on("error", drop);
 		s.on("close", drop);
-		const hello = { protocol: { major: 1, minor: 0 }, client: { kind: "ext", version: "1", pid: process.pid, role: ROLE, block: BLOCK } };
+		const hello = { protocol: { major: 2, minor: 0 }, client: { kind: "ext", version: "1", pid: process.pid, role: ROLE, block: BLOCK } };
 		queue.unshift(line("hello", hello, 1));
 		return true;
 	} catch {
