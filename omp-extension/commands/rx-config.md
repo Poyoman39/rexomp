@@ -1,5 +1,5 @@
 ---
-description: Configure rexomp (name, language, models, this project's init and deploy scripts, eclips import) with a setup agent
+description: Configure rexomp (name, language, models, this project's init and deploy scripts) with a setup agent
 argument-hint: [request]
 ---
 Open a rexomp setup pane for this request (may be empty):

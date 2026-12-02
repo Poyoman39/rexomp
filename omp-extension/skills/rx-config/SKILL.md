@@ -4,7 +4,7 @@ description: Read and change rexomp settings (name, language, models, worktree l
 ---
 # rx-config
 
-The user never edits rexomp's config or project scripts by hand; you do it for them through `rexomp`, from any role (master, worker, ask, setup). File tools cannot write rexomp's config dir, the repo or the memory. A small request ("use VS Code as the editor", "answer me in French") you handle yourself; a broader setup (first run, importing eclips, writing an init script) belongs in the `/rx-config` pane, which a master opens.
+The user never edits rexomp's config or project scripts by hand; you do it for them through `rexomp`, from any role (master, worker, ask, setup). File tools cannot write rexomp's config dir, the repo or the memory. A small request ("use VS Code as the editor", "answer me in French") you handle yourself; a broader setup (first run, writing an init script) belongs in the `/rx-config` pane, which a master opens.
 
 ## Rules
 - Change only what the user asked. Show the change first when it is more than one value (for a script, the full text or a `diff -u`), and apply it when they agree; a request that names the value is that agreement.
@@ -17,7 +17,7 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 ## Look
 - `rexomp config show --origin`: the merged config and where each value comes from; `rexomp config check`; `rexomp config path`: the layers.
 - `rexomp project script show [init|init-cleanup|deploy]`.
-- `rexomp setup detect --json`: current values and scripts; eclips' `user_name`, `language` and scripts (`same_as_rexomp`); Zed `create_worktree` tasks; package manager files with their install command; untracked `.env*` files a new worktree lacks; omp model roles present or missing; the editor the Work pane opens (`editor.resolved`, or `editor.problem`).
+- `rexomp setup detect --json`: current values and scripts; Zed `create_worktree` tasks; package manager files with their install command; untracked `.env*` files a new worktree lacks; omp model roles present or missing; the editor the Work pane opens (`editor.resolved`, or `editor.problem`).
 
 ## Change (each keeps the previous version)
 - `rexomp config set <key> <value> [--project]`, `config unset <key> [--project]`. Keys: `user.name`, `user.language`, `models.master|worker|ask|setup|dashboard`, `spawn.branch_template`, `worktree.location` (`auto|sibling|zed`), `worktree.dir`, `editor.command`, `editor.name`, `inbox.on_open` (`hold|deliver`), `worker.respawn_note` (`silent|message`), `update.auto` (`true|false`: background self-update at launch), `worktree.tasks.zed_tasks|pinned`, `timeouts.<name>_ms`, `ui.*`, `plugins.*`. An invalid change is refused and nothing is written.
@@ -57,7 +57,7 @@ Notion setup, when the user asks. Show this plan first, announce each step, ask 
 - `rexomp project script test deploy`: runs deploy.sh and checks its JSON against the deploy contract.
 
 ## Init script shape
-Runs in each new worktree with `REXOMP_ROOT_PATH` (main checkout) and `REXOMP_WORKTREE_PATH`; eclips' `ECLIPS_ROOT_PATH`, `ECLIPS_WORKTREE_PATH` and `ECLIPS_SLUG` are set too. Exit 0 means ready.
+Runs in each new worktree with `REXOMP_ROOT_PATH` (main checkout) and `REXOMP_WORKTREE_PATH`. Exit 0 means ready.
 ```sh
 #!/bin/sh
 set -e
@@ -65,8 +65,5 @@ cd "$REXOMP_WORKTREE_PATH"
 cp "$REXOMP_ROOT_PATH/.env" .env 2>/dev/null || true
 npm ci
 ```
-
-## eclips
-eclips' settings are `user_name` and `language` in `~/.config/eclips/config`; its scripts are `~/.config/eclips/projects/<project>/{init,init-cleanup,deploy}.sh`. Bring them over with `config set user.name …`, `config set user.language …` and `project script set <name> --from <eclips script>`, after showing the diff.
 
 Editor: rexomp runs `editor.command` directly, never through a shell, so a shell alias (`alias code=…` in `.zshrc`) or function is not seen. Check `setup detect`'s `editor`; when it reports a problem or the wrong program, set the absolute path, for example `rexomp config set editor.command /Applications/Zed.app/Contents/MacOS/cli` (find the target of an alias with `zsh -ic 'alias code'`). `editor.name` sets the button's label ("Zed", "VS Code", "Cursor") when the detected one is wrong.
