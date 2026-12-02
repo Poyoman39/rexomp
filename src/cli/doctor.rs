@@ -940,19 +940,32 @@ mod tests {
     fn core_offline_with_pending_or_unresponsive_is_a_problem_history_is_not() {
         let running = CoreProcessState::Running {
             pid: 9,
-            version: "1.0.0".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
             subscribers: 1,
             masters: 1,
         };
         let fine = core(running, 2);
         assert!(fine.problems().is_empty());
         let lines = fine.lines().join("\n");
-        assert!(lines.contains("running (pid 9, v1.0.0"), "{lines}");
+        assert!(
+            lines.contains(&format!("running (pid 9, v{}", env!("CARGO_PKG_VERSION"))),
+            "{lines}"
+        );
         assert!(lines.contains("pending     2, oldest 1m ago"), "{lines}");
         assert!(lines.contains("RexompTabSpawned: slug taken"), "{lines}");
         assert!(lines.contains("last error  boom"), "{lines}");
         assert!(!lines.contains("core offline"));
         assert!(core(CoreProcessState::Offline, 0).problems().is_empty());
+        let outdated = core(
+            CoreProcessState::Running {
+                pid: 9,
+                version: "0.0.1".into(),
+                subscribers: 0,
+                masters: 0,
+            },
+            0,
+        );
+        assert!(outdated.problems()[0].contains("runs v0.0.1"));
         let offline = core(CoreProcessState::Offline, 3);
         assert!(
             offline

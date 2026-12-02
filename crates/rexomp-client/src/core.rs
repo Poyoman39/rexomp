@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rexomp_domain::clock::Clock;
+use rexomp_domain::update::Version;
 use rexomp_exec::{Detached, Process};
 use rexomp_store::StoreError;
 use rexomp_store::clock::Millis;
@@ -122,6 +123,14 @@ impl CoreProcess {
             None => std::env::current_exe(),
         }
     }
+
+    pub fn is_older(protocol_major: u32, core_version: &str) -> bool {
+        protocol_major < rexomp_proto::rpc::Version::CURRENT.major
+            || (protocol_major == rexomp_proto::rpc::Version::CURRENT.major
+                && Version::parse(core_version)
+                    .zip(Version::parse(env!("CARGO_PKG_VERSION")))
+                    .is_some_and(|(core, ours)| core < ours))
+    }
 }
 
 #[cfg(test)]
@@ -150,5 +159,22 @@ mod tests {
             attempts: 40,
         };
         assert!(CoreProcess::spawn_due(Some(many), 300_000));
+    }
+
+    #[test]
+    fn a_core_is_older_by_protocol_major_or_by_build_version() {
+        let major = rexomp_proto::rpc::Version::CURRENT.major;
+        let ours = env!("CARGO_PKG_VERSION");
+        assert!(!CoreProcess::is_older(major, ours));
+        assert!(CoreProcess::is_older(major, "0.0.1"));
+        assert!(CoreProcess::is_older(major, &format!("{ours}-rc.1")));
+        assert!(!CoreProcess::is_older(major, "999.0.0"));
+        assert!(!CoreProcess::is_older(major + 1, "0.0.1"));
+        assert!(!CoreProcess::is_older(major, "dev"));
+        assert!(
+            major
+                .checked_sub(1)
+                .is_none_or(|old| CoreProcess::is_older(old, ours))
+        );
     }
 }

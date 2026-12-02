@@ -5,13 +5,13 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rexomp_exec::Process;
 use rexomp_proto::rpc::{
     AgentReport, ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe,
     Version, method,
 };
+use rexomp_store::clock::SystemClock;
 use rexomp_store::paths::StateDir;
 
 use crate::core::CoreProcess;
@@ -20,6 +20,9 @@ use crate::core::CoreProcess;
 const CONNECT: Duration = Duration::from_millis(50);
 /// A reply this late is no reply.
 const REPLY: Duration = Duration::from_millis(500);
+const RESTART: Duration = Duration::from_secs(3);
+const RETRY: Duration = Duration::from_millis(50);
+const BOOT: Duration = Duration::from_secs(2);
 
 pub struct CoreLink {
     stream: UnixStream,
@@ -30,21 +33,34 @@ pub struct CoreLink {
 impl CoreLink {
     /// Connects and says hello; `None` when there is no compatible core.
     pub fn connect(dir: &StateDir, client: ClientHello) -> Option<CoreLink> {
-        let (link, major) = Self::hello_at(&dir.socket(), client)?;
-        if major < Version::CURRENT.major
-            && let Some(pid) = CoreProcess::running(dir)
-        {
-            let _ = Process::terminate(pid);
+        let socket = dir.socket();
+        let (link, major, version) = Self::hello_at(&socket, client.clone())?;
+        if !CoreProcess::is_older(major, &version) || CoreProcess::running(dir).is_none() {
+            return (major == Version::CURRENT.major).then_some(link);
         }
-        (major == Version::CURRENT.major).then_some(link)
+        drop(link);
+        let _ = CoreProcess::stop(dir, RESTART);
+        if let Ok(exe) = CoreProcess::binary() {
+            let _ = CoreProcess::autostart(dir, &exe, &SystemClock);
+        }
+        let start = Instant::now();
+        std::iter::repeat_with(|| {
+            std::thread::sleep(RETRY);
+            Self::hello_at(&socket, client.clone())
+        })
+        .take_while(|_| start.elapsed() < BOOT)
+        .flatten()
+        .find(|(_, major, version)| !CoreProcess::is_older(*major, version))
+        .or_else(|| Self::hello_at(&socket, client))
+        .and_then(|(link, major, _)| (major == Version::CURRENT.major).then_some(link))
     }
 
     pub fn connect_at(socket: &Path, client: ClientHello) -> Option<CoreLink> {
         Self::hello_at(socket, client)
-            .and_then(|(link, major)| (major == Version::CURRENT.major).then_some(link))
+            .and_then(|(link, major, _)| (major == Version::CURRENT.major).then_some(link))
     }
 
-    fn hello_at(socket: &Path, client: ClientHello) -> Option<(CoreLink, u32)> {
+    fn hello_at(socket: &Path, client: ClientHello) -> Option<(CoreLink, u32, String)> {
         let stream = UnixStream::connect(socket).ok()?;
         stream.set_write_timeout(Some(CONNECT)).ok()?;
         stream.set_read_timeout(Some(REPLY)).ok()?;
@@ -61,7 +77,7 @@ impl CoreLink {
                 client,
             },
         )?;
-        Some((link, hello.protocol.major))
+        Some((link, hello.protocol.major, hello.core_version))
     }
 
     pub fn call<T: for<'de> serde::Deserialize<'de>>(

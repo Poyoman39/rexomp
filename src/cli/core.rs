@@ -274,10 +274,18 @@ impl CoreSection {
 
     /// What is wrong now; history (rejected intents, the last error) is shown, not counted.
     pub fn problems(&self) -> Vec<String> {
-        match self.process {
+        match &self.process {
             CoreProcessState::Unresponsive { pid } => vec![format!(
                 "the core (pid {pid}) does not answer on its socket: `rexomp core stop`, the next command starts a new one"
             )],
+            CoreProcessState::Running { version, .. }
+                if CoreProcess::is_older(rexomp_proto::rpc::Version::CURRENT.major, version) =>
+            {
+                vec![format!(
+                    "the core runs v{version}, older than this rexomp v{}: `rexomp core stop`, the next command starts the new one",
+                    env!("CARGO_PKG_VERSION")
+                )]
+            }
             CoreProcessState::Offline if self.pending > 0 => vec![format!(
                 "the core is offline with {} pending intents: `rexomp core run` runs it in the foreground and shows why it stops",
                 self.pending
