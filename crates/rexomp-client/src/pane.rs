@@ -146,7 +146,11 @@ impl Host {
                     "\x1b[2m── exited ({code}) ── closing in 15 s, any key closes\x1b[0m"
                 )),
             },
-            PaneKind::Service | PaneKind::Ask | PaneKind::Init | PaneKind::Band => AfterExit::Close,
+            PaneKind::Service
+            | PaneKind::Ask
+            | PaneKind::Onboarding
+            | PaneKind::Init
+            | PaneKind::Band => AfterExit::Close,
         }
     }
 

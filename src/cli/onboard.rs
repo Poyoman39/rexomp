@@ -106,7 +106,15 @@ impl OnboardCli {
         ]
         .into_iter()
         .chain(new.then(|| "--new".to_owned()));
-        MasterCli::open_pane(ctx, &block, "onboarding", "onboarding", label, argv)?;
+        MasterCli::open_pane(
+            ctx,
+            &block,
+            "onboarding",
+            "onboarding",
+            "onboarding",
+            label,
+            argv,
+        )?;
         console.out(&format!("{label} opened beside the master"));
         Ok(ExitCode::SUCCESS)
     }

@@ -530,7 +530,8 @@ impl MasterCli {
         }
     }
 
-    /// Saves the request and opens an agents-column pane running `_run-agent <role> <file>`.
+    /// Saves the request and opens a pane stacked with the anchor, running
+    /// `_run-agent <role> <file>`.
     fn agent_pane(
         ctx: &Ctx<'_>,
         role: Role,
@@ -564,6 +565,7 @@ impl MasterCli {
         Self::open_pane(
             ctx,
             &block,
+            "ask",
             role.name(),
             &format!("{}-{id}", role.name()),
             label,
@@ -574,6 +576,7 @@ impl MasterCli {
     pub(super) fn open_pane(
         ctx: &Ctx<'_>,
         block: &str,
+        kind: &str,
         name: &str,
         key: &str,
         label: &str,
@@ -581,7 +584,7 @@ impl MasterCli {
     ) -> Result<(), Failure> {
         let bin = ctx.env.bin.display().to_string();
         let args = [
-            "pane", "open", "--kind", "ask", "--label", label, "--key", key, "--", "env",
+            "pane", "open", "--kind", kind, "--label", label, "--key", key, "--", "env",
         ]
         .into_iter()
         .map(str::to_owned)
