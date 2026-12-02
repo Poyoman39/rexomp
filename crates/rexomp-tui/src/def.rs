@@ -337,8 +337,8 @@ pub struct Panel {
     pub style: Option<StyleRule>,
     #[serde(default)]
     pub keys: BTreeMap<String, ActionSpec>,
-    #[serde(default)]
-    pub row_action: Option<ActionSpec>,
+    #[serde(default, deserialize_with = "deserialize_row_actions")]
+    pub row_action: Vec<ActionSpec>,
     /// `digits` (1–9, numbered across panels), `d` (d1–d9) or `none`.
     #[serde(default)]
     pub row_keys: Option<String>,
@@ -1285,6 +1285,18 @@ impl Definitions {
         }
         Ok(())
     }
+}
+
+fn deserialize_row_actions<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ActionSpec>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_array() {
+        value.try_into::<Vec<ActionSpec>>()
+    } else {
+        value.try_into::<ActionSpec>().map(|spec| vec![spec])
+    }
+    .map_err(serde::de::Error::custom)
 }
 
 fn first_line(text: &str) -> &str {

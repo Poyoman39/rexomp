@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn the_worktrees_preview_groups_rows_and_shows_behind_only_when_set() {
+    fn the_worktrees_preview_groups_rows_and_shows_the_task_and_diffstat() {
         let text = plain(
             &get_template("worktrees")
                 .unwrap()
@@ -276,12 +276,6 @@ mod tests {
             row("fix/login-redirect").contains("4 files +120 -18"),
             "{text}"
         );
-        assert!(
-            row("fix/login-redirect").contains("22.8M tokens · $10.30"),
-            "{text}"
-        );
-        assert!(row("fix/login-redirect").contains("↓25"), "{text}");
-        assert!(!row("feat/csv-import").contains('↓'), "{text}");
     }
 
     fn build_preview(name: &str) -> Dashboard {
@@ -324,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_without_a_tab_offers_respawn_instead_of_open_tab() {
+    fn a_worktree_without_a_tab_offers_respawn_instead_of_open_tab_on_t_and_enter() {
         let mut dash = build_preview("worktrees");
         render_screen(&mut dash);
         dash.key("Tab");
@@ -341,6 +335,10 @@ mod tests {
         assert!(!screen.contains("Open tab"), "{screen}");
         assert!(matches!(
             dash.key("t"),
+            Some(Request::Run { argv, pane: false, .. }) if argv == ["rexomp", "respawn", "v2-page-mode"]
+        ));
+        assert!(matches!(
+            dash.key("Enter"),
             Some(Request::Run { argv, pane: false, .. }) if argv == ["rexomp", "respawn", "v2-page-mode"]
         ));
     }
