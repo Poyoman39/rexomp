@@ -1200,7 +1200,7 @@ The model is built from `rex api call -s S session.view`, which returns windows 
 ```rust
 pub struct RexView { pub session_id: String, pub revision: u64, pub windows: Vec<ViewWindow> } // ViewWindow: every block + the tiled layout
 pub enum Node { Leaf { block: String, rect: Rect }, Split { id: String, dir: Dir, ratio: f64, before: Box<Node>, after: Box<Node> } }
-// Pane rows are `state::Pane` (§12.5); `col` is set at open from the kind and the arrangement, and the planner reads it: agent → L (the agent column right of the anchor, or the strip above it), ask → L in `column`, R in `top`, service|init → R, band → none (top of the right area).
+// Pane rows are `state::Pane` (§12.5); `col` is set at open from the kind and the arrangement, and the planner reads it: agent → L (the agent column right of the anchor, or the strip above it), ask (`/rx-ask`, `/rx-config`, `/rx-dashboard`) → Stack (the anchor's own column: above the anchor in `column`, below it in `top`), onboarding → L in `column`, R in `top`, service|init → R, band → none (top of the right area).
 pub struct OpenReq { pub anchor: String, pub kind: PaneKind, pub key: Option<String> }
 pub enum LayoutOp {                            // geometry only: the executor adds the label and the host command
     Split { target: String, side: Side, ratio: u8 },
@@ -1215,7 +1215,7 @@ impl Layout {                                  // times are Unix ms from the `Cl
     pub fn fit_agent_column_percent(configured: u8, tab_columns: Option<u16>) -> u8; // ≥ 30 columns, ≤ 50%
     pub fn fit_strip_percent(tab_rows: Option<u16>) -> u8; // ≈ 6 rows, ≤ 50%; unknown rows count as Rex's 24
     pub fn fit_arrangement(configured: SubagentLayout, tab_columns: Option<u16>) -> Arrangement; // auto: top under 200 columns, else or unknown column
-    pub fn arrangement(v: &RexView, panes: &[Pane], anchor: &str, wanted: Arrangement) -> Arrangement; // the anchor's L panes keep theirs
+    pub fn arrangement(v: &RexView, panes: &[Pane], anchor: &str, wanted: Arrangement) -> Arrangement; // the anchor's L panes keep theirs, else its Stack panes
     pub fn column(kind: PaneKind, arrangement: Arrangement) -> Option<Column>;
     pub fn plan_band(v: &RexView, panes: &[Pane], anchor: &str) -> Result<Vec<LayoutOp>, PlanError>;
     pub fn prune(v: &RexView, panes: &[Pane]) -> Vec<String>; // rows of this session (anchor alive) whose block is gone
@@ -1225,24 +1225,26 @@ impl Layout {                                  // times are Unix ms from the `Cl
 
 ### 13.2 Rules (Spec §4.2, kept except the sizes: the agent column is 18% wide by default, every other share is equal)
 
-A tab is laid out as `[ anchor | agent column | right area (band on top, column R below) ]`. The anchor and the band keep the full height; subagent views and ask panes (column L: `/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. The executor measures the tab once per open, equalize or plan: the anchor's columns and rows (`rex block call size`) over its width and height fractions in `session.view`; when that fails, the configured percent applies.
+A tab is laid out as `[ stack / anchor | agent column | right area (band on top, column R below) ]`. The band keeps the full height; subagent views and the onboarding pane (column L) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. Ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`) stack in the anchor's own column, above it (Stack): the anchor keeps half of that column's height and they share the other half equally; without them the anchor keeps the full height. The executor measures the tab once per open, equalize or plan: the anchor's columns and rows (`rex block call size`) over its width and height fractions in `session.view`; when that fails, the configured percent applies.
 
-`ui.subagent_layout` picks that arrangement: `column` (the layout just described), `top`, or `auto` (default): `top` when the tab is under 200 columns, `column` when it is wider or its width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor; that size counts as unknown for the arrangement, the column width and the strip height. In `top`, subagent views (column L) sit side by side in a strip about 6 rows high (`ceil(600 / tab rows)` percent, at most 50%; 24 rows when unknown) directly above the anchor, spanning its width: `[ strip / anchor | right area ]`. Ask panes then join column R with services and the init, under the band, which keeps the full height on the right. The choice is made for an anchor without L panes only: once it has some, their place (above the anchor or right of it) wins, so a resize or a config change never moves panes; it applies when they are all closed. Equalize measures again, so the column and the strip get their real size once the tab is shown.
+`ui.subagent_layout` picks that arrangement: `column` (the layout just described), `top`, or `auto` (default): `top` when the tab is under 200 columns, `column` when it is wider or its width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor; that size counts as unknown for the arrangement, the column width and the strip height. In `top`, subagent views (column L) sit side by side in a strip about 6 rows high (`ceil(600 / tab rows)` percent, at most 50%; 24 rows when unknown) directly above the anchor, spanning its width: `[ strip / anchor / stack | right area ]`. Ask panes then stack below the anchor, in its column under the strip: the anchor keeps half of the height under the strip and they share the other half. The onboarding pane joins column R with services and the init, under the band, which keeps the full height on the right. The choice is made for an anchor without L or Stack panes only: once it has some, their place (L panes above the anchor or right of it, else Stack panes above or below it) wins, so a resize or a config change never moves panes; it applies when they are all closed. Equalize measures again, so the column and the strip get their real size once the tab is shown.
 
 1. **Agent reuse**, only for `kind=agent`:
    - Same key, block alive and running → `Noop`.
    - Same key, done within 12 s → `Handoff`.
    - Else the oldest agent pane of this anchor with `done_at > now−12 s` → `Handoff`.
    - Other kinds always get a new pane.
-2. **Own column exists** → `Split{target: last block of the column by rect.y, side: below, ratio: 50}`; in the strip, `side: right` from its last pane.
-3. **No agent column yet** (agent, ask) → `Split{target: anchor, side: right}`, with ratio `percent` when the anchor has no band and no R panes, else 50 (equalize then sets the exact widths). In `top`, an agent → `Split{target: anchor, side: above, ratio: strip percent}`.
-4. **No R column yet** (service, init):
+2. **Own column exists** (L, R or Stack) → `Split{target: last block of the column by rect.y, side: below, ratio: 50}`; in the strip, `side: right` from its last pane.
+3. **No own column yet**:
+   - Agent, or onboarding in `column` → `Split{target: anchor, side: right}`, with ratio `percent` when the anchor has no band and no R panes, else 50 (equalize then sets the exact widths); with a stack, `NewSplit{anchor: split holding exactly the anchor and its stack, direction: horizontal, side: After, ratio}` instead, so the stack stays in the anchor's column. In `top`, an agent → `Split{target: anchor, side: above, ratio: strip percent}`, or with a stack `NewSplit{that split, vertical, Before, strip percent}`, so the strip spans the anchor and its stack.
+   - Ask → `Split{target: anchor, side: above, ratio: 50}` in `column`, `side: below` in `top`.
+4. **No R column yet** (service, init, onboarding in `top`):
    - The anchor has a live band → `Split{target: band, side: below, ratio: 50}`.
-   - Else, with agent panes, the split whose leaves are exactly the anchor and the agent column (or strip) → `NewSplit{anchor: split, direction: horizontal, side: After}`, right of them; if no such split exists, `Split{target: first agent pane, side: right, ratio: 50}`.
+   - Else, with agent or stack panes, the split whose leaves are exactly the anchor, its stack and the agent column (or strip) → `NewSplit{anchor: split, direction: horizontal, side: After}`, right of them; if no such split exists, `Split{target: first agent pane (else the anchor), side: right, ratio: 50}`.
    - Else → `Split{target: anchor, side: right, ratio: 50}`.
 5. **Equalize** after every open or close:
-   - Width: the agent column keeps `percent` of the tab; the anchor and the right area share the rest equally. At 18%, the split between the anchor and the agent column gets 0.82 alone, about 0.695 with a right area; the split between them and the right area gets 0.59 (0.5 without agents). In `top`, the strip takes no width: the anchor and the right area split 0.5, the split between the strip and the anchor gives the strip its percent, and every horizontal split inside the strip gets `|before leaves| / |all leaves|`, so its panes are equally wide.
-   - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of column R (`1 / (1 + its panes)`). Rex rounds to whole cells; any spare cell goes to the first pane.
+   - Width: the agent column keeps `percent` of the tab; the anchor's column (the anchor and its stack) and the right area share the rest equally. At 18%, the split between the anchor's column and the agent column gets 0.82 alone, about 0.695 with a right area; the split between them and the right area gets 0.59 (0.5 without agents). In `top`, the strip takes no width: the anchor's column and the right area split 0.5, the split between the strip and the anchor's column gives the strip its percent, and every horizontal split inside the strip gets `|before leaves| / |all leaves|`, so its panes are equally wide.
+   - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of column R (`1 / (1 + its panes)`). In the anchor's column, the anchor keeps half and its stacked panes share the other half equally (1 pane: 50/50, 2 panes: 25/25); in `top`, that is the height under the strip. Rex rounds to whole cells; any spare cell goes to the first pane.
    - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
 6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).
 7. **Reclaim on respawn**:
@@ -1250,13 +1252,13 @@ A tab is laid out as `[ anchor | agent column | right area (band on top, column 
    - A resumed subagent reclaims its view by key (rule 1).
    - A rexompTab whose tab died gets fresh panes in the new tab.
 
-**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views and ask panes their own column right next to the anchor, 18% of the tab by default (`ui.subagent_pane_percent`), never under 30 columns, capped at 50%, stacked and equalized; services and the init go to column R under the band, right of the agent column. Why: the anchor and the Work pane (the band) keep their full height however many subagents run, the subagent views stay together beside the agent that runs them instead of stacking under one pane, and the panes are planned from IDs by tested pure code.
+**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views and the onboarding pane their own column right next to the anchor, 18% of the tab by default (`ui.subagent_pane_percent`), never under 30 columns, capped at 50%, stacked and equalized; ask panes stack in the anchor's own column; services and the init go to column R under the band, right of the agent column. Why: the anchor and the Work pane (the band) keep their full height however many subagents run, the subagent views stay together beside the agent that runs them instead of stacking under one pane, and the panes are planned from IDs by tested pure code.
 
 ### 13.3 Band (dashboard or Work pane)
 
 The band is a pane of kind `band`, at the top of the right area, right of the agent column (of the anchor when there are no agents). Alone, it is the whole right area at full height; with R panes below, it is one more pane of column R (equalize, §13.2). Agent panes never go below it. It is placed by `plan_band`, following Spec §4.3, around the R panes only:
 
-- No R pane: like a first R pane (§13.2 rule 4): `NewSplit{split holding the anchor and the agent column, horizontal, After}` with agents, else `Split{anchor, right, 50}`.
+- No R pane: like a first R pane (§13.2 rule 4): `NewSplit{split holding the anchor, its stack and the agent column, horizontal, After}` with agents or a stack, else `Split{anchor, right, 50}`.
 - One R pane: `Split{pane, above, 50}`.
 - Several R panes: `NewSplit{split holding exactly the R panes, vertical, Before}`, then equalize.
 
@@ -1286,7 +1288,7 @@ Where bands go:
 
 - Table-driven fixtures of `session.view` JSON, plus a `FakeRex` that simulates splits in memory.
 - Property tests with `proptest` over random open and close sequences check these invariants:
-  - the anchor is the leftmost and keeps full height, sharing the width left by the agent column equally with the right area;
+  - the anchor is the leftmost and keeps full height, or the bottom half below its stacked ask panes, which share the other half and its width; its column shares the width left by the agent column equally with the right area;
   - the agent column sits directly right of the anchor, 25% wide, full height, its panes stacked;
   - the band and column R sit right of the agent column and reach the right edge;
   - each column's heights are equal within ±1%;
@@ -2302,8 +2304,8 @@ This diff assumes the global file already overrides the layouts. If it does not,
    done = ["settings"]      # steps finished in the run in progress; cleared when seen is written
    ```
 
-5. **After an update**, onboarding never blocks. Every config key and built-in template carries a `since` version; the new features are those with `since` > `seen` and <= the running version (semver), so skipping several versions shows all of them. The master dashboard shows the `whats_new` panel (source `builtin:setup.new`, `hide_when = "empty"`) right under `active`, listing them under three headings, Settings, Templates and Upgraded templates (installed templates whose recorded revision rose at a `dashboard apply`, §18.6; a fresh install is not an upgrade; recorded in `setup.toml` as `upgraded = [...]`, cleared when `seen` is written). `o` opens the onboarding in an ask-kind pane beside the master (like `/rx-config`) with every setting and template, the new ones first with a `new` tag; `x` dismisses. The panel stays until done or dismissed.
-6. **CLI**: `rexomp onboard` (TUI in the current pane, full run, resumes), `rexomp onboard --new` (every step again, the features new since `seen` first and tagged `new`, without recording progress), `rexomp onboard --dismiss` (writes `seen` = current version, prints one line), `rexomp onboard --pane [--new]` (opens the TUI in an ask-kind pane beside the master and returns at once).
+5. **After an update**, onboarding never blocks. Every config key and built-in template carries a `since` version; the new features are those with `since` > `seen` and <= the running version (semver), so skipping several versions shows all of them. The master dashboard shows the `whats_new` panel (source `builtin:setup.new`, `hide_when = "empty"`) right under `active`, listing them under three headings, Settings, Templates and Upgraded templates (installed templates whose recorded revision rose at a `dashboard apply`, §18.6; a fresh install is not an upgrade; recorded in `setup.toml` as `upgraded = [...]`, cleared when `seen` is written). `o` opens the onboarding in an onboarding-kind pane beside the master (§13.2) with every setting and template, the new ones first with a `new` tag; `x` dismisses. The panel stays until done or dismissed.
+6. **CLI**: `rexomp onboard` (TUI in the current pane, full run, resumes), `rexomp onboard --new` (every step again, the features new since `seen` first and tagged `new`, without recording progress), `rexomp onboard --dismiss` (writes `seen` = current version, prints one line), `rexomp onboard --pane [--new]` (opens the TUI in an onboarding-kind pane beside the master and returns at once).
 7. **Agent-driven changes** stay available after onboarding:
    - `/rx-config [request]` opens the setup agent, which detects first, proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Apart from the onboarding's Open config button, users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
    - Any role may also read and change settings on the user's request with the `rx-config` skill, through the same CLI (file tools cannot write rexomp's config dir). It replaces rexomp 0.x's `rexomp-config` skill.
@@ -2420,7 +2422,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-M2 | Wrap summaries `Result:`, ≤5 paragraphs, omp session id | 1, 2 | ✅ validated by wrap |
 | E-M3 | Briefs written by /rx-spawn, read by the rexompTab | 1, 2 | ✅ |
 | E-M4 | Memory safe with several masters | 1, 4 | ✅ rev + merge |
-| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: subagents and ask panes get a 25% column right next to their agent pane, and the anchor and the right area split the other 75% equally |
+| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: subagents and the onboarding pane get a 25% column right next to their agent pane, ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`) stack in the agent pane's own column, and the anchor and the right area split the other 75% equally |
 | E-L2 | Equalize per column | 3 | ✅ |
 | E-L3 | Dashboard band 35% | 3, 6 | ✅ band on top; **simplified**: one equal share of the height, the whole column when alone |
 | E-L4 | Reuse ≤12 s, close 15 s, reclaim by key | 3 | ✅ |
@@ -2485,7 +2487,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-U13 | First frame from cached data, no loading animation (0.16) | 6 | ✅ per-project source cache (`$STATE/cache/sources/<view or rexompTab>`), refreshed behind |
 | R-U14 | Screensaver plays the Eclips Lullaby about once in ten, other scenes dropped (0.16) | 6 | ✅ Johan's screensaver code, unchanged |
 | R-U10 | Existing branch reused by worktree creation (0.15) | 2 | ✅ spawn reuses a local or remote-only branch (§7.2) |
-| R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the agent column right of the anchor, 25% wide, shared by subagents and ask panes, left of the band and column R (§13.2) |
+| R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the agent column right of the anchor, 25% wide, shared by subagents and the onboarding pane, left of the band and column R; ask panes stack in the anchor's own column (§13.2) |
 | R-U6 | Agent todo progress | 5, 6 | ✅ extension push |
 | R-A1 | rexompTab → director reports | 4 | ✅ inbox (replaces `rex send`) |
 | R-A2 | Agent working/idle display | 5 | ✅ Rex `program_status` + extension |
