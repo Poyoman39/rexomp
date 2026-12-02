@@ -21,21 +21,21 @@ fn master() -> Dashboard {
     .unwrap();
     let mut dash = Dashboard::new(def, "master", "demo");
     dash.set_data(
-        "builtin:workers.active",
+        "builtin:rexomp_tabs.active",
         records(json!([
             {"slug": "fix-login", "name": "fix-login", "status": "working", "group": "Working", "dot": "●",
              "pr_state": "OPEN", "tab": "open", "age": 754, "model": "anthropic/claude-opus-4-5-20251101",
-             "activity": "Running the tests", "worker": "session:s|window:1", "created_at": 1},
+             "activity": "Running the tests", "rexomp_tab": "session:s|window:1", "created_at": 1},
             {"slug": "add-export", "name": "add-export", "status": "waiting", "group": "Waiting", "dot": "●",
              "pr_state": null, "tab": "open", "age": 8040, "model": "sonnet-4-5", "activity": "Waits for your answer",
-             "worker": "session:s|window:2", "created_at": 2},
+             "rexomp_tab": "session:s|window:2", "created_at": 2},
         ])),
     );
     dash.set_data(
-        "builtin:workers.done_week",
+        "builtin:rexomp_tabs.done_week",
         records(json!([
             {"slug": "bump-deps", "name": "bump-deps", "dot": "●", "pr_state": "MERGED", "result": "success",
-             "age": 3600, "model": "opus-4-5", "worker": "session:s|window:3", "wrapped_at": 5},
+             "age": 3600, "model": "opus-4-5", "rexomp_tab": "session:s|window:3", "wrapped_at": 5},
         ])),
     );
     let mut usage: SourceData = serde_json::from_value(json!({
@@ -87,7 +87,7 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
         lines[1..=7],
         [
             "╭─¹ active ────────────────────────────────────────────────────────────────────╮",
-            "│     worker     pr   tab      age model      activity                         │",
+            "│     rexompTab  pr   tab      age model      activity                         │",
             "│   Working                                                                    │",
             "│ 1 ● fix-login  open open     12m opus-4-5   Running the tests                │",
             "│   Waiting                                                                    │",
@@ -99,7 +99,7 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     assert_eq!(
         lines[9..=11],
         [
-            "│     worker                              pr     result  tab      age model    │",
+            "│     rexompTab                           pr     result  tab      age model    │",
             "│ 3 ● bump-deps                           merged success         1h00 opus-4-5 │",
             "╰──────────────────────────────────────────────────────────────────────────────╯",
         ],
@@ -147,7 +147,7 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
         dash.key("1"),
         Some(Request::Jump("session:s|window:1".to_owned()))
     );
-    // A done worker's tab is closed: its row has no jump.
+    // A done rexompTab's tab is closed: its row has no jump.
     assert_eq!(dash.key("3"), None);
     assert_eq!(dash.key("9"), None);
     assert_eq!(dash.click(10, 6, NOW), None);
@@ -164,10 +164,10 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     assert!(dash.help);
 
     dash.set_data(
-        "builtin:workers.active",
+        "builtin:rexomp_tabs.active",
         records(json!([
             {"slug": "fix-login", "name": "fix-login", "status": "idle", "group": "No tab", "dot": "●",
-             "tab": "closed", "age": 754, "worker": "session:s|window:1", "created_at": 1},
+             "tab": "closed", "age": 754, "rexomp_tab": "session:s|window:1", "created_at": 1},
         ])),
     );
     dash.help = false;
@@ -235,21 +235,21 @@ fn work_pane() -> Dashboard {
         text: DEFAULT.to_owned(),
     }])
     .unwrap();
-    let mut dash = Dashboard::new(def, "worker", "demo");
+    let mut dash = Dashboard::new(def, "rexomp_tab", "demo");
     let data = |value: Value| -> SourceData { serde_json::from_value(value).unwrap() };
     dash.set_data(
-        "builtin:worker.task",
+        "builtin:rexomp_tab.task",
         data(json!({"items": [{"line": "Fix the login redirect loop on expired sessions."}],
             "meta": {"kind": "[Fix]", "title": "Fix login", "branch": "fix-login", "slug": "fix-login",
                 "block": "block:w", "worktree": "/w/fix-login", "base": "origin/main",
                 "editor_label": "Open in Zed", "editor_kind": "editor", "editor_ready": true}})),
     );
     dash.set_data(
-        "builtin:worker.upstream",
+        "builtin:rexomp_tab.upstream",
         data(json!({"meta": {"branch": "fix-login", "upstream": "origin/fix-login", "ahead": 2, "behind": 0}})),
     );
     dash.set_data(
-        "builtin:worker.pr",
+        "builtin:rexomp_tab.pr",
         data(
             json!({"meta": {"checked": true, "url": "https://github.com/o/r/pull/7", "number": 7,
             "summary": "PR #7 open · checks ✔", "threads": 0}}),
@@ -270,7 +270,7 @@ fn work_pane() -> Dashboard {
     );
     dash.set_data("builtin:git.status", data(json!({"items": []})));
     dash.set_data(
-        "builtin:worker.tasks",
+        "builtin:rexomp_tab.tasks",
         data(json!({"items": [{"label": "dev", "command": "npm run dev", "pin": 1, "cwd": "/w/fix-login"},
             {"label": "test", "command": "npm test", "pin": null, "cwd": "/w/fix-login"}]})),
     );
@@ -419,7 +419,7 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
     assert_eq!(dash.release(x, row - 1, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
-        "Wrap this worker? (/rx-wrap)"
+        "Wrap this rexompTab? (/rx-wrap)"
     );
     assert_eq!(dash.key("y"), Some(wrap.clone()));
     dash.press(x, row);
@@ -441,7 +441,7 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
         assert_eq!(dash.key("d"), None);
         assert_eq!(
             dash.confirm.as_ref().unwrap().question,
-            "Wrap this worker as cancelled?"
+            "Wrap this rexompTab as cancelled?"
         );
         assert_eq!(dash.key(no), None);
         assert!(dash.confirm.is_none());
@@ -472,11 +472,11 @@ fn table_columns_drop_by_order_before_the_name_falls_under_its_protection() {
 #[test]
 fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
     let mut dash = work_pane();
-    let mut task = dash.data("builtin:worker.task").cloned().unwrap();
+    let mut task = dash.data("builtin:rexomp_tab.task").cloned().unwrap();
     task.meta
         .insert("editor_label".to_owned(), json!("Set editor.command"));
     task.meta.insert("editor_ready".to_owned(), json!(false));
-    dash.set_data("builtin:worker.task", task);
+    dash.set_data("builtin:rexomp_tab.task", task);
     let screen = render(&mut dash, 80, 30);
     assert!(screen.contains("Set editor.command e"), "{screen}");
     assert_eq!(dash.key("e"), None);
@@ -494,9 +494,9 @@ fn reinit_shows_only_when_the_init_failed_and_asks_the_agent_for_rx_reinit() {
     assert!(!screen.contains("Reinit"), "{screen}");
     assert_eq!(dash.key("i"), None);
     assert!(dash.confirm.is_none());
-    let mut task = dash.data("builtin:worker.task").cloned().unwrap();
+    let mut task = dash.data("builtin:rexomp_tab.task").cloned().unwrap();
     task.meta.insert("init_failed".to_owned(), json!(true));
-    dash.set_data("builtin:worker.task", task);
+    dash.set_data("builtin:rexomp_tab.task", task);
     let screen = render(&mut dash, 80, 30);
     assert!(screen.contains("Reinit i"), "{screen}");
     assert_eq!(dash.key("i"), None, "Reinit asks first");
@@ -552,7 +552,7 @@ fn a_definition_can_restyle_the_selection() {
         },
         LayerText {
             file: None,
-            text: "version = 1\n[styles]\nselected = \"reverse\"\n".to_owned(),
+            text: "[styles]\nselected = \"reverse\"\n".to_owned(),
         },
     ])
     .unwrap();
@@ -565,7 +565,7 @@ fn a_definition_can_restyle_the_selection() {
         },
         LayerText {
             file: None,
-            text: "version = 1\n[styles]\nselected = \"bg:#zz0000\"\n".to_owned(),
+            text: "[styles]\nselected = \"bg:#zz0000\"\n".to_owned(),
         },
     ])
     .unwrap_err();
@@ -582,13 +582,13 @@ fn a_definition_can_restyle_the_selection() {
 }
 
 #[test]
-fn a_worker_being_removed_says_so_and_ignores_actions() {
+fn a_rexomp_tab_being_removed_says_so_and_ignores_actions() {
     let mut dash = master();
     dash.set_data(
-        "builtin:workers.active",
+        "builtin:rexomp_tabs.active",
         records(json!([
             {"slug": "old", "name": "old", "status": "removing", "group": "Removing", "dot": "●",
-             "tab": "open", "age": 60, "activity": "removing…", "worker": "session:s|window:9", "created_at": 1},
+             "tab": "open", "age": 60, "activity": "removing…", "rexomp_tab": "session:s|window:9", "created_at": 1},
         ])),
     );
     let screen = render(&mut dash, 80, 22);
@@ -686,14 +686,16 @@ root = { col = ["tickets"] }
     let lines: Vec<&str> = screen.lines().collect();
     assert!(!screen.contains("Open the selected"), "{screen}");
     assert!(lines[6].starts_with("│▗"), "{screen}");
-    assert!(lines[7].contains("New ticket from scratch here"), "{screen}");
+    assert!(
+        lines[7].contains("New ticket from scratch here"),
+        "{screen}"
+    );
     assert!(lines[8].starts_with("│▝"), "{screen}");
     assert!(lines[9].starts_with('╰'), "{screen}");
 }
 
 fn build_colored_worktrees() -> Dashboard {
-    let panel = r#"version = 1
-[[views.master.layouts]]
+    let panel = r#"[[views.master.layouts]]
 when = "true"
 root = { col = ["worktrees"] }
 
@@ -833,6 +835,6 @@ fn the_work_pane_buttons_wrap_justified_to_the_pane_width_and_hit_where_they_are
     assert_eq!(dash.release(79, 2, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
-        "Wrap this worker? (/rx-wrap)"
+        "Wrap this rexompTab? (/rx-wrap)"
     );
 }

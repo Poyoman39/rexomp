@@ -4,7 +4,7 @@ language = "English"
 
 [models]
 master = "@rexomp"
-worker = "@rexomp-worker"
+rexomp_tab = "@rexomp-tab"
 ask = "@rexomp-ask"
 setup = "@rexomp-setup"
 dashboard = "@rexomp-dashboard"
@@ -12,8 +12,8 @@ dashboard = "@rexomp-dashboard"
 [spawn]
 branch_template = "{slug}"
 
-[worker]
-# A reopened worker resumes with this note as silent context ("message" sends it, starting a turn).
+[rexomp_tab]
+# A reopened rexompTab resumes with this note as silent context ("message" sends it, starting a turn).
 respawn_note = "silent"
 
 [inbox]

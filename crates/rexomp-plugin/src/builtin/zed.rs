@@ -41,7 +41,7 @@ impl Zed {
             .is_some_and(|hooks| hooks.iter().any(|h| h == "create_worktree"))
     }
 
-    /// The tasks a worker can run: every task but the worktree init ones.
+    /// The tasks a rexompTab can run: every task but the worktree init ones.
     fn tasks(&self, params: &Value) -> Result<Value, String> {
         let file = match (params["file"].as_str(), params["worktree"].as_str()) {
             (Some(file), _) => self.ctx.root.join(file),
@@ -90,7 +90,7 @@ impl Zed {
     }
 
     /// Zed's `create_worktree` tasks as one init script, unless the project has `init.sh`.
-    fn init(&self, worker: &Value) -> Result<Vec<InitCommand>, String> {
+    fn init(&self, rexomp_tab: &Value) -> Result<Vec<InitCommand>, String> {
         if ScriptFiles::of(&self.ctx).find(INIT).is_some() {
             return Ok(Vec::new());
         }
@@ -101,7 +101,7 @@ impl Zed {
         if tasks.is_empty() {
             return Ok(Vec::new());
         }
-        let worktree = worker["worktree"].as_str().unwrap_or_default();
+        let worktree = rexomp_tab["worktree"].as_str().unwrap_or_default();
         let main = Self::single(&self.ctx.root.display().to_string());
         let root = Self::single(worktree);
         let steps = tasks
@@ -146,7 +146,7 @@ impl Plugin for Zed {
                 other => Err(failed(format!("no source {}", other.unwrap_or_default()))),
             },
             method::INIT_COMMANDS => self
-                .init(&params["worker"])
+                .init(&params["rexomp_tab"])
                 .map(|c| json!(c))
                 .map_err(failed),
             method::INIT_CLEANUP => Ok(Value::Null),
@@ -182,9 +182,9 @@ mod tests {
         )
         .unwrap();
         let zed = Zed::new(Manifest::parse(MANIFEST).unwrap(), ctx.clone());
-        let worker = json!({ "worker": { "worktree": "/wt/fix" } });
+        let rexomp_tab = json!({ "rexomp_tab": { "worktree": "/wt/fix" } });
         let init = zed
-            .call("init/commands", worker.clone(), Duration::ZERO)
+            .call("init/commands", rexomp_tab.clone(), Duration::ZERO)
             .unwrap();
         let script = init[0]["argv"][2].as_str().unwrap();
         assert!(script.contains("ZED_WORKTREE_ROOT='/wt/fix'"), "{script}");
@@ -204,7 +204,8 @@ mod tests {
         std::fs::create_dir_all(ctx.project_config()).unwrap();
         std::fs::write(ctx.project_config().join(INIT), "true").unwrap();
         assert_eq!(
-            zed.call("init/commands", worker, Duration::ZERO).unwrap(),
+            zed.call("init/commands", rexomp_tab, Duration::ZERO)
+                .unwrap(),
             json!([])
         );
     }

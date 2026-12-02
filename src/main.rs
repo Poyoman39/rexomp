@@ -6,7 +6,7 @@ mod cli;
 
 use cli::legacy::Legacy;
 
-/// Your AI dev workspace in Rex: a master agent per project, workers in their own worktrees,
+/// Your AI dev workspace in Rex: a master agent per project, rexompTabs in their own worktrees,
 /// one shared memory and a dashboard you can reshape.
 #[derive(Parser)]
 #[command(name = "rexomp", version)]

@@ -1,5 +1,5 @@
 //! `rexomp import rexomp09` (§12.6): worktrees that rexomp 0.x tagged in `git config
-//! branch.<b>.rexomp-*` become active workers. git is only read.
+//! branch.<b>.rexomp-*` become active rexompTabs. git is only read.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -8,7 +8,7 @@ use rexomp_domain::clock::Clock;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Git, PortError};
-use rexomp_domain::state::{Link, State, Worker, WorkerStatus};
+use rexomp_domain::state::{Link, RexompTab, RexompTabStatus, State};
 
 use super::{ImportReport, Outcome, Planned};
 use crate::clock::Millis;
@@ -71,7 +71,11 @@ impl Rexomp09Import {
                 Ok(base) => base.clone(),
                 Err(error) => {
                     let reason = format!("no base branch: {error}");
-                    planned.push(Planned::skipped(source, format!("worker {slug}"), reason));
+                    planned.push(Planned::skipped(
+                        source,
+                        format!("rexompTab {slug}"),
+                        reason,
+                    ));
                     continue;
                 }
             };
@@ -83,7 +87,7 @@ impl Rexomp09Import {
                     &state, item, brief, created_at, now, client,
                 ));
             }
-            planned.push(Self::worker(
+            planned.push(Self::rexomp_tab(
                 &state,
                 source,
                 Self::entry(&slug, &branch, base, &worktree.path, keys, created_at),
@@ -95,31 +99,31 @@ impl Rexomp09Import {
         Ok(ImportReport { items })
     }
 
-    fn worker(
+    fn rexomp_tab(
         state: &State,
         source: String,
-        worker: Worker,
+        rexomp_tab: RexompTab,
         now: u64,
         client: &ClientInfo,
     ) -> Planned {
         let id = Planned::id(
-            worker.created_at,
-            &["rexomp09", &worker.slug, &worker.branch],
+            rexomp_tab.created_at,
+            &["rexomp09", &rexomp_tab.slug, &rexomp_tab.branch],
         );
         let outcome = state
-            .workers
+            .rexomp_tabs
             .iter()
-            .find(|w| w.slug == worker.slug)
+            .find(|w| w.slug == rexomp_tab.slug)
             .map(|current| {
                 if current.spawned_by == Some(id) {
                     Outcome::Present
                 } else {
-                    Outcome::Skipped("a worker with this slug is already registered".to_owned())
+                    Outcome::Skipped("a rexompTab with this slug is already registered".to_owned())
                 }
             });
-        let target = format!("worker {}", worker.slug);
-        let op = Op::WorkerSpawned {
-            worker: Box::new(worker),
+        let target = format!("rexompTab {}", rexomp_tab.slug);
+        let op = Op::RexompTabSpawned {
+            rexomp_tab: Box::new(rexomp_tab),
         };
         Planned::plan(source, target, outcome, id, now, client, op)
     }
@@ -131,7 +135,7 @@ impl Rexomp09Import {
         worktree: &Path,
         keys: &BTreeMap<String, String>,
         created_at: u64,
-    ) -> Worker {
+    ) -> RexompTab {
         let links = keys
             .get("rexomp-ticket")
             .map(|ticket| Link {
@@ -142,7 +146,7 @@ impl Rexomp09Import {
             })
             .into_iter()
             .collect();
-        Worker {
+        RexompTab {
             slug: slug.to_owned(),
             kind: Self::kind(branch).to_owned(),
             title: Self::title(slug),
@@ -154,7 +158,7 @@ impl Rexomp09Import {
             block: None,
             window: keys.get("rexomp-tab").cloned(),
             tab: None,
-            status: WorkerStatus::Active,
+            status: RexompTabStatus::Active,
             model: None,
             prepared: keys
                 .get("rexomp-prepared")
@@ -185,7 +189,7 @@ impl Rexomp09Import {
             .collect();
         let slug = slug.trim_start_matches(['.', '_', '-']);
         if slug.is_empty() {
-            "worker".to_owned()
+            "rexomp-tab".to_owned()
         } else {
             slug.to_owned()
         }
@@ -222,7 +226,7 @@ mod tests {
 
     use rexomp_domain::ops::{ClientInfo, ClientKind};
     use rexomp_domain::ports::{FetchOutcome, Git, PortError, PortResult, Status, WorktreeEntry};
-    use rexomp_domain::state::WorkerStatus;
+    use rexomp_domain::state::RexompTabStatus;
     use rexomp_memory::Kit;
 
     use super::Rexomp09Import;
@@ -343,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tagged_worktree_becomes_an_active_worker_with_its_brief() {
+    fn a_tagged_worktree_becomes_an_active_rexomp_tab_with_its_brief() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = StateDir::new(tmp.path().join("state"));
         let git = fake(tmp.path());
@@ -363,19 +367,19 @@ mod tests {
         Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
 
         let state = Overlay::read(&dir, &Kit).unwrap().state;
-        let worker = &state.workers[0];
-        assert_eq!(state.workers.len(), 1);
+        let rexomp_tab = &state.rexomp_tabs[0];
+        assert_eq!(state.rexomp_tabs.len(), 1);
         assert_eq!(
-            (worker.slug.as_str(), worker.kind.as_str()),
+            (rexomp_tab.slug.as_str(), rexomp_tab.kind.as_str()),
             ("eng-12-add-export", "Feat")
         );
-        assert_eq!(worker.title, "Eng 12 add export");
-        assert_eq!(worker.status, WorkerStatus::Active);
-        assert_eq!(worker.window.as_deref(), Some("window:9"));
-        assert!(worker.prepared);
-        assert_eq!(worker.links[0].url, "https://t/ENG-12");
+        assert_eq!(rexomp_tab.title, "Eng 12 add export");
+        assert_eq!(rexomp_tab.status, RexompTabStatus::Active);
+        assert_eq!(rexomp_tab.window.as_deref(), Some("window:9"));
+        assert!(rexomp_tab.prepared);
+        assert_eq!(rexomp_tab.links[0].url, "https://t/ENG-12");
         assert_eq!(
-            worker.worktree,
+            rexomp_tab.worktree,
             tmp.path().join("wt-export").display().to_string()
         );
         assert_eq!(
@@ -445,6 +449,6 @@ mod tests {
         let report =
             Rexomp09Import::run(&dir, &root, &port, &Kit, &CLOCK, &client(), true).unwrap();
         assert_eq!(report.items.len(), 1);
-        assert_eq!(report.items[0].target, "worker crash");
+        assert_eq!(report.items[0].target, "rexompTab crash");
     }
 }

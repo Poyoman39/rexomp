@@ -1,6 +1,6 @@
 # Worktree current task
 
-Decided for rexomp 1.0: a dashboard row's `activity` column shows what the worker's agent is doing, as the omp extension reports it, and the Work pane's Progress section lists the agent's todo with the in-progress item in bold yellow.
+Decided for rexomp 1.0: a dashboard row's `activity` column shows what the rexompTab's agent is doing, as the omp extension reports it, and the Work pane's Progress section lists the agent's todo with the in-progress item in bold yellow.
 
 ## Superseded: rexomp 0.x
 

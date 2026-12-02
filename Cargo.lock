@@ -2310,6 +2310,7 @@ name = "rexomp-config"
 version = "1.4.1"
 dependencies = [
  "json5",
+ "semver",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -2468,6 +2469,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit",
  "unicode-width 0.2.3",
 ]
 

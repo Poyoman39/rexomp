@@ -48,7 +48,7 @@ impl FromStr for WrapResult {
 }
 
 /// Steps after the point of no return, in order: the ping never waits for filesystem cleanup.
-/// Closing the worker's own pane is not recorded: it always comes last and may end the process
+/// Closing the rexompTab's own pane is not recorded: it always comes last and may end the process
 /// running the wrap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

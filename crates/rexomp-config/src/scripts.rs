@@ -8,7 +8,7 @@ use crate::load::Sources;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScriptName {
-    /// Runs in each new worktree, in the worker's Init pane.
+    /// Runs in each new worktree, in the rexompTab's Init pane.
     Init,
     /// Undoes what a killed init left behind.
     InitCleanup,

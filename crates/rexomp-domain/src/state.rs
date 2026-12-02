@@ -12,7 +12,7 @@ use crate::wrap::{WrapResult, WrapStep};
 pub struct State {
     pub project: Option<Project>,
     pub masters: Vec<Master>,
-    pub workers: Vec<Worker>,
+    pub rexomp_tabs: Vec<RexompTab>,
     pub panes: Vec<Pane>,
     pub debug_notes: BTreeMap<String, String>,
     /// Memory tree (§6): path relative to `memory/` → markdown, without the generated files.
@@ -26,7 +26,7 @@ pub struct State {
 pub enum Doc {
     Project,
     Masters,
-    Workers,
+    RexompTabs,
     Panes,
     DebugNotes,
     /// `memory.json` (seq and done log) plus the markdown tree under `memory/`.
@@ -37,7 +37,7 @@ impl Doc {
     pub const ALL: [Doc; 6] = [
         Doc::Project,
         Doc::Masters,
-        Doc::Workers,
+        Doc::RexompTabs,
         Doc::Panes,
         Doc::DebugNotes,
         Doc::Memory,
@@ -47,7 +47,7 @@ impl Doc {
         match self {
             Doc::Project => "project.json",
             Doc::Masters => "masters.json",
-            Doc::Workers => "workers.json",
+            Doc::RexompTabs => "rexomp-tabs.json",
             Doc::Panes => "panes.json",
             Doc::DebugNotes => "debug-notes.json",
             Doc::Memory => "memory.json",
@@ -87,7 +87,7 @@ pub struct Master {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WorkerStatus {
+pub enum RexompTabStatus {
     Active,
     Wrapping,
     Wrapped,
@@ -102,7 +102,7 @@ pub struct Link {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct Worker {
+pub struct RexompTab {
     pub slug: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -119,7 +119,7 @@ pub struct Worker {
     pub window: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,
-    pub status: WorkerStatus,
+    pub status: RexompTabStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default)]
@@ -133,7 +133,7 @@ pub struct Worker {
     pub wrapped_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
-    /// The `WorkerSpawned` op that created this entry, so folding that op again is a no-op.
+    /// The `RexompTabSpawned` op that created this entry, so folding that op again is a no-op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawned_by: Option<OpId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

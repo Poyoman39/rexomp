@@ -11,6 +11,7 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TomlVal
 
 use crate::history::Versioned;
 use crate::load::{Files, RealFiles, Sources, build};
+use crate::migrate;
 use crate::schema::{self, Kind, Severity};
 
 #[derive(Debug, thiserror::Error)]
@@ -82,6 +83,7 @@ impl<'a> ConfigEdit<'a> {
             .read()
             .map_err(|e| self.io(e))?
             .unwrap_or_default();
+        let text = migrate::upgrade(&text).unwrap_or(text);
         let doc = text
             .parse::<DocumentMut>()
             .map_err(|e| EditError::Unparsable {
@@ -289,6 +291,7 @@ impl<'a> ConfigEdit<'a> {
 
     /// Validates the new text like `config check` does, then writes it, keeping the old version.
     fn commit(&self, text: String) -> Result<String, EditError> {
+        let text = migrate::upgrade(&text).unwrap_or(text);
         let errors = Self::errors(self.sources, self.file.file(), &text);
         if !errors.is_empty() {
             return Err(EditError::Invalid(errors));
@@ -320,10 +323,21 @@ impl<'a> ConfigEdit<'a> {
     }
 
     pub fn undo(&self) -> Result<crate::history::Version, EditError> {
-        self.file
+        let version = self
+            .file
             .undo()
             .map_err(|e| self.io(e))?
-            .ok_or(EditError::NothingToUndo)
+            .ok_or(EditError::NothingToUndo)?;
+        if let Some(text) = self
+            .file
+            .read()
+            .map_err(|e| self.io(e))?
+            .as_deref()
+            .and_then(migrate::upgrade)
+        {
+            self.file.replace(&text, false).map_err(|e| self.io(e))?;
+        }
+        Ok(version)
     }
 
     /// `raw` as the TOML value the schema expects at `path`.
@@ -449,6 +463,8 @@ mod tests {
 
     use super::{ConfigEdit, EditError, Scope, Selector};
     use crate::load::{Project, Sources};
+    use crate::migrate::upgrade;
+    use crate::version::current;
 
     fn sources(tmp: &std::path::Path) -> Sources {
         Sources {
@@ -476,7 +492,10 @@ mod tests {
         edit.set("user.language", "French").unwrap();
         edit.set("ui.screensaver.idle_minutes", "15").unwrap();
         let text = fs::read_to_string(sources.global_file()).unwrap();
-        assert!(text.starts_with("# my settings\n[user]\nname = \"Jonas\" # me\n"));
+        assert!(text.starts_with(&format!(
+            "v = \"{}\"\n# my settings\n[user]\nname = \"Jonas\" # me\n",
+            current()
+        )));
         assert!(text.contains("language = \"French\""));
         assert!(text.contains("[notion]\ntoken_env = \"NOTION\""));
         assert!(text.contains("[ui.screensaver]\nidle_minutes = 15"));
@@ -495,7 +514,10 @@ mod tests {
         for _ in 0..4 {
             edit.undo().unwrap();
         }
-        assert_eq!(fs::read_to_string(sources.global_file()).unwrap(), GLOBAL);
+        assert_eq!(
+            fs::read_to_string(sources.global_file()).ok(),
+            upgrade(GLOBAL)
+        );
         assert!(matches!(edit.undo(), Err(EditError::NothingToUndo)));
     }
 
@@ -521,7 +543,7 @@ mod tests {
             Err(EditError::BadValue { .. })
         ));
         assert!(!edit.file().exists());
-        edit.set("models.worker", "sonnet").unwrap();
+        edit.set("models.rexomp_tab", "sonnet").unwrap();
         assert!(edit.file().ends_with("projects/demo/config.toml"));
         edit.set("plugins.enabled", "scripts, zed").unwrap();
         assert!(
@@ -560,7 +582,7 @@ mod tests {
         )
         .unwrap();
         let text = fs::read_to_string(sources.global_file()).unwrap();
-        assert!(text.starts_with(GLOBAL), "{text}");
+        assert!(text.starts_with(&upgrade(GLOBAL).unwrap()), "{text}");
         assert!(
             text.contains(
                 "[[worktree.tasks.list]]\nlabel = \"dev\"\ncommand = \"bun\"\nargs = [\"run\", \"dev\"]\n\n[[worktree.tasks.list]]\nlabel = \"test\""
@@ -580,12 +602,18 @@ mod tests {
             Err(EditError::NoMatch { .. })
         ));
         edit.remove_entry(TASKS, &Selector::Index(0)).unwrap();
-        assert_eq!(fs::read_to_string(sources.global_file()).unwrap(), GLOBAL);
+        assert_eq!(
+            fs::read_to_string(sources.global_file()).ok(),
+            upgrade(GLOBAL)
+        );
 
         for _ in 0..4 {
             edit.undo().unwrap();
         }
-        assert_eq!(fs::read_to_string(sources.global_file()).unwrap(), GLOBAL);
+        assert_eq!(
+            fs::read_to_string(sources.global_file()).ok(),
+            upgrade(GLOBAL)
+        );
     }
 
     #[test]

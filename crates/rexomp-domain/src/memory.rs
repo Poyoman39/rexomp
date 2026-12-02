@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::state::{State, Worker};
+use crate::state::{RexompTab, State};
 
 /// Memory rules that are pure but live in `rexomp-memory` (§11): merge, revisions and the files
 /// the core generates.
@@ -16,8 +16,8 @@ pub trait MemoryKit {
     /// `README.md`: every file, one line each, in sections mirroring the tree.
     fn index(&self, state: &State) -> String;
 
-    /// `work/in-flight.md`: one line per active worker.
-    fn in_flight(&self, workers: &[Worker]) -> String;
+    /// `work/in-flight.md`: one line per active rexompTab.
+    fn in_flight(&self, rexomp_tabs: &[RexompTab]) -> String;
 
     /// `work/done/<week>.md`: one line per wrap, by slug.
     fn done_week(&self, week: &str, lines: &BTreeMap<String, String>) -> String;

@@ -2,7 +2,7 @@
 //! leaves no trace.
 
 use crate::naming::Naming;
-use crate::state::{State, WorkerStatus};
+use crate::state::{RexompTabStatus, State};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SpawnInput<'a> {
@@ -34,7 +34,7 @@ pub enum SpawnRefusal {
     Type(String),
     #[error("invalid branch name {0:?}")]
     Branch(String),
-    #[error("worker {0} is already active")]
+    #[error("rexompTab {0} is already active")]
     Active(String),
     #[error("worktree path {0} already exists")]
     WorktreeExists(String),
@@ -66,9 +66,9 @@ impl Spawn {
         };
         let kind = given.unwrap_or_else(|| Naming::type_from_branch(&branch));
         let active = state
-            .workers
+            .rexomp_tabs
             .iter()
-            .any(|w| w.slug == input.slug && w.status != WorkerStatus::Wrapped);
+            .any(|w| w.slug == input.slug && w.status != RexompTabStatus::Wrapped);
         if active {
             return Err(SpawnRefusal::Active(input.slug.to_owned()));
         }
@@ -84,7 +84,7 @@ impl Spawn {
 #[cfg(test)]
 mod tests {
     use super::{Spawn, SpawnInput, SpawnRefusal};
-    use crate::state::{State, Worker, WorkerStatus};
+    use crate::state::{RexompTab, RexompTabStatus, State};
 
     fn input(slug: &str) -> SpawnInput<'_> {
         SpawnInput {
@@ -96,8 +96,8 @@ mod tests {
         }
     }
 
-    fn worker(slug: &str, status: WorkerStatus) -> Worker {
-        Worker {
+    fn rexomp_tab(slug: &str, status: RexompTabStatus) -> RexompTab {
+        RexompTab {
             slug: slug.to_owned(),
             kind: "Fix".to_owned(),
             title: "T".to_owned(),
@@ -159,10 +159,10 @@ mod tests {
     #[test]
     fn refusals() {
         let state = State {
-            workers: vec![
-                worker("busy", WorkerStatus::Active),
-                worker("closing", WorkerStatus::Wrapping),
-                worker("done", WorkerStatus::Wrapped),
+            rexomp_tabs: vec![
+                rexomp_tab("busy", RexompTabStatus::Active),
+                rexomp_tab("closing", RexompTabStatus::Wrapping),
+                rexomp_tab("done", RexompTabStatus::Wrapped),
             ],
             ..State::default()
         };

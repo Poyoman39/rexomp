@@ -11,19 +11,19 @@ use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortResult, Pr};
-use rexomp_domain::state::{Worker, WorkerStatus};
+use rexomp_domain::state::{RexompTab, RexompTabStatus};
 use rexomp_domain::wrap::{Wrap, WrapRefusal, WrapResult, WrapStep};
 use rexomp_exec::Detached;
 use rexomp_memory::format::Summary;
 use rexomp_store::inbox::Inbox;
 
 use super::init::InitFiles;
-use super::{Console, Ctx, Failure, exists, worker_json};
+use super::{Console, Ctx, Failure, exists, rexomp_tab_json};
 use rexomp_plugin::manifest::Hook;
 
 pub struct WrapArgs<'a> {
     pub result: Option<WrapResult>,
-    /// Finish the wrap of this worker from anywhere, e.g. the main checkout.
+    /// Finish the wrap of this rexompTab from anywhere, e.g. the main checkout.
     pub slug: Option<&'a str>,
 }
 
@@ -66,28 +66,35 @@ impl WrapCommand {
         let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
         let slug = match (args.slug, ctx.env.slug.as_deref()) {
             (Some(slug), _) => slug.to_owned(),
-            (None, Some(slug)) if ctx.env.role.as_deref() == Some("worker") => slug.to_owned(),
+            (None, Some(slug)) if ctx.env.role.as_deref() == Some("rexomp_tab") => slug.to_owned(),
             _ => {
                 return Err(refuse(WrapRefusal::new(
                     "role",
                     1,
-                    "wrap runs in a worker's pane; from elsewhere pass --slug",
+                    "wrap runs in a rexompTab's pane; from elsewhere pass --slug",
                 )));
             }
         };
         let state = ctx.state()?;
-        let worker = ctx.worker(&state, &slug)?;
-        let committed = worker
+        let rexomp_tab = ctx.rexomp_tab(&state, &slug)?;
+        let committed = rexomp_tab
             .wrap
             .as_ref()
             .filter(|wrap| wrap.committed_at.is_some());
-        let (result, pr) = match (worker.status, committed) {
+        let (result, pr) = match (rexomp_tab.status, committed) {
             (_, Some(wrap)) if !Wrap::pending(&wrap.steps_done).is_empty() => {
                 console.out(&format!("resuming the wrap of {slug} ({})", wrap.result));
                 (wrap.result, None)
             }
-            (WorkerStatus::Active, None) => Self::before_ponr(ctx, &worker, args.result, console)?,
-            _ => return Err(Failure::new(1, format!("worker {slug} is already wrapped"))),
+            (RexompTabStatus::Active, None) => {
+                Self::before_ponr(ctx, &rexomp_tab, args.result, console)?
+            }
+            _ => {
+                return Err(Failure::new(
+                    1,
+                    format!("rexompTab {slug} is already wrapped"),
+                ));
+            }
         };
         Self::after_ponr(ctx, &slug, result, pr, console, proceed)
     }
@@ -95,13 +102,13 @@ impl WrapCommand {
     /// §8.2: every check, then the point of no return. Returns the result and gh's PR, if known.
     fn before_ponr(
         ctx: &Ctx<'_>,
-        worker: &Worker,
+        rexomp_tab: &RexompTab,
         result: Option<WrapResult>,
         console: &mut dyn Console,
     ) -> Result<(WrapResult, Option<Pr>), Failure> {
         let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
-        let slug = &worker.slug;
-        let stored = worker.wrap.as_ref().map(|wrap| wrap.result);
+        let slug = &rexomp_tab.slug;
+        let stored = rexomp_tab.wrap.as_ref().map(|wrap| wrap.result);
         let result = result.or(stored).ok_or_else(|| {
             refuse(WrapRefusal::new(
                 "result",
@@ -145,7 +152,7 @@ impl WrapCommand {
         }
 
         let pr: PortResult<Option<Pr>> = if result == WrapResult::Success {
-            ctx.gh.pr_for_branch(&ctx.root, &worker.branch)
+            ctx.gh.pr_for_branch(&ctx.root, &rexomp_tab.branch)
         } else {
             Ok(None)
         };
@@ -153,7 +160,7 @@ impl WrapCommand {
             console.warn(&format!("rexomp: {warning}"));
         }
 
-        let worktree = PathBuf::from(&worker.worktree);
+        let worktree = PathBuf::from(&rexomp_tab.worktree);
         // Without `.git`, a worktree git half removed is no longer one: it counts as gone.
         let present = exists(&worktree) && exists(&worktree.join(".git"));
         let unpushed = if present {
@@ -176,15 +183,16 @@ impl WrapCommand {
                     ),
                 )));
             }
-            ctx.git.unpushed(&worktree, "HEAD", Some(&worker.base))?
+            ctx.git
+                .unpushed(&worktree, "HEAD", Some(&rexomp_tab.base))?
         } else {
             console.out(&format!(
                 "{} is already gone; finishing the interrupted wrap",
                 worktree.display()
             ));
-            if ctx.git.branch_exists(&ctx.root, &worker.branch)? {
+            if ctx.git.branch_exists(&ctx.root, &rexomp_tab.branch)? {
                 ctx.git
-                    .unpushed(&ctx.root, &worker.branch, Some(&worker.base))?
+                    .unpushed(&ctx.root, &rexomp_tab.branch, Some(&rexomp_tab.base))?
             } else {
                 Vec::new()
             }
@@ -194,12 +202,12 @@ impl WrapCommand {
             Some(pr) => Ok(pr
                 .as_ref()
                 .is_some_and(|pr| pr.state == rexomp_domain::ports::PrState::Merged)),
-            None => Wrap::merged(ctx.gh.pr_for_branch(&ctx.root, &worker.branch)),
+            None => Wrap::merged(ctx.gh.pr_for_branch(&ctx.root, &rexomp_tab.branch)),
         })
         .map_err(refuse)?;
 
         // §16.4: after every built-in check, before anything changes.
-        let mut payload = worker_json(worker);
+        let mut payload = rexomp_tab_json(rexomp_tab);
         payload["result"] = serde_json::json!(result);
         payload["summary"] = serde_json::json!(text);
         if let Some((plugin, reason, guide)) = ctx.hooks(Hook::PreWrap, &payload, console).veto {
@@ -218,7 +226,7 @@ impl WrapCommand {
         for pane in state
             .panes
             .iter()
-            .filter(|pane| Some(&pane.anchor) == worker.block.as_ref())
+            .filter(|pane| Some(&pane.anchor) == rexomp_tab.block.as_ref())
         {
             let _ = ctx.rex.block_close(&pane.block);
         }
@@ -239,13 +247,13 @@ impl WrapCommand {
         proceed: &mut dyn FnMut(WrapStep) -> bool,
     ) -> Result<WrapOutcome, Failure> {
         let state = ctx.state()?;
-        let worker = ctx.worker(&state, slug)?;
-        let done = worker
+        let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+        let done = rexomp_tab
             .wrap
             .as_ref()
             .map(|wrap| wrap.steps_done.clone())
             .unwrap_or_default();
-        let committed_at = worker
+        let committed_at = rexomp_tab
             .wrap
             .as_ref()
             .and_then(|wrap| wrap.committed_at)
@@ -255,7 +263,7 @@ impl WrapCommand {
             if !proceed(step) {
                 return Ok(WrapOutcome::Interrupted(step));
             }
-            match Self::step(ctx, &worker, step, result, pr.as_ref(), committed_at) {
+            match Self::step(ctx, &rexomp_tab, step, result, pr.as_ref(), committed_at) {
                 Ok(()) => ctx.queue(Op::WrapStepDone {
                     slug: slug.to_owned(),
                     step,
@@ -280,8 +288,8 @@ impl WrapCommand {
             ));
             WrapOutcome::Partial(failed)
         };
-        // Last, since it may end this very process: the worker's own tab.
-        if let Some(block) = worker.block.as_deref() {
+        // Last, since it may end this very process: the rexompTab's own tab.
+        if let Some(block) = rexomp_tab.block.as_deref() {
             let _ = ctx.rex.block_close(block);
         }
         Ok(outcome)
@@ -289,16 +297,16 @@ impl WrapCommand {
 
     fn step(
         ctx: &Ctx<'_>,
-        worker: &Worker,
+        rexomp_tab: &RexompTab,
         step: WrapStep,
         result: WrapResult,
         pr: Option<&Pr>,
         committed_at: u64,
     ) -> Result<(), Failure> {
-        let slug = &worker.slug;
+        let slug = &rexomp_tab.slug;
         match step {
             WrapStep::Worktree => {
-                let worktree = PathBuf::from(&worker.worktree);
+                let worktree = PathBuf::from(&rexomp_tab.worktree);
                 if exists(&worktree) {
                     Self::guard(&ctx.root, &worktree)?;
                     Self::trash(ctx, &worktree, slug)?;
@@ -306,7 +314,7 @@ impl WrapCommand {
             }
             // Only what git no longer knows as a worktree: a full one goes through `Worktree`.
             WrapStep::Leftovers => {
-                let worktree = PathBuf::from(&worker.worktree);
+                let worktree = PathBuf::from(&rexomp_tab.worktree);
                 if exists(&worktree) && !exists(&worktree.join(".git")) {
                     Self::guard(&ctx.root, &worktree)?;
                     fs::remove_dir_all(&worktree)
@@ -315,10 +323,10 @@ impl WrapCommand {
                 ctx.git.worktree_prune(&ctx.root)?;
             }
             // A branch that existed before spawn is the user's (or a colleague's): kept.
-            WrapStep::Branch if worker.branch_preexisting => {}
+            WrapStep::Branch if rexomp_tab.branch_preexisting => {}
             WrapStep::Branch => {
-                if ctx.git.branch_exists(&ctx.root, &worker.branch)? {
-                    ctx.git.branch_delete(&ctx.root, &worker.branch)?;
+                if ctx.git.branch_exists(&ctx.root, &rexomp_tab.branch)? {
+                    ctx.git.branch_delete(&ctx.root, &rexomp_tab.branch)?;
                 }
             }
             WrapStep::Cleanup => {
@@ -329,7 +337,7 @@ impl WrapCommand {
                 for pane in state
                     .panes
                     .iter()
-                    .filter(|pane| Some(&pane.anchor) == worker.block.as_ref())
+                    .filter(|pane| Some(&pane.anchor) == rexomp_tab.block.as_ref())
                 {
                     ctx.queue(Op::PaneClosed {
                         pane_id: pane.pane_id.clone(),
@@ -344,7 +352,7 @@ impl WrapCommand {
                     })?;
                 }
             }
-            WrapStep::Registry => ctx.queue(Op::WorkerWrapped {
+            WrapStep::Registry => ctx.queue(Op::RexompTabWrapped {
                 slug: slug.clone(),
                 result,
                 at: committed_at,
@@ -358,16 +366,16 @@ impl WrapCommand {
                     line: Wrap::done_line(
                         &date,
                         slug,
-                        &worker.kind,
-                        &worker.title,
+                        &rexomp_tab.kind,
+                        &rexomp_tab.title,
                         result,
                         pr.map(|pr| pr.number),
                     ),
                 })?;
             }
-            WrapStep::Ping => Self::ping(ctx, worker, result, committed_at)?,
+            WrapStep::Ping => Self::ping(ctx, rexomp_tab, result, committed_at)?,
             WrapStep::Hooks => {
-                let mut payload = worker_json(worker);
+                let mut payload = rexomp_tab_json(rexomp_tab);
                 payload["result"] = serde_json::json!(result);
                 let report = ctx.plugins.hooks(Hook::PostWrap, &payload);
                 if !report.failed.is_empty() {
@@ -428,11 +436,11 @@ impl WrapCommand {
     /// resumed run never posts it twice, even after a master claimed it.
     fn ping(
         ctx: &Ctx<'_>,
-        worker: &Worker,
+        rexomp_tab: &RexompTab,
         result: WrapResult,
         committed_at: u64,
     ) -> Result<(), Failure> {
-        let random = worker
+        let random = rexomp_tab
             .slug
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325u128, |hash, byte| {
@@ -442,12 +450,12 @@ impl WrapCommand {
         let message = InboxMessage {
             id,
             kind: MessageKind::Wrap,
-            from: worker.slug.clone(),
+            from: rexomp_tab.slug.clone(),
             text: format!(
                 "{} wrapped ({result}): [{}] {}",
-                worker.slug, worker.kind, worker.title
+                rexomp_tab.slug, rexomp_tab.kind, rexomp_tab.title
             ),
-            reference: Some(format!("summaries/{}.md", worker.slug)),
+            reference: Some(format!("summaries/{}.md", rexomp_tab.slug)),
         };
         Inbox::post(ctx.dir, &message)?;
         Ok(())

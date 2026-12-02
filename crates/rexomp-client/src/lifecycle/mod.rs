@@ -1,4 +1,4 @@
-//! Worker lifecycle (§7–§9): spawn, wrap, respawn, rename, ls, init and sync-main.
+//! rexompTab lifecycle (§7–§9): spawn, wrap, respawn, rename, ls, init and sync-main.
 //!
 //! The client performs the effects itself (git, Rex) and records each one as an intent, so the
 //! lifecycle works the same whether the core is up, down or racing another core (§5.1).
@@ -24,7 +24,7 @@ use rexomp_domain::clock::Clock;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Gh, Git, PortError, Rex};
-use rexomp_domain::state::{State, Worker};
+use rexomp_domain::state::{RexompTab, State};
 use rexomp_plugin::host::{HookReport, Plugins};
 use rexomp_plugin::manifest::Hook;
 use rexomp_store::StoreError;
@@ -122,13 +122,13 @@ impl Ctx<'_> {
     }
 
     /// The registry entry of `slug`, from the overlay.
-    pub fn worker(&self, state: &State, slug: &str) -> Result<Worker, Failure> {
+    pub fn rexomp_tab(&self, state: &State, slug: &str) -> Result<RexompTab, Failure> {
         state
-            .workers
+            .rexomp_tabs
             .iter()
             .find(|w| w.slug == slug)
             .cloned()
-            .ok_or_else(|| Failure::new(1, format!("no worker {slug}")))
+            .ok_or_else(|| Failure::new(1, format!("no rexompTab {slug}")))
     }
 
     /// The session holding `block`, asked of Rex every time (P3).
@@ -171,9 +171,9 @@ impl Ctx<'_> {
     }
 }
 
-/// A worker as plugins see it.
-pub fn worker_json(worker: &Worker) -> serde_json::Value {
-    serde_json::to_value(worker).unwrap_or_default()
+/// A rexompTab as plugins see it.
+pub fn rexomp_tab_json(rexomp_tab: &RexompTab) -> serde_json::Value {
+    serde_json::to_value(rexomp_tab).unwrap_or_default()
 }
 
 /// Whether `path` exists; a path the OS cannot stat counts as present, so nothing overwrites it.

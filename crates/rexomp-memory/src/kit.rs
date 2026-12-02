@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use diffy::{ConflictStyle, MergeOptions};
 use rexomp_domain::memory::MemoryKit;
-use rexomp_domain::state::{State, Worker, WorkerStatus};
+use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 use sha2::{Digest, Sha256};
 
 use crate::format::Format;
@@ -100,12 +100,12 @@ impl MemoryKit for Kit {
             out.push_str(&format!("\n## Other\n\n{}\n", others.join("\n")));
         }
         let active = state
-            .workers
+            .rexomp_tabs
             .iter()
-            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .filter(|w| w.status != RexompTabStatus::Wrapped)
             .count();
         out.push_str(&format!(
-            "\n## Work\n\n- [{in_flight}]({in_flight}): {active} active workers.\n",
+            "\n## Work\n\n- [{in_flight}]({in_flight}): {active} active rexompTabs.\n",
             in_flight = MemoryPath::IN_FLIGHT
         ));
         for (week, lines) in state.done.iter().rev().take(INDEXED_WEEKS) {
@@ -115,19 +115,19 @@ impl MemoryKit for Kit {
         out
     }
 
-    fn in_flight(&self, workers: &[Worker]) -> String {
+    fn in_flight(&self, rexomp_tabs: &[RexompTab]) -> String {
         let mut out = String::from("# In flight\n\n");
-        let active: Vec<&Worker> = workers
+        let active: Vec<&RexompTab> = rexomp_tabs
             .iter()
-            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .filter(|w| w.status != RexompTabStatus::Wrapped)
             .collect();
         if active.is_empty() {
-            out.push_str("No active worker.\n");
+            out.push_str("No active rexompTab.\n");
         }
-        for worker in active {
+        for rexomp_tab in active {
             out.push_str(&format!(
                 "- {} · [{}] {} · {}\n",
-                worker.slug, worker.kind, worker.title, worker.branch
+                rexomp_tab.slug, rexomp_tab.kind, rexomp_tab.title, rexomp_tab.branch
             ));
         }
         out

@@ -30,7 +30,7 @@ pub struct User {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Models {
     pub master: String,
-    pub worker: String,
+    pub rexomp_tab: String,
     pub ask: String,
     /// The setup agent; falls back to omp's default model when omp lacks this role.
     pub setup: String,
@@ -108,7 +108,7 @@ impl Config {
     pub fn models(&self) -> Models {
         Models {
             master: self.string(&["models", "master"]),
-            worker: self.string(&["models", "worker"]),
+            rexomp_tab: self.string(&["models", "rexomp_tab"]),
             ask: self.string(&["models", "ask"]),
             setup: self.string(&["models", "setup"]),
             dashboard: self.string(&["models", "dashboard"]),

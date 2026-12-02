@@ -56,7 +56,7 @@ impl Shared {
         ClientInfo {
             kind: ClientKind::Cli,
             pid: std::process::id(),
-            role: var("REXOMP_ROLE"),
+            role: rexomp_domain::naming::role_from_env(var("REXOMP_ROLE")),
             block: var("REX_BLOCK"),
         }
     }

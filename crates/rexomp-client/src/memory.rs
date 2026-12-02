@@ -289,7 +289,7 @@ impl MemoryClient {
             return Some(Kit.index(&snapshot.state));
         }
         if path == MemoryPath::IN_FLIGHT {
-            return Some(Kit.in_flight(&snapshot.state.workers));
+            return Some(Kit.in_flight(&snapshot.state.rexomp_tabs));
         }
         let week = path
             .strip_prefix(MemoryPath::DONE_DIR)?

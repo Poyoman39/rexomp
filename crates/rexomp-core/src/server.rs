@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rexomp_domain::naming::role_from_env;
 use rexomp_domain::ops::{ClientInfo, ClientKind, Op};
 use rexomp_domain::state::Master;
 use rexomp_proto::rpc::{
@@ -323,10 +324,14 @@ impl Server {
     }
 
     fn report(&self, report: AgentReport) {
-        if let (Some(slug), Some(file), Some("worker")) =
+        let report = AgentReport {
+            role: role_from_env(report.role),
+            ..report
+        };
+        if let (Some(slug), Some(file), Some("rexomp_tab")) =
             (&report.slug, &report.transcript, report.role.as_deref())
         {
-            self.queue(Op::WorkerTranscript {
+            self.queue(Op::RexompTabTranscript {
                 slug: slug.clone(),
                 file: file.clone(),
             });

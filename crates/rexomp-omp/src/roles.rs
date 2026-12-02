@@ -49,20 +49,17 @@ mod tests {
     }
 
     const ROLES: &str =
-        r#"{"key": "modelRoles", "value": {"default": "a/b", "rexomp-worker": "a/c"}}"#;
+        r#"{"key": "modelRoles", "value": {"default": "a/b", "rexomp-tab": "a/c"}}"#;
 
     #[test]
     fn a_role_is_used_only_when_omp_knows_it() {
         let d = Duration::from_secs(5);
         assert_eq!(
-            ModelRoles::model(&Omp(ROLES), d, "@rexomp-worker").as_deref(),
-            Some("@rexomp-worker")
+            ModelRoles::model(&Omp(ROLES), d, "@rexomp-tab").as_deref(),
+            Some("@rexomp-tab")
         );
-        assert_eq!(ModelRoles::model(&Omp(ROLES), d, "@eclips-worker"), None);
-        assert_eq!(
-            ModelRoles::model(&Omp("not json"), d, "@rexomp-worker"),
-            None
-        );
+        assert_eq!(ModelRoles::model(&Omp(ROLES), d, "@eclips-tab"), None);
+        assert_eq!(ModelRoles::model(&Omp("not json"), d, "@rexomp-tab"), None);
         assert_eq!(
             ModelRoles::model(&Omp(ROLES), d, "opus").as_deref(),
             Some("opus")

@@ -1,6 +1,6 @@
 # Worktree init
 
-Decided for rexomp 1.0: a new worktree's init is the project's `init.sh`: the user's `~/.config/rexomp/projects/<project>/init.sh` when it exists, else the repo's `.rexomp/init.sh` once the user trusts it ([`repo-script-trust.md`](../tech/repo-script-trust.md)), run in an init pane beside the worker; without one, the `zed` plugin runs the project's `.zed/tasks.json` tasks that have the `create_worktree` hook. `[worktree.init]` is ignored with a note.
+Decided for rexomp 1.0: a new worktree's init is the project's `init.sh`: the user's `~/.config/rexomp/projects/<project>/init.sh` when it exists, else the repo's `.rexomp/init.sh` once the user trusts it ([`repo-script-trust.md`](../tech/repo-script-trust.md)), run in an init pane beside the rexompTab; without one, the `zed` plugin runs the project's `.zed/tasks.json` tasks that have the `create_worktree` hook. `[worktree.init]` is ignored with a note.
 
 ## Superseded: rexomp 0.x
 

@@ -28,7 +28,7 @@ pub const TEMPLATES: [PanelTemplate; 3] = [
     },
     PanelTemplate {
         name: "worktrees",
-        description: "Workers grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
+        description: "RexompTabs grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
         toml: include_str!("templates/worktrees.toml"),
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
@@ -209,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn start_work_spawns_a_ticket_worker_for_notion_and_github_rows_and_a_review_for_prs() {
+    fn start_work_spawns_a_ticket_rexomp_tab_for_notion_and_github_rows_and_a_review_for_prs() {
         let mut dash = build_preview("issues");
         render_screen(&mut dash);
         dash.key("Tab");
@@ -221,7 +221,7 @@ mod tests {
         });
         let spawn = |title: &str, branch: &str, url: &str| {
             Some(Request::SendToMaster(format!(
-                "Spawn a worker for \"{title}\" on the branch <type>/{branch}<slug>, picking the type and a short slug from the title, with the link {url} in its brief"
+                "Spawn a rexompTab for \"{title}\" on the branch <type>/{branch}<slug>, picking the type and a short slug from the title, with the link {url} in its brief"
             )))
         };
         assert_eq!(
@@ -247,7 +247,7 @@ mod tests {
             "https://github.com/lempire/app/issues/4312"
         )));
         assert!(rest.contains(&Some(Request::SendToMaster(
-            "Start a worker on the review of PR #20198: V2 framework (https://github.com/lempire/app/pull/20198)".to_owned()
+            "Start a rexompTab on the review of PR #20198: V2 framework (https://github.com/lempire/app/pull/20198)".to_owned()
         ))));
     }
 

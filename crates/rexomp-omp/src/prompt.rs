@@ -7,7 +7,7 @@ use std::path::Path;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
     Master,
-    Worker,
+    RexompTab,
     Ask,
     Setup,
     Dashboard,
@@ -17,7 +17,7 @@ impl Role {
     pub fn name(self) -> &'static str {
         match self {
             Role::Master => "master",
-            Role::Worker => "worker",
+            Role::RexompTab => "rexomp_tab",
             Role::Ask => "ask",
             Role::Setup => "setup",
             Role::Dashboard => "dashboard",
@@ -27,7 +27,7 @@ impl Role {
     fn template(self) -> &'static str {
         match self {
             Role::Master => include_str!("../../../omp-extension/prompts/master.md"),
-            Role::Worker => include_str!("../../../omp-extension/prompts/worker.md"),
+            Role::RexompTab => include_str!("../../../omp-extension/prompts/rexomp_tab.md"),
             Role::Ask => include_str!("../../../omp-extension/prompts/ask.md"),
             Role::Setup => include_str!("../../../omp-extension/prompts/setup.md"),
             Role::Dashboard => include_str!("../../../omp-extension/prompts/dashboard.md"),
@@ -97,11 +97,11 @@ mod tests {
     #[test]
     fn renders_the_embedded_prompt_and_honors_overrides() {
         let tmp = tempfile::tempdir().unwrap();
-        let worker = Prompt::render(Role::Worker, &VARS, tmp.path());
-        assert!(worker.contains("slug `fix-x`"));
-        assert!(worker.contains("Talk to Jonas in French"));
-        assert!(worker.contains("/s/memory/briefs/fix-x.md"));
-        assert!(!worker.contains("{{"));
+        let rexomp_tab = Prompt::render(Role::RexompTab, &VARS, tmp.path());
+        assert!(rexomp_tab.contains("slug `fix-x`"));
+        assert!(rexomp_tab.contains("Talk to Jonas in French"));
+        assert!(rexomp_tab.contains("/s/memory/briefs/fix-x.md"));
+        assert!(!rexomp_tab.contains("{{"));
         let prompts = tmp.path().join("prompts");
         std::fs::create_dir_all(&prompts).unwrap();
         std::fs::write(prompts.join("ask.append.md"), "Always cite {{project}}.").unwrap();

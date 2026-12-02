@@ -85,7 +85,7 @@ fn defaults_alone_are_valid_and_feed_every_view() {
     let config = &loaded.config;
     assert_eq!(config.user().name, "the user");
     assert_eq!(config.user().language, "English");
-    assert_eq!(config.models().worker, "@rexomp-worker");
+    assert_eq!(config.models().rexomp_tab, "@rexomp-tab");
     assert_eq!(config.branch_template(), "{slug}");
     assert_eq!(config.editor(), "");
     assert_eq!(config.location(), Location::Auto);
@@ -116,8 +116,8 @@ fn later_layers_win_record_their_origin_and_the_repo_file_is_ignored() {
             GLOBAL,
             "[user]\nname = \"global\"\nlanguage = \"French\"\n\n[projects.\"/code/app\"]\nuser.name = \"table\"\n",
         )
-        .with(PROJECT_DIR, "[models]\nworker = \"dir\"\nask = \"dir\"\n")
-        .with(REPO, "[models]\nworker = \"repo\"\nask = \"repo\"\n")
+        .with(PROJECT_DIR, "[models]\nrexomp_tab = \"dir\"\nask = \"dir\"\n")
+        .with(REPO, "[models]\nrexomp_tab = \"repo\"\nask = \"repo\"\n")
         .with("/code/app/.rexomp.local.toml", "models.ask = \"local\"\n");
     let loaded = load(&files, &[("REXOMP_MODELS__MASTER", "env")]);
     assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
@@ -128,7 +128,7 @@ fn later_layers_win_record_their_origin_and_the_repo_file_is_ignored() {
         config.models(),
         Models {
             master: "env".into(),
-            worker: "dir".into(),
+            rexomp_tab: "dir".into(),
             ask: "dir".into(),
             setup: "@rexomp-setup".into(),
             dashboard: "@rexomp-dashboard".into(),
@@ -154,11 +154,11 @@ fn the_repo_layer_is_the_lowest_file_layer_and_deep_merges() {
     let files = MemFiles::default()
         .with(
             REPO_DIR,
-            "[user]\nname = \"repo\"\nlanguage = \"German\"\n[models]\nworker = \"repo\"\nask = \"repo\"\nsetup = \"repo\"\nmaster = \"repo\"\n",
+            "[user]\nname = \"repo\"\nlanguage = \"German\"\n[models]\nrexomp_tab = \"repo\"\nask = \"repo\"\nsetup = \"repo\"\nmaster = \"repo\"\n",
         )
         .with(
             GLOBAL,
-            "[user]\nname = \"global\"\n[models]\nworker = \"global\"\nask = \"global\"\nsetup = \"global\"\n\n[projects.\"/code/app\"]\nmodels.ask = \"table\"\nmodels.setup = \"table\"\n",
+            "[user]\nname = \"global\"\n[models]\nrexomp_tab = \"global\"\nask = \"global\"\nsetup = \"global\"\n\n[projects.\"/code/app\"]\nmodels.ask = \"table\"\nmodels.setup = \"table\"\n",
         )
         .with(PROJECT_DIR, "[models]\nsetup = \"dir\"\nmaster = \"dir\"\n");
     let loaded = load(&files, &[("REXOMP_MODELS__MASTER", "env")]);
@@ -166,7 +166,7 @@ fn the_repo_layer_is_the_lowest_file_layer_and_deep_merges() {
     let config = &loaded.config;
     assert_eq!(config.user().name, "global");
     assert_eq!(config.user().language, "German");
-    assert_eq!(config.models().worker, "global");
+    assert_eq!(config.models().rexomp_tab, "global");
     assert_eq!(config.models().ask, "table");
     assert_eq!(config.models().setup, "dir");
     assert_eq!(config.models().master, "env");
@@ -191,7 +191,7 @@ fn project_tables_apply_only_to_their_project_and_resolve_home_and_links() {
 [projects."/code/other".user]
 name = "other"
 [projects."~/app-link".models]
-worker = "linked"
+rexomp_tab = "linked"
 [projects."/code/app".models]
 ask = "direct"
 "#,
@@ -200,9 +200,32 @@ ask = "direct"
     assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
     let config = &loaded.config;
     assert_eq!(config.user().name, "the user");
-    assert_eq!(config.models().worker, "linked");
+    assert_eq!(config.models().rexomp_tab, "linked");
     assert_eq!(config.models().ask, "direct");
     assert_eq!(config.models().master, "@rexomp");
+}
+
+#[test]
+fn unmigrated_files_load_their_old_keys_under_the_new_names() {
+    let files = MemFiles::default()
+        .with(REPO_DIR, "[worker]\nrespawn_note = \"message\"\n")
+        .with(
+            GLOBAL,
+            "[models]\nworker = \"old\"\n\n[projects.\"/code/app\"]\nmodels.worker = \"table\"\n",
+        )
+        .with(
+            PROJECT_DIR,
+            &format!("v = \"{}\"\n[models]\nask = \"dir\"\n", version::current()),
+        );
+    let loaded = load(&files, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    assert_eq!(loaded.config.models().rexomp_tab, "table");
+    assert_eq!(loaded.config.models().ask, "dir");
+    assert_eq!(
+        get(loaded.config.tree(), &["rexomp_tab", "respawn_note"]).map(|node| &node.value),
+        Some(&Value::String("message".into()))
+    );
+    assert!(get(loaded.config.tree(), &["v"]).is_none());
 }
 
 #[test]
@@ -373,7 +396,7 @@ fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
     let files = MemFiles::default().with(GLOBAL, LEGACY_0X);
     let loaded = load(
         &files,
-        &[("REXOMP_NOTION_TOKEN", "t"), ("REXOMP_ROLE", "worker")],
+        &[("REXOMP_NOTION_TOKEN", "t"), ("REXOMP_ROLE", "rexomp_tab")],
     );
     assert_eq!(loaded.errors(), 0, "{:?}", loaded.diagnostics);
     assert_eq!(loaded.warnings(), 0, "{:?}", loaded.diagnostics);

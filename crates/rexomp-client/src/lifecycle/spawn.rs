@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{FetchOutcome, Terminal, WorktreeStart};
 use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
-use rexomp_domain::state::{Project, Worker, WorkerStatus};
+use rexomp_domain::state::{Project, RexompTab, RexompTabStatus};
 
 use super::init::{Init, InitFiles};
-use super::{Console, Ctx, Failure, exists, worker_json};
+use super::{Console, Ctx, Failure, exists, rexomp_tab_json};
 use rexomp_plugin::builtin::scripts::{CLEANUP, INIT, ScriptFiles, Trust};
 use rexomp_plugin::manifest::Hook;
 
@@ -22,7 +22,7 @@ pub struct SpawnArgs<'a> {
     pub title: Option<&'a str>,
     pub model: Option<&'a str>,
     pub branch_template: &'a str,
-    /// `worktree.location` as resolved for the project, recorded on the worker.
+    /// `worktree.location` as resolved for the project, recorded on the rexompTab.
     pub location_policy: &'a str,
     /// Where the worktree of `(slug, branch)` goes (§7.3).
     pub placement: &'a dyn Fn(&str, &str) -> PathBuf,
@@ -197,7 +197,7 @@ impl SpawnCommand {
                 content: brief,
             })?;
         }
-        let worker = Worker {
+        let rexomp_tab = RexompTab {
             slug: plan.slug.clone(),
             kind: plan.kind.clone(),
             title: plan.title.clone(),
@@ -209,7 +209,7 @@ impl SpawnCommand {
             block: None,
             window: None,
             tab: Some("opening".to_owned()),
-            status: WorkerStatus::Active,
+            status: RexompTabStatus::Active,
             model: args.model.map(str::to_owned),
             prepared: false,
             links: Vec::new(),
@@ -221,11 +221,11 @@ impl SpawnCommand {
             wrap: None,
             branch_preexisting: preexisting,
         };
-        ctx.queue(Op::WorkerSpawned {
-            worker: Box::new(worker.clone()),
+        ctx.queue(Op::RexompTabSpawned {
+            rexomp_tab: Box::new(rexomp_tab.clone()),
         })?;
 
-        let opened = Self::open_tab(ctx, &worker, &session, false);
+        let opened = Self::open_tab(ctx, &rexomp_tab, &session, false);
         let from = match &start {
             WorktreeStart::New { base } => format!("from {base}"),
             WorktreeStart::Existing => "(existing local branch)".to_owned(),
@@ -245,15 +245,15 @@ impl SpawnCommand {
                 InitFiles::new(ctx, &plan.slug)
                     .reset()
                     .map_err(|e| Failure::new(1, e.to_string()))?;
-                if let Err(error) = Init::open(ctx, &worker, &block, "Init") {
+                if let Err(error) = Init::open(ctx, &rexomp_tab, &block, "Init") {
                     console.warn(&format!("rexomp: could not open the Init pane: {error}"));
                 }
-                ctx.hooks(Hook::PostSpawn, &worker_json(&worker), console);
+                ctx.hooks(Hook::PostSpawn, &rexomp_tab_json(&rexomp_tab), console);
             }
             Err(error) => {
                 console.out(&summary);
                 console.warn(&format!(
-                    "rexomp: could not open the worker tab ({error}); run `rexomp respawn {}`",
+                    "rexomp: could not open the rexompTab's Rex tab ({error}); run `rexomp respawn {}`",
                     plan.slug
                 ));
             }
@@ -261,27 +261,27 @@ impl SpawnCommand {
         Ok(())
     }
 
-    /// Opens the worker's tab and records it; returns its block.
+    /// Opens the rexompTab's tab and records it; returns its block.
     pub fn open_tab(
         ctx: &Ctx<'_>,
-        worker: &Worker,
+        rexomp_tab: &RexompTab,
         session: &str,
         respawn: bool,
     ) -> Result<String, Failure> {
-        let mut args = vec!["_run", "worker", worker.slug.as_str()];
-        if let Some(model) = worker.model.as_deref() {
+        let mut args = vec!["_run", "rexomp_tab", rexomp_tab.slug.as_str()];
+        if let Some(model) = rexomp_tab.model.as_deref() {
             args.extend(["--model", model]);
         }
         if respawn {
             args.push("--respawn");
         }
         let extra = [
-            ("REXOMP_SLUG", worker.slug.clone()),
-            ("REXOMP_WORKTREE_PATH", worker.worktree.clone()),
+            ("REXOMP_SLUG", rexomp_tab.slug.clone()),
+            ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
         ];
         let terminal = Terminal {
-            label: rexomp_domain::naming::Naming::tab(&worker.kind, &worker.title),
-            cwd: PathBuf::from(&worker.worktree),
+            label: rexomp_domain::naming::Naming::tab(&rexomp_tab.kind, &rexomp_tab.title),
+            cwd: PathBuf::from(&rexomp_tab.worktree),
             argv: ctx.pane_argv(&extra, &args),
             focus: false,
         };
@@ -295,9 +295,9 @@ impl SpawnCommand {
         };
         let _ = ctx
             .rex
-            .block_rename(&block, &format!("rexomp:{}", worker.slug));
-        ctx.queue(Op::WorkerTab {
-            slug: worker.slug.clone(),
+            .block_rename(&block, &format!("rexomp:{}", rexomp_tab.slug));
+        ctx.queue(Op::RexompTabRexTab {
+            slug: rexomp_tab.slug.clone(),
             rex_session: session.to_owned(),
             block: block.clone(),
             window,

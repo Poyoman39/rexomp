@@ -58,6 +58,10 @@ impl Versioned {
     /// Replaces the file atomically after saving its current version; `executable` sets +x.
     pub fn write(&self, text: &str, executable: bool) -> io::Result<()> {
         self.snapshot()?;
+        self.replace(text, executable)
+    }
+
+    pub(crate) fn replace(&self, text: &str, executable: bool) -> io::Result<()> {
         let parent = self.file.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
         let tmp = parent.join(format!(".{}.tmp", std::process::id()));

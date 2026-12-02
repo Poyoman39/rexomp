@@ -1,10 +1,10 @@
-//! `respawn <slug>…` (§9, E-W7): reopen a worker's tab in its worktree, resuming its omp session.
+//! `respawn <slug>…` (§9, E-W7): reopen a rexompTab's tab in its worktree, resuming its omp session.
 
 use std::path::Path;
 
 use rexomp_domain::naming::Naming;
 use rexomp_domain::ops::Op;
-use rexomp_domain::state::WorkerStatus;
+use rexomp_domain::state::RexompTabStatus;
 
 use super::spawn::SpawnCommand;
 use super::{Console, Ctx, Failure};
@@ -40,36 +40,36 @@ impl RespawnCommand {
             return Err(Failure::new(1, "invalid slug"));
         }
         let state = ctx.state()?;
-        let mut worker = ctx.worker(&state, slug)?;
-        if worker.status != WorkerStatus::Active {
+        let mut rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+        if rexomp_tab.status != RexompTabStatus::Active {
             return Err(Failure::new(1, "not active"));
         }
-        if let Some(block) = worker.block.as_deref()
+        if let Some(block) = rexomp_tab.block.as_deref()
             && ctx.rex.block_inspect(block).is_ok()
         {
             return Err(Failure::new(1, format!("its pane {block} is still open")));
         }
-        if !Path::new(&worker.worktree).is_dir() {
+        if !Path::new(&rexomp_tab.worktree).is_dir() {
             return Err(Failure::new(
                 1,
                 format!(
                     "its worktree {} is gone; finish it from the main checkout with `rexomp wrap --slug {slug} --result cancelled`",
-                    worker.worktree
+                    rexomp_tab.worktree
                 ),
             ));
         }
         let session = match ctx.env.rex_block.as_deref() {
             Some(block) => ctx.session_of(block)?,
-            None => worker
+            None => rexomp_tab
                 .rex_session
                 .clone()
                 .ok_or_else(|| Failure::new(1, "no Rex session: run respawn inside a Rex pane"))?,
         };
         if let Some(model) = model {
-            worker.model = Some(model.to_owned());
+            rexomp_tab.model = Some(model.to_owned());
         }
-        let old = worker.block.clone();
-        SpawnCommand::open_tab(ctx, &worker, &session, true)?;
+        let old = rexomp_tab.block.clone();
+        SpawnCommand::open_tab(ctx, &rexomp_tab, &session, true)?;
         for pane in state
             .panes
             .iter()
@@ -79,7 +79,7 @@ impl RespawnCommand {
                 pane_id: pane.pane_id.clone(),
             })?;
         }
-        console.out(&format!("respawned {slug} in {}", worker.worktree));
+        console.out(&format!("respawned {slug} in {}", rexomp_tab.worktree));
         Ok(())
     }
 }

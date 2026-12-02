@@ -1,6 +1,6 @@
 # Linked pull request on tickets
 
-Status in rexomp 1.0: 0.x only. Tickets come from command sources with no linked-PR lookup; worker rows show their own pull request state (the `pr_state` column), cached by branch.
+Status in rexomp 1.0: 0.x only. Tickets come from command sources with no linked-PR lookup; rexompTab rows show their own pull request state (the `pr_state` column), cached by branch.
 
 Decided: a ticket row in the Issues panel ends with a compact summary of its linked pull request, for example `#471 open · review ✓ · checks ✔` (review: `✓` approved, `✗` changes requested, nothing otherwise; checks: `✔` passing, `✖` failing, `…` pending, nothing when the pull request has no checks). Checks come from `statusCheckRollup` of `gh pr view`, the same as the Work pane. No linked pull request shows nothing.
 

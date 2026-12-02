@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::OpId;
 use crate::memory::{MemoryConflict, MemoryKit};
 use crate::state::{
-    Doc, Master, Pane, PaneState, Project, State, Worker, WorkerStatus, WrapProgress,
+    Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, WrapProgress,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -58,28 +58,28 @@ pub enum Op {
     MasterEnded {
         id: String,
     },
-    WorkerSpawned {
-        worker: Box<Worker>,
+    RexompTabSpawned {
+        rexomp_tab: Box<RexompTab>,
     },
-    WorkerTab {
+    RexompTabRexTab {
         slug: String,
         rex_session: String,
         block: String,
         window: String,
         tab: String,
     },
-    WorkerRenamed {
+    RexompTabRenamed {
         slug: String,
         kind: String,
         title: String,
     },
-    /// Rex closed the worker's tab (seen by the core's `rex events`).
-    WorkerTabClosed {
+    /// Rex closed the rexompTab's tab (seen by the core's `rex events`).
+    RexompTabRexTabClosed {
         slug: String,
         block: String,
     },
-    /// The worker's omp transcript, for respawn (pushed by the extension).
-    WorkerTranscript {
+    /// The rexompTab's omp transcript, for respawn (pushed by the extension).
+    RexompTabTranscript {
         slug: String,
         file: String,
     },
@@ -99,7 +99,7 @@ pub enum Op {
         slug: String,
         step: WrapStep,
     },
-    WorkerWrapped {
+    RexompTabWrapped {
         slug: String,
         result: WrapResult,
         at: u64,
@@ -156,15 +156,15 @@ impl Op {
             Op::MasterStarted { .. } | Op::MasterActive { .. } | Op::MasterEnded { .. } => {
                 Doc::Masters
             }
-            Op::WorkerSpawned { .. }
-            | Op::WorkerTab { .. }
-            | Op::WorkerRenamed { .. }
-            | Op::WorkerTabClosed { .. }
-            | Op::WorkerTranscript { .. }
+            Op::RexompTabSpawned { .. }
+            | Op::RexompTabRexTab { .. }
+            | Op::RexompTabRenamed { .. }
+            | Op::RexompTabRexTabClosed { .. }
+            | Op::RexompTabTranscript { .. }
             | Op::WrapStarted { .. }
             | Op::WrapCommitted { .. }
             | Op::WrapStepDone { .. }
-            | Op::WorkerWrapped { .. } => Doc::Workers,
+            | Op::RexompTabWrapped { .. } => Doc::RexompTabs,
             Op::PaneOpened { .. } | Op::PaneStateSet { .. } | Op::PaneClosed { .. } => Doc::Panes,
             Op::DebugNoteSet { .. } | Op::DebugNoteRemoved { .. } => Doc::DebugNotes,
             Op::MemoryPut { .. }
@@ -180,15 +180,15 @@ impl Op {
             Op::MasterStarted { .. } => "MasterStarted",
             Op::MasterActive { .. } => "MasterActive",
             Op::MasterEnded { .. } => "MasterEnded",
-            Op::WorkerSpawned { .. } => "WorkerSpawned",
-            Op::WorkerTab { .. } => "WorkerTab",
-            Op::WorkerRenamed { .. } => "WorkerRenamed",
-            Op::WorkerTabClosed { .. } => "WorkerTabClosed",
-            Op::WorkerTranscript { .. } => "WorkerTranscript",
+            Op::RexompTabSpawned { .. } => "RexompTabSpawned",
+            Op::RexompTabRexTab { .. } => "RexompTabRexTab",
+            Op::RexompTabRenamed { .. } => "RexompTabRenamed",
+            Op::RexompTabRexTabClosed { .. } => "RexompTabRexTabClosed",
+            Op::RexompTabTranscript { .. } => "RexompTabTranscript",
             Op::WrapStarted { .. } => "WrapStarted",
             Op::WrapCommitted { .. } => "WrapCommitted",
             Op::WrapStepDone { .. } => "WrapStepDone",
-            Op::WorkerWrapped { .. } => "WorkerWrapped",
+            Op::RexompTabWrapped { .. } => "RexompTabWrapped",
             Op::PaneOpened { .. } => "PaneOpened",
             Op::PaneStateSet { .. } => "PaneStateSet",
             Op::PaneClosed { .. } => "PaneClosed",
@@ -266,38 +266,43 @@ impl Reducer {
                 Ok(Self::set(&mut master.last_active_at, latest))
             }
             Op::MasterEnded { id } => Ok(Self::remove(&mut state.masters, |m| &m.id == id)),
-            Op::WorkerSpawned { worker } => {
-                let spawned = Worker {
+            Op::RexompTabSpawned { rexomp_tab } => {
+                let spawned = RexompTab {
                     spawned_by: Some(intent.id),
-                    ..(**worker).clone()
+                    ..(**rexomp_tab).clone()
                 };
-                let Some(current) = state.workers.iter_mut().find(|w| w.slug == worker.slug) else {
-                    state.workers.push(spawned);
+                let Some(current) = state
+                    .rexomp_tabs
+                    .iter_mut()
+                    .find(|w| w.slug == rexomp_tab.slug)
+                else {
+                    state.rexomp_tabs.push(spawned);
                     return Ok(Effect::Changed);
                 };
                 if current.spawned_by == Some(intent.id) {
                     return Ok(Effect::Unchanged);
                 }
-                if current.status != WorkerStatus::Wrapped {
+                if current.status != RexompTabStatus::Wrapped {
                     return Err(Rejection::new(format!(
-                        "worker {slug} is already active; its worktree {worktree} exists but is not tracked: \
+                        "rexompTab {slug} is already active; its worktree {worktree} exists but is not tracked: \
                          remove it with `git worktree remove {worktree}`",
-                        slug = worker.slug,
-                        worktree = worker.worktree,
+                        slug = rexomp_tab.slug,
+                        worktree = rexomp_tab.worktree,
                     )));
                 }
                 *current = spawned;
                 Ok(Effect::Changed)
             }
-            Op::WorkerTab {
+            Op::RexompTabRexTab {
                 slug,
                 rex_session,
                 block,
                 window,
                 tab,
             } => {
-                let Some(worker) = state.workers.iter_mut().find(|w| &w.slug == slug) else {
-                    return Err(Rejection::new(format!("no worker {slug}")));
+                let Some(rexomp_tab) = state.rexomp_tabs.iter_mut().find(|w| &w.slug == slug)
+                else {
+                    return Err(Rejection::new(format!("no rexompTab {slug}")));
                 };
                 let fields = (
                     Some(rex_session.clone()),
@@ -306,39 +311,47 @@ impl Reducer {
                     Some(tab.clone()),
                 );
                 let mut current = (
-                    worker.rex_session.take(),
-                    worker.block.take(),
-                    worker.window.take(),
-                    worker.tab.take(),
+                    rexomp_tab.rex_session.take(),
+                    rexomp_tab.block.take(),
+                    rexomp_tab.window.take(),
+                    rexomp_tab.tab.take(),
                 );
                 let effect = Self::set(&mut current, fields);
-                (worker.rex_session, worker.block, worker.window, worker.tab) = current;
+                (
+                    rexomp_tab.rex_session,
+                    rexomp_tab.block,
+                    rexomp_tab.window,
+                    rexomp_tab.tab,
+                ) = current;
                 Ok(effect)
             }
-            Op::WorkerRenamed { slug, kind, title } => {
-                let worker = Self::worker(state, slug)?;
+            Op::RexompTabRenamed { slug, kind, title } => {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
                 let mut current = (
-                    std::mem::take(&mut worker.kind),
-                    std::mem::take(&mut worker.title),
+                    std::mem::take(&mut rexomp_tab.kind),
+                    std::mem::take(&mut rexomp_tab.title),
                 );
                 let effect = Self::set(&mut current, (kind.clone(), title.clone()));
-                (worker.kind, worker.title) = current;
+                (rexomp_tab.kind, rexomp_tab.title) = current;
                 Ok(effect)
             }
-            Op::WorkerTabClosed { slug, block } => {
-                let worker = Self::worker(state, slug)?;
-                if worker.block.as_ref() != Some(block) {
+            Op::RexompTabRexTabClosed { slug, block } => {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                if rexomp_tab.block.as_ref() != Some(block) {
                     return Ok(Effect::Unchanged);
                 }
-                Ok(Self::set(&mut worker.tab, Some("closed".to_owned())))
+                Ok(Self::set(&mut rexomp_tab.tab, Some("closed".to_owned())))
             }
-            Op::WorkerTranscript { slug, file } => {
-                let worker = Self::worker(state, slug)?;
-                Ok(Self::set(&mut worker.omp_session_file, Some(file.clone())))
+            Op::RexompTabTranscript { slug, file } => {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                Ok(Self::set(
+                    &mut rexomp_tab.omp_session_file,
+                    Some(file.clone()),
+                ))
             }
             Op::WrapStarted { slug, result, at } => {
-                let worker = Self::worker(state, slug)?;
-                if worker
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                if rexomp_tab
                     .wrap
                     .as_ref()
                     .is_some_and(|wrap| wrap.committed_at.is_some())
@@ -347,18 +360,18 @@ impl Reducer {
                 }
                 let next = WrapProgress {
                     result: *result,
-                    started_at: worker.wrap.as_ref().map_or(*at, |wrap| wrap.started_at),
+                    started_at: rexomp_tab.wrap.as_ref().map_or(*at, |wrap| wrap.started_at),
                     committed_at: None,
                     steps_done: Vec::new(),
                 };
-                Ok(Self::set(&mut worker.wrap, Some(next)))
+                Ok(Self::set(&mut rexomp_tab.wrap, Some(next)))
             }
             Op::WrapCommitted { slug, result, at } => {
-                let worker = Self::worker(state, slug)?;
-                if worker.status == WorkerStatus::Wrapped {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                if rexomp_tab.status == RexompTabStatus::Wrapped {
                     return Ok(Effect::Unchanged);
                 }
-                let previous = worker.wrap.take();
+                let previous = rexomp_tab.wrap.take();
                 let next = WrapProgress {
                     result: previous
                         .as_ref()
@@ -376,10 +389,10 @@ impl Reducer {
                         .map(|wrap| wrap.steps_done.clone())
                         .unwrap_or_default(),
                 };
-                let changed =
-                    previous.as_ref() != Some(&next) || worker.status != WorkerStatus::Wrapping;
-                worker.wrap = Some(next);
-                worker.status = WorkerStatus::Wrapping;
+                let changed = previous.as_ref() != Some(&next)
+                    || rexomp_tab.status != RexompTabStatus::Wrapping;
+                rexomp_tab.wrap = Some(next);
+                rexomp_tab.status = RexompTabStatus::Wrapping;
                 Ok(if changed {
                     Effect::Changed
                 } else {
@@ -387,14 +400,14 @@ impl Reducer {
                 })
             }
             Op::WrapStepDone { slug, step } => {
-                let worker = Self::worker(state, slug)?;
-                let Some(wrap) = worker
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                let Some(wrap) = rexomp_tab
                     .wrap
                     .as_mut()
                     .filter(|wrap| wrap.committed_at.is_some())
                 else {
                     return Err(Rejection::new(format!(
-                        "worker {slug} has no committed wrap"
+                        "rexompTab {slug} has no committed wrap"
                     )));
                 };
                 if wrap.steps_done.contains(step) {
@@ -403,16 +416,20 @@ impl Reducer {
                 wrap.steps_done.push(*step);
                 Ok(Effect::Changed)
             }
-            Op::WorkerWrapped { slug, result, at } => {
-                let worker = Self::worker(state, slug)?;
+            Op::RexompTabWrapped { slug, result, at } => {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
                 let next = (
-                    WorkerStatus::Wrapped,
-                    Some(worker.wrapped_at.unwrap_or(*at)),
+                    RexompTabStatus::Wrapped,
+                    Some(rexomp_tab.wrapped_at.unwrap_or(*at)),
                     Some(result.as_str().to_owned()),
                 );
-                let mut current = (worker.status, worker.wrapped_at, worker.result.take());
+                let mut current = (
+                    rexomp_tab.status,
+                    rexomp_tab.wrapped_at,
+                    rexomp_tab.result.take(),
+                );
                 let effect = Self::set(&mut current, next);
-                (worker.status, worker.wrapped_at, worker.result) = current;
+                (rexomp_tab.status, rexomp_tab.wrapped_at, rexomp_tab.result) = current;
                 Ok(effect)
             }
             Op::PaneOpened { pane } => {
@@ -539,12 +556,12 @@ impl Reducer {
         Ok(Effect::Changed)
     }
 
-    fn worker<'s>(state: &'s mut State, slug: &str) -> Result<&'s mut Worker, Rejection> {
+    fn rexomp_tab<'s>(state: &'s mut State, slug: &str) -> Result<&'s mut RexompTab, Rejection> {
         state
-            .workers
+            .rexomp_tabs
             .iter_mut()
             .find(|w| w.slug == slug)
-            .ok_or_else(|| Rejection::new(format!("no worker {slug}")))
+            .ok_or_else(|| Rejection::new(format!("no rexompTab {slug}")))
     }
 
     fn set<T: PartialEq>(slot: &mut T, value: T) -> Effect {

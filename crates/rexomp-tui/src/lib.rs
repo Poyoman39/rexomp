@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod data;
 pub mod def;
 pub mod format;
+pub mod migrate;
 pub mod onboarding;
 pub mod shell;
 pub mod templates;

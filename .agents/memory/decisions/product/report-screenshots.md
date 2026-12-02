@@ -1,6 +1,6 @@
 # Report screenshots in the Work pane
 
-Decided for rexomp 1.0: unchanged; the Work pane's Screenshots section (`builtin:worker.screenshots`) lists the `.png`, `.jpg` and `.jpeg` paths of the agent's last `write agent://…`.
+Decided for rexomp 1.0: unchanged; the Work pane's Screenshots section (`builtin:rexomp_tab.screenshots`) lists the `.png`, `.jpg` and `.jpeg` paths of the agent's last `write agent://…`.
 
 ## Superseded: rexomp 0.x
 

@@ -1,6 +1,6 @@
 # Worktree groups
 
-Decided for rexomp 1.0: the dashboard's active panel groups workers by state, in this order: `Working`, `Waiting`, `Finished`, `Open`, `No tab`, `Removing` (`rexomp-tui/src/default.toml`). An empty group is not shown.
+Decided for rexomp 1.0: the dashboard's active panel groups rexompTabs by state, in this order: `Working`, `Waiting`, `Finished`, `Open`, `No tab`, `Removing` (`rexomp-tui/src/default.toml`). An empty group is not shown.
 
 ## Superseded: rexomp 0.x
 

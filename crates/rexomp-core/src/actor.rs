@@ -17,7 +17,7 @@ use rexomp_domain::clock::Clock;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::Rex;
-use rexomp_domain::state::{Doc, State, WorkerStatus};
+use rexomp_domain::state::{Doc, RexompTabStatus, State};
 use rexomp_exec::Process;
 use rexomp_memory::Kit;
 use rexomp_proto::rpc::{InboxAvailable, MemoryChanged, StateChanged, notification, topic};
@@ -283,7 +283,7 @@ impl Loop<'_> {
                     sessions_dirty |= drained
                         .docs
                         .iter()
-                        .any(|doc| matches!(doc, Doc::Workers | Doc::Masters));
+                        .any(|doc| matches!(doc, Doc::RexompTabs | Doc::Masters));
                     if drained.changed > 0
                         && let Some(applier) = &applier
                     {
@@ -467,19 +467,22 @@ impl Loop<'_> {
         }
     }
 
-    /// Rex sessions the project uses: active workers' and live masters'.
+    /// Rex sessions the project uses: active rexompTabs' and live masters'.
     fn sessions(state: &State) -> BTreeSet<String> {
-        let workers = state
-            .workers
+        let rexomp_tabs = state
+            .rexomp_tabs
             .iter()
-            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .filter(|w| w.status != RexompTabStatus::Wrapped)
             .filter_map(|w| w.rex_session.clone());
         let masters = state
             .masters
             .iter()
             .filter(|m| m.pid.is_some_and(Process::alive))
             .map(|m| m.rex_session.clone());
-        workers.chain(masters).filter(|s| !s.is_empty()).collect()
+        rexomp_tabs
+            .chain(masters)
+            .filter(|s| !s.is_empty())
+            .collect()
     }
 
     /// Keeps one `rex events` per session, restarting a stream that ended with a backoff.
@@ -537,18 +540,18 @@ impl Loop<'_> {
         }
     }
 
-    /// Records the closure of every block `gone` says is gone: worker tabs and pane rows.
+    /// Records the closure of every block `gone` says is gone: rexompTabs' Rex tabs and pane rows.
     fn closed(&self, state: &State, gone: impl Fn(&String) -> bool) {
-        for worker in state
-            .workers
+        for rexomp_tab in state
+            .rexomp_tabs
             .iter()
-            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .filter(|w| w.status != RexompTabStatus::Wrapped)
         {
-            if let Some(block) = worker.block.as_ref().filter(|b| gone(b))
-                && worker.tab.as_deref() != Some("closed")
+            if let Some(block) = rexomp_tab.block.as_ref().filter(|b| gone(b))
+                && rexomp_tab.tab.as_deref() != Some("closed")
             {
-                self.server.queue(Op::WorkerTabClosed {
-                    slug: worker.slug.clone(),
+                self.server.queue(Op::RexompTabRexTabClosed {
+                    slug: rexomp_tab.slug.clone(),
                     block: block.clone(),
                 });
             }
