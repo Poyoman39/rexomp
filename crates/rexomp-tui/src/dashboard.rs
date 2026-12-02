@@ -884,13 +884,7 @@ impl Dashboard {
         })
     }
 
-    fn holds(
-        &self,
-        spec: &ActionSpec,
-        row: Option<&Record>,
-        data: &SourceData,
-        now: u64,
-    ) -> bool {
+    fn holds(&self, spec: &ActionSpec, row: Option<&Record>, data: &SourceData, now: u64) -> bool {
         spec.when.as_ref().is_none_or(|when| {
             let when = Template::render(when, &self.vars(Some(data), row, now, 0));
             Expr::parse(&when).is_ok_and(|e| e.eval(&Either { row, data }).truthy())
