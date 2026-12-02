@@ -2285,7 +2285,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
 
 ## 19. Onboarding
 
-1. **First run**: when `$XDG_CONFIG_HOME/rexomp/setup.toml` has no `seen`, the master pane runs only the onboarding TUI, before the dashboard band opens. This overrides the "no prompt in the launch path" principle (P1, P8) for the first run only. Zero-config still holds otherwise: `s` skips everything and records `seen`, `q`/Esc means later (finished steps are kept, the next launch resumes at the first unfinished step). rexomp works with defaults, and missing optional settings never block launch.
+1. **First run**: when `$XDG_CONFIG_HOME/rexomp/setup.toml` has no `seen`, the master opens directly on defaults (built-in dashboard, no templates installed), shows one display-only line offering onboarding (`REXOMP_NOTICES`), and records `seen` as the current version, so the line shows once. Onboarding is never forced: `rexomp onboard [--pane]` runs the TUI. In it, `s` skips everything and records `seen`, `q`/Esc means later (finished steps are kept, the next `rexomp onboard` resumes at the first unfinished step). rexomp works with defaults, and missing optional settings never block launch.
 2. **Detect before asking** (`rexomp setup detect --json`):
    - omp model roles (`omp config get modelRoles`);
    - the editor (`$VISUAL`/`$EDITOR`, `zed` on PATH);
@@ -2365,7 +2365,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   | `preview`, `worktree …`, `report`, `status`, `clean`, `ticket …`, `setup slack`, `project start\|open`, `loading-demo`, `eclips-demo` | one line on stderr naming what replaces it, exit 1 |
 
   0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.
-- **What's new** is §19's: the `whats_new` panel lists the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user goes through the first-run onboarding, as a fresh install does. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), and `rexomp whats-new` prints the list in a terminal and marks nothing.
+- **What's new** is §19's: the `whats_new` panel lists the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user gets the same first-launch notice as a fresh install. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), and `rexomp whats-new` prints the list in a terminal and marks nothing.
 - axoupdater costs +5.4 MB and about +14 s of build (OQ-8, closed: kept; a curl adapter behind the `Updater` port is the fallback).
 
 ### 20.4 Platforms
@@ -2524,7 +2524,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | OQ-4 | ~~Single-writer core vs P1~~ **closed** | — | Decided: queue-only. Clients append intents; the core is the sole committer; reads overlay pending intents; effects run in the client (§5.1, §12.5) |
 | OQ-5 | ~~Memory location~~ **closed** | Jonas: rexomp is local and never writes repo files | Private state dir only (§6.2, P10) |
 | OQ-6 | Injecting the memory index into the master's context on change | Token cost unknown | Cap the index at 2 KB; measure in phase 5 |
-| OQ-7 | ~~Detailed onboarding UX~~ **closed** | Jonas: "to be redesigned" | Decided: first-run onboarding TUI in the master pane, `whats_new` panel after updates (§19) |
+| OQ-7 | ~~Detailed onboarding UX~~ **closed** | Jonas: "to be redesigned" | Decided: the first launch opens on defaults with a one-line notice, onboarding on demand via `rexomp onboard [--pane]`, `whats_new` panel after updates (§19) |
 | OQ-8 | ~~axoupdater weight~~ **closed** | Measured in phase 8b (`--profile dist`, macOS arm64, clean build): 9.6 MB → 15.0 MB (+5.4 MB) and 12.6 s → 26.4 s wall. axoasset forces reqwest's `default-tls` (rustls on aws-lc-rs) and pulls in `image`, so no lighter TLS stack is possible without forking it. Cross-builds pass: zigbuild for x86_64 and aarch64 Linux (14.3 and 12.1 MB), cargo for x86_64-apple-darwin (16.6 MB) | Decided: keep axoupdater, the proven 0.x path with no updater code of our own. Fallback: a curl adapter behind the `Updater` port (receipt JSON, GitHub releases API, the release's installer) |
 | OQ-9 | ~~Shape of the `todo` `tool_result` details~~ **closed** | Observed in phase 5 on omp 19.4.0: `details` is an object with the task lists (for example `completedTasks`) | The extension pushes `details` as is in `agent.report{todo}`; the Work pane (phase 6) reads it |
 | OQ-10 | Rex integration tests in CI | GitHub runners have no Rex **[INFERENCE]** | Local opt-in for now; ask the Rex authors about a headless server |

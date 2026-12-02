@@ -1,7 +1,7 @@
 //! `rexomp` (no arguments), `master`, `ask` and the agent launchers (§5.4, §10.1, §14):
 //! every agent runs omp with the launch package (`-e`), its rendered role prompt and its model role.
 
-use std::io::{IsTerminal, Read};
+use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -346,12 +346,6 @@ impl MasterCli {
             .rex
             .window_rename(&master.rex_session, &master.window, "rexomp - master");
         let _ = ctx.rex.block_rename(&block, "rexomp:master");
-        if SetupProgress::load(&session.config_home).seen.is_none()
-            && std::io::stdin().is_terminal()
-            && std::io::stdout().is_terminal()
-        {
-            let _ = super::onboard::OnboardCli::show(session, ctx, false);
-        }
         Launch::band(ctx, &block, &["--view", "master"]);
         let mut omp = Launch::omp(
             session,
@@ -388,6 +382,10 @@ impl MasterCli {
         }
         // Display-only lines for the master (§20.3): a receipt warning, what's new.
         let notices = UpdateCli::notices(&session.config, &session.config_home).join("\n");
+        if SetupProgress::load(&session.config_home).seen.is_none() {
+            let _ = super::onboard::save_seen(session)
+                .map_err(|error| eprintln!("rexomp: warning: {error}"));
+        }
         let (program, mut command) = Launch::command(
             ctx,
             omp,
