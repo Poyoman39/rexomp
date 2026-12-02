@@ -69,11 +69,11 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **Pistache keeps watch.** Leave rexomp idle and the screensaver starts; any key brings your screen back.
 
-  ![Pistache asleep on a pile of eaten letters](assets/screenshots/feature-screensaver.png)
-
 ## Meet Pistache
 
 Pistache is a Branchiosaurus Rex: half π, half T-rex, all appetite. Leave your screen alone for a while and it eats your letters, never your code. Its arms are too short to push to main, so it lets you do that. *Piii-RAWR!*
+
+<img src="assets/screenshots/pistache-asleep.png" alt="Pistache asleep" width="240">
 
 ---
 
