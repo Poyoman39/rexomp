@@ -369,7 +369,7 @@ impl MasterCli {
             let _ = Self::agent_pane(
                 ctx,
                 Role::Dashboard,
-                "Dashboard: upgrade templates",
+                "⬆️ Dashboard: upgrade templates",
                 &text,
                 None,
             )
