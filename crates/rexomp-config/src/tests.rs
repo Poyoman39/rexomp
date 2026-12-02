@@ -40,7 +40,8 @@ impl Files for MemFiles {
 
 const GLOBAL: &str = "/home/u/.config/rexomp/config.toml";
 const PROJECT_DIR: &str = "/home/u/.config/rexomp/projects/app/config.toml";
-/// rexomp 0.x's repo file: rexomp reads no config from the repo.
+const REPO_DIR: &str = "/code/app/.rexomp/config.toml";
+/// rexomp 0.x's repo file: ignored.
 const REPO: &str = "/code/app/.rexomp.toml";
 
 fn sources(env: &[(&str, &str)]) -> Sources {
@@ -149,6 +150,33 @@ fn later_layers_win_record_their_origin_and_the_repo_file_is_ignored() {
 }
 
 #[test]
+fn the_repo_layer_is_the_lowest_file_layer_and_deep_merges() {
+    let files = MemFiles::default()
+        .with(
+            REPO_DIR,
+            "[user]\nname = \"repo\"\nlanguage = \"German\"\n[models]\nworker = \"repo\"\nask = \"repo\"\nsetup = \"repo\"\nmaster = \"repo\"\n",
+        )
+        .with(
+            GLOBAL,
+            "[user]\nname = \"global\"\n[models]\nworker = \"global\"\nask = \"global\"\nsetup = \"global\"\n\n[projects.\"/code/app\"]\nmodels.ask = \"table\"\nmodels.setup = \"table\"\n",
+        )
+        .with(PROJECT_DIR, "[models]\nsetup = \"dir\"\nmaster = \"dir\"\n");
+    let loaded = load(&files, &[("REXOMP_MODELS__MASTER", "env")]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let config = &loaded.config;
+    assert_eq!(config.user().name, "global");
+    assert_eq!(config.user().language, "German");
+    assert_eq!(config.models().worker, "global");
+    assert_eq!(config.models().ask, "table");
+    assert_eq!(config.models().setup, "dir");
+    assert_eq!(config.models().master, "env");
+    assert_eq!(
+        origin(&loaded, &["user", "language"]),
+        format!("{REPO_DIR}:3:12")
+    );
+}
+
+#[test]
 fn project_tables_apply_only_to_their_project_and_resolve_home_and_links() {
     let files = MemFiles {
         links: HashMap::from([(
@@ -229,7 +257,7 @@ fn a_broken_file_is_skipped_or_replaced_by_its_last_good_version() {
         .with(GLOBAL, "user.name = \"Jonas\nuser.language = \"French\"\n")
         .with(PROJECT_DIR, "models.ask = \"dir\"\n");
     let first_run = load(&broken, &[]);
-    assert_eq!(first_run.layers[1].state, LayerState::Invalid);
+    assert_eq!(first_run.layers[2].state, LayerState::Invalid);
     assert_eq!(first_run.config.user().name, "the user");
     assert_eq!(first_run.config.models().ask, "dir");
     assert_eq!(first_run.errors(), 1);
@@ -240,7 +268,7 @@ fn a_broken_file_is_skipped_or_replaced_by_its_last_good_version() {
     );
 
     let reload = build(&sources(&[]), &broken, &mut last_good);
-    assert_eq!(reload.layers[1].state, LayerState::LastGood);
+    assert_eq!(reload.layers[2].state, LayerState::LastGood);
     assert_eq!(reload.config.user().name, "Jonas");
     assert!(messages(&reload, Severity::Error)[0].ends_with("using its last good version"));
 }
@@ -253,7 +281,7 @@ fn unreadable_files_warn_and_are_skipped() {
     };
     let loaded = load(&files, &[]);
     assert_eq!(loaded.warnings(), 1);
-    assert!(matches!(loaded.layers[2].state, LayerState::Unreadable(_)));
+    assert!(matches!(loaded.layers[3].state, LayerState::Unreadable(_)));
 }
 
 #[test]

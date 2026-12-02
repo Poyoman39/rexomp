@@ -71,6 +71,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`config-file.md`](decisions/tech/config-file.md)
   - [`modular-architecture.md`](decisions/tech/modular-architecture.md)
   - [`per-project-settings.md`](decisions/tech/per-project-settings.md)
+  - [`repo-script-trust.md`](decisions/tech/repo-script-trust.md)
   - [`omp-plugin.md`](decisions/tech/omp-plugin.md)
   - [`responsive-ui.md`](decisions/tech/responsive-ui.md)
   - [`configurable-values.md`](decisions/tech/configurable-values.md)

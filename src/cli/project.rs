@@ -1,5 +1,5 @@
 //! `rexomp project script …`: the project scripts in `~/.config/rexomp/projects/<project>/`
-//! (§7.5), managed with history by the setup agent; never a repo file (P10).
+//! (§7.5), managed with history by the setup agent; `show` falls back to the repo's `.rexomp/`.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use rexomp_client::setup::ScriptTrial;
 use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_config::{Loader, Project, Sources};
 use rexomp_exec::System;
-use rexomp_plugin::builtin::scripts::DeployContract;
+use rexomp_plugin::builtin::scripts::{DeployContract, ScriptFiles, Side};
 
 /// This project's scripts in your config dir: init, init-cleanup and deploy.
 #[derive(clap::Args)]
@@ -31,7 +31,7 @@ enum ProjectCommand {
 
 #[derive(Subcommand)]
 enum ScriptCommand {
-    /// Print a script (all of them without a name).
+    /// Print the script in use, yours or else the repo's (all of them without a name).
     Show { name: Option<ScriptName> },
     /// Write a script from stdin, or `--from <file>`; the previous version is kept.
     Set {
@@ -97,11 +97,20 @@ fn script(here: &Here, command: ScriptCommand) -> Result<ExitCode, String> {
     match command {
         ScriptCommand::Show { name } => {
             let names = name.map_or_else(|| ScriptName::ALL.to_vec(), |name| vec![name]);
+            let files = ScriptFiles::new(here.scripts.dir(), &here.project.root);
             for name in names {
-                let file = here.scripts.file(name);
-                match file.read().map_err(|e| e.to_string())? {
-                    Some(text) => println!("# {}\n{text}", file.file().display()),
-                    None => println!("# {} (none)", file.file().display()),
+                match files.find(&name.file_name()) {
+                    Some(script) => {
+                        let text = std::fs::read_to_string(&script.path)
+                            .map_err(|e| format!("{}: {e}", script.path.display()))?;
+                        let from = if script.side == Side::Repo {
+                            " (from the repo)"
+                        } else {
+                            ""
+                        };
+                        println!("# {}{from}\n{text}", script.path.display());
+                    }
+                    None => println!("# {} (none)", here.scripts.file(name).file().display()),
                 }
             }
             Ok(ExitCode::SUCCESS)

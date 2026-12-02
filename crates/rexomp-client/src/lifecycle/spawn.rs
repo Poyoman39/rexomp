@@ -11,6 +11,7 @@ use rexomp_domain::state::{Project, Worker, WorkerStatus};
 
 use super::init::{Init, InitFiles};
 use super::{Console, Ctx, Failure, exists, worker_json};
+use rexomp_plugin::builtin::scripts::{CLEANUP, INIT, ScriptFiles, Trust};
 use rexomp_plugin::manifest::Hook;
 
 pub struct SpawnArgs<'a> {
@@ -116,6 +117,17 @@ impl SpawnCommand {
         let Some(master) = ctx.env.rex_block.clone() else {
             return Err(refuse(SpawnRefusal::NoMaster));
         };
+        let scripts = ScriptFiles::new(
+            ctx.env.config_dir.join("projects").join(&ctx.project),
+            &ctx.root,
+        );
+        let trust = Trust::new(&ctx.root, ctx.dir.path());
+        if let Some(untrusted) = [INIT, CLEANUP]
+            .into_iter()
+            .find_map(|name| scripts.find_runnable(name, &trust).err())
+        {
+            return Err(Failure::new(1, untrusted));
+        }
         let session = ctx.session_of(&master)?;
         let request = serde_json::json!({
             "slug": plan.slug,

@@ -7,12 +7,17 @@ You never edit rexomp's files by hand: ask any rexomp agent, or open `/rx-config
 Layers, later wins (architecture §12.3):
 
 1. built-in defaults (`rexomp config show --origin` prints every key that has a value, with its layer);
-2. `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME`);
-3. its `[projects."<root path>"]` table;
-4. `~/.config/rexomp/projects/<project>/config.toml`;
-5. `REXOMP_<SECTION>__<KEY>` environment variables.
+2. the repo's `.rexomp/config.toml`, the project's shared default, committed like code;
+3. `~/.config/rexomp/config.toml` (`$XDG_CONFIG_HOME`);
+4. its `[projects."<root path>"]` table;
+5. `~/.config/rexomp/projects/<project>/config.toml`;
+6. `REXOMP_<SECTION>__<KEY>` environment variables.
 
-Nothing is read from the repository. Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/rexomp/projects/<project>/`.
+Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/rexomp/projects/<project>/`, or in the repo's `.rexomp/`, which mirrors that dir. A user script, when present, wins over the repo one. `rexomp config` and `rexomp project script` write only your files, never `.rexomp/`. rexomp 0.x's `.rexomp.toml` is ignored.
+
+## Trusting repo scripts
+
+Repo scripts never run until you run `rexomp trust` in a terminal in the project: it shows each script and asks `Trust these scripts? [y/N]`. It is asked again whenever a repo script changes, and it refuses without a terminal, so an agent cannot trust for you. Until then, spawning a worker refuses when its init or init-cleanup script comes from the repo, and the deploy panel does not run the repo's `deploy.sh`. A cloned repo cannot make rexomp run code without your trust; its `config.toml` always applies.
 
 ## Commands
 
