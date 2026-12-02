@@ -11,6 +11,8 @@
   <a href="COPYING.LESSER"><img src="https://img.shields.io/badge/license-LGPL--3.0-blue" alt="License: LGPL v3"></a>
 </p>
 
+<p align="center"><a href="assets/rexomp.mp4"><img src="assets/rexomp.webp" width="100%" alt="rexomp in action: the master spawns a rexompTab, its Work pane shows progress, then the work is wrapped and the dashboard shows it done"></a></p>
+
 ## Install
 
 ```sh
@@ -26,9 +28,6 @@ Installing from a checkout: [Development](docs/development.md).
 ![The main tab: the master agent on the left, its dashboard on the right](assets/screenshots/main-tab.png)
 *The main tab: talk to the master agent on the left, see where every rexompTab stands on the right.*
 
-![A rexompTab: an agent working on its task, with its Work pane](assets/screenshots/worktree-tab.png)
-*A rexompTab: one agent on one task, and a Work pane with its buttons and live progress.*
-
 ## Quick start
 
 1. Open a Rex terminal and `cd` into your git repository.
@@ -41,31 +40,17 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **One master agent per project.** It spawns rexompTabs, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
 
-  ![The master agent next to its dashboard](assets/screenshots/feature-master.png)
-
 - **One tab and one worktree per rexompTab.** Each rexompTab gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits and pull request, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
-
-  ![A rexompTab next to its Work pane and buttons](assets/screenshots/feature-rexomptab.png)
 
 - **Start work from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Start work` asks the master for a rexompTab.
 
-  ![The Issues panel with Start work, and the master spawning a rexompTab](assets/screenshots/feature-issues.png)
-
 - **Triggers.** Opt in to new reviews and comments on your pull requests, or new Notion tickets, and the master tells you about each one or opens a rexompTab for it right away. → [Triggers](docs/configuration.md#triggers)
-
-  ![A trigger message in the master, next to the Triggers panel](assets/screenshots/feature-triggers.png)
 
 - **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
 
-  ![A customized dashboard with extra panels](assets/screenshots/feature-dashboard.png)
-
 - **Guided first run.** Onboarding walks you through settings and dashboard templates, and a what's new panel shows what a new version added.
 
-  ![Onboarding settings next to the what's new panel](assets/screenshots/feature-onboarding.png)
-
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
-
-  ![Two subagent panes above a rexompTab's agent pane](assets/screenshots/feature-subagents.png)
 
 - **Pistache keeps watch.** Leave rexomp idle and the screensaver starts; any key brings your screen back.
 
