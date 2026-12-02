@@ -21,6 +21,7 @@ use crate::text::{self, Line, fit};
 use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
 
 pub const DOUBLE_CLICK_MS: u64 = 400;
+pub const TOAST_MS: u64 = 5_000;
 
 /// What an action asks the host to do (§18.3), resolved from the row it was taken on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,7 +163,8 @@ pub struct Dashboard {
     /// The definition problem shown in the corner, when the live one is not the last edit.
     pub badge: Option<String>,
     pub confirm: Option<Confirm>,
-    pub toast: Option<String>,
+    /// The toast text and the time (ms) it disappears at.
+    pub toast: Option<(String, u64)>,
     pub help: bool,
     /// The button design in use (`ui.button_style`, `ui.icons`).
     pub look: Look,
@@ -388,7 +390,7 @@ impl Dashboard {
                 area,
                 buf,
             );
-        } else if let Some(toast) = &self.toast {
+        } else if let Some((toast, _)) = self.toast.as_ref().filter(|(_, until)| now < *until) {
             let mut line = Line::new();
             line.push(
                 format!(" {toast} "),

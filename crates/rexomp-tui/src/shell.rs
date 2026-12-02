@@ -26,7 +26,7 @@ use ratatui::crossterm::terminal::{
 };
 
 use crate::button::Look;
-use crate::dashboard::{Dashboard, Request};
+use crate::dashboard::{Dashboard, Request, TOAST_MS};
 use crate::data::SourceData;
 use crate::def::{CommandSource, Definition, Definitions};
 
@@ -416,7 +416,7 @@ impl Loop {
                     .meta
                     .get("text")
                     .and_then(|v| v.as_str())
-                    .map(str::to_owned);
+                    .map(|text| (text.to_owned(), now_ms() + TOAST_MS));
             }
             return;
         }
