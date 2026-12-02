@@ -1643,13 +1643,6 @@ impl Dashboard {
                 .push(text, Theme::dim())
                 .draw(buf, x, y, w, Style::default());
         }
-        let mut y = bottom.saturating_sub(tail);
-        if let Some(footer) = footer
-            && y < bottom
-        {
-            footer.draw(buf, x, y, w, Style::default());
-            y += 1;
-        }
         let data = self
             .def
             .panels
@@ -1665,9 +1658,18 @@ impl Dashboard {
                 None => Some(b.clone()),
             })
             .collect();
+        let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
+        let top = bottom.saturating_sub(
+            u16::from(footer.is_some()) + button::rows(w, &widths) * button::HEIGHT,
+        );
+        if let Some(footer) = footer
+            && top < bottom
+        {
+            footer.draw(buf, x, top, w, Style::default());
+        }
+        let y = top + u16::from(footer.is_some());
         if !buttons.is_empty() && y < bottom {
             let area = Rect::new(x, y, w, bottom - y);
-            let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
             let inside = |rect: Rect, at: Option<(u16, u16)>| {
                 at.is_some_and(|(px, py)| {
                     px >= rect.x && px < rect.right() && py >= rect.y && py < rect.bottom()
@@ -2060,19 +2062,6 @@ impl Dashboard {
         self.row_focus = Some(row);
         self.last_click = (!twice).then_some((now, row));
         twice.then(|| self.fire(bound)).flatten()
-    }
-
-    pub fn scroll(&mut self, step: isize) {
-        if self.confirm.is_some() || self.help || self.selectable.is_empty() {
-            return;
-        }
-        let current = self.row_focus.unwrap_or(0);
-        self.in_rows = true;
-        self.row_focus = Some(
-            current
-                .saturating_add_signed(step)
-                .min(self.selectable.len() - 1),
-        );
     }
 
     fn covered(&self) -> bool {

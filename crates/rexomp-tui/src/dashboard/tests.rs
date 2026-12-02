@@ -195,7 +195,7 @@ fn a_click_selects_a_row_and_a_double_click_on_it_runs_its_action() {
     assert_eq!(dash.release(10, 6, NOW + 2000), None);
     dash.press(10, 6);
     assert_eq!(dash.release(10, 6, NOW + 2100), second);
-    dash.scroll(-1);
+    dash.key("Up");
     assert_eq!(
         dash.key("Enter"),
         Some(Request::Jump("session:s|window:1".to_owned()))
@@ -647,6 +647,48 @@ root = { col = ["tickets"] }
     dash.key("Down");
     render(&mut dash, 60, 14);
     assert_eq!(dash.key("o"), None);
+}
+
+#[test]
+fn the_buttons_stay_at_the_panel_bottom_when_a_row_button_is_hidden() {
+    let tickets = LayerText {
+        file: None,
+        text: r#"
+[panels.tickets]
+widget = "table"
+source = "command:tickets"
+columns = [{ field = "title" }]
+buttons = [
+  { key = "o", label = "Open the selected ticket url", row = true, action = "open_url", target = "{url}", when = "url != null" },
+  { key = "n", label = "New ticket from scratch here", action = "open_url", target = "https://n" },
+]
+
+[sources.tickets]
+command = ["true"]
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["tickets"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        tickets,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data("command:tickets", records(json!([{"title": "first"}])));
+    let screen = render(&mut dash, 60, 14);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(!screen.contains("Open the selected"), "{screen}");
+    assert!(lines[6].starts_with("│▗"), "{screen}");
+    assert!(lines[7].contains("New ticket from scratch here"), "{screen}");
+    assert!(lines[8].starts_with("│▝"), "{screen}");
+    assert!(lines[9].starts_with('╰'), "{screen}");
 }
 
 fn build_colored_worktrees() -> Dashboard {

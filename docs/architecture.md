@@ -1878,7 +1878,7 @@ The **default definition** (§18.5) reproduces Spec §7.2 exactly. Everything be
   - `c` usage refresh, `p` deploy refresh, `d`+digit marks a todo done;
   - `?` help; `e` opens the `/rx-dashboard` editor (§18.6);
   - **no quit key** (the band is permanent; closing it is a Rex action, matching eclips).
-  - Mouse: click a row to select it, double-click it (400 ms) to jump, buttons replay keys, wheel moves the row selection; hovering a row with an action tints it (`[styles] hovered = "bg:#22252e"`, the selection wins) and the pointer turns into a hand over rows and buttons with OSC 22 (rexomp).
+  - Mouse: click a row to select it, double-click it (400 ms) to jump, buttons replay keys; hovering a row with an action tints it (`[styles] hovered = "bg:#22252e"`, the selection wins) and the pointer turns into a hand over rows and buttons with OSC 22 (rexomp).
 
 ### 17.3 Work pane (worker band)
 
