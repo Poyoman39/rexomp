@@ -13,7 +13,7 @@ hovered = "bg:#22252e"
 frame = "rounded"
 # Pings held when the master opened (inbox.on_open = "hold"): i hands them over now.
 keys = { i = { action = "run", command = ["rexomp", "dashboard", "deliver-inbox"] } }
-header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:sync_main/meta.line}{source:sync_main/meta.line|  }{source:core.health/meta.held|{source:core.health/meta.held} pending · i deliver  }{now|time}  {source:rexomp_tabs.active|count} active · {source:rexomp_tabs.done_week|count} done · {source:prs/meta.open} PR open " }
+header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:core.health/meta.held|{source:core.health/meta.held} pending · i deliver  }{source:rexomp_tabs.active|count} active " }
 
 [[views.master.layouts]]
 when = "width >= 130"

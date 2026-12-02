@@ -78,10 +78,7 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     let narrow = render(&mut dash, 80, 22);
     let lines: Vec<&str> = narrow.lines().collect();
     assert!(lines[0].starts_with(" rexomp · demo"), "{narrow}");
-    assert!(
-        lines[0].ends_with("2 active · 1 done · 1 PR open"),
-        "{narrow}"
-    );
+    assert!(lines[0].ends_with("2 active"), "{narrow}");
     // eclips' btop boxes: every framed line is exactly the pane width, right border included.
     assert_eq!(
         lines[1..=7],
