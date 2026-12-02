@@ -27,8 +27,6 @@ pub struct Detected {
     pub project: String,
     pub root: PathBuf,
     pub rexomp: RexompSide,
-    /// `None` when there is no eclips config dir.
-    pub eclips: Option<EclipsSide>,
     pub zed_create_worktree: Vec<ZedTask>,
     pub zed_tasks: Option<PathBuf>,
     pub package_managers: Vec<PackageManager>,
@@ -63,22 +61,6 @@ pub struct ScriptState {
     pub name: &'static str,
     pub path: PathBuf,
     pub present: bool,
-}
-
-#[derive(Serialize, Debug, PartialEq)]
-pub struct EclipsSide {
-    pub config_file: Option<PathBuf>,
-    pub user_name: Option<String>,
-    pub language: Option<String>,
-    pub scripts: Vec<EclipsScript>,
-}
-
-#[derive(Serialize, Debug, PartialEq)]
-pub struct EclipsScript {
-    pub name: &'static str,
-    pub path: PathBuf,
-    /// Same bytes as rexomp's script of that name.
-    pub same_as_rexomp: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -143,11 +125,6 @@ impl Detect {
                 scripts_dir: input.scripts.dir().to_path_buf(),
                 scripts,
             },
-            eclips: Self::eclips(
-                &input.config_home.join("eclips"),
-                input.project,
-                input.scripts,
-            ),
             zed_create_worktree: Self::zed(&input.root.join(".zed").join("tasks.json")),
             zed_tasks: Some(input.config_home.join("zed").join("tasks.json"))
                 .filter(|file| file.is_file()),
@@ -163,46 +140,6 @@ impl Detect {
                 }
             },
         }
-    }
-
-    fn eclips(dir: &Path, project: &str, scripts: &ProjectScripts) -> Option<EclipsSide> {
-        if !dir.is_dir() {
-            return None;
-        }
-        let config_file = Some(dir.join("config")).filter(|file| file.is_file());
-        let text = config_file
-            .as_ref()
-            .and_then(|file| fs::read_to_string(file).ok())
-            .unwrap_or_default();
-        // eclips' config is `key=value` lines; the last one wins, as in eclips.
-        let value = |key: &str| {
-            text.lines()
-                .filter(|line| !line.trim_start().starts_with('#'))
-                .filter_map(|line| line.split_once('='))
-                .filter(|(k, _)| k.trim() == key)
-                .map(|(_, v)| v.trim().trim_matches('"').to_owned())
-                .next_back()
-                .filter(|v| !v.is_empty())
-        };
-        let scripts = ScriptName::ALL
-            .into_iter()
-            .filter_map(|script| {
-                let path = dir.join("projects").join(project).join(script.file_name());
-                let bytes = fs::read(&path).ok()?;
-                let ours = fs::read(scripts.file(script).file()).ok();
-                Some(EclipsScript {
-                    name: script.name(),
-                    same_as_rexomp: ours.as_deref() == Some(bytes.as_slice()),
-                    path,
-                })
-            })
-            .collect();
-        Some(EclipsSide {
-            user_name: value("user_name"),
-            language: value("language"),
-            config_file,
-            scripts,
-        })
     }
 
     /// Zed tasks that run when Zed creates a worktree (`"hooks": ["create_worktree"]`).
@@ -384,9 +321,6 @@ impl ScriptTrial<'_> {
             .env("REXOMP_WORKTREE_PATH", cwd)
             .env("REXOMP_PROJECT", self.project)
             .env("REXOMP_SLUG", "init-test")
-            .env("ECLIPS_ROOT_PATH", self.root)
-            .env("ECLIPS_WORKTREE_PATH", cwd)
-            .env("ECLIPS_SLUG", "init-test")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

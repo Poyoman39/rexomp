@@ -25,8 +25,6 @@ use rexomp_omp::prompt::{Prompt, PromptVars, Role};
 use rexomp_omp::roles::ModelRoles;
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_store::atomic::Atomic;
-use rexomp_store::clock::SystemClock;
-use rexomp_store::import::EclipsImport;
 
 use super::lifecycle::Session;
 use super::update::UpdateCli;
@@ -230,9 +228,8 @@ impl MasterCli {
         model: Option<&str>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
-        Self::first_launch(session, ctx, console);
         if ctx.env.rex_block.is_some() {
-            return Self::master(session, ctx, resume, model, console);
+            return Self::master(session, ctx, resume, model);
         }
         Self::open_session(ctx, resume, model, console)
     }
@@ -312,23 +309,6 @@ impl MasterCli {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// The first launch imports eclips' state once, read-only (§6.6).
-    fn first_launch(session: &Session, ctx: &Ctx<'_>, console: &mut dyn Console) {
-        let xdg = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-        let Some(source) = EclipsImport::source(&ctx.project, xdg, session.home.clone()) else {
-            return;
-        };
-        match EclipsImport::first_launch(ctx.dir, &source, &Kit, &SystemClock, &ctx.client) {
-            Ok(Some(report)) => console.out(&format!(
-                "rexomp: imported eclips state from {} ({} items; eclips was not changed)",
-                source.display(),
-                report.items.len()
-            )),
-            Ok(None) => {}
-            Err(error) => console.warn(&format!("rexomp: eclips import skipped: {error}")),
-        }
-    }
-
     /// Turns this pane into a master: silent start, fresh unless `resume` asks for the latest
     /// master session (§10.1).
     pub(super) fn master(
@@ -336,14 +316,12 @@ impl MasterCli {
         ctx: &Ctx<'_>,
         resume: bool,
         model: Option<&str>,
-        console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         let block = ctx
             .env
             .rex_block
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
-        Self::first_launch(session, ctx, console);
         let state = ctx.state()?;
         let resume = resume
             .then(|| MasterCommand::resume_file(&state, &block))

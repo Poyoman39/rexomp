@@ -298,7 +298,6 @@ impl Scripts {
                 &Cmd::new(&script, DEPLOY_TIMEOUT)
                     .cwd(root)
                     .env("REXOMP_ROOT_PATH", root)
-                    .env("ECLIPS_ROOT_PATH", root)
                     .env("REXOMP_PROJECT", &self.ctx.project),
             )
             .map_err(|e| e.to_string())?;

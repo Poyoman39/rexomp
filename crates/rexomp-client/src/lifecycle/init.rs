@@ -349,7 +349,7 @@ impl Init {
         )
     }
 
-    /// The init's environment: rexomp's names, plus eclips' for imported scripts.
+    /// The init's environment.
     pub fn env(ctx: &Ctx<'_>, worker: &Worker) -> Vec<(String, String)> {
         Self::env_for(
             &ctx.root,
@@ -370,15 +370,12 @@ impl Init {
         let root = root.display().to_string();
         let state = state.display().to_string();
         [
-            ("REXOMP_ROOT_PATH", root.clone()),
+            ("REXOMP_ROOT_PATH", root),
             ("REXOMP_WORKTREE_PATH", worktree.to_owned()),
             ("REXOMP_SLUG", slug.to_owned()),
             ("REXOMP_STATE", state),
             ("REXOMP_PROJECT", project.to_owned()),
             ("REXOMP_ROLE", "worker".to_owned()),
-            ("ECLIPS_ROOT_PATH", root),
-            ("ECLIPS_WORKTREE_PATH", worktree.to_owned()),
-            ("ECLIPS_SLUG", slug.to_owned()),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))

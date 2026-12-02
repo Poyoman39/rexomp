@@ -32,21 +32,9 @@ fn write(path: &Path, text: &str) {
 }
 
 #[test]
-fn detects_eclips_settings_zed_tasks_package_files_env_files_and_roles() {
+fn detects_zed_tasks_package_files_env_files_and_roles() {
     let tmp = tempfile::tempdir().unwrap();
     let (root, config_home) = (tmp.path().join("demo"), tmp.path().join("config"));
-    write(
-        &config_home.join("eclips/config"),
-        "# eclips\nuser_name=Jonas\nlanguage = French\n",
-    );
-    write(
-        &config_home.join("eclips/projects/demo/init.sh"),
-        "npm ci\n",
-    );
-    write(
-        &config_home.join("eclips/projects/demo/deploy.sh"),
-        "echo {}\n",
-    );
     write(
         &config_home.join("rexomp/projects/demo/deploy.sh"),
         "echo {}\n",
@@ -93,17 +81,6 @@ fn detects_eclips_settings_zed_tasks_package_files_env_files_and_roles() {
         .map(|s| s.name)
         .collect();
     assert_eq!(present, ["deploy"]);
-    let eclips = detected.eclips.unwrap();
-    assert_eq!(
-        (eclips.user_name.as_deref(), eclips.language.as_deref()),
-        (Some("Jonas"), Some("French"))
-    );
-    let eclips_scripts: Vec<_> = eclips
-        .scripts
-        .iter()
-        .map(|s| (s.name, s.same_as_rexomp))
-        .collect();
-    assert_eq!(eclips_scripts, [("init", false), ("deploy", true)]);
     assert_eq!(detected.zed_create_worktree.len(), 1);
     assert_eq!(detected.zed_create_worktree[0].args, ["install"]);
     assert_eq!(detected.zed_tasks, Some(config_home.join("zed/tasks.json")));
@@ -161,7 +138,7 @@ fn an_init_trial_runs_in_a_throwaway_worktree_that_is_removed_after() {
     let scripts = ProjectScripts::at(tmp.path().join("scripts"));
     scripts
         .file(ScriptName::Init)
-        .write("#!/bin/sh\necho \"in $REXOMP_WORKTREE_PATH from $ECLIPS_ROOT_PATH\"\necho oops >&2\nexit 3\n", true)
+        .write("#!/bin/sh\necho \"in $REXOMP_WORKTREE_PATH from $REXOMP_ROOT_PATH\"\necho oops >&2\nexit 3\n", true)
         .unwrap();
     let script = scripts.file(ScriptName::Init).file().to_path_buf();
     let trial = ScriptTrial {

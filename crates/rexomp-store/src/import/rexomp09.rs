@@ -10,7 +10,7 @@ use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Git, PortError};
 use rexomp_domain::state::{Link, State, Worker, WorkerStatus};
 
-use super::{EclipsImport, ImportReport, Outcome, Planned};
+use super::{ImportReport, Outcome, Planned};
 use crate::clock::Millis;
 use crate::overlay::Overlay;
 use crate::paths::StateDir;
@@ -71,19 +71,15 @@ impl Rexomp09Import {
                 Ok(base) => base.clone(),
                 Err(error) => {
                     let reason = format!("no base branch: {error}");
-                    planned.push(EclipsImport::skipped(
-                        source,
-                        format!("worker {slug}"),
-                        reason,
-                    ));
+                    planned.push(Planned::skipped(source, format!("worker {slug}"), reason));
                     continue;
                 }
             };
-            let created_at = EclipsImport::mtime(&worktree.path);
+            let created_at = Planned::mtime(&worktree.path);
             if let Some(description) = keys.get("description").filter(|d| !d.trim().is_empty()) {
                 let brief = format!("{}\n", description.trim_end());
                 let item = (source.clone(), format!("briefs/{slug}.md"));
-                planned.push(EclipsImport::memory_file(
+                planned.push(Planned::memory_file(
                     &state, item, brief, created_at, now, client,
                 ));
             }
@@ -95,11 +91,8 @@ impl Rexomp09Import {
                 client,
             ));
         }
-        let items = EclipsImport::queue(dir, planned, dry_run, |_, _| Ok(()))?;
-        Ok(ImportReport {
-            items,
-            proposal: None,
-        })
+        let items = Planned::queue(dir, planned, dry_run)?;
+        Ok(ImportReport { items })
     }
 
     fn worker(
@@ -109,7 +102,7 @@ impl Rexomp09Import {
         now: u64,
         client: &ClientInfo,
     ) -> Planned {
-        let id = EclipsImport::id(
+        let id = Planned::id(
             worker.created_at,
             &["rexomp09", &worker.slug, &worker.branch],
         );
@@ -128,7 +121,7 @@ impl Rexomp09Import {
         let op = Op::WorkerSpawned {
             worker: Box::new(worker),
         };
-        EclipsImport::plan(source, target, outcome, id, now, client, op)
+        Planned::plan(source, target, outcome, id, now, client, op)
     }
 
     fn entry(

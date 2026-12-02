@@ -167,8 +167,8 @@ pub enum LifecycleCommand {
 
 #[derive(Subcommand)]
 pub enum SetupCommand {
-    /// What can be set up: eclips settings and scripts, Zed tasks, package managers, `.env`
-    /// files, omp model roles, and what rexomp has now.
+    /// What can be set up: Zed tasks, package managers, `.env` files, omp model roles, and what
+    /// rexomp has now.
     Detect {
         #[arg(long)]
         json: bool,
@@ -414,7 +414,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         } => run_worker(&session, &ctx, &role, &slug, model.as_deref(), respawn),
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
         LifecycleCommand::Master { model } => {
-            MasterCli::master(&session, &ctx, false, model.as_deref(), console)
+            MasterCli::master(&session, &ctx, false, model.as_deref())
         }
         LifecycleCommand::Resume { model } => {
             MasterCli::launch(&session, &ctx, true, model.as_deref(), console)
