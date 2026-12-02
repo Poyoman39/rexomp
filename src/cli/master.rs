@@ -176,12 +176,7 @@ impl Launch {
             ]);
         }
         let deadline = session.config.timeouts().omp_config;
-        let chosen = ModelRoles::model(&System, deadline, &configured).or_else(|| {
-            // The setup agent falls back to the ask model, then to omp's default.
-            (matches!(role, Role::Setup | Role::Dashboard) && model.is_none())
-                .then(|| ModelRoles::model(&System, deadline, &models.ask))
-                .flatten()
-        });
+        let chosen = ModelRoles::model(&System, deadline, &configured);
         if let Some(model) = chosen {
             argv.extend(["--model".to_owned(), model]);
         }
