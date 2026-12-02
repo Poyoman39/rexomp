@@ -1,20 +1,30 @@
 use proptest::prelude::*;
 
 use super::sim::Sim;
-use super::{Dir, Layout, LayoutOp, OpenReq, Place, Rect};
+use super::{Arrangement, Dir, Fit, Layout, LayoutOp, OpenReq, Place, Rect, SubagentLayout};
 use crate::ports::Side;
 use crate::state::{Column, Pane, PaneKind, PaneState};
 
 const ANCHOR: &str = "block:agent";
 const EPS: f64 = 1e-6;
 const PERCENT: u8 = Layout::DEFAULT_AGENT_COLUMN_PERCENT;
+const STRIP: u8 = 10;
+const COLUMN: Fit = Fit {
+    arrangement: Arrangement::Column,
+    percent: PERCENT,
+    strip_percent: STRIP,
+};
+const TOP: Fit = Fit {
+    arrangement: Arrangement::Top,
+    ..COLUMN
+};
 
 fn row(pane_id: &str, block: &str, kind: PaneKind) -> Pane {
     Pane {
         pane_id: pane_id.to_owned(),
         block: block.to_owned(),
         anchor: ANCHOR.to_owned(),
-        col: Layout::column(kind),
+        col: Layout::column(kind, Arrangement::Column),
         kind,
         label: format!("label of {pane_id}"),
         key: None,
@@ -42,29 +52,35 @@ struct World {
     panes: Vec<Pane>,
     now: u64,
     next: u32,
+    fit: Fit,
 }
 
 impl World {
     fn new() -> World {
+        World::with(COLUMN)
+    }
+
+    fn with(fit: Fit) -> World {
         World {
             sim: Sim::new("session:s", "window:w", ANCHOR),
             panes: Vec::new(),
             now: 1_000_000,
             next: 0,
+            fit,
         }
     }
 
     fn open(&mut self, kind: PaneKind, key: Option<&str>) -> LayoutOp {
         let view = self.sim.view();
         let request = req(kind, key);
-        let ops = Layout::plan_open(&view, &self.panes, &request, self.now, PERCENT).unwrap();
+        let ops = Layout::plan_open(&view, &self.panes, &request, self.now, self.fit).unwrap();
         // P3: the plan never depends on labels.
         let mut relabelled = self.panes.clone();
         for pane in &mut relabelled {
             pane.label = format!("Agent {} service init ask band", pane.pane_id.len());
         }
         assert_eq!(
-            Layout::plan_open(&view, &relabelled, &request, self.now, PERCENT).unwrap(),
+            Layout::plan_open(&view, &relabelled, &request, self.now, self.fit).unwrap(),
             ops
         );
         assert_eq!(ops.len(), 1);
@@ -85,10 +101,15 @@ impl World {
                 reused.key = key.map(str::to_owned);
             }
             placement => {
+                let col = Layout::column(
+                    kind,
+                    Layout::arrangement(&view, &self.panes, ANCHOR, self.fit.arrangement),
+                );
                 let block = self.sim.apply(placement).unwrap().unwrap();
                 self.next += 1;
                 let mut pane = row(&format!("p{}", self.next), &block, kind);
                 pane.key = key.map(str::to_owned);
+                pane.col = col;
                 pane.created_at = self.now;
                 self.panes.push(pane);
                 self.equalize();
@@ -107,11 +128,11 @@ impl World {
     }
 
     fn equalize(&mut self) {
-        for op in Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR, PERCENT) {
+        for op in Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR, self.fit) {
             self.sim.apply(&op).unwrap();
         }
         assert_eq!(
-            Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR, PERCENT),
+            Layout::plan_equalize(&self.sim.view(), &self.panes, ANCHOR, self.fit),
             Vec::new(),
             "equalize is idempotent"
         );
@@ -180,7 +201,7 @@ impl World {
     fn column(&self, col: Column) -> Vec<Rect> {
         self.panes
             .iter()
-            .filter(|p| Layout::column(p.kind) == Some(col))
+            .filter(|p| p.col == Some(col))
             .map(|p| self.rect(&p.block))
             .collect()
     }
@@ -332,7 +353,7 @@ fn odd_counts_split_by_leaves_so_rounding_favors_the_first_pane() {
         world.open(PaneKind::Agent, None);
     }
     world.check();
-    let ops = Layout::plan_equalize(&world.sim.view(), &world.panes, ANCHOR, PERCENT);
+    let ops = Layout::plan_equalize(&world.sim.view(), &world.panes, ANCHOR, world.fit);
     assert!(ops.is_empty());
     for rect in world.column(Column::L) {
         assert!((rect.h - 1.0 / 3.0).abs() < EPS);
@@ -452,6 +473,129 @@ fn the_agent_column_widens_to_30_columns_up_to_half_the_tab() {
     assert_eq!(Layout::fit_agent_column_percent(18, Some(0)), 18);
     assert_eq!(Layout::fit_agent_column_percent(18, None), 18);
     assert_eq!(Layout::fit_agent_column_percent(40, Some(120)), 40);
+}
+
+#[test]
+fn auto_puts_subagents_above_the_anchor_in_tabs_under_200_columns() {
+    let auto = |columns| Layout::fit_arrangement(SubagentLayout::Auto, columns);
+    assert_eq!(auto(Some(199)), Arrangement::Top);
+    assert_eq!(auto(Some(200)), Arrangement::Column);
+    assert_eq!(auto(None), Arrangement::Column);
+    assert_eq!(
+        Layout::fit_arrangement(SubagentLayout::Column, Some(80)),
+        Arrangement::Column
+    );
+    assert_eq!(
+        Layout::fit_arrangement(SubagentLayout::Top, Some(240)),
+        Arrangement::Top
+    );
+}
+
+#[test]
+fn the_strip_is_6_rows_high_up_to_half_the_tab() {
+    assert_eq!(Layout::fit_strip_percent(Some(60)), STRIP);
+    assert_eq!(Layout::fit_strip_percent(Some(24)), 25);
+    assert_eq!(Layout::fit_strip_percent(Some(10)), 50);
+    assert_eq!(Layout::fit_strip_percent(None), 25);
+}
+
+#[test]
+fn in_top_mode_agents_share_a_strip_above_the_anchor() {
+    let mut world = World::with(TOP);
+    world.band();
+    assert_eq!(
+        world.open(PaneKind::Agent, None),
+        LayoutOp::Split {
+            target: ANCHOR.to_owned(),
+            side: Side::Above,
+            ratio: STRIP,
+        }
+    );
+    let first = world.panes[1].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Agent, None),
+        LayoutOp::Split {
+            target: first,
+            side: Side::Right,
+            ratio: 50,
+        }
+    );
+    let second = world.panes[2].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Agent, None),
+        LayoutOp::Split {
+            target: second,
+            side: Side::Right,
+            ratio: 50,
+        }
+    );
+    let strip = world.column(Column::L);
+    assert_eq!(strip.len(), 3);
+    assert!(
+        strip
+            .iter()
+            .zip([0.0, 0.5 / 3.0, 1.0 / 3.0])
+            .all(|(rect, x)| {
+                (rect.x - x).abs() < EPS
+                    && (rect.w - 0.5 / 3.0).abs() < EPS
+                    && rect.y.abs() < EPS
+                    && (rect.h - 0.1).abs() < EPS
+            })
+    );
+    let anchor = world.rect(ANCHOR);
+    assert!((anchor.y - 0.1).abs() < EPS && (anchor.h - 0.9).abs() < EPS);
+    assert!(anchor.x.abs() < EPS && (anchor.w - 0.5).abs() < EPS);
+    let band = world.rect(&world.panes[0].block);
+    assert!((band.x - 0.5).abs() < EPS && (band.h - 1.0).abs() < EPS);
+}
+
+#[test]
+fn in_top_mode_asks_go_below_the_band() {
+    let mut world = World::with(TOP);
+    world.band();
+    world.open(PaneKind::Agent, None);
+    let band = world.panes[0].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Ask, None),
+        LayoutOp::Split {
+            target: band,
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    assert_eq!(world.panes[2].col, Some(Column::R));
+    let ask = world.rect(&world.panes[2].block);
+    assert!((ask.x - 0.5).abs() < EPS && (ask.y - 0.5).abs() < EPS);
+}
+
+#[test]
+fn existing_subagent_panes_keep_their_layout_whatever_the_fit() {
+    let mut world = World::new();
+    world.open(PaneKind::Agent, None);
+    world.fit = TOP;
+    let first = world.panes[0].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Agent, None),
+        LayoutOp::Split {
+            target: first,
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    world.check();
+
+    let mut world = World::with(TOP);
+    world.open(PaneKind::Agent, None);
+    world.fit = COLUMN;
+    let first = world.panes[0].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Agent, None),
+        LayoutOp::Split {
+            target: first,
+            side: Side::Right,
+            ratio: 50,
+        }
+    );
 }
 
 #[test]

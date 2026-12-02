@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rexomp_domain::layout::{Layout, LayoutOp, OpenReq, RexView};
+use rexomp_domain::layout::{Fit, Layout, LayoutOp, OpenReq, RexView};
 use rexomp_domain::ops::Op;
-use rexomp_domain::ports::{PortError, Terminal};
+use rexomp_domain::ports::{BlockSize, PortError, Terminal};
 use rexomp_domain::state::{Pane, PaneKind, PaneState};
 use rexomp_store::paths::StateDir;
 
@@ -43,6 +43,10 @@ pub struct LayoutExec;
 impl LayoutExec {
     /// After a split, the next view may lag the answer by a moment (§13.4).
     const VIEW_RETRY: Duration = Duration::from_millis(300);
+    const UNSHOWN: BlockSize = BlockSize {
+        columns: 80,
+        rows: 24,
+    };
 
     /// Opens `spec` beside its anchor (or reuses a pane), then equalizes the columns.
     pub fn open(ctx: &Ctx<'_>, spec: &PaneSpec) -> Result<Opened, Failure> {
@@ -51,25 +55,19 @@ impl LayoutExec {
         // A refused split names a block or split that just went away: plan once more on a
         // fresh view.
         let view = ctx.rex.session_view(&session)?;
-        let percent = Self::fit_percent(ctx, &view, &spec.anchor);
-        let opened = match Self::place(ctx, &session, spec, &view, percent)? {
+        let fit = Self::fit(ctx, &view, &spec.anchor);
+        let opened = match Self::place(ctx, &session, spec, &view, fit)? {
             Attempt::Done(opened) => opened,
             Attempt::Stale(_) => {
                 let view = ctx.rex.session_view(&session)?;
-                match Self::place(ctx, &session, spec, &view, percent)? {
+                match Self::place(ctx, &session, spec, &view, fit)? {
                     Attempt::Done(opened) => opened,
                     Attempt::Stale(error) => return Err(error.into()),
                 }
             }
         };
         if opened.how == How::Opened {
-            Self::equalize_in(
-                ctx,
-                &session,
-                &spec.anchor,
-                Some(&opened.block),
-                Some(percent),
-            );
+            Self::equalize_in(ctx, &session, &spec.anchor, Some(&opened.block), Some(fit));
         }
         Ok(opened)
     }
@@ -97,7 +95,7 @@ impl LayoutExec {
         let session = Self::session(ctx, anchor)?;
         let view = ctx.rex.session_view(&session)?;
         let panes = Self::live(ctx, &view)?;
-        let percent = Self::fit_percent(ctx, &view, anchor);
+        let fit = Self::fit(ctx, &view, anchor);
         let mut plans = Vec::new();
         for kind in [
             PaneKind::Agent,
@@ -111,26 +109,38 @@ impl LayoutExec {
                 kind,
                 key: None,
             };
-            let ops = Layout::plan_open(&view, &panes, &req, ctx.now(), percent)
+            let ops = Layout::plan_open(&view, &panes, &req, ctx.now(), fit)
                 .map_err(|e| Failure::new(1, e.to_string()))?;
             plans.push((format!("open {kind:?}").to_lowercase(), ops));
         }
         plans.push((
             "equalize".to_owned(),
-            Layout::plan_equalize(&view, &panes, anchor, percent),
+            Layout::plan_equalize(&view, &panes, anchor, fit),
         ));
         Ok(plans)
     }
 
-    fn fit_percent(ctx: &Ctx<'_>, view: &RexView, anchor: &str) -> u8 {
-        let tab_columns = view
+    fn fit(ctx: &Ctx<'_>, view: &RexView, anchor: &str) -> Fit {
+        let (tab_columns, tab_rows) = view
             .tree_of(anchor)
             .and_then(|tree| tree.rect(anchor))
             .and_then(|rect| {
-                let columns = ctx.rex.block_columns(anchor).ok()?;
-                Some((f64::from(columns) / rect.w).round() as u16)
-            });
-        Layout::fit_agent_column_percent(ctx.subagent_pane_percent, tab_columns)
+                let size = ctx
+                    .rex
+                    .block_size(anchor)
+                    .ok()
+                    .filter(|size| *size != Self::UNSHOWN)?;
+                Some((
+                    (f64::from(size.columns) / rect.w).round() as u16,
+                    (f64::from(size.rows) / rect.h).round() as u16,
+                ))
+            })
+            .unzip();
+        Fit {
+            arrangement: Layout::fit_arrangement(ctx.subagent_layout, tab_columns),
+            percent: Layout::fit_agent_column_percent(ctx.subagent_pane_percent, tab_columns),
+            strip_percent: Layout::fit_strip_percent(tab_rows),
+        }
     }
 
     fn place(
@@ -138,7 +148,7 @@ impl LayoutExec {
         session: &str,
         spec: &PaneSpec,
         view: &RexView,
-        percent: u8,
+        fit: Fit,
     ) -> Result<Attempt, Failure> {
         let panes = Self::live(ctx, view)?;
         let req = OpenReq {
@@ -146,7 +156,7 @@ impl LayoutExec {
             kind: spec.kind,
             key: spec.key.clone(),
         };
-        let ops = Layout::plan_open(view, &panes, &req, ctx.now(), percent)
+        let ops = Layout::plan_open(view, &panes, &req, ctx.now(), fit)
             .map_err(|e| Failure::new(1, e.to_string()))?;
         let row = |pane_id: &str| {
             panes
@@ -236,7 +246,10 @@ impl LayoutExec {
                         pane_id: pane_id.clone(),
                         block: block.clone(),
                         anchor: spec.anchor.clone(),
-                        col: Layout::column(spec.kind),
+                        col: Layout::column(
+                            spec.kind,
+                            Layout::arrangement(view, &panes, &spec.anchor, fit.arrangement),
+                        ),
                         kind: spec.kind,
                         label: spec.label.clone(),
                         key: spec.key.clone(),
@@ -264,7 +277,7 @@ impl LayoutExec {
         session: &str,
         anchor: &str,
         expect: Option<&str>,
-        percent: Option<u8>,
+        fit: Option<Fit>,
     ) {
         let mut view = ctx.rex.session_view(session);
         if let (Ok(seen), Some(block)) = (&view, expect)
@@ -279,8 +292,8 @@ impl LayoutExec {
         let Ok(panes) = Self::live(ctx, &view) else {
             return;
         };
-        let percent = percent.unwrap_or_else(|| Self::fit_percent(ctx, &view, anchor));
-        for op in Layout::plan_equalize(&view, &panes, anchor, percent) {
+        let fit = fit.unwrap_or_else(|| Self::fit(ctx, &view, anchor));
+        for op in Layout::plan_equalize(&view, &panes, anchor, fit) {
             if let LayoutOp::Resize {
                 before,
                 after,

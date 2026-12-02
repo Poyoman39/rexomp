@@ -31,6 +31,7 @@ const RC2: &str = "1.0.0-rc.2";
 const V1_0_0: &str = "1.0.0";
 const V1_1_0: &str = "1.1.0";
 const V1_2_0: &str = "1.2.0";
+const V1_5_0: &str = "1.5.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -391,6 +392,13 @@ pub(crate) const ROOT: Fields = &[
                 V1_0_0,
                 false,
                 "Width of the subagent column beside an agent pane, in percent of the tab; never under 30 columns; defaults to 18.",
+            ),
+            (
+                "subagent_layout",
+                Kind::Enum(&["auto", "column", "top"]),
+                V1_5_0,
+                true,
+                "Where subagent panes open: a column beside the agent pane, a strip above it, or auto (the strip in tabs under 200 columns); defaults to auto.",
             ),
         ]),
         RC1,

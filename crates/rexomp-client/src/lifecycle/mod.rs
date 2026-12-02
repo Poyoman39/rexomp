@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use rexomp_domain::calendar::Utc;
 use rexomp_domain::clock::Clock;
+use rexomp_domain::layout::SubagentLayout;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Gh, Git, PortError, Rex};
@@ -98,6 +99,7 @@ pub struct Ctx<'a> {
     pub client: ClientInfo,
     pub env: Env,
     pub subagent_pane_percent: u8,
+    pub subagent_layout: SubagentLayout,
     /// The enabled plugins: hooks and init sources (§16).
     pub plugins: &'a Plugins,
 }

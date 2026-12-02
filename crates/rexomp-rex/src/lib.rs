@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use rexomp_domain::layout::{Dir, Place, RexView};
 use rexomp_domain::ports::{
-    AppClient, Block, BlockPlace, Created, PortError, PortResult, Rex, SessionInfo, Side, Terminal,
+    AppClient, Block, BlockPlace, BlockSize, Created, PortError, PortResult, Rex, SessionInfo,
+    Side, Terminal,
 };
 use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
 use serde_json::json;
@@ -248,10 +249,10 @@ impl Rex for RexCli {
         self.run(&self.cmd(["block", "close", block])).map(drop)
     }
 
-    fn block_columns(&self, block: &str) -> PortResult<u16> {
+    fn block_size(&self, block: &str) -> PortResult<BlockSize> {
         self.json(
             &self.cmd(["block", "call", "-b", block, "size"]),
-            Parse::columns,
+            Parse::size,
         )
     }
 

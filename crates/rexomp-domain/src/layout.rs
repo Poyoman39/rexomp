@@ -187,6 +187,39 @@ pub struct OpenReq {
     pub key: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SubagentLayout {
+    #[default]
+    Auto,
+    Column,
+    Top,
+}
+
+impl SubagentLayout {
+    pub fn from_name(name: &str) -> Option<SubagentLayout> {
+        [
+            ("auto", SubagentLayout::Auto),
+            ("column", SubagentLayout::Column),
+            ("top", SubagentLayout::Top),
+        ]
+        .into_iter()
+        .find_map(|(known, layout)| (known == name).then_some(layout))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Arrangement {
+    Column,
+    Top,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fit {
+    pub arrangement: Arrangement,
+    pub percent: u8,
+    pub strip_percent: u8,
+}
+
 /// One Rex action. The executor adds the label and the host command (§13.4).
 #[derive(Clone, PartialEq, Debug)]
 pub enum LayoutOp {
@@ -224,6 +257,7 @@ pub enum PlanError {
 
 /// A pane's children beside its anchor: each column top to bottom, and the band.
 struct Children<'a> {
+    anchor: Rect,
     l: Vec<(&'a Pane, Rect)>,
     r: Vec<(&'a Pane, Rect)>,
     band: Option<&'a Pane>,
@@ -235,6 +269,16 @@ impl Children<'_> {
             Column::L => &self.l,
             Column::R => &self.r,
         }
+    }
+
+    fn placed(&self) -> Option<Arrangement> {
+        self.l.first().map(|(_, rect)| {
+            if rect.y < self.anchor.y {
+                Arrangement::Top
+            } else {
+                Arrangement::Column
+            }
+        })
     }
 }
 
@@ -252,6 +296,10 @@ impl Layout {
     pub const DEFAULT_AGENT_COLUMN_PERCENT: u8 = 18;
     const MAX_AGENT_COLUMN_PERCENT: u8 = 50;
     const MIN_AGENT_COLUMNS: u16 = 30;
+    const TOP_BELOW_COLUMNS: u16 = 200;
+    const STRIP_ROWS: u16 = 6;
+    const MAX_STRIP_PERCENT: u8 = 50;
+    const REX_DEFAULT_ROWS: u16 = 24;
 
     pub fn fit_agent_column_percent(configured: u8, tab_columns: Option<u16>) -> u8 {
         tab_columns
@@ -264,17 +312,53 @@ impl Layout {
             })
     }
 
-    /// The column of a kind; the band has none. Asks join the subagents next to the agent.
-    pub fn column(kind: PaneKind) -> Option<Column> {
-        match kind {
-            PaneKind::Agent | PaneKind::Ask => Some(Column::L),
-            PaneKind::Service | PaneKind::Init => Some(Column::R),
-            PaneKind::Band => None,
+    pub fn fit_strip_percent(tab_rows: Option<u16>) -> u8 {
+        let rows = tab_rows
+            .filter(|rows| *rows > 0)
+            .unwrap_or(Self::REX_DEFAULT_ROWS);
+        u8::try_from((u32::from(Self::STRIP_ROWS) * 100).div_ceil(u32::from(rows)))
+            .unwrap_or(u8::MAX)
+            .min(Self::MAX_STRIP_PERCENT)
+    }
+
+    pub fn fit_arrangement(configured: SubagentLayout, tab_columns: Option<u16>) -> Arrangement {
+        match configured {
+            SubagentLayout::Column => Arrangement::Column,
+            SubagentLayout::Top => Arrangement::Top,
+            SubagentLayout::Auto
+                if tab_columns
+                    .is_some_and(|columns| (1..Self::TOP_BELOW_COLUMNS).contains(&columns)) =>
+            {
+                Arrangement::Top
+            }
+            SubagentLayout::Auto => Arrangement::Column,
+        }
+    }
+
+    pub fn arrangement(
+        view: &RexView,
+        panes: &[Pane],
+        anchor: &str,
+        wanted: Arrangement,
+    ) -> Arrangement {
+        view.tree_of(anchor)
+            .and_then(|tree| Self::children(tree, panes, anchor).placed())
+            .unwrap_or(wanted)
+    }
+
+    pub fn column(kind: PaneKind, arrangement: Arrangement) -> Option<Column> {
+        match (kind, arrangement) {
+            (PaneKind::Agent, _) | (PaneKind::Ask, Arrangement::Column) => Some(Column::L),
+            (PaneKind::Ask, Arrangement::Top) | (PaneKind::Service | PaneKind::Init, _) => {
+                Some(Column::R)
+            }
+            (PaneKind::Band, _) => None,
         }
     }
 
     fn children<'a>(tree: &Node, panes: &'a [Pane], anchor: &str) -> Children<'a> {
         let mut children = Children {
+            anchor: tree.rect(anchor).unwrap_or_default(),
             l: Vec::new(),
             r: Vec::new(),
             band: None,
@@ -283,7 +367,7 @@ impl Layout {
             let Some(rect) = tree.rect(&pane.block) else {
                 continue;
             };
-            match Self::column(pane.kind) {
+            match pane.col {
                 Some(Column::L) => children.l.push((pane, rect)),
                 Some(Column::R) => children.r.push((pane, rect)),
                 None => children.band = Some(pane),
@@ -344,11 +428,8 @@ impl Layout {
         panes: &[Pane],
         req: &OpenReq,
         now: u64,
-        percent: u8,
+        fit: Fit,
     ) -> Result<Vec<LayoutOp>, PlanError> {
-        let Some(column) = Self::column(req.kind) else {
-            return Self::plan_band(view, panes, &req.anchor);
-        };
         if let Some(reuse) = Self::reusable(view, panes, req, now) {
             return Ok(vec![reuse]);
         }
@@ -356,19 +437,29 @@ impl Layout {
             .tree_of(&req.anchor)
             .ok_or_else(|| PlanError::AnchorMissing(req.anchor.clone()))?;
         let children = Self::children(tree, panes, &req.anchor);
+        let arrangement = children.placed().unwrap_or(fit.arrangement);
+        let Some(column) = Self::column(req.kind, arrangement) else {
+            return Self::plan_band(view, panes, &req.anchor);
+        };
+        let strip = column == Column::L && arrangement == Arrangement::Top;
         if let Some((last, _)) = children.column(column).last() {
             return Ok(vec![LayoutOp::Split {
                 target: last.block.clone(),
-                side: Side::Below,
+                side: if strip { Side::Right } else { Side::Below },
                 ratio: 50,
             }]);
         }
         let op = match (column, children.band) {
+            (Column::L, _) if strip => LayoutOp::Split {
+                target: req.anchor.clone(),
+                side: Side::Above,
+                ratio: fit.strip_percent,
+            },
             (Column::L, band) => LayoutOp::Split {
                 target: req.anchor.clone(),
                 side: Side::Right,
                 ratio: if band.is_none() && children.r.is_empty() {
-                    percent
+                    fit.percent
                 } else {
                     50
                 },
@@ -415,25 +506,22 @@ impl Layout {
     /// every pane of a column the same height, the band counting as one pane on top of the right
     /// column. Ratios are the before part's leaf count over all leaves, so Rex's rounding leaves
     /// any spare cell to the first pane.
-    pub fn plan_equalize(
-        view: &RexView,
-        panes: &[Pane],
-        anchor: &str,
-        percent: u8,
-    ) -> Vec<LayoutOp> {
+    pub fn plan_equalize(view: &RexView, panes: &[Pane], anchor: &str, fit: Fit) -> Vec<LayoutOp> {
         let Some(tree) = view.tree_of(anchor) else {
             return Vec::new();
         };
         let children = Self::children(tree, panes, anchor);
+        let top = children.placed() == Some(Arrangement::Top);
         let l: Vec<&str> = children.l.iter().map(|(p, _)| p.block.as_str()).collect();
         let r: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
         let band = children.band.map(|p| p.block.as_str());
         let right: Vec<&str> = r.iter().copied().chain(band).collect();
-        let area = if l.is_empty() {
+        let area = if l.is_empty() || top {
             1.0
         } else {
-            1.0 - f64::from(percent) / 100.0
+            1.0 - f64::from(fit.percent) / 100.0
         };
+        let stack = if top { Dir::Horizontal } else { Dir::Vertical };
         let inside = |set: &[&str], side: &[&str]| side.iter().all(|b| set.contains(b));
         let mut splits = Vec::new();
         tree.splits(&mut splits);
@@ -443,8 +531,16 @@ impl Layout {
                 let (before, after) = (split.before.as_slice(), split.after.as_slice());
                 let leaves = (before.len() + after.len()) as f64;
                 let target = match split.dir {
-                    Dir::Vertical if inside(&l, before) && inside(&l, after) => {
+                    _ if split.dir == stack && inside(&l, before) && inside(&l, after) => {
                         Some(before.len() as f64 / leaves)
+                    }
+                    Dir::Vertical
+                        if top
+                            && before.len() == l.len()
+                            && inside(&l, before)
+                            && after == [anchor] =>
+                    {
+                        Some(f64::from(fit.strip_percent) / 100.0)
                     }
                     Dir::Vertical if inside(&r, before) && inside(&r, after) => {
                         Some(before.len() as f64 / leaves)

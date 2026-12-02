@@ -717,7 +717,7 @@ sequenceDiagram
   participant H as pane host
   Ext->>Ext: agent_start, ctx.agent.kind=="sub", name≠advisor
   Ext--)Core: pane.open{kind:agent,key:sessionId,label,argv:[rexomp view file --done-key sid]} (fire-and-forget, fallback detached CLI)
-  Core->>L: plan_open(view, panes, anchor, req, now, percent)
+  Core->>L: plan_open(view, panes, anchor, req, now, fit)
   alt same key alive & running
     L-->>Core: noop
   else reusable (same key or oldest agent pane done_at > now-12s)
@@ -1039,6 +1039,7 @@ icons = true
 screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
 subagent_pane_percent = 18      # agent column width, % of the tab (10–50); never under 30 columns
+subagent_layout = "auto"        # column | top (a strip above the agent pane) | auto: top under 200 columns
 
 [editor]
 # command = "/Applications/Zed.app/Contents/MacOS/cli"   # run directly (no shell, so no aliases);
@@ -1196,7 +1197,7 @@ The model is built from `rex api call -s S session.view`, which returns windows 
 ```rust
 pub struct RexView { pub session_id: String, pub revision: u64, pub windows: Vec<ViewWindow> } // ViewWindow: every block + the tiled layout
 pub enum Node { Leaf { block: String, rect: Rect }, Split { id: String, dir: Dir, ratio: f64, before: Box<Node>, after: Box<Node> } }
-// Pane rows are `state::Pane` (§12.5); the column follows the kind: agent|ask → L (the agent column right of the anchor), service|init → R, band → none (top of the right area).
+// Pane rows are `state::Pane` (§12.5); `col` is set at open from the kind and the arrangement, and the planner reads it: agent → L (the agent column right of the anchor, or the strip above it), ask → L in `column`, R in `top`, service|init → R, band → none (top of the right area).
 pub struct OpenReq { pub anchor: String, pub kind: PaneKind, pub key: Option<String> }
 pub enum LayoutOp {                            // geometry only: the executor adds the label and the host command
     Split { target: String, side: Side, ratio: u8 },
@@ -1206,9 +1207,13 @@ pub enum LayoutOp {                            // geometry only: the executor ad
     Noop { pane: String },
 }
 impl Layout {                                  // times are Unix ms from the `Clock`
-    pub fn plan_open(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64, percent: u8) -> Result<Vec<LayoutOp>, PlanError>; // band kind → plan_band
-    pub fn plan_equalize(v: &RexView, panes: &[Pane], anchor: &str, percent: u8) -> Vec<LayoutOp>;
+    pub fn plan_open(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64, fit: Fit) -> Result<Vec<LayoutOp>, PlanError>; // band kind → plan_band
+    pub fn plan_equalize(v: &RexView, panes: &[Pane], anchor: &str, fit: Fit) -> Vec<LayoutOp>;
     pub fn fit_agent_column_percent(configured: u8, tab_columns: Option<u16>) -> u8; // ≥ 30 columns, ≤ 50%
+    pub fn fit_strip_percent(tab_rows: Option<u16>) -> u8; // ≈ 6 rows, ≤ 50%; unknown rows count as Rex's 24
+    pub fn fit_arrangement(configured: SubagentLayout, tab_columns: Option<u16>) -> Arrangement; // auto: top under 200 columns, else or unknown column
+    pub fn arrangement(v: &RexView, panes: &[Pane], anchor: &str, wanted: Arrangement) -> Arrangement; // the anchor's L panes keep theirs
+    pub fn column(kind: PaneKind, arrangement: Arrangement) -> Option<Column>;
     pub fn plan_band(v: &RexView, panes: &[Pane], anchor: &str) -> Result<Vec<LayoutOp>, PlanError>;
     pub fn prune(v: &RexView, panes: &[Pane]) -> Vec<String>; // rows of this session (anchor alive) whose block is gone
     pub fn reusable(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64) -> Option<LayoutOp>;
@@ -1217,21 +1222,23 @@ impl Layout {                                  // times are Unix ms from the `Cl
 
 ### 13.2 Rules (Spec §4.2, kept except the sizes: the agent column is 18% wide by default, every other share is equal)
 
-A tab is laid out as `[ anchor | agent column | right area (band on top, column R below) ]`. The anchor and the band keep the full height; subagent views and ask panes (column L: `/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. The executor measures the tab once per open, equalize or plan: the anchor's columns (`rex block call size`) over its width fraction in `session.view`; when that fails, the configured percent applies.
+A tab is laid out as `[ anchor | agent column | right area (band on top, column R below) ]`. The anchor and the band keep the full height; subagent views and ask panes (column L: `/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. The executor measures the tab once per open, equalize or plan: the anchor's columns and rows (`rex block call size`) over its width and height fractions in `session.view`; when that fails, the configured percent applies.
+
+`ui.subagent_layout` picks that arrangement: `column` (the layout just described), `top`, or `auto` (default): `top` when the tab is under 200 columns, `column` when it is wider or its width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor; that size counts as unknown for the arrangement, the column width and the strip height. In `top`, subagent views (column L) sit side by side in a strip about 6 rows high (`ceil(600 / tab rows)` percent, at most 50%; 24 rows when unknown) directly above the anchor, spanning its width: `[ strip / anchor | right area ]`. Ask panes then join column R with services and the init, under the band, which keeps the full height on the right. The choice is made for an anchor without L panes only: once it has some, their place (above the anchor or right of it) wins, so a resize or a config change never moves panes; it applies when they are all closed. Equalize measures again, so the column and the strip get their real size once the tab is shown.
 
 1. **Agent reuse**, only for `kind=agent`:
    - Same key, block alive and running → `Noop`.
    - Same key, done within 12 s → `Handoff`.
    - Else the oldest agent pane of this anchor with `done_at > now−12 s` → `Handoff`.
    - Other kinds always get a new pane.
-2. **Own column exists** → `Split{target: last block of the column by rect.y, side: below, ratio: 50}`.
-3. **No agent column yet** (agent, ask) → `Split{target: anchor, side: right}`, with ratio `percent` when the anchor has no band and no R panes, else 50 (equalize then sets the exact widths).
+2. **Own column exists** → `Split{target: last block of the column by rect.y, side: below, ratio: 50}`; in the strip, `side: right` from its last pane.
+3. **No agent column yet** (agent, ask) → `Split{target: anchor, side: right}`, with ratio `percent` when the anchor has no band and no R panes, else 50 (equalize then sets the exact widths). In `top`, an agent → `Split{target: anchor, side: above, ratio: strip percent}`.
 4. **No R column yet** (service, init):
    - The anchor has a live band → `Split{target: band, side: below, ratio: 50}`.
-   - Else, with agent panes, the split whose leaves are exactly the anchor and the agent column → `NewSplit{anchor: split, direction: horizontal, side: After}`, right of the agent column; if no such split exists, `Split{target: first agent pane, side: right, ratio: 50}`.
+   - Else, with agent panes, the split whose leaves are exactly the anchor and the agent column (or strip) → `NewSplit{anchor: split, direction: horizontal, side: After}`, right of them; if no such split exists, `Split{target: first agent pane, side: right, ratio: 50}`.
    - Else → `Split{target: anchor, side: right, ratio: 50}`.
 5. **Equalize** after every open or close:
-   - Width: the agent column keeps `percent` of the tab; the anchor and the right area share the rest equally. At 18%, the split between the anchor and the agent column gets 0.82 alone, about 0.695 with a right area; the split between them and the right area gets 0.59 (0.5 without agents).
+   - Width: the agent column keeps `percent` of the tab; the anchor and the right area share the rest equally. At 18%, the split between the anchor and the agent column gets 0.82 alone, about 0.695 with a right area; the split between them and the right area gets 0.59 (0.5 without agents). In `top`, the strip takes no width: the anchor and the right area split 0.5, the split between the strip and the anchor gives the strip its percent, and every horizontal split inside the strip gets `|before leaves| / |all leaves|`, so its panes are equally wide.
    - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of column R (`1 / (1 + its panes)`). Rex rounds to whole cells; any spare cell goes to the first pane.
    - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
 6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).

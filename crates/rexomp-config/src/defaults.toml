@@ -43,6 +43,7 @@ button_style = "two-tone"
 icons = true
 work_band = true
 subagent_pane_percent = 18
+subagent_layout = "auto"
 
 [update]
 # Every interactive launch checks for a new release in the background; the new

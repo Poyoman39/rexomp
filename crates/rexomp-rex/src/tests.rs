@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rexomp_domain::layout::{Dir, Node, Place};
-use rexomp_domain::ports::{PortError, Rex, Side, Terminal};
+use rexomp_domain::ports::{BlockSize, PortError, Rex, Side, Terminal};
 use rexomp_exec::{Cmd, ExecError, Output, Runner};
 
 use super::RexCli;
@@ -208,11 +208,17 @@ fn a_refused_action_means_remote_control_is_off() {
 }
 
 #[test]
-fn reads_a_block_width_in_columns() {
+fn reads_a_block_size_in_cells() {
     let size = r#"{"columns":104,"rows":73,"cell_width_px":14,"cell_height_px":28,
       "owner":"client:c1","desired":[{"client_id":"client:c1","columns":104,"rows":73}]}"#;
     let (cli, runner) = rex(vec![ok(size)]);
-    assert_eq!(cli.block_columns("block:b1").unwrap(), 104);
+    assert_eq!(
+        cli.block_size("block:b1").unwrap(),
+        BlockSize {
+            columns: 104,
+            rows: 73,
+        }
+    );
     assert_eq!(
         runner.seen.lock().unwrap()[0],
         "rex --timeout 3000ms block call -b block:b1 size"

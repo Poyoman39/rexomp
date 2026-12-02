@@ -80,6 +80,19 @@ fn agents_stack_in_a_narrow_column_between_the_anchor_and_the_services() {
 }
 
 #[test]
+fn an_unshown_tab_counts_as_unknown_so_agents_open_in_the_column() {
+    let scratch = Scratch::new();
+    *scratch.rex.unshown.lock().unwrap() = true;
+    let ctx = scratch.master();
+    let agent = open(&ctx, PaneKind::Agent, "Agent", None);
+    let anchor = rect(&scratch, MASTER);
+    let view = rect(&scratch, &agent.block);
+    assert!(anchor.y.abs() < 1e-9 && (anchor.h - 1.0).abs() < 1e-9);
+    assert!((view.x - anchor.w).abs() < 1e-9 && (view.w - 0.18).abs() < 1e-9);
+    assert!((view.h - 1.0).abs() < 1e-9);
+}
+
+#[test]
 fn a_done_agent_pane_is_handed_over_and_its_key_reclaimed() {
     let scratch = Scratch::new();
     let ctx = scratch.master();
