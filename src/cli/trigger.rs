@@ -1,9 +1,11 @@
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Subcommand;
 use rexomp_config::triggers::TriggerFiles;
 use rexomp_core::scheduler::TriggerSetup;
 use rexomp_store::clock::{Millis, SystemClock};
+use rexomp_store::paths::StateDir;
 use rexomp_store::triggers::TriggerRecord;
 use serde::Serialize;
 
@@ -48,28 +50,28 @@ enum Command {
 }
 
 #[derive(Serialize)]
-struct Listed {
-    id: String,
-    source: &'static str,
-    action: &'static str,
-    every: String,
-    file: String,
-    last_run_ms: Option<u64>,
-    last_error: Option<String>,
-    seen: Option<usize>,
+pub struct Listed {
+    pub id: String,
+    pub source: &'static str,
+    pub action: &'static str,
+    pub every: String,
+    pub file: String,
+    pub last_run_ms: Option<u64>,
+    pub last_error: Option<String>,
+    pub seen: Option<usize>,
 }
 
 #[derive(Serialize)]
-struct Broken {
-    id: String,
-    file: String,
-    error: String,
+pub struct Broken {
+    pub id: String,
+    pub file: String,
+    pub error: String,
 }
 
 #[derive(Serialize)]
-struct Listing {
-    triggers: Vec<Listed>,
-    errors: Vec<Broken>,
+pub struct Listing {
+    pub triggers: Vec<Listed>,
+    pub errors: Vec<Broken>,
 }
 
 pub struct TriggerCli;
@@ -88,14 +90,14 @@ impl TriggerCli {
         TriggerFiles::new(&session.config_home.join("rexomp"), &session.project)
     }
 
-    fn listing(session: &Session) -> Listing {
-        let loaded = Self::files(session).load();
+    pub fn listing(config_dir: &Path, project: &str, dir: &StateDir) -> Listing {
+        let loaded = TriggerFiles::new(config_dir, project).load();
         Listing {
             triggers: loaded
                 .triggers
                 .into_iter()
                 .map(|defined| {
-                    let record = TriggerRecord::read(&session.dir, &defined.trigger.id);
+                    let record = TriggerRecord::read(dir, &defined.trigger.id);
                     Listed {
                         source: defined.trigger.source.name(),
                         action: defined.trigger.action.name(),
@@ -165,7 +167,11 @@ pub fn run(args: Args) -> ExitCode {
     };
     match args.command {
         Command::List { json } => {
-            let listing = TriggerCli::listing(&session);
+            let listing = TriggerCli::listing(
+                &session.config_home.join("rexomp"),
+                &session.project,
+                &session.dir,
+            );
             if json {
                 println!(
                     "{}",

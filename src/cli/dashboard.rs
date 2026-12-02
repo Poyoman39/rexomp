@@ -45,6 +45,7 @@ use toml_edit::{DocumentMut, Item, Table};
 
 use super::lifecycle::Session;
 use super::master::MasterCli;
+use super::trigger::{Listing, TriggerCli};
 
 /// A plugin source with no `refresh_every` hint.
 const PLUGIN_EVERY: Duration = Duration::from_secs(60);
@@ -1346,6 +1347,29 @@ impl DashHost {
         }
     }
 
+    fn triggers(listing: Listing) -> SourceData {
+        let triggers = listing.triggers.into_iter().map(|listed| {
+            json!({
+                "id": listed.id,
+                "source": listed.source,
+                "action": listed.action,
+                "every": listed.every,
+                "file": listed.file,
+                "last_run": listed.last_run_ms,
+                "error": listed.last_error,
+                "seen": listed.seen,
+            })
+        });
+        let errors = listing.errors.into_iter().map(|broken| {
+            json!({
+                "id": broken.id,
+                "file": broken.file,
+                "error": broken.error,
+            })
+        });
+        Self::records(triggers.chain(errors).collect())
+    }
+
     fn setup_new(seen: Option<&str>, upgraded: &[String]) -> SourceData {
         seen.map_or_else(SourceData::default, |seen| {
             let features = rexomp_tui::onboarding::get_new_features(
@@ -2333,6 +2357,11 @@ impl Host for DashHost {
                     &progress.upgraded,
                 ))
             }
+            "triggers" => Ok(Self::triggers(TriggerCli::listing(
+                &self.config_dir,
+                &self.project,
+                &self.dir,
+            ))),
             "rexomp_tab.task" => self.rexomp_tab_task(),
             "agent.todo" => self.todo(),
             "git.status" => self.git_status(),
@@ -2696,6 +2725,43 @@ mod tests {
     use toml_edit::{DocumentMut, Item};
 
     use super::{DashHost, stage_templates};
+    use crate::cli::trigger::{Broken, Listed, Listing};
+
+    #[test]
+    fn the_triggers_source_lists_each_trigger_then_each_file_that_does_not_load() {
+        let source = DashHost::triggers(Listing {
+            triggers: vec![Listed {
+                id: "pr-reviews".to_owned(),
+                source: "builtin:github.pr_review",
+                action: "spawn",
+                every: "2m".to_owned(),
+                file: "triggers/pr-reviews.toml".to_owned(),
+                last_run_ms: Some(42),
+                last_error: Some("gh: timed out".to_owned()),
+                seen: Some(3),
+            }],
+            errors: vec![Broken {
+                id: "slack".to_owned(),
+                file: "triggers/slack.toml".to_owned(),
+                error: "unknown source".to_owned(),
+            }],
+        });
+        let rows = source
+            .items
+            .iter()
+            .map(|item| serde_json::Value::Object(item.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                serde_json::json!({
+                    "id": "pr-reviews", "source": "builtin:github.pr_review", "action": "spawn", "every": "2m",
+                    "file": "triggers/pr-reviews.toml", "last_run": 42, "error": "gh: timed out", "seen": 3,
+                }),
+                serde_json::json!({ "id": "slack", "file": "triggers/slack.toml", "error": "unknown source" }),
+            ]
+        );
+    }
 
     fn get_ids(value: &toml_edit::Value) -> Vec<String> {
         match value {

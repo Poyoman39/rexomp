@@ -1,0 +1,13 @@
+[panels.triggers]
+title = "Triggers"
+widget = "table"
+source = "builtin:triggers"
+border = "cyan"
+title_style = "bold light-magenta"
+height = { min = 3, max = "rows", priority = 4 }
+empty = " Triggers bring events to the master on their own: ask the master for one, or run `rexomp trigger set <id>`"
+columns = [
+  { field = "id", parts = [{ text = "  {id}", style = "bold" }, { text = "{source| {source} → {action}}", style = "dark-gray" }, { text = "{error| {error}}", style = "error" }], flex = 1, max = "content", protect = 16, min = 8 },
+  { field = "last_run", parts = [{ text = "{last_run|ago}", style = "dark-gray" }], drop = 2 },
+  { field = "seen", parts = [{ text = "{seen|{seen} seen}", style = "dark-gray" }], drop = 1 },
+]
