@@ -1,5 +1,5 @@
 //! `rexomp spawn|wrap|respawn|ls|rename|init-wait|reinit|sync-main` (§7–§9) and the pane
-//! commands they open (`_run worker`, `_init-run`), hidden from help.
+//! commands they open (`_run rexomp_tab`, `_init-run`), hidden from help.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -19,7 +19,7 @@ use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_config::{Config, Loader, Sources, Value};
 use rexomp_domain::layout::Layout;
-use rexomp_domain::state::WorkerStatus;
+use rexomp_domain::state::RexompTabStatus;
 use rexomp_domain::wrap::WrapResult;
 use rexomp_exec::Detached;
 use rexomp_gh::GhCli;
@@ -37,11 +37,11 @@ use super::shared::Shared;
 
 #[derive(Subcommand)]
 pub enum LifecycleCommand {
-    /// Start a worker: a worktree and branch, a Rex tab running its agent, and the project's
+    /// Start a rexompTab: a worktree and branch, a Rex tab running its agent, and the project's
     /// init beside it. Run it in the master's pane.
     Spawn {
         slug: String,
-        /// The brief the worker starts from.
+        /// The brief the rexompTab starts from.
         #[arg(long)]
         brief: PathBuf,
         /// Default: `spawn.branch_template` (`{slug}`).
@@ -55,34 +55,34 @@ pub enum LifecycleCommand {
         #[arg(long)]
         model: Option<String>,
     },
-    /// Finish a worker: checks, then remove its worktree and branch, record it, ping the master and
+    /// Finish a rexompTab: checks, then remove its worktree and branch, record it, ping the master and
     /// close its tab. Exit 2: something to resolve with the user; 3: finished with failed steps.
     Wrap {
         #[arg(long)]
         result: Option<WrapResult>,
-        /// Finish the wrap of this worker from anywhere, e.g. the main checkout.
+        /// Finish the wrap of this rexompTab from anywhere, e.g. the main checkout.
         #[arg(long)]
         slug: Option<String>,
     },
-    /// Reopen workers' tabs in their worktrees, resuming their sessions.
+    /// Reopen rexompTabs' tabs in their worktrees, resuming their sessions.
     Respawn {
         #[arg(required = true)]
         slugs: Vec<String>,
         #[arg(long)]
         model: Option<String>,
     },
-    /// List workers: name, branch, status, pane, PR (cached), worktree.
+    /// List rexompTabs: name, branch, status, pane, PR (cached), worktree.
     Ls,
-    /// Rename this worker's tab (worker pane only).
+    /// Rename this rexompTab's tab (rexompTab pane only).
     Rename {
         #[arg(long = "type")]
         kind: Option<String>,
         #[arg(long)]
         title: Option<String>,
     },
-    /// Wait for this worker's init and print its result; exits with the init's code.
+    /// Wait for this rexompTab's init and print its result; exits with the init's code.
     InitWait,
-    /// Stop a worker's init (INT, TERM, KILL) and run it again.
+    /// Stop a rexompTab's init (INT, TERM, KILL) and run it again.
     Reinit { slug: Option<String> },
     /// Fetch, then fast-forward the main checkout if it is clean and on the default branch.
     SyncMain,
@@ -287,7 +287,7 @@ impl Session {
             client: Shared::client(),
             env: Env {
                 rex_block: var("REX_BLOCK"),
-                role: var("REXOMP_ROLE"),
+                role: rexomp_domain::naming::role_from_env(var("REXOMP_ROLE")),
                 slug: var("REXOMP_SLUG"),
                 bin,
                 forward,
@@ -393,15 +393,15 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                 .map(|()| ExitCode::SUCCESS)
         }
         LifecycleCommand::InitWait => match ctx.env.slug.clone() {
-            Some(slug) if ctx.env.role.as_deref() == Some("worker") => {
+            Some(slug) if ctx.env.role.as_deref() == Some("rexomp_tab") => {
                 Init::wait(&ctx, &slug, console)
                     .map(|code| ExitCode::from(u8::try_from(code).unwrap_or(1)))
             }
-            _ => Err(Failure::new(1, "init-wait runs in a worker's pane")),
+            _ => Err(Failure::new(1, "init-wait runs in a rexompTab's pane")),
         },
         LifecycleCommand::Reinit { slug } => match slug.or_else(|| ctx.env.slug.clone()) {
             Some(slug) => Init::restart(&ctx, &slug, console).map(|()| ExitCode::SUCCESS),
-            None => Err(Failure::new(1, "pass the worker's slug")),
+            None => Err(Failure::new(1, "pass the rexompTab's slug")),
         },
         LifecycleCommand::SyncMain => {
             SyncMainCommand::run(&ctx, console).map(|_| ExitCode::SUCCESS)
@@ -411,7 +411,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             slug,
             model,
             respawn,
-        } => run_worker(&session, &ctx, &role, &slug, model.as_deref(), respawn),
+        } => run_rexomp_tab(&session, &ctx, &role, &slug, model.as_deref(), respawn),
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
         LifecycleCommand::Master { model } => {
             MasterCli::master(&session, &ctx, false, model.as_deref())
@@ -481,18 +481,16 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
     let since = ctx.now().saturating_sub(7 * 24 * 3_600_000);
     let mut prs = PrCache::read(ctx.dir).0;
-    for worker in state
-        .workers
-        .iter()
-        .filter(|w| w.status != WorkerStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= since))
-    {
-        if let Ok(pr) = ctx.gh.pr_for_branch(&ctx.root, &worker.branch) {
+    for rexomp_tab in state.rexomp_tabs.iter().filter(|w| {
+        w.status != RexompTabStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= since)
+    }) {
+        if let Ok(pr) = ctx.gh.pr_for_branch(&ctx.root, &rexomp_tab.branch) {
             match pr {
                 Some(pr) => prs.insert(
-                    worker.branch.clone(),
+                    rexomp_tab.branch.clone(),
                     format!("#{} {:?}", pr.number, pr.state).to_uppercase(),
                 ),
-                None => prs.remove(&worker.branch),
+                None => prs.remove(&rexomp_tab.branch),
             };
         }
     }
@@ -500,8 +498,8 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The worker pane's process: renders the prompt and becomes omp (or the test hook).
-fn run_worker(
+/// The rexompTab pane's process: renders the prompt and becomes omp (or the test hook).
+fn run_rexomp_tab(
     session: &Session,
     ctx: &Ctx<'_>,
     role: &str,
@@ -509,34 +507,34 @@ fn run_worker(
     model: Option<&str>,
     respawn: bool,
 ) -> Result<ExitCode, Failure> {
-    if role != "worker" {
+    if role != "rexomp_tab" {
         return Err(Failure::new(1, format!("unknown role {role}")));
     }
     let state = ctx.state()?;
-    let worker = ctx.worker(&state, slug)?;
-    let mut omp = Launch::omp(session, ctx, Role::Worker, slug, model, "")?;
+    let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+    let mut omp = Launch::omp(session, ctx, Role::RexompTab, slug, model, "")?;
     let memory = ctx.dir.memory().display().to_string();
     let brief = format!("Your brief is in {memory}/briefs/{slug}.md. Read it first, then start.");
-    let resume = worker
+    let resume = rexomp_tab
         .omp_session_file
         .as_deref()
         .filter(|file| respawn && Path::new(file).is_file());
     let silent = !matches!(
-        rexomp_config::get(session.config.tree(), &["worker", "respawn_note"]).map(|n| &n.value),
+        rexomp_config::get(session.config.tree(), &["rexomp_tab", "respawn_note"]).map(|n| &n.value),
         Some(rexomp_config::Value::String(note)) if note == "message"
     );
-    let (args, quiet_note) = WorkerStart::args(&brief, resume, respawn, silent);
+    let (args, quiet_note) = RexompTabStart::args(&brief, resume, respawn, silent);
     omp.extend(args);
     let work_band = !matches!(
         rexomp_config::get(session.config.tree(), &["ui", "work_band"]).map(|n| &n.value),
         Some(rexomp_config::Value::Boolean(false))
     );
     if let (true, Some(block)) = (work_band, ctx.env.rex_block.as_deref()) {
-        Launch::band(ctx, block, &["--view", "worker", "--slug", slug]);
+        Launch::band(ctx, block, &["--view", "rexomp_tab", "--slug", slug]);
     }
     let mut vars = vec![
         ("REXOMP_SLUG", slug.to_owned()),
-        ("REXOMP_WORKTREE_PATH", worker.worktree.clone()),
+        ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
     ];
     if let Some(note) = quiet_note {
         vars.push(("REXOMP_RESPAWN_NOTE", note));
@@ -544,18 +542,18 @@ fn run_worker(
     Err(Launch::exec(
         ctx,
         omp,
-        Path::new(&worker.worktree),
-        Role::Worker,
+        Path::new(&rexomp_tab.worktree),
+        Role::RexompTab,
         &vars,
     ))
 }
 
-/// How a worker's omp starts: a spawn sends the brief (that is the task); a respawn resumes its
+/// How a rexompTab's omp starts: a spawn sends the brief (that is the task); a respawn resumes its
 /// session without a first message, the note joining its context silently
-/// (`worker.respawn_note = "message"` sends it instead, which starts a turn).
-struct WorkerStart;
+/// (`rexomp_tab.respawn_note = "message"` sends it instead, which starts a turn).
+struct RexompTabStart;
 
-impl WorkerStart {
+impl RexompTabStart {
     const NOTE: &str = "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
 
     /// omp's trailing arguments, and the note for the extension to add as silent context.
@@ -592,15 +590,15 @@ impl WorkerStart {
 /// The Init pane's process.
 fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
-    let worker = ctx.worker(&state, slug)?;
+    let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
     let files = InitFiles::at(ctx.dir.path(), slug);
     if files.meta().commands.is_empty() {
         return Err(Failure::new(1, format!("no init for {}", ctx.project)));
     }
-    let env = Init::env(ctx, &worker);
+    let env = Init::env(ctx, &rexomp_tab);
     InitRunner::run(
         &files,
-        Path::new(&worker.worktree),
+        Path::new(&rexomp_tab.worktree),
         &env,
         &super::panes::PtyPort,
     )
@@ -610,25 +608,25 @@ fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::WorkerStart;
+    use super::RexompTabStart;
 
     #[test]
     fn a_respawn_resumes_without_a_first_message_unless_configured() {
-        let (args, note) = WorkerStart::args("brief", Some("/s.jsonl"), true, true);
+        let (args, note) = RexompTabStart::args("brief", Some("/s.jsonl"), true, true);
         assert_eq!(args, ["--resume", "/s.jsonl"]);
-        assert_eq!(note.as_deref(), Some(WorkerStart::NOTE));
-        let (args, note) = WorkerStart::args("brief", Some("/s.jsonl"), true, false);
-        assert_eq!(args, ["--resume", "/s.jsonl", "--", WorkerStart::NOTE]);
+        assert_eq!(note.as_deref(), Some(RexompTabStart::NOTE));
+        let (args, note) = RexompTabStart::args("brief", Some("/s.jsonl"), true, false);
+        assert_eq!(args, ["--resume", "/s.jsonl", "--", RexompTabStart::NOTE]);
         assert_eq!(note, None);
     }
 
     #[test]
     fn a_spawn_sends_the_brief_and_a_respawn_without_a_session_starts_over_from_it() {
         assert_eq!(
-            WorkerStart::args("brief", None, false, true),
+            RexompTabStart::args("brief", None, false, true),
             (vec!["--".to_owned(), "brief".to_owned()], None)
         );
-        let (args, note) = WorkerStart::args("brief", None, true, true);
+        let (args, note) = RexompTabStart::args("brief", None, true, true);
         assert_eq!(args[0], "--");
         assert!(args[1].starts_with("brief\n\nrexomp: your tab was reopened"));
         assert_eq!(note, None);

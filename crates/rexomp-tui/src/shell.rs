@@ -108,7 +108,6 @@ pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String
         Err(errors) => {
             let fallback =
                 Definitions::load(&Definitions::layers(&[])).unwrap_or_else(|_| Definition {
-                    version: 1,
                     views: Default::default(),
                     panels: Default::default(),
                     sources: Default::default(),

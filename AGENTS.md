@@ -11,5 +11,5 @@ Update it in the same change whenever a decision is made or changed, a requireme
 
 ## Testing
 
-- Test hook: `REXOMP_TEST_AGENT_CMD='bash --noprofile --norc'` makes rexomp's agent panes (master, workers, ask) run that command with `sh -c` instead of omp, and child panes inherit it, so layouts, spawn, init and wrap can be exercised without a model. Not a user setting.
+- Test hook: `REXOMP_TEST_AGENT_CMD='bash --noprofile --norc'` makes rexomp's agent panes (master, rexompTabs, ask) run that command with `sh -c` instead of omp, and child panes inherit it, so layouts, spawn, init and wrap can be exercised without a model. Not a user setting.
 - Test a branch before merging: `scripts/install-dev.sh` builds `rexomp` from the checkout and installs it as `~/.local/bin/rexomp`; `--uninstall` removes it. Never run it with your real `HOME` for a scratch test.

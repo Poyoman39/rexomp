@@ -7,7 +7,7 @@ title_style = "bold light-magenta"
 height = { min = 4, max = "rows", priority = 2 }
 buttons = [
   { key = "o", label = "Open in browser", kind = "browser", row = true, action = "open_url", target = "{url}" },
-  { key = "w", label = "Start work", kind = "start", row = true, action = "send_to_master", text = "{pr|Start a worker on the review of PR #{pr}: {title} ({url})|Spawn a worker for \"{title}\" on the branch <type>/{id|{id}-}<slug>, picking the type and a short slug from the title, with the link {url} in its brief}" },
+  { key = "w", label = "Start work", kind = "start", row = true, action = "send_to_master", text = "{pr|Start a rexompTab on the review of PR #{pr}: {title} ({url})|Spawn a rexompTab for \"{title}\" on the branch <type>/{id|{id}-}<slug>, picking the type and a short slug from the title, with the link {url} in its brief}" },
 ]
 
 [panels.issues_stories]

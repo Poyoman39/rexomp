@@ -16,7 +16,7 @@ use serde_json::Value;
 /// The omp model roles rexomp uses.
 pub const MODEL_ROLES: [&str; 5] = [
     "rexomp",
-    "rexomp-worker",
+    "rexomp-tab",
     "rexomp-ask",
     "rexomp-setup",
     "rexomp-dashboard",
@@ -243,7 +243,7 @@ impl Detect {
     }
 }
 
-/// A trial run of a project script, outside any worker.
+/// A trial run of a project script, outside any rexompTab.
 pub struct ScriptTrial<'a> {
     pub project: &'a str,
     pub root: &'a Path,

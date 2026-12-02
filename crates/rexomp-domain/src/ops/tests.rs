@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
 use crate::memory::MemoryKit;
-use crate::state::{Doc, Master, Pane, PaneKind, PaneState, Project, State, Worker, WorkerStatus};
+use crate::state::{
+    Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus, State,
+};
 use crate::wrap::{WrapResult, WrapStep};
 
 /// Whole-text merge: clean only when one side kept the base, like a merge with one hunk.
@@ -28,7 +30,7 @@ impl MemoryKit for FakeKit {
         String::new()
     }
 
-    fn in_flight(&self, _: &[Worker]) -> String {
+    fn in_flight(&self, _: &[RexompTab]) -> String {
         String::new()
     }
 
@@ -77,8 +79,8 @@ fn master(id: &str, block: &str, active: u64) -> Master {
     }
 }
 
-fn worker(slug: &str, status: WorkerStatus) -> Box<Worker> {
-    Box::new(Worker {
+fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
+    Box::new(RexompTab {
         slug: slug.to_owned(),
         kind: "feat".to_owned(),
         title: "T".to_owned(),
@@ -135,15 +137,15 @@ fn a_spawn_folded_again_is_a_no_op_but_another_spawn_of_an_active_slug_is_reject
     let mut state = State::default();
     let first = intent(
         1,
-        Op::WorkerSpawned {
-            worker: worker("a", WorkerStatus::Active),
+        Op::RexompTabSpawned {
+            rexomp_tab: rexomp_tab("a", RexompTabStatus::Active),
         },
     );
     assert_eq!(
         Reducer::reduce(&mut state, &first, &KIT),
         Ok(Effect::Changed)
     );
-    assert_eq!(state.workers[0].spawned_by, Some(first.id));
+    assert_eq!(state.rexomp_tabs[0].spawned_by, Some(first.id));
     assert_eq!(
         Reducer::reduce(&mut state, &first, &KIT),
         Ok(Effect::Unchanged)
@@ -159,15 +161,15 @@ fn a_spawn_folded_again_is_a_no_op_but_another_spawn_of_an_active_slug_is_reject
 #[test]
 fn a_wrapped_slug_can_be_spawned_again() {
     let mut state = State::default();
-    let wrapped = Op::WorkerSpawned {
-        worker: worker("a", WorkerStatus::Wrapped),
+    let wrapped = Op::RexompTabSpawned {
+        rexomp_tab: rexomp_tab("a", RexompTabStatus::Wrapped),
     };
-    let again = Op::WorkerSpawned {
-        worker: worker("a", WorkerStatus::Active),
+    let again = Op::RexompTabSpawned {
+        rexomp_tab: rexomp_tab("a", RexompTabStatus::Active),
     };
     Reducer::fold(&mut state, &[intent(1, wrapped), intent(2, again)], &KIT);
-    assert_eq!(state.workers.len(), 1);
-    assert_eq!(state.workers[0].status, WorkerStatus::Active);
+    assert_eq!(state.rexomp_tabs.len(), 1);
+    assert_eq!(state.rexomp_tabs[0].status, RexompTabStatus::Active);
 }
 
 #[test]
@@ -329,7 +331,7 @@ fn wrap_op() -> impl Strategy<Value = Op> {
     ];
     let step = proptest::sample::select(WrapStep::ALL.to_vec());
     prop_oneof![
-        (key(), key()).prop_map(|(slug, title)| Op::WorkerRenamed {
+        (key(), key()).prop_map(|(slug, title)| Op::RexompTabRenamed {
             slug,
             kind: "Fix".to_owned(),
             title
@@ -345,9 +347,9 @@ fn wrap_op() -> impl Strategy<Value = Op> {
             at
         }),
         (key(), step).prop_map(|(slug, step)| Op::WrapStepDone { slug, step }),
-        (key(), key()).prop_map(|(slug, block)| Op::WorkerTabClosed { slug, block }),
-        (key(), key()).prop_map(|(slug, file)| Op::WorkerTranscript { slug, file }),
-        (key(), result, 0..4u64).prop_map(|(slug, result, at)| Op::WorkerWrapped {
+        (key(), key()).prop_map(|(slug, block)| Op::RexompTabRexTabClosed { slug, block }),
+        (key(), key()).prop_map(|(slug, file)| Op::RexompTabTranscript { slug, file }),
+        (key(), result, 0..4u64).prop_map(|(slug, result, at)| Op::RexompTabWrapped {
             slug,
             result,
             at
@@ -374,9 +376,9 @@ fn memory_op() -> impl Strategy<Value = Op> {
 
 fn state_op() -> impl Strategy<Value = Op> {
     let status = prop_oneof![
-        Just(WorkerStatus::Active),
-        Just(WorkerStatus::Wrapping),
-        Just(WorkerStatus::Wrapped)
+        Just(RexompTabStatus::Active),
+        Just(RexompTabStatus::Wrapping),
+        Just(RexompTabStatus::Wrapped)
     ];
     let pane_state = prop_oneof![
         Just(PaneState::Running),
@@ -392,10 +394,10 @@ fn state_op() -> impl Strategy<Value = Op> {
         }),
         (key(), 0..4u64).prop_map(|(id, at)| Op::MasterActive { id, at }),
         key().prop_map(|id| Op::MasterEnded { id }),
-        (key(), status).prop_map(|(slug, status)| Op::WorkerSpawned {
-            worker: worker(&slug, status)
+        (key(), status).prop_map(|(slug, status)| Op::RexompTabSpawned {
+            rexomp_tab: rexomp_tab(&slug, status)
         }),
-        (key(), key()).prop_map(|(slug, block)| Op::WorkerTab {
+        (key(), key()).prop_map(|(slug, block)| Op::RexompTabRexTab {
             slug,
             rex_session: "s".to_owned(),
             block,
@@ -431,7 +433,7 @@ fn doc_of(state: &State, doc: Doc) -> String {
     match doc {
         Doc::Project => format!("{:?}", state.project),
         Doc::Masters => format!("{:?}", state.masters),
-        Doc::Workers => format!("{:?}", state.workers),
+        Doc::RexompTabs => format!("{:?}", state.rexomp_tabs),
         Doc::Panes => format!("{:?}", state.panes),
         Doc::DebugNotes => format!("{:?}", state.debug_notes),
         Doc::Memory => format!("{:?} {:?}", state.memory, state.done),
@@ -484,8 +486,8 @@ fn a_wrap_records_its_steps_and_keeps_its_committed_result() {
     let ops = [
         intent(
             1,
-            Op::WorkerSpawned {
-                worker: worker("a", WorkerStatus::Active),
+            Op::RexompTabSpawned {
+                rexomp_tab: rexomp_tab("a", RexompTabStatus::Active),
             },
         ),
         intent(
@@ -528,7 +530,7 @@ fn a_wrap_records_its_steps_and_keeps_its_committed_result() {
         ),
         intent(
             7,
-            Op::WorkerWrapped {
+            Op::RexompTabWrapped {
                 slug: slug(),
                 result: WrapResult::Success,
                 at: 7,
@@ -536,16 +538,20 @@ fn a_wrap_records_its_steps_and_keeps_its_committed_result() {
         ),
     ];
     Reducer::fold(&mut state, &ops, &KIT);
-    let worker = &state.workers[0];
-    let wrap = worker.wrap.as_ref().unwrap();
+    let rexomp_tab = &state.rexomp_tabs[0];
+    let wrap = rexomp_tab.wrap.as_ref().unwrap();
     assert_eq!(
         (wrap.result, wrap.started_at, wrap.committed_at),
         (WrapResult::Success, 2, Some(3))
     );
     assert_eq!(wrap.steps_done, [WrapStep::Branch]);
     assert_eq!(
-        (worker.status, worker.wrapped_at, worker.result.as_deref()),
-        (WorkerStatus::Wrapped, Some(7), Some("success"))
+        (
+            rexomp_tab.status,
+            rexomp_tab.wrapped_at,
+            rexomp_tab.result.as_deref()
+        ),
+        (RexompTabStatus::Wrapped, Some(7), Some("success"))
     );
 
     let early = intent(

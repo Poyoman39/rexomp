@@ -43,7 +43,7 @@ expect_used = "deny"
 
 [package]
 name = "rexomp"
-description = "Workflow hub on top of Rex and omp: a master agent per project, workers in their own worktrees, a shared memory and a customizable dashboard."
+description = "Workflow hub on top of Rex and omp: a master agent per project, rexompTabs in their own worktrees, a shared memory and a customizable dashboard."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

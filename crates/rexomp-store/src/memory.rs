@@ -119,7 +119,7 @@ impl MemoryFiles {
             (memory.join(INDEX), kit.index(state)),
             (
                 memory.join(GENERATED_DIR).join("in-flight.md"),
-                kit.in_flight(&state.workers),
+                kit.in_flight(&state.rexomp_tabs),
             ),
         ];
         for (week, lines) in &state.done {

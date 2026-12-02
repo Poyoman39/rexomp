@@ -1,5 +1,5 @@
 //! The dashboard model: one generic renderer for every panel of a definition (§17.1, §18). It
-//! knows widgets, sources, layouts and actions, and nothing about workers or deploys: those are
+//! knows widgets, sources, layouts and actions, and nothing about rexompTabs or deploys: those are
 //! entries of the default definition.
 
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ pub const DOUBLE_CLICK_MS: u64 = 400;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Refresh(Vec<String>),
-    /// A worker or master: `<session>|<window>`.
+    /// A rexompTab or master: `<session>|<window>`.
     Jump(String),
     OpenUrl(String),
     Run {

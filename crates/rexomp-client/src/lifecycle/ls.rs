@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rexomp_domain::naming::Naming;
-use rexomp_domain::state::WorkerStatus;
+use rexomp_domain::state::RexompTabStatus;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::paths::StateDir;
 
@@ -56,9 +56,9 @@ impl LsCommand {
     ) -> Result<(), Failure> {
         let state = ctx.state()?;
         let sessions: BTreeSet<&String> = state
-            .workers
+            .rexomp_tabs
             .iter()
-            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .filter(|w| w.status != RexompTabStatus::Wrapped)
             .filter_map(|w| w.rex_session.as_ref())
             .collect();
         let mut live: BTreeMap<&String, Option<BTreeSet<String>>> = BTreeMap::new();
@@ -72,31 +72,31 @@ impl LsCommand {
         }
         let mut rows =
             vec![["SLUG", "NAME", "BRANCH", "STATUS", "PANE", "PR", "WORKTREE"].map(str::to_owned)];
-        for worker in &state.workers {
+        for rexomp_tab in &state.rexomp_tabs {
             let pane = match (
-                &worker.block,
-                worker.rex_session.as_ref().and_then(|s| live.get(s)),
+                &rexomp_tab.block,
+                rexomp_tab.rex_session.as_ref().and_then(|s| live.get(s)),
             ) {
-                (_, _) if worker.status == WorkerStatus::Wrapped => "-".to_owned(),
+                (_, _) if rexomp_tab.status == RexompTabStatus::Wrapped => "-".to_owned(),
                 (Some(block), Some(Some(blocks))) if blocks.contains(block) => "alive".to_owned(),
                 (Some(_), Some(Some(_))) | (None, _) => "closed".to_owned(),
                 _ => "?".to_owned(),
             };
-            let status = match worker.status {
-                WorkerStatus::Active => "active",
-                WorkerStatus::Wrapping => "wrapping",
-                WorkerStatus::Wrapped => "wrapped",
+            let status = match rexomp_tab.status {
+                RexompTabStatus::Active => "active",
+                RexompTabStatus::Wrapping => "wrapping",
+                RexompTabStatus::Wrapped => "wrapped",
             };
             rows.push([
-                worker.slug.clone(),
-                Naming::tab(&worker.kind, &worker.title),
-                worker.branch.clone(),
+                rexomp_tab.slug.clone(),
+                Naming::tab(&rexomp_tab.kind, &rexomp_tab.title),
+                rexomp_tab.branch.clone(),
                 status.to_owned(),
                 pane,
-                prs.get(&worker.branch)
+                prs.get(&rexomp_tab.branch)
                     .cloned()
                     .unwrap_or_else(|| "-".to_owned()),
-                worker.worktree.clone(),
+                rexomp_tab.worktree.clone(),
             ]);
         }
         let widths: Vec<usize> = (0..7)

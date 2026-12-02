@@ -23,6 +23,7 @@ use crate::files::{DOCS, StateFiles};
 use crate::intents::{IntentFile, Intents, PendingFile, RejectedIntent};
 use crate::journal::{AppliedIndex, Entry, Journal};
 use crate::memory::MemoryFiles;
+use crate::migrate::Migrate;
 use crate::paths::StateDir;
 
 const ROTATE_AT: u64 = 1024 * 1024;
@@ -78,6 +79,7 @@ impl<'c> Applier<'c> {
     ) -> Result<Applier<'c>> {
         dir.create()?;
         let _ = Atomic::sweep(&dir.tmp(), STALE_TMP);
+        Migrate::state_dir(dir)?;
         let loaded = StateFiles::load(dir, true)?;
         let mut applied = AppliedIndex::load(&dir.applied_index())?;
         let journal_path = dir.journal();
@@ -279,7 +281,7 @@ impl<'c> Applier<'c> {
         self.checkpoint(Step::BeforeFileRename)?;
         Atomic::commit(&tmp, &path).at(&path)?;
         self.seqs[doc.index()] = seq;
-        if matches!(doc, Doc::Memory | Doc::Workers) {
+        if matches!(doc, Doc::Memory | Doc::RexompTabs) {
             MemoryFiles::derive(&self.dir, state, self.kit)?;
         }
         Ok(())

@@ -1,6 +1,6 @@
 # Behind-main count and rebase
 
-Decided for rexomp 1.0: the Work pane's branch line shows `↓N` when the branch is behind its base, and a `Rebase` button (`b`), shown only then, asks to confirm and sends "Rebase this branch on <base> and resolve any conflicts." to the worker's agent.
+Decided for rexomp 1.0: the Work pane's branch line shows `↓N` when the branch is behind its base, and a `Rebase` button (`b`), shown only then, asks to confirm and sends "Rebase this branch on <base> and resolve any conflicts." to the rexompTab's agent.
 
 ## Superseded: rexomp 0.x
 

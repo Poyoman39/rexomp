@@ -2,10 +2,10 @@
 # Phase 4 acceptance (§21.2 row 4): kill -9 the core at random under spawn/wrap, intent and ping
 # load, with two masters delivering pings, then check nothing was lost or duplicated.
 # Everything lives under a scratch dir and a scratch Rex session, both deleted at the end.
-# Usage: scripts/chaos-core.sh [workers=6] [notes=150] [pings=80]
+# Usage: scripts/chaos-core.sh [rexomp_tabs=6] [notes=150] [pings=80]
 set -u
 BIN=${REXOMP_BIN:-$(cd "$(dirname "$0")/.." && pwd)/target/debug/rexomp}
-WORKERS=${1:-6} NOTES=${2:-150} PINGS=${3:-80}
+REXOMP_TABS=${1:-6} NOTES=${2:-150} PINGS=${3:-80}
 T=$(mktemp -d /tmp/rexomp-chaos.XXXXXX)
 export REXOMP_STATE="$T/state" XDG_CONFIG_HOME="$T/config" REXOMP_BIN="$BIN"
 errors="$T/errors.log"; : > "$errors"
@@ -39,7 +39,7 @@ trap cleanup EXIT
   done ) & KILLER=$!
 
 cd "$T/repo"
-i=0; while [ $i -lt "$WORKERS" ]; do
+i=0; while [ $i -lt "$REXOMP_TABS" ]; do
   run "$BIN" spawn "chaos-$i" --brief "$T/brief.md" --type chore --title "chaos $i"
   i=$((i + 1))
 done
@@ -51,9 +51,9 @@ i=0; while [ $i -lt "$NOTES" ]; do
 done
 i=$((NOTES / 2)); while [ $i -lt "$PINGS" ]; do run "$BIN" debug inbox post "ping x$i"; i=$((i + 1)); done
 
-# Let the workers wrap under fire, then stop the killer and let a core settle everything.
+# Let the rexompTabs wrap under fire, then stop the killer and let a core settle everything.
 deadline=$(( $(date +%s) + 120 ))
-until [ "$(ls "$REXOMP_STATE/memory/summaries/archive" 2>/dev/null | wc -l)" -ge "$WORKERS" ] || [ "$(date +%s)" -ge $deadline ]; do sleep 1; done
+until [ "$(ls "$REXOMP_STATE/memory/summaries/archive" 2>/dev/null | wc -l)" -ge "$REXOMP_TABS" ] || [ "$(date +%s)" -ge $deadline ]; do sleep 1; done
 kill $KILLER; wait $KILLER 2>/dev/null
 # A foreground core: autostart may be throttled right after so many deaths.
 "$BIN" core run >/dev/null 2>&1 & CORE=$!
@@ -61,20 +61,20 @@ kill $KILLER; wait $KILLER 2>/dev/null
 sleep 20
 "$BIN" core status > "$T/status.txt" 2>&1
 
-want=$(( WORKERS + PINGS ))
+want=$(( REXOMP_TABS + PINGS ))
 done_count=$(ls "$REXOMP_STATE/inbox/done" 2>/dev/null | wc -l | tr -d ' ')
 markers=$(cat "$T"/m1.jsonl "$T"/m2.jsonl 2>/dev/null | awk '{print $2}' | sort)
 delivered=$(printf '%s\n' "$markers" | grep -c . )
 dups=$(printf '%s\n' "$markers" | uniq -d | grep -c . )
 notes=$("$BIN" debug note ls | grep -vc pending)
-wrapped=$(grep -c '"status": "wrapped"' "$REXOMP_STATE/workers.json")
+wrapped=$(grep -c '"status": "wrapped"' "$REXOMP_STATE/rexomp-tabs.json")
 pending=$(sed -n 's/^pending *\([0-9]*\).*/\1/p' "$T/status.txt")
 rejected=$(sed -n 's/^rejected *\([0-9]*\).*/\1/p' "$T/status.txt")
-echo "kills $(wc -l < "$T/kills" | tr -d ' ')  workers wrapped $wrapped/$WORKERS  notes $notes/$NOTES"
+echo "kills $(wc -l < "$T/kills" | tr -d ' ')  rexompTabs wrapped $wrapped/$REXOMP_TABS  notes $notes/$NOTES"
 echo "pings delivered $delivered/$want  duplicates $dups  done/ $done_count  left: $("$BIN" debug inbox ls | tr '\n' ' ')"
 echo "intents pending $pending  rejected $rejected  client errors $(wc -l < "$errors" | tr -d ' ')"
 cat "$errors"
-if [ "$wrapped" -eq "$WORKERS" ] && [ "$notes" -eq "$NOTES" ] && [ "$delivered" -eq "$want" ] && [ "$dups" -eq 0 ] \
+if [ "$wrapped" -eq "$REXOMP_TABS" ] && [ "$notes" -eq "$NOTES" ] && [ "$delivered" -eq "$want" ] && [ "$dups" -eq 0 ] \
   && [ "$pending" = 0 ] && [ "$rejected" = 0 ] && [ ! -s "$errors" ]; then
   echo PASS; rm -rf "$T"
 else

@@ -2,7 +2,7 @@
 
 Status in rexomp 1.0: the 0.x extension and `omp-plugin/` dir are gone; the 1.0 extension is `omp-extension/`, written to `$XDG_DATA_HOME/rexomp/omp/`.
 
-Decided for rexomp (`docs/architecture.md` §13.2): subagent views and ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column right next to the anchor agent pane, in master and worker tabs alike, left of the band (dashboard or Work pane); the anchor and the band keep their full height, with services and the init below the band, right of the agent column. The column is 18% of the tab width by default (`ui.subagent_pane_percent`, 10 to 50), never under 30 columns and at most 50% of the tab. Only subagent panes are reused: an ask pane is never handed to a subagent, nor the reverse. The panes are planned from block IDs by the layout planner, reused within 12 s and closed 15 s after done; closing one keeps the column for the others.
+Decided for rexomp (`docs/architecture.md` §13.2): subagent views and ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`, onboarding) stack in one narrow column right next to the anchor agent pane, in master and rexompTabs alike, left of the band (dashboard or Work pane); the anchor and the band keep their full height, with services and the init below the band, right of the agent column. The column is 18% of the tab width by default (`ui.subagent_pane_percent`, 10 to 50), never under 30 columns and at most 50% of the tab. Only subagent panes are reused: an ask pane is never handed to a subagent, nor the reverse. The panes are planned from block IDs by the layout planner, reused within 12 s and closed 15 s after done; closing one keeps the column for the others.
 
 ## Superseded: rexomp 0.x
 

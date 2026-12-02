@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rexomp_domain::ports::{Git, PrState, Rex};
-use rexomp_domain::state::{PaneKind, State, WorkerStatus};
+use rexomp_domain::state::{PaneKind, RexompTabStatus, State};
 use rexomp_domain::wrap::{WrapResult, WrapStep};
 use rexomp_memory::Kit;
 use rexomp_store::apply::Applier;
@@ -58,7 +58,7 @@ fn state(scratch: &Scratch) -> State {
 fn block_of(scratch: &Scratch, slug: &str) -> String {
     let state = state(scratch);
     state
-        .workers
+        .rexomp_tabs
         .iter()
         .find(|w| w.slug == slug)
         .unwrap()
@@ -76,7 +76,7 @@ fn put_summary(ctx: &Ctx<'_>, slug: &str, text: &str) {
         .unwrap();
 }
 
-/// The worker committed and pushed: nothing unpushed, the tree clean.
+/// The rexompTab committed and pushed: nothing unpushed, the tree clean.
 fn commit_and_push(scratch: &Scratch, slug: &str) {
     scratch.git.with(|git| git.unpushed.remove(slug));
 }
@@ -87,7 +87,11 @@ fn wrap(scratch: &Scratch, slug: &str, result: WrapResult) -> Result<WrapOutcome
         result: Some(result),
         slug: None,
     };
-    WrapCommand::run(&scratch.worker(slug, &block), &args, &mut Lines::default())
+    WrapCommand::run(
+        &scratch.rexomp_tab(slug, &block),
+        &args,
+        &mut Lines::default(),
+    )
 }
 
 fn pings(scratch: &Scratch) -> usize {
@@ -108,14 +112,14 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
             .unwrap()
     );
     let state = state(&scratch);
-    let worker = &state.workers[0];
+    let rexomp_tab = &state.rexomp_tabs[0];
     assert_eq!(
-        (worker.kind.as_str(), worker.title.as_str()),
+        (rexomp_tab.kind.as_str(), rexomp_tab.title.as_str()),
         ("Chore", "Add export")
     );
-    assert_eq!(worker.base, "origin/main");
-    assert_eq!(worker.status, WorkerStatus::Active);
-    let block = worker.block.clone().unwrap();
+    assert_eq!(rexomp_tab.base, "origin/main");
+    assert_eq!(rexomp_tab.status, RexompTabStatus::Active);
+    let block = rexomp_tab.block.clone().unwrap();
     assert!(scratch.rex.alive(&block));
     assert_eq!(
         state.memory["briefs/add-export.md"],
@@ -141,7 +145,7 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
         "{argv}"
     );
     assert!(
-        argv.ends_with("/usr/bin/true _run worker add-export"),
+        argv.ends_with("/usr/bin/true _run rexomp_tab add-export"),
         "{argv}"
     );
     assert!(
@@ -217,7 +221,7 @@ fn every_spawn_refusal_exits_1_and_creates_nothing() {
 }
 
 #[test]
-fn a_failed_tab_keeps_the_worker_and_points_to_respawn() {
+fn a_failed_tab_keeps_the_rexomp_tab_and_points_to_respawn() {
     let scratch = Scratch::new();
     let brief = scratch.brief("# B\n\nx\n");
     let base = scratch.base.clone();
@@ -231,10 +235,10 @@ fn a_failed_tab_keeps_the_worker_and_points_to_respawn() {
     )
     .unwrap();
     assert!(lines.warn[0].contains("respawn x"), "{lines:?}");
-    let worker = &state(&scratch).workers[0];
+    let rexomp_tab = &state(&scratch).rexomp_tabs[0];
     assert_eq!(
-        (worker.status, worker.block.as_deref()),
-        (WorkerStatus::Active, None)
+        (rexomp_tab.status, rexomp_tab.block.as_deref()),
+        (RexompTabStatus::Active, None)
     );
     assert!(scratch.worktree("x").is_dir());
 
@@ -254,7 +258,7 @@ fn wrap_refusals_change_nothing_and_send_no_ping() {
     let scratch = Scratch::new();
     spawn(&scratch, "w").unwrap();
     let block = block_of(&scratch, "w");
-    let ctx = scratch.worker("w", &block);
+    let ctx = scratch.rexomp_tab("w", &block);
     let refused = |result: WrapResult| {
         let args = WrapArgs {
             result: Some(result),
@@ -264,7 +268,7 @@ fn wrap_refusals_change_nothing_and_send_no_ping() {
     };
     let unchanged = |scratch: &Scratch| {
         let state = state(scratch);
-        assert_eq!(state.workers[0].status, WorkerStatus::Active);
+        assert_eq!(state.rexomp_tabs[0].status, RexompTabStatus::Active);
         assert!(scratch.worktree("w").is_dir());
         assert!(scratch.rex.alive(&block));
         assert_eq!(pings(scratch), 0);
@@ -360,11 +364,11 @@ fn spawn_push_wrap(scratch: &Scratch) -> WrapOutcome {
 
 fn assert_wrapped(scratch: &Scratch) {
     let state = state(scratch);
-    let worker = &state.workers[0];
-    assert_eq!(worker.status, WorkerStatus::Wrapped);
-    assert_eq!(worker.result.as_deref(), Some("success"));
+    let rexomp_tab = &state.rexomp_tabs[0];
+    assert_eq!(rexomp_tab.status, RexompTabStatus::Wrapped);
+    assert_eq!(rexomp_tab.result.as_deref(), Some("success"));
     assert_eq!(
-        worker.wrap.as_ref().unwrap().steps_done.len(),
+        rexomp_tab.wrap.as_ref().unwrap().steps_done.len(),
         WrapStep::ALL.len()
     );
     assert!(!scratch.worktree("w").exists());
@@ -383,7 +387,7 @@ fn assert_wrapped(scratch: &Scratch) {
     );
     assert!(state.panes.is_empty());
     assert_eq!(pings(scratch), 1);
-    assert!(!scratch.rex.alive(&worker.block.clone().unwrap()));
+    assert!(!scratch.rex.alive(&rexomp_tab.block.clone().unwrap()));
 }
 
 /// A plugin whose hooks answer as told, recording each call.
@@ -442,7 +446,7 @@ fn a_pre_hook_veto_refuses_before_anything_changes() {
             .contains("spawn refused by tracker: no ticket\nlink one")
     );
     assert!(!scratch.worktree("w").exists());
-    assert!(state(&scratch).workers.is_empty());
+    assert!(state(&scratch).rexomp_tabs.is_empty());
 
     let (scratch, _) = with_hooks(|method| match method {
         "hook/preWrap" => Ok(serde_json::json!({ "veto": "ticket not in review" })),
@@ -486,7 +490,7 @@ fn a_failed_post_wrap_hook_fails_its_step_and_every_other_step_runs() {
 }
 
 #[test]
-fn two_workers_wrap_at_the_same_time() {
+fn two_rexomp_tabs_wrap_at_the_same_time() {
     let scratch = Scratch::new();
     for slug in ["a", "b"] {
         spawn(&scratch, slug).unwrap();
@@ -506,9 +510,9 @@ fn two_workers_wrap_at_the_same_time() {
     let state = state(&scratch);
     assert!(
         state
-            .workers
+            .rexomp_tabs
             .iter()
-            .all(|w| w.status == WorkerStatus::Wrapped)
+            .all(|w| w.status == RexompTabStatus::Wrapped)
     );
     assert_eq!(pings(&scratch), 2);
 }
@@ -544,16 +548,16 @@ fn a_wrap_interrupted_before_any_step_resumes_from_the_main_checkout() {
             slug: None,
         };
         let outcome = WrapCommand::run_until(
-            &scratch.worker("w", &block),
+            &scratch.rexomp_tab("w", &block),
             &args,
             &mut Lines::default(),
             &mut |step| step != stop,
         );
         assert_eq!(outcome.unwrap(), WrapOutcome::Interrupted(stop));
-        let status = state(&scratch).workers[0].status;
-        assert_ne!(status, WorkerStatus::Active, "stopped at {index}");
+        let status = state(&scratch).rexomp_tabs[0].status;
+        assert_ne!(status, RexompTabStatus::Active, "stopped at {index}");
 
-        // The worker's pane and cwd are gone; resume from the main checkout.
+        // The rexompTab's pane and cwd are gone; resume from the main checkout.
         let resume = WrapArgs {
             result: None,
             slug: Some("w"),
@@ -620,7 +624,7 @@ fn the_ping_goes_out_before_the_worktree_is_touched() {
     };
     let mut seen = Vec::new();
     WrapCommand::run_until(
-        &scratch.worker("w", &block),
+        &scratch.rexomp_tab("w", &block),
         &args,
         &mut Lines::default(),
         &mut |step| {
@@ -664,7 +668,7 @@ fn a_failed_worktree_removal_still_pings_and_a_later_wrap_finishes_it() {
 }
 
 #[test]
-fn respawn_refuses_live_inactive_and_gone_workers_and_reopens_the_others() {
+fn respawn_refuses_live_inactive_and_gone_rexomp_tabs_and_reopens_the_others() {
     let scratch = Scratch::new();
     spawn(&scratch, "a").unwrap();
     spawn(&scratch, "b").unwrap();
@@ -689,34 +693,34 @@ fn respawn_refuses_live_inactive_and_gone_workers_and_reopens_the_others() {
         .unwrap()
         .argv
         .join(" ");
-    assert!(last.ends_with("_run worker b --respawn"), "{last}");
+    assert!(last.ends_with("_run rexomp_tab b --respawn"), "{last}");
     // c's worktree is gone: refused with the wrap hint, and d is unknown; both reported.
     scratch.rex.block_close(&block_of(&scratch, "c")).unwrap();
     fs::remove_dir_all(scratch.worktree("c")).unwrap();
     let mut lines = Lines::default();
     assert!(!RespawnCommand::run(&ctx, &slugs(&["c", "d"]), None, &mut lines).unwrap());
     assert!(lines.warn[0].contains("wrap --slug c"));
-    assert!(lines.warn[1].contains("no worker d"));
+    assert!(lines.warn[1].contains("no rexompTab d"));
 }
 
 #[test]
-fn rename_only_from_a_worker_pane() {
+fn rename_only_from_a_rexomp_tab_pane() {
     let scratch = Scratch::new();
     spawn(&scratch, "w").unwrap();
     let error = RenameCommand::run(&scratch.master(), Some("fix"), None, &mut Lines::default())
         .unwrap_err();
-    assert!(error.message.contains("worker's pane"));
+    assert!(error.message.contains("rexompTab's pane"));
     let block = block_of(&scratch, "w");
     RenameCommand::run(
-        &scratch.worker("w", &block),
+        &scratch.rexomp_tab("w", &block),
         Some("fix"),
         Some("login redirect"),
         &mut Lines::default(),
     )
     .unwrap();
-    let worker = &state(&scratch).workers[0];
+    let rexomp_tab = &state(&scratch).rexomp_tabs[0];
     assert_eq!(
-        (worker.kind.as_str(), worker.title.as_str()),
+        (rexomp_tab.kind.as_str(), rexomp_tab.title.as_str()),
         ("Fix", "Login redirect")
     );
     assert_eq!(
@@ -785,7 +789,7 @@ fn init_wait_reports_the_exit_and_reinit_refuses_what_it_cannot_restart() {
     let scratch = Scratch::new();
     spawn(&scratch, "w").unwrap();
     let block = block_of(&scratch, "w");
-    let ctx = scratch.worker("w", &block);
+    let ctx = scratch.rexomp_tab("w", &block);
     let mut lines = Lines::default();
     assert_eq!(Init::wait(&ctx, "w", &mut lines).unwrap(), 0);
     assert_eq!(lines.out, ["rexomp: no init for demo"]);
@@ -799,7 +803,7 @@ fn init_wait_reports_the_exit_and_reinit_refuses_what_it_cannot_restart() {
     let scratch = Scratch::new().with_init("exit 3\n");
     spawn(&scratch, "w").unwrap();
     let block = block_of(&scratch, "w");
-    let ctx = scratch.worker("w", &block);
+    let ctx = scratch.rexomp_tab("w", &block);
     let files = InitFiles::new(&ctx, "w");
     fs::write(files.log(), "step 1\r\nfailed\n").unwrap();
     fs::write(scratch.dir.path().join("inits/w/exit"), "3\n").unwrap();
@@ -924,7 +928,7 @@ fn spawn_reuses_a_local_or_remote_only_branch_and_wrap_keeps_only_the_preexistin
         ]
     );
     let preexisting: Vec<bool> = state(&scratch)
-        .workers
+        .rexomp_tabs
         .iter()
         .map(|w| w.branch_preexisting)
         .collect();

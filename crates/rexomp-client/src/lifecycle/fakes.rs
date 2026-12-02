@@ -615,11 +615,11 @@ impl Scratch {
         })
     }
 
-    /// A caller in the worker pane of `slug`, at `block`.
-    pub fn worker(&self, slug: &str, block: &str) -> Ctx<'_> {
+    /// A caller in the rexompTab pane of `slug`, at `block`.
+    pub fn rexomp_tab(&self, slug: &str, block: &str) -> Ctx<'_> {
         self.ctx(Env {
             rex_block: Some(block.to_owned()),
-            role: Some("worker".to_owned()),
+            role: Some("rexomp_tab".to_owned()),
             slug: Some(slug.to_owned()),
             ..self.env()
         })

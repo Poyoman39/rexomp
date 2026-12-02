@@ -18,9 +18,9 @@ pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
 pub const BUILTINS: [&str; 21] = [
-    "workers.active",
-    "workers.worktrees",
-    "workers.done_week",
+    "rexomp_tabs.active",
+    "rexomp_tabs.worktrees",
+    "rexomp_tabs.done_week",
     "prs",
     "memory.index",
     "memory.open_questions",
@@ -31,14 +31,14 @@ pub const BUILTINS: [&str; 21] = [
     "masters",
     "sync_main",
     "setup.new",
-    "worker.task",
+    "rexomp_tab.task",
     "agent.todo",
     "git.status",
     "git.commits",
-    "worker.pr",
-    "worker.tasks",
-    "worker.upstream",
-    "worker.screenshots",
+    "rexomp_tab.pr",
+    "rexomp_tab.tasks",
+    "rexomp_tab.upstream",
+    "rexomp_tab.screenshots",
 ];
 
 pub const WIDGETS: [&str; 10] = [
@@ -72,7 +72,6 @@ pub const ACTIONS: [&str; 12] = [
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
-    pub version: u32,
     #[serde(default)]
     pub views: BTreeMap<String, View>,
     #[serde(default)]
@@ -468,7 +467,7 @@ pub enum StyleRule {
 #[serde(deny_unknown_fields)]
 pub struct ActionSpec {
     pub action: String,
-    /// Templated: a worker for `jump`, a URL for `open_url`, a block for `send_to_agent`.
+    /// Templated: a rexompTab for `jump`, a URL for `open_url`, a block for `send_to_agent`.
     #[serde(default)]
     pub target: Option<String>,
     /// Templated text for `send_to_master`, `send_to_agent`, `copy`.
@@ -572,7 +571,7 @@ impl Button {
 #[serde(deny_unknown_fields)]
 pub struct CommandSource {
     pub command: Vec<String>,
-    /// `root` (the main checkout), `worktree` (a worker's) or `config`.
+    /// `root` (the main checkout), `worktree` (a rexompTab's) or `config`.
     #[serde(default)]
     pub cwd: Option<String>,
     #[serde(default)]
@@ -666,7 +665,11 @@ impl Definitions {
         let mut errors = Vec::new();
         let mut parsed = Vec::new();
         for layer in layers {
-            match layer.text.parse::<Table>() {
+            let upgraded = layer
+                .file
+                .as_ref()
+                .and_then(|_| crate::migrate::upgrade(&layer.text));
+            match upgraded.as_deref().unwrap_or(&layer.text).parse::<Table>() {
                 Ok(table) => parsed.push((layer, table)),
                 Err(error) => errors.push(DefError {
                     file: layer.file.clone(),
@@ -706,18 +709,6 @@ impl Definitions {
                 message,
             });
         };
-        let version = merged
-            .get("version")
-            .and_then(Value::as_integer)
-            .unwrap_or(1);
-        if version != 1 {
-            error(
-                "",
-                "",
-                Some("version"),
-                format!("unsupported version {version} (this rexomp reads version 1)"),
-            );
-        }
         let mut panels = BTreeMap::new();
         for (id, value) in merged
             .get("panels")
@@ -803,17 +794,16 @@ impl Definitions {
         }
         for key in merged
             .keys()
-            .filter(|k| !["version", "views", "panels", "sources", "styles"].contains(&k.as_str()))
+            .filter(|k| !["v", "views", "panels", "sources", "styles"].contains(&k.as_str()))
         {
             error(
                 "",
                 "",
                 Some(key),
-                format!("unknown key `{key}` (expected version, views, panels, sources, styles)"),
+                format!("unknown key `{key}` (expected v, views, panels, sources, styles)"),
             );
         }
         let definition = Definition {
-            version: 1,
             views,
             panels,
             sources,
@@ -1370,7 +1360,7 @@ mod tests {
     fn the_default_definition_is_valid() {
         let def = Definitions::load(&[default()]).unwrap();
         assert!(def.panels.contains_key("active"));
-        assert!(def.views.contains_key("master") && def.views.contains_key("worker"));
+        assert!(def.views.contains_key("master") && def.views.contains_key("rexomp_tab"));
     }
 
     #[test]
@@ -1430,7 +1420,7 @@ root = { col = ["active", "mine"] }
     fn errors_name_the_file_line_and_problem() {
         let broken = layer(
             "dashboard.toml",
-            "[panels.prs]\ntitle = \"PRs\"\nwidget = \"tabel\"\nsource = \"command:prs\"\n\n[panels.x]\nwidget = \"list\"\nsource = \"builtin:workers.active\"\nfilter = \"status ==\"\ncolor = \"red\"\n",
+            "[panels.prs]\ntitle = \"PRs\"\nwidget = \"tabel\"\nsource = \"command:prs\"\n\n[panels.x]\nwidget = \"list\"\nsource = \"builtin:rexomp_tabs.active\"\nfilter = \"status ==\"\ncolor = \"red\"\n",
         );
         let errors = Definitions::load(&[default(), broken]).unwrap_err();
         let text: Vec<String> = errors.iter().map(ToString::to_string).collect();

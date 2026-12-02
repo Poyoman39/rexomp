@@ -1,6 +1,6 @@
 # Worktree token cost
 
-Decided for rexomp 1.0: the Work pane's Progress heading shows the worker's usage (`Progress · …`); dashboard rows show the model, not the cost.
+Decided for rexomp 1.0: the Work pane's Progress heading shows the rexompTab's usage (`Progress · …`); dashboard rows show the model, not the cost.
 
 ## Superseded: rexomp 0.x
 

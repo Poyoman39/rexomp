@@ -1,4 +1,4 @@
-//! The init of a new worker (§7.5, E-W3, E-P1): what the init sources give (the `scripts`
+//! The init of a new rexompTab (§7.5, E-W3, E-P1): what the init sources give (the `scripts`
 //! plugin's `init.sh`, the `zed` plugin's `create_worktree` tasks, any other plugin's).
 //!
 //! The Init pane opens in the terminals column through the layout engine, and runs the commands
@@ -13,13 +13,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rexomp_domain::ops::Op;
-use rexomp_domain::state::{PaneKind, Worker, WorkerStatus};
+use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus};
 use rexomp_exec::Process;
 use rexomp_plugin::api::InitCommand;
 use rexomp_store::atomic::Atomic;
 use serde::{Deserialize, Serialize};
 
-use super::{Console, Ctx, Failure, worker_json};
+use super::{Console, Ctx, Failure, rexomp_tab_json};
 use crate::layout::LayoutExec;
 use crate::pane::PaneSpec;
 
@@ -111,7 +111,7 @@ impl InitFiles {
         )
     }
 
-    /// A fresh dir for a new worker.
+    /// A fresh dir for a new rexompTab.
     pub fn reset(&self) -> io::Result<()> {
         match fs::remove_dir_all(&self.dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -148,32 +148,32 @@ impl InitFiles {
 pub struct Init;
 
 impl Init {
-    /// The init sources' commands for `worker`, and why some source gave none.
-    pub fn commands(ctx: &Ctx<'_>, worker: &Worker) -> (Vec<InitCommand>, Vec<String>) {
-        ctx.plugins.init_commands(&worker_json(worker))
+    /// The init sources' commands for `rexompTab`, and why some source gave none.
+    pub fn commands(ctx: &Ctx<'_>, rexomp_tab: &RexompTab) -> (Vec<InitCommand>, Vec<String>) {
+        ctx.plugins.init_commands(&rexomp_tab_json(rexomp_tab))
     }
 
-    /// Opens the Init pane in the worker's terminals column and records its row. No command, no
+    /// Opens the Init pane in the rexompTab's terminals column and records its row. No command, no
     /// pane. Returns the pane's block.
     pub fn open(
         ctx: &Ctx<'_>,
-        worker: &Worker,
+        rexomp_tab: &RexompTab,
         block: &str,
         label: &str,
     ) -> Result<Option<String>, Failure> {
-        let (commands, _) = Self::commands(ctx, worker);
+        let (commands, _) = Self::commands(ctx, rexomp_tab);
         if commands.is_empty() {
             return Ok(None);
         }
-        InitFiles::new(ctx, &worker.slug)
+        InitFiles::new(ctx, &rexomp_tab.slug)
             .update(|meta| meta.commands = commands)
             .map_err(|e| Failure::new(1, e.to_string()))?;
         let argv = ctx.pane_argv(
             &[
-                ("REXOMP_SLUG", worker.slug.clone()),
-                ("REXOMP_WORKTREE_PATH", worker.worktree.clone()),
+                ("REXOMP_SLUG", rexomp_tab.slug.clone()),
+                ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
             ],
-            &["_init-run", &worker.slug],
+            &["_init-run", &rexomp_tab.slug],
         );
         let spec = PaneSpec {
             anchor: block.to_owned(),
@@ -181,7 +181,7 @@ impl Init {
             label: label.to_owned(),
             key: None,
             argv,
-            cwd: PathBuf::from(&worker.worktree),
+            cwd: PathBuf::from(&rexomp_tab.worktree),
         };
         Ok(Some(LayoutExec::open(ctx, &spec)?.block))
     }
@@ -196,8 +196,8 @@ impl Init {
         }
         if !files.exists() {
             let state = ctx.state()?;
-            let worker = ctx.worker(&state, slug)?;
-            if Self::commands(ctx, &worker).0.is_empty() {
+            let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+            if Self::commands(ctx, &rexomp_tab).0.is_empty() {
                 console.out(&format!("rexomp: no init for {}", ctx.project));
                 return Ok(0);
             }
@@ -236,17 +236,17 @@ impl Init {
     /// old one is gone.
     pub fn restart(ctx: &Ctx<'_>, slug: &str, console: &mut dyn Console) -> Result<(), Failure> {
         let state = ctx.state()?;
-        let worker = ctx.worker(&state, slug)?;
-        if worker.status != WorkerStatus::Active {
-            return Err(Failure::new(1, format!("worker {slug} is not active")));
+        let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+        if rexomp_tab.status != RexompTabStatus::Active {
+            return Err(Failure::new(1, format!("rexompTab {slug} is not active")));
         }
-        if !Path::new(&worker.worktree).is_dir() {
+        if !Path::new(&rexomp_tab.worktree).is_dir() {
             return Err(Failure::new(
                 1,
-                format!("the worktree of {slug} is gone: {}", worker.worktree),
+                format!("the worktree of {slug} is gone: {}", rexomp_tab.worktree),
             ));
         }
-        let (commands, warnings) = Self::commands(ctx, &worker);
+        let (commands, warnings) = Self::commands(ctx, &rexomp_tab);
         warnings
             .iter()
             .for_each(|warning| console.warn(&format!("rexomp: {warning}")));
@@ -280,15 +280,19 @@ impl Init {
             }
         }
         if killed {
-            for cleanup in ctx.plugins.cleanup_commands(&worker_json(&worker)).0 {
+            for cleanup in ctx
+                .plugins
+                .cleanup_commands(&rexomp_tab_json(&rexomp_tab))
+                .0
+            {
                 console.out(&format!("init was killed: running {}", cleanup.label));
                 let Some((program, args)) = cleanup.argv.split_first() else {
                     continue;
                 };
                 let status = Command::new(program)
                     .args(args)
-                    .current_dir(Self::cwd(&worker.worktree, &cleanup))
-                    .envs(Self::env(ctx, &worker))
+                    .current_dir(Self::cwd(&rexomp_tab.worktree, &cleanup))
+                    .envs(Self::env(ctx, &rexomp_tab))
                     .envs(&cleanup.env)
                     .stdin(Stdio::null())
                     .status();
@@ -311,7 +315,7 @@ impl Init {
         let label = format!("Init (retry {})", meta.retries);
         let runner_alive = meta.runner_pid.is_some_and(Process::alive);
         let pane = state.panes.iter().find(|pane| {
-            pane.kind == PaneKind::Init && Some(&pane.anchor) == worker.block.as_ref()
+            pane.kind == PaneKind::Init && Some(&pane.anchor) == rexomp_tab.block.as_ref()
         });
         if runner_alive {
             if let Some(pane) = pane {
@@ -330,13 +334,13 @@ impl Init {
                 pane_id: pane.pane_id.clone(),
             })?;
         }
-        let Some(block) = worker.block.clone() else {
+        let Some(block) = rexomp_tab.block.clone() else {
             return Err(Failure::new(
                 1,
-                format!("worker {slug} has no tab: run respawn {slug} first"),
+                format!("rexompTab {slug} has no tab: run respawn {slug} first"),
             ));
         };
-        Self::open(ctx, &worker, &block, &label)?;
+        Self::open(ctx, &rexomp_tab, &block, &label)?;
         console.out(&format!("init of {slug} restarted in a new pane ({what})"));
         Ok(())
     }
@@ -350,11 +354,11 @@ impl Init {
     }
 
     /// The init's environment.
-    pub fn env(ctx: &Ctx<'_>, worker: &Worker) -> Vec<(String, String)> {
+    pub fn env(ctx: &Ctx<'_>, rexomp_tab: &RexompTab) -> Vec<(String, String)> {
         Self::env_for(
             &ctx.root,
-            &worker.worktree,
-            &worker.slug,
+            &rexomp_tab.worktree,
+            &rexomp_tab.slug,
             ctx.dir.path(),
             &ctx.project,
         )
@@ -375,7 +379,7 @@ impl Init {
             ("REXOMP_SLUG", slug.to_owned()),
             ("REXOMP_STATE", state),
             ("REXOMP_PROJECT", project.to_owned()),
-            ("REXOMP_ROLE", "worker".to_owned()),
+            ("REXOMP_ROLE", "rexomp_tab".to_owned()),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))

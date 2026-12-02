@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Your AI dev workspace in the terminal: a master agent per project, workers in their own worktrees, one shared memory.</b>
+  <b>Your AI dev workspace in the terminal: a master agent per project, rexompTabs in their own worktrees, one shared memory.</b>
 </p>
 
 <p align="center">
@@ -24,16 +24,16 @@ Installing from a checkout: [Development](docs/development.md).
 ## What it looks like
 
 ![The main tab: the master agent on the left, its dashboard on the right](assets/screenshots/main-tab.png)
-*The main tab: talk to the master agent on the left, see where every worker stands on the right.*
+*The main tab: talk to the master agent on the left, see where every rexompTab stands on the right.*
 
-![A worker tab: an agent working on its task, with its Work pane](assets/screenshots/worktree-tab.png)
-*A worker tab: one agent on one task, and a Work pane with its buttons and live progress.*
+![A rexompTab: an agent working on its task, with its Work pane](assets/screenshots/worktree-tab.png)
+*A rexompTab: one agent on one task, and a Work pane with its buttons and live progress.*
 
 ## What it does
 
-- **One master agent per project.** It spawns workers, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
-- **One tab and one worktree per worker.** Each worker gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits and pull request, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
-- **Start work from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Start work` asks the master for a worker.
+- **One master agent per project.** It spawns rexompTabs, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
+- **One tab and one worktree per rexompTab.** Each rexompTab gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits and pull request, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
+- **Start work from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Start work` asks the master for a rexompTab.
 - **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
 - **Guided first run.** Onboarding walks you through settings and dashboard templates, and a what's new panel shows what a new version added.
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
@@ -43,7 +43,7 @@ Installing from a checkout: [Development](docs/development.md).
 
 1. Open a Rex terminal and `cd` into your git repository.
 2. Run `rexomp`: a master agent opens with its dashboard.
-3. Ask it for work (`/rx-spawn`), talk to a worker in its tab, and `/rx-wrap` when it is done. `/rx-config` changes settings, `/rx-dashboard` reshapes the dashboard.
+3. Ask it for work (`/rx-spawn`), talk to a rexompTab in its tab, and `/rx-wrap` when it is done. `/rx-config` changes settings, `/rx-dashboard` reshapes the dashboard.
 
 Settings, project scripts, plugins, the dashboard and where the memory lives: [Configuration](docs/configuration.md).
 
@@ -51,7 +51,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - 0.x installs update to 1.x by themselves; the first launch goes through onboarding ([Updates](docs/updates.md#coming-from-rexomp-0x)).
 - Your `config.toml` is kept; the repository's `.rexomp.toml` is no longer read, ask `/rx-config` instead.
-- `rexomp import rexomp09` turns 0.x worktrees into workers.
+- `rexomp import rexomp09` turns 0.x worktrees into rexompTabs.
 
 ## Meet Pistache
 

@@ -121,8 +121,11 @@ impl StateFiles {
             Doc::Masters => {
                 fields.insert("masters".to_owned(), serde_json::to_value(&state.masters)?);
             }
-            Doc::Workers => {
-                fields.insert("workers".to_owned(), serde_json::to_value(&state.workers)?);
+            Doc::RexompTabs => {
+                fields.insert(
+                    "rexomp_tabs".to_owned(),
+                    serde_json::to_value(&state.rexomp_tabs)?,
+                );
             }
             Doc::Panes => {
                 fields.insert("panes".to_owned(), serde_json::to_value(&state.panes)?);
@@ -162,7 +165,7 @@ impl StateFiles {
                 }
             }
             Doc::Masters => state.masters = Self::list(take("masters"))?,
-            Doc::Workers => state.workers = Self::list(take("workers"))?,
+            Doc::RexompTabs => state.rexomp_tabs = Self::list(take("rexomp_tabs"))?,
             Doc::Panes => state.panes = Self::list(take("panes"))?,
             Doc::DebugNotes => {
                 let notes = take("notes");

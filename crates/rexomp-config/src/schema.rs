@@ -82,10 +82,10 @@ pub(crate) const ROOT: Fields = &[
                 "omp model role of the master agent; defaults to @rexomp.",
             ),
             (
-                "worker",
+                "rexomp_tab",
                 Kind::Str,
                 RC1,
-                "omp model role of the workers; defaults to @rexomp-worker.",
+                "omp model role of the rexompTabs; defaults to @rexomp-tab.",
             ),
             (
                 "ask",
@@ -115,10 +115,10 @@ pub(crate) const ROOT: Fields = &[
             "branch_template",
             Kind::Str,
             RC1,
-            "Template of a new worker's branch name; defaults to {slug}.",
+            "Template of a new rexompTab's branch name; defaults to {slug}.",
         )]),
         RC1,
-        "How new workers are spawned.",
+        "How new rexompTabs are spawned.",
     ),
     // Shared with rexomp 0.x, same meaning: the personas plugin's name of a persona.
     (
@@ -133,15 +133,15 @@ pub(crate) const ROOT: Fields = &[
         "The persona the agents take on.",
     ),
     (
-        "worker",
+        "rexomp_tab",
         Kind::Table(&[(
             "respawn_note",
             Kind::Enum(&["silent", "message"]),
             RC1,
-            "How a reopened worker gets its note: silent joins the context, message starts a turn; defaults to silent.",
+            "How a reopened rexompTab gets its note: silent joins the context, message starts a turn; defaults to silent.",
         )]),
         RC1,
-        "How workers behave.",
+        "How rexompTabs behave.",
     ),
     (
         "inbox",
@@ -332,7 +332,7 @@ pub(crate) const ROOT: Fields = &[
                 "work_band",
                 Kind::Bool,
                 RC1,
-                "Adds the Work pane band to a worker's tab; defaults to true.",
+                "Adds the Work pane band to a rexompTab's Rex tab; defaults to true.",
             ),
             (
                 "subagent_pane_percent",
@@ -518,7 +518,7 @@ impl Check<'_> {
         let mut tree = Tree::new();
         for (key, value) in in_file_order(table) {
             let name = key.get_ref().as_ref();
-            if path.is_empty() && name == "projects" {
+            if path.is_empty() && ["projects", "v"].contains(&name) {
                 continue;
             }
             let full = join(path, name);

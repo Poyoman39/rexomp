@@ -1,6 +1,6 @@
 # Address review
 
-Decided for rexomp 1.0: the Work pane shows `Address review` (`r`) when the worker's pull request has unresolved review threads, and sends them to the worker's agent as one message. Dashboard rows have no such button.
+Decided for rexomp 1.0: the Work pane shows `Address review` (`r`) when the rexompTab's pull request has unresolved review threads, and sends them to the rexompTab's agent as one message. Dashboard rows have no such button.
 
 ## Superseded: rexomp 0.x
 

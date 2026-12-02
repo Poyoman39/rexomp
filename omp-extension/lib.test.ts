@@ -64,15 +64,15 @@ describe("guard", () => {
 		);
 		expect(guard("write", { path: "a.ts" }, { ...scope, role: "ask" })).toContain("rexomp ask: no code changes");
 		expect(guard("write", { path: "/tmp/x.md" }, { ...scope, role: "ask" })).toBeUndefined();
-		expect(guard("write", { path: "a.ts" }, { ...scope, role: "worker" })).toBeUndefined();
+		expect(guard("write", { path: "a.ts" }, { ...scope, role: "rexomp_tab" })).toBeUndefined();
 		expect(guard("ast_edit", {}, { ...scope, role: "ask" })).toContain("cannot tell which files");
 	});
-	test("memory is written through rexomp memory, but a worker may write its own summary", () => {
+	test("memory is written through rexomp memory, but a rexompTab may write its own summary", () => {
 		const summary = join(memory, "summaries", "w1.md");
-		const worker = { ...scope, role: "worker", slug: "w1" };
-		expect(guard("write", { path: join(memory, "knowledge", "x.md") }, worker)).toContain("rexomp memory put");
-		expect(guard("write", { path: summary }, worker)).toBeUndefined();
-		expect(guard("write", { path: summary }, { ...worker, slug: "w2" })).toContain("rexomp memory put");
+		const rexompTab = { ...scope, role: "rexomp_tab", slug: "w1" };
+		expect(guard("write", { path: join(memory, "knowledge", "x.md") }, rexompTab)).toContain("rexomp memory put");
+		expect(guard("write", { path: summary }, rexompTab)).toBeUndefined();
+		expect(guard("write", { path: summary }, { ...rexompTab, slug: "w2" })).toContain("rexomp memory put");
 		expect(guard("edit", { input: `[${join(memory, "README.md")}#ABCD]` }, { ...scope, role: "master" })).toContain(
 			"rexomp memory put",
 		);
@@ -94,8 +94,8 @@ describe("setup guard", () => {
 	});
 	test("no role edits rexomp's config with file tools", () => {
 		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "master" })).toContain("/rx-config");
-		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "worker" })).toContain("/rx-config");
-		expect(guard("write", { path: join(ompDir, "x") }, { ...scope, role: "worker" })).toBeUndefined();
+		expect(guard("write", { path: join(config, "config.toml") }, { ...scope, role: "rexomp_tab" })).toContain("/rx-config");
+		expect(guard("write", { path: join(ompDir, "x") }, { ...scope, role: "rexomp_tab" })).toBeUndefined();
 	});
 });
 

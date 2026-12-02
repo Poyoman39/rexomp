@@ -146,7 +146,7 @@ pub struct Pr {
 
 pub trait Gh {
     /// The latest PR whose head is `branch`, any state (§8.2 step 4). Always by branch name,
-    /// never `HEAD`, so a wrap from the main checkout asks about the worker's branch.
+    /// never `HEAD`, so a wrap from the main checkout asks about the rexompTab's branch.
     fn pr_for_branch(&self, repo: &Path, branch: &str) -> PortResult<Option<Pr>>;
 }
 

@@ -11,6 +11,7 @@ use std::time::Duration;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
+use crate::migrate;
 use crate::schema::{self, Check, Diagnostic, Severity};
 use crate::tree::{self, Layer, Node, Tree, Value};
 use crate::views::{Config, Zed};
@@ -242,6 +243,7 @@ pub fn build(
                 continue;
             }
         };
+        let text = migrate::in_memory(&text).unwrap_or(text);
         let state = match DeTable::parse(&text) {
             Ok(table) => {
                 let file = File {

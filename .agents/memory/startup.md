@@ -5,7 +5,7 @@ What `rexomp` does when the user launches it (`docs/architecture.md` §5.4, [`re
 1. It always starts a master, even when another one is live for the project. Inside Rex, the current pane becomes the master: the session is renamed `<project> - rexomp`, the tab `rexomp - master`, the dashboard opens as a band beside it, and the master's omp starts a fresh session (`rexomp resume` resumes the latest master session no live process holds instead). Outside Rex, it creates a Rex session for the project whose pane runs the master.
 2. The first launch ever goes through onboarding.
 
-The master is an omp agent that never codes: it starts workers with `/rx-spawn`, each in its own worktree and tab, keeps the project's memory, and gets their pings when they wrap.
+The master is an omp agent that never codes: it starts rexompTabs with `/rx-spawn`, each in its own worktree and tab, keeps the project's memory, and gets their pings when they wrap.
 
 ## Superseded: rexomp 0.x
 

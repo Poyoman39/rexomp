@@ -15,7 +15,7 @@ impl Runner for Fixture {
     fn run(&self, cmd: &Cmd) -> Result<Output, ExecError> {
         let stdout = match cmd.program().to_str() {
             Some("git") => ".env.example\n".to_owned(),
-            Some("omp") => r#"{"value": {"default": "a/b", "rexomp-worker": "a/c"}}"#.to_owned(),
+            Some("omp") => r#"{"value": {"default": "a/b", "rexomp-tab": "a/c"}}"#.to_owned(),
             _ => String::new(),
         };
         Ok(Output {
@@ -99,7 +99,7 @@ fn detects_zed_tasks_package_files_env_files_and_roles() {
         roles,
         [
             ("rexomp", false),
-            ("rexomp-worker", true),
+            ("rexomp-tab", true),
             ("rexomp-ask", false),
             ("rexomp-setup", false),
             ("rexomp-dashboard", false),

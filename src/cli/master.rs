@@ -16,7 +16,7 @@ use rexomp_domain::ids::OpId;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::PortError;
-use rexomp_domain::state::{Master, State, WorkerStatus};
+use rexomp_domain::state::{Master, RexompTabStatus, State};
 use rexomp_exec::{Cmd, Runner, System};
 use rexomp_memory::Kit;
 use rexomp_omp::agent::AgentCommand;
@@ -38,10 +38,10 @@ pub(super) struct Launch;
 
 impl Launch {
     /// Opens the band above an agent's columns (§13.3): the dashboard for a master, the Work
-    /// pane for a worker. Detached, so the agent never waits on Rex or the layout lock.
+    /// pane for a rexompTab. Detached, so the agent never waits on Rex or the layout lock.
     pub(super) fn band(ctx: &Ctx<'_>, block: &str, args: &[&str]) {
         let bin = ctx.env.bin.display().to_string();
-        let label = if args.contains(&"worker") {
+        let label = if args.contains(&"rexomp_tab") {
             "Work"
         } else {
             "Dashboard"
@@ -118,7 +118,7 @@ impl Launch {
         let mut text = Prompt::render(role, &vars, &session.config_home.join("rexomp"));
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
         let persona = session.config.persona();
-        if matches!(role, Role::Master | Role::Worker | Role::Ask) && !persona.is_empty() {
+        if matches!(role, Role::Master | Role::RexompTab | Role::Ask) && !persona.is_empty() {
             match session.plugins.persona(&persona) {
                 Some(persona) => {
                     text.push_str("\n\n");
@@ -153,7 +153,7 @@ impl Launch {
         let configured = model.map_or_else(
             || match role {
                 Role::Master => models.master.clone(),
-                Role::Worker => models.worker.clone(),
+                Role::RexompTab => models.rexomp_tab.clone(),
                 Role::Ask => models.ask.clone(),
                 Role::Setup => models.setup.clone(),
                 Role::Dashboard => models.dashboard.clone(),
@@ -359,6 +359,12 @@ impl MasterCli {
             Some(rexomp_config::Value::String(mode)) => mode.clone(),
             _ => "hold".to_owned(),
         };
+        rexomp_config::migrate::write_all(&session.config_home)
+            .into_iter()
+            .chain(rexomp_tui::migrate::write_all(
+                &session.config_home.join("rexomp").join("dashboard"),
+            ))
+            .for_each(|failure| eprintln!("rexomp: warning: {failure}"));
         // Display-only lines for the master (§20.3): a receipt warning, what's new.
         let notices = UpdateCli::notices(&session.config, &session.config_home).join("\n");
         Err(Launch::exec(
@@ -381,15 +387,15 @@ impl MasterCli {
             index.truncate(cut);
             index.push_str("\n… (index truncated; read README.md in the memory dir)");
         }
-        let workers: Vec<_> = state
-            .workers
+        let rexomp_tabs: Vec<_> = state
+            .rexomp_tabs
             .iter()
-            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .filter(|w| w.status != RexompTabStatus::Wrapped)
             .cloned()
             .collect();
         format!(
             "\n## Memory index\n\n{index}\n\n## In flight\n\n{}",
-            Kit.in_flight(&workers)
+            Kit.in_flight(&rexomp_tabs)
         )
     }
 
@@ -694,7 +700,7 @@ impl MasterCli {
             method::AGENT_REPORT => {
                 let report: AgentReport = serde_json::from_str(params).map_err(invalid)?;
                 if let (Some(slug), Some(file)) = (report.slug, report.transcript) {
-                    ctx.queue(Op::WorkerTranscript { slug, file })?;
+                    ctx.queue(Op::RexompTabTranscript { slug, file })?;
                 }
             }
             _ => return Err(Failure::new(1, format!("unknown method {method}"))),

@@ -21,7 +21,7 @@ pub struct Args {
 #[derive(Subcommand)]
 enum ImportCommand {
     /// Import the worktrees rexomp 0.x tagged (`git config branch.<b>.rexomp-*`) as active
-    /// workers, their description as the brief. Safe to run again.
+    /// rexompTabs, their description as the brief. Safe to run again.
     Rexomp09 {
         /// Print the plan without writing anything.
         #[arg(long)]

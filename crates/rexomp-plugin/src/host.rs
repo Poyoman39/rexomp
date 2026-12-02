@@ -406,15 +406,15 @@ impl Plugins {
     }
 
     /// The init of a new worktree: every init source's commands, in name order.
-    pub fn init_commands(&self, worker: &Value) -> (Vec<InitCommand>, Vec<String>) {
-        self.init_calls(method::INIT_COMMANDS, worker, |value| {
+    pub fn init_commands(&self, rexomp_tab: &Value) -> (Vec<InitCommand>, Vec<String>) {
+        self.init_calls(method::INIT_COMMANDS, rexomp_tab, |value| {
             serde_json::from_value::<Vec<InitCommand>>(value).ok()
         })
     }
 
     /// What undoes a killed init: every source's cleanup command.
-    pub fn cleanup_commands(&self, worker: &Value) -> (Vec<InitCommand>, Vec<String>) {
-        self.init_calls(method::INIT_CLEANUP, worker, |value| {
+    pub fn cleanup_commands(&self, rexomp_tab: &Value) -> (Vec<InitCommand>, Vec<String>) {
+        self.init_calls(method::INIT_CLEANUP, rexomp_tab, |value| {
             serde_json::from_value::<Option<InitCommand>>(value)
                 .ok()
                 .map(|c| c.into_iter().collect())
@@ -424,7 +424,7 @@ impl Plugins {
     fn init_calls(
         &self,
         call: &str,
-        worker: &Value,
+        rexomp_tab: &Value,
         read: impl Fn(Value) -> Option<Vec<InitCommand>>,
     ) -> (Vec<InitCommand>, Vec<String>) {
         let mut commands = Vec::new();
@@ -434,7 +434,7 @@ impl Plugins {
             match plugin
                 .call(
                     call,
-                    json!({ "worker": worker }),
+                    json!({ "rexomp_tab": rexomp_tab }),
                     plugin.manifest().timeouts.call(),
                 )
                 .map(&read)

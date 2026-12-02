@@ -89,7 +89,10 @@ fn creates_windows_and_splits_with_the_terminal_after_a_separator() {
     let created = r#"{"block_ids": ["block:n1"], "revision": 9, "window_id": "window:n"}"#;
     let (cli, runner) = rex(vec![ok(created), ok(created)]);
     let window = cli
-        .window_new("session:s1", &terminal(&["rexomp", "_run", "worker", "x"]))
+        .window_new(
+            "session:s1",
+            &terminal(&["rexomp", "_run", "rexomp_tab", "x"]),
+        )
         .unwrap();
     assert_eq!(window.window_id.as_deref(), Some("window:n"));
     let block = cli
@@ -100,7 +103,7 @@ fn creates_windows_and_splits_with_the_terminal_after_a_separator() {
     assert_eq!(
         seen[0],
         "rex --timeout 3000ms window new -s session:s1 [Feat] Add export -c /wt/x --focus=false \
-         --json -- rexomp _run worker x"
+         --json -- rexomp _run rexomp_tab x"
     );
     assert_eq!(
         seen[1],

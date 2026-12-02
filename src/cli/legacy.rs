@@ -20,16 +20,16 @@ impl Legacy {
                 "`rexomp preview` is gone in rexomp 1.0: the dashboard opens beside the master when you run `rexomp`."
             }
             (Some("worktree"), _) => {
-                "`rexomp worktree` is gone in rexomp 1.0: the master starts workers with `/rx-spawn` (`rexomp spawn`); `rexomp ls` lists them, `rexomp respawn` reopens them and `/rx-wrap` (`rexomp wrap`) finishes them."
+                "`rexomp worktree` is gone in rexomp 1.0: the master starts rexompTabs with `/rx-spawn` (`rexomp spawn`); `rexomp ls` lists them, `rexomp respawn` reopens them and `/rx-wrap` (`rexomp wrap`) finishes them."
             }
             (Some("report"), _) => {
-                "`rexomp report` is gone in rexomp 1.0: workers report to the master's inbox themselves (`rexomp wrap` pings it)."
+                "`rexomp report` is gone in rexomp 1.0: rexompTabs report to the master's inbox themselves (`rexomp wrap` pings it)."
             }
             (Some("status"), _) => {
-                "`rexomp status` is gone in rexomp 1.0: each worker tab shows its Work pane (`ui.work_band`); `rexomp ls` lists the workers."
+                "`rexomp status` is gone in rexomp 1.0: each rexompTab's Rex tab shows its Work pane (`ui.work_band`); `rexomp ls` lists the rexompTabs."
             }
             (Some("clean"), _) => {
-                "`rexomp clean` is gone in rexomp 1.0: rexomp tracks worker tabs itself; `rexomp ls` shows a closed tab and `rexomp respawn` reopens it."
+                "`rexomp clean` is gone in rexomp 1.0: rexomp tracks rexompTabs' Rex tabs itself; `rexomp ls` shows a closed tab and `rexomp respawn` reopens it."
             }
             (Some("ticket"), _) => {
                 "`rexomp ticket` is gone in rexomp 1.0: Notion tickets are not part of rexomp 1.0."
@@ -38,7 +38,7 @@ impl Legacy {
                 "`rexomp setup slack` is gone in rexomp 1.0: Slack is not part of rexomp 1.0; `rexomp setup` sets up the rest."
             }
             (Some("project"), Some("start" | "open")) => {
-                "`rexomp project start|open` is gone in rexomp 1.0: the project's `init` script starts it beside each worker (`rexomp project script`), and `rexomp init-wait` waits for it."
+                "`rexomp project start|open` is gone in rexomp 1.0: the project's `init` script starts it beside each rexompTab (`rexomp project script`), and `rexomp init-wait` waits for it."
             }
             (Some("loading-demo" | "eclips-demo"), _) => {
                 "This rexomp 0.x demo is gone in rexomp 1.0."

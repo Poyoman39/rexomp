@@ -21,7 +21,7 @@ use rexomp_config::history::Versioned;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ports::Rex;
-use rexomp_domain::state::{State, Worker, WorkerStatus};
+use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 use rexomp_exec::{Cmd, Detached, Runner, System};
 use rexomp_memory::Kit;
 use rexomp_plugin::api::{Consent, DataList};
@@ -51,7 +51,7 @@ const PLUGIN_EVERY: Duration = Duration::from_secs(60);
 
 #[derive(Subcommand)]
 pub enum DashboardCommand {
-    /// Run a band: the dashboard (master) or the Work pane of a worker.
+    /// Run a band: the dashboard (master) or the Work pane of a rexompTab.
     Run {
         #[arg(long, default_value = "master")]
         view: String,
@@ -285,26 +285,26 @@ pub(super) fn run(
                     shell::render_text(def.clone(), "master", &session.project, &host, width, 24);
                 console.out(text.trim_end());
             }
-            // The Work pane, on a live worker: the asking one, else the newest.
+            // The Work pane, on a live rexompTab: the asking one, else the newest.
             let slug = std::env::var("REXOMP_SLUG").ok().or_else(|| {
                 Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
                     o.state
-                        .workers
+                        .rexomp_tabs
                         .iter()
-                        .filter(|w| w.status != WorkerStatus::Wrapped)
+                        .filter(|w| w.status != RexompTabStatus::Wrapped)
                         .max_by_key(|w| w.created_at)
                         .map(|w| w.slug.clone())
                 })
             });
             if let Some(slug) = slug {
-                let host = DashHost::new(session, ctx, "worker", Some(slug.clone()));
+                let host = DashHost::new(session, ctx, "rexomp_tab", Some(slug.clone()));
                 for (width, height) in [(80, 30), (120, 30)] {
                     console.out(&format!(
-                        "\n--- worker view (the Work pane of {slug}) at {width} columns ---"
+                        "\n--- rexompTab view (the Work pane of {slug}) at {width} columns ---"
                     ));
                     let text = shell::render_text(
                         def.clone(),
-                        "worker",
+                        "rexomp_tab",
                         &session.project,
                         &host,
                         width,
@@ -418,11 +418,17 @@ pub(super) fn run(
             } else {
                 text.join(" ")
             };
-            // From a worker tab, "the pane" is that worker's Work pane.
+            // From a rexompTab's Rex tab, "the pane" is that rexompTab's Work pane.
             let text = match std::env::var("REXOMP_SLUG") {
-                Ok(slug) if std::env::var("REXOMP_ROLE").as_deref() == Ok("worker") => format!(
-                    "{text}\n\n(Asked from the worker tab of {slug}: unless the request names the dashboard, it is about the Work pane, `[views.worker]`; `rexomp dashboard render --staging --view worker --slug {slug} --width 80 --height 30` shows it.)"
-                ),
+                Ok(slug)
+                    if rexomp_domain::naming::role_from_env(std::env::var("REXOMP_ROLE").ok())
+                        .as_deref()
+                        == Some("rexomp_tab") =>
+                {
+                    format!(
+                        "{text}\n\n(Asked from the Rex tab of rexompTab {slug}: unless the request names the dashboard, it is about the Work pane, `[views.rexomp_tab]`; `rexomp dashboard render --staging --view rexomp_tab --slug {slug} --width 80 --height 30` shows it.)"
+                    )
+                }
                 _ => text,
             };
             MasterCli::dashboard(ctx, model.as_deref(), &text, console)
@@ -541,7 +547,9 @@ fn apply_staged(
         .map(|(live, staged)| {
             let file = Versioned::new(live);
             let now = file.read().map_err(|e| Failure::new(1, e.to_string()))?;
-            let next = fs::read_to_string(staged).ok();
+            let next = fs::read_to_string(staged)
+                .ok()
+                .map(|text| rexomp_tui::migrate::upgrade(&text).unwrap_or(text));
             if now == next {
                 return Ok(None);
             }
@@ -575,6 +583,7 @@ pub(super) fn apply_templates(
     let global = files.staging_dir().join("dashboard.toml");
     let text = stage_templates(&fs::read_to_string(&global).unwrap_or_default(), picked)
         .map_err(|e| Failure::new(1, e))?;
+    let text = rexomp_tui::migrate::upgrade(&text).unwrap_or(text);
     fs::write(&global, text).map_err(|e| Failure::new(1, e.to_string()))?;
     let names = picked
         .iter()
@@ -847,7 +856,7 @@ impl Self_ {
             "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
 dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
 source; a view's `layouts` replace the default's whole. Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
-[views.master|worker] (master: the dashboard band; worker: the Work pane of each worker tab) header = {{ left, right }}, \
+[views.master|rexomp_tab] (master: the dashboard band; rexomp_tab: the Work pane of each rexompTab's Rex tab) header = {{ left, right }}, \
 footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused zone's keys); frame = rounded|rule; \
 keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
 root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \"fill\" | N columns | {{ pct, min, max, fit = \"width - need\" }}.\n\n\
@@ -869,7 +878,7 @@ Templates: {{path}}, {{path|format}}, {{flag|text if set}}, {{flag|then|else}}, 
 style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}; \
 colors also as #rrggbb, backgrounds as bg:<color>. [styles] selected (the focused row), selected_inactive, hovered (the row with an action under the mouse).\n\
 Expressions: comparisons, &&, ||, !, in [..], + -, field paths (row fields, meta.x, width, height, need).\n\
-Actions: {actions}. jump target \"{{worker}}\"; open_url target; run command = [argv] (pane = true for a service pane); \
+Actions: {actions}. jump target \"{{rexomp_tab}}\"; open_url target; run command = [argv] (pane = true for a service pane); \
 send_to_master text; send_to_agent target (a block) + text; copy text; open_editor target (a path, editor.command); \
 quit; confirm = \"question\". `when` may hold templates: \"{{source:git.commits/meta.behind}} > 0\".\n\n\
 [sources.<id>] command = [argv] (no shell unless `sh -c`), cwd = root|worktree|config, every = \"2m\", timeout = \"10s\" (max 60 s), \
@@ -901,7 +910,7 @@ data, marked stale.\n\nBuilt-in sources: {builtins}.",
             .collect();
         let mut out = String::new();
         for id in ids {
-            let sample = ["master", "worker"]
+            let sample = ["master", "rexomp_tab"]
                 .iter()
                 .find_map(|view| {
                     fs::read_to_string(
@@ -1118,7 +1127,7 @@ impl DashHost {
                 }
                 Err(_) => None,
             };
-            match panels {
+            match panels.map(|text| rexomp_tui::migrate::upgrade(&text).unwrap_or(text)) {
                 Some(text) if fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) => {
                     if let Some(parent) = file.parent() {
                         let _ = fs::create_dir_all(parent);
@@ -1179,7 +1188,7 @@ impl DashHost {
         SourceData::parse(&value.to_string(), false)
     }
 
-    /// Actions run in the worker's worktree from a Work pane, in the project root otherwise.
+    /// Actions run in the rexompTab's worktree from a Work pane, in the project root otherwise.
     fn run_cwd(&self) -> PathBuf {
         self.cwd(if self.slug.is_some() {
             "worktree"
@@ -1194,16 +1203,16 @@ impl DashHost {
             .map_err(|e| e.to_string())
     }
 
-    fn worker(&self) -> Result<Worker, String> {
+    fn rexomp_tab(&self) -> Result<RexompTab, String> {
         let slug = self
             .slug
             .as_deref()
-            .ok_or("no worker: run the Work pane with --slug")?;
+            .ok_or("no rexompTab: run the Work pane with --slug")?;
         self.state()?
-            .workers
+            .rexomp_tabs
             .into_iter()
             .find(|w| w.slug == slug)
-            .ok_or_else(|| format!("no worker {slug}"))
+            .ok_or_else(|| format!("no rexompTab {slug}"))
     }
 
     fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, String> {
@@ -1304,15 +1313,15 @@ impl DashHost {
             })
     }
 
-    fn workers_active(&self) -> Result<SourceData, String> {
+    fn rexomp_tabs_active(&self) -> Result<SourceData, String> {
         let state = self.state()?;
         let prs = self.prs();
         let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
         let now = SystemClock.millis();
         let items = state
-            .workers
+            .rexomp_tabs
             .iter()
-            .filter(|w| w.status != WorkerStatus::Wrapped)
+            .filter(|w| w.status != RexompTabStatus::Wrapped)
             .map(|w| {
                 let block = w.block.clone().unwrap_or_default();
                 let report = &status["reports"][&block];
@@ -1364,7 +1373,7 @@ impl DashHost {
                         report["transcript"].as_str().or(w.omp_session_file.as_deref()).and_then(Self::transcript_model)
                     }),
                     "activity": activity,
-                    "worker": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
+                    "rexomp_tab": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
                     "block": block,
                     "created_at": w.created_at,
                 })
@@ -1373,18 +1382,18 @@ impl DashHost {
         Ok(Self::records(items))
     }
 
-    fn workers_worktrees(&self) -> Result<SourceData, String> {
+    fn rexomp_tabs_worktrees(&self) -> Result<SourceData, String> {
         let state = self.state()?;
         let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
         let items = self
-            .workers_active()?
+            .rexomp_tabs_active()?
             .items
             .into_iter()
             .map(|row| {
                 let extra = row
                     .get("slug")
                     .and_then(Value::as_str)
-                    .and_then(|slug| state.workers.iter().find(|w| w.slug == slug))
+                    .and_then(|slug| state.rexomp_tabs.iter().find(|w| w.slug == slug))
                     .map_or(Value::Null, |w| {
                         let report = &status["reports"][w.block.as_deref().unwrap_or_default()];
                         self.worktree_stats(w, report, &row)
@@ -1401,27 +1410,27 @@ impl DashHost {
 
     fn worktree_stats(
         &self,
-        worker: &Worker,
+        rexomp_tab: &RexompTab,
         report: &Value,
         row: &rexomp_tui::data::Record,
     ) -> Value {
-        let cwd = Path::new(&worker.worktree);
+        let cwd = Path::new(&rexomp_tab.worktree);
         let stat = self
-            .git(cwd, &["merge-base", "HEAD", &worker.base])
+            .git(cwd, &["merge-base", "HEAD", &rexomp_tab.base])
             .ok()
             .and_then(|fork| self.git(cwd, &["diff", "--shortstat", fork.trim()]).ok())
             .unwrap_or_default();
         let behind = self
             .git(
                 cwd,
-                &["rev-list", "--count", &format!("HEAD..{}", worker.base)],
+                &["rev-list", "--count", &format!("HEAD..{}", rexomp_tab.base)],
             )
             .ok()
             .and_then(|n| n.trim().parse::<u64>().ok())
             .unwrap_or(0);
         let usage = report["transcript"]
             .as_str()
-            .or(worker.omp_session_file.as_deref())
+            .or(rexomp_tab.omp_session_file.as_deref())
             .and_then(|path| self.usage_of(Path::new(path)))
             .map(|(tokens, cost)| Self::usage_text(tokens, cost));
         let task = (row.get("status").and_then(Value::as_str) == Some("working"))
@@ -1452,18 +1461,18 @@ impl DashHost {
             "task": task, "usage": usage, "behind": behind,
             "files": files, "added": files.as_ref().map(|_| count("insertion")),
             "deleted": files.as_ref().map(|_| count("deletion")),
-            "worktree": worker.worktree, "base": worker.base,
+            "worktree": rexomp_tab.worktree, "base": rexomp_tab.base,
         })
     }
 
-    fn workers_done(&self) -> Result<SourceData, String> {
+    fn rexomp_tabs_done(&self) -> Result<SourceData, String> {
         let state = self.state()?;
         let prs = self.prs();
         let monday = Self::week_start();
         let items = state
-            .workers
+            .rexomp_tabs
             .iter()
-            .filter(|w| w.status == WorkerStatus::Wrapped && w.wrapped_at.is_some_and(|at| at >= monday))
+            .filter(|w| w.status == RexompTabStatus::Wrapped && w.wrapped_at.is_some_and(|at| at >= monday))
             .map(|w| {
                 let wrapped = w.wrapped_at.unwrap_or(w.created_at);
                 json!({
@@ -1475,7 +1484,7 @@ impl DashHost {
                     "age": wrapped.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| w.omp_session_file.as_deref().and_then(Self::transcript_model)),
                     "wrapped_at": wrapped,
-                    "worker": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
+                    "rexomp_tab": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
                 })
             })
             .collect();
@@ -1511,11 +1520,11 @@ impl DashHost {
     }
 
     /// eclips' row name: `[Type] Title`, else the slug.
-    fn name(worker: &Worker) -> String {
-        if worker.kind.is_empty() {
-            worker.slug.clone()
+    fn name(rexomp_tab: &RexompTab) -> String {
+        if rexomp_tab.kind.is_empty() {
+            rexomp_tab.slug.clone()
         } else {
-            format!("[{}] {}", worker.kind, worker.title)
+            format!("[{}] {}", rexomp_tab.kind, rexomp_tab.title)
         }
     }
 
@@ -1549,13 +1558,13 @@ impl DashHost {
             })
     }
 
-    /// The worker's task (its brief, one line), and what the Work pane's buttons need.
-    fn worker_task(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
+    /// The rexompTab's task (its brief, one line), and what the Work pane's buttons need.
+    fn rexomp_tab_task(&self) -> Result<SourceData, String> {
+        let rexomp_tab = self.rexomp_tab()?;
         let state = self.state()?;
         let brief = state
             .memory
-            .get(&format!("briefs/{}.md", worker.slug))
+            .get(&format!("briefs/{}.md", rexomp_tab.slug))
             .cloned()
             .unwrap_or_default();
         let task = brief
@@ -1573,11 +1582,11 @@ impl DashHost {
             Err(_) => ("Set editor.command".to_owned(), "editor".to_owned(), false),
         };
         let mut data = Self::meta(json!({
-            "kind": format!("[{}]", worker.kind), "title": worker.title, "branch": worker.branch,
-            "slug": worker.slug, "block": worker.block, "worktree": worker.worktree,
-            "base": worker.base, "editor_label": editor_label, "editor_kind": editor_kind,
+            "kind": format!("[{}]", rexomp_tab.kind), "title": rexomp_tab.title, "branch": rexomp_tab.branch,
+            "slug": rexomp_tab.slug, "block": rexomp_tab.block, "worktree": rexomp_tab.worktree,
+            "base": rexomp_tab.base, "editor_label": editor_label, "editor_kind": editor_kind,
             "editor_ready": editor_ready, "editor_problem": self.editor.as_ref().err(),
-            "init_failed": self.read_init_state(&worker.slug) == Some("init_failed"),
+            "init_failed": self.read_init_state(&rexomp_tab.slug) == Some("init_failed"),
         }));
         if !task.is_empty() {
             data.items.push(
@@ -1593,14 +1602,14 @@ impl DashHost {
     /// The agent's `todo` list (its report, else the transcript's last `todo` result), with the
     /// tokens and cost of its session and subagents (rexomp 0.x).
     fn todo(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
-        let block = worker.block.clone().unwrap_or_default();
+        let rexomp_tab = self.rexomp_tab()?;
+        let block = rexomp_tab.block.clone().unwrap_or_default();
         let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
         let report = &status["reports"][&block];
         let transcript = report["transcript"]
             .as_str()
             .map(str::to_owned)
-            .or_else(|| worker.omp_session_file.clone());
+            .or_else(|| rexomp_tab.omp_session_file.clone());
         let mut todo = report["todo"].clone();
         if todo.is_null()
             && let Some(path) = &transcript
@@ -1723,8 +1732,11 @@ impl DashHost {
 
     /// rexomp 0.x's In progress: staged, not staged and untracked files under their headings.
     fn git_status(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
-        let out = self.git(Path::new(&worker.worktree), &["status", "--porcelain=v1"])?;
+        let rexomp_tab = self.rexomp_tab()?;
+        let out = self.git(
+            Path::new(&rexomp_tab.worktree),
+            &["status", "--porcelain=v1"],
+        )?;
         let (mut staged, mut unstaged, mut untracked) = (Vec::new(), Vec::new(), Vec::new());
         for line in out.lines() {
             let (code, path) = (line.get(..2).unwrap_or("  "), line.get(3..).unwrap_or(""));
@@ -1754,7 +1766,7 @@ impl DashHost {
             for (code, path) in files {
                 items.push(json!({
                     "kind": group, "text": format!("   {code} {path}"), "path": path,
-                    "file": Path::new(&worker.worktree).join(path),
+                    "file": Path::new(&rexomp_tab.worktree).join(path),
                 }));
             }
         }
@@ -1763,12 +1775,12 @@ impl DashHost {
 
     /// Commits since the fork with their diffstat, and how far the base moved on (Rebase).
     fn git_commits(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
-        let cwd = Path::new(&worker.worktree);
+        let rexomp_tab = self.rexomp_tab()?;
+        let cwd = Path::new(&rexomp_tab.worktree);
         let fork = self
-            .git(cwd, &["merge-base", "HEAD", &worker.base])
+            .git(cwd, &["merge-base", "HEAD", &rexomp_tab.base])
             .map(|s| s.trim().to_owned())
-            .unwrap_or_else(|_| worker.base.clone());
+            .unwrap_or_else(|_| rexomp_tab.base.clone());
         let range = format!("{fork}..HEAD");
         let out = self.git(cwd, &["log", "--oneline", &range])?;
         let items: Vec<Value> = out.lines().map(|line| json!({"line": line})).collect();
@@ -1778,7 +1790,7 @@ impl DashHost {
         let behind = self
             .git(
                 cwd,
-                &["rev-list", "--count", &format!("HEAD..{}", worker.base)],
+                &["rev-list", "--count", &format!("HEAD..{}", rexomp_tab.base)],
             )
             .ok()
             .and_then(|n| n.trim().parse::<u64>().ok())
@@ -1786,7 +1798,7 @@ impl DashHost {
         let mut data = Self::records(items);
         let count = data.items.len();
         data.meta =
-            json!({"count": count, "stat": stat.trim(), "behind": behind, "base": worker.base})
+            json!({"count": count, "stat": stat.trim(), "behind": behind, "base": rexomp_tab.base})
                 .as_object()
                 .cloned()
                 .unwrap_or_default();
@@ -1795,12 +1807,13 @@ impl DashHost {
 
     /// `<branch> → <upstream> ↑a ↓b`, from `git status --branch`.
     fn upstream(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
+        let rexomp_tab = self.rexomp_tab()?;
         let out = self.git(
-            Path::new(&worker.worktree),
+            Path::new(&rexomp_tab.worktree),
             &["status", "--porcelain=v2", "--branch"],
         )?;
-        let mut meta = json!({"branch": worker.branch, "upstream": null, "ahead": 0, "behind": 0});
+        let mut meta =
+            json!({"branch": rexomp_tab.branch, "upstream": null, "ahead": 0, "behind": 0});
         for line in out.lines() {
             if let Some(head) = line.strip_prefix("# branch.head ") {
                 meta["branch"] = json!(head);
@@ -1820,15 +1833,15 @@ impl DashHost {
         Ok(Self::meta(meta))
     }
 
-    /// The worker's PR (rexomp 0.x summary with CI checks) and its unresolved review threads.
-    fn worker_pr(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
-        let cwd = Path::new(&worker.worktree);
+    /// The rexompTab's PR (rexomp 0.x summary with CI checks) and its unresolved review threads.
+    fn rexomp_tab_pr(&self) -> Result<SourceData, String> {
+        let rexomp_tab = self.rexomp_tab()?;
+        let cwd = Path::new(&rexomp_tab.worktree);
         let out = System
             .run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
                 "pr",
                 "view",
-                &worker.branch,
+                &rexomp_tab.branch,
                 "--json",
                 "number,url,state,isDraft,reviewDecision,statusCheckRollup,title",
             ]))
@@ -1958,12 +1971,12 @@ impl DashHost {
     /// The worktree's tasks: Zed's (`[worktree.tasks] zed_tasks`, else the worktree's
     /// `.zed/tasks.json`) and the config's own list; `pinned` ones get 1–9 (rexomp 0.x).
     fn worktree_tasks(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
+        let rexomp_tab = self.rexomp_tab()?;
         let tasks = &self.tasks_config;
         // Zed's tasks come from the `zed` plugin: none when it is disabled.
         let plugins = self.plugins_now();
         let imported: Vec<Value> = if plugins.get("zed").is_ok() {
-            let params = json!({ "worktree": worker.worktree, "file": tasks.zed_tasks });
+            let params = json!({ "worktree": rexomp_tab.worktree, "file": tasks.zed_tasks });
             plugins
                 .fetch("zed", "tasks", params)
                 .map_err(|e| e.to_string())?["items"]
@@ -2005,8 +2018,13 @@ impl DashHost {
                     .position(|p| *p == label)
                     .map(|i| i + 1);
                 let cwd = t["cwd"].as_str().map_or_else(
-                    || worker.worktree.clone(),
-                    |c| Path::new(&worker.worktree).join(c).display().to_string(),
+                    || rexomp_tab.worktree.clone(),
+                    |c| {
+                        Path::new(&rexomp_tab.worktree)
+                            .join(c)
+                            .display()
+                            .to_string()
+                    },
                 );
                 json!({"label": label, "command": shell, "pin": pin, "cwd": cwd})
             })
@@ -2027,8 +2045,8 @@ impl DashHost {
 
     /// Image paths in the agent's last report (`write agent://…`), as rexomp 0.x lists them.
     fn screenshots(&self) -> Result<SourceData, String> {
-        let worker = self.worker()?;
-        let Some(path) = worker.omp_session_file.as_deref() else {
+        let rexomp_tab = self.rexomp_tab()?;
+        let Some(path) = rexomp_tab.omp_session_file.as_deref() else {
             return Ok(SourceData::default());
         };
         let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -2109,9 +2127,9 @@ impl Host for DashHost {
             return self.plugin_source(id);
         }
         match id {
-            "workers.active" => self.workers_active(),
-            "workers.worktrees" => self.workers_worktrees(),
-            "workers.done_week" => self.workers_done(),
+            "rexomp_tabs.active" => self.rexomp_tabs_active(),
+            "rexomp_tabs.worktrees" => self.rexomp_tabs_worktrees(),
+            "rexomp_tabs.done_week" => self.rexomp_tabs_done(),
             "prs" => {
                 let prs = self.prs();
                 let open = prs.values().filter(|s| s.ends_with("OPEN")).count();
@@ -2183,14 +2201,14 @@ impl Host for DashHost {
             "setup.new" => Ok(Self::setup_new(
                 SetupProgress::load(&self.config_home).seen.as_deref(),
             )),
-            "worker.task" => self.worker_task(),
+            "rexomp_tab.task" => self.rexomp_tab_task(),
             "agent.todo" => self.todo(),
             "git.status" => self.git_status(),
             "git.commits" => self.git_commits(),
-            "worker.pr" => self.worker_pr(),
-            "worker.tasks" => self.worktree_tasks(),
-            "worker.upstream" => self.upstream(),
-            "worker.screenshots" => self.screenshots(),
+            "rexomp_tab.pr" => self.rexomp_tab_pr(),
+            "rexomp_tab.tasks" => self.worktree_tasks(),
+            "rexomp_tab.upstream" => self.upstream(),
+            "rexomp_tab.screenshots" => self.screenshots(),
             other => Err(format!("unknown built-in source {other}")),
         }
     }
@@ -2214,11 +2232,11 @@ impl Host for DashHost {
                 .unwrap_or(PLUGIN_EVERY);
         }
         match id {
-            "prs" | "worker.pr" => Duration::from_secs(60),
-            "workers.active" | "workers.done_week" | "agent.todo" | "core.health" => {
+            "prs" | "rexomp_tab.pr" => Duration::from_secs(60),
+            "rexomp_tabs.active" | "rexomp_tabs.done_week" | "agent.todo" | "core.health" => {
                 Duration::from_secs(2)
             }
-            "git.status" | "git.commits" | "worker.upstream" | "workers.worktrees" => {
+            "git.status" | "git.commits" | "rexomp_tab.upstream" | "rexomp_tabs.worktrees" => {
                 Duration::from_secs(3)
             }
             _ => Duration::from_secs(10),
@@ -2230,7 +2248,7 @@ impl Host for DashHost {
             Request::Jump(target) => {
                 let (session, window) = target.split_once('|').ok_or("this row has no tab")?;
                 if window.is_empty() {
-                    return Err("this worker has no tab: /rx-respawn it".to_owned());
+                    return Err("this rexompTab has no tab: /rx-respawn it".to_owned());
                 }
                 let apps = self.rex.apps().map_err(|e| e.to_string())?;
                 let app = apps.first().ok_or("no Rex app is connected")?;
@@ -2326,10 +2344,10 @@ impl Host for DashHost {
                     );
                     return Ok(None);
                 }
-                // The agent's pane is gone: the master does what it does for a dead worker.
+                // The agent's pane is gone: the master does what it does for a dead rexompTab.
                 let slug = self.slug.as_deref().ok_or("no agent pane")?;
                 self.request(&Request::SendToMaster(format!(
-                    "The agent pane of worker {slug} is gone and the user asked it to run `{text}`: \
+                    "The agent pane of rexompTab {slug} is gone and the user asked it to run `{text}`: \
                      respawn it with /rx-respawn {slug}, then have it run `{text}`."
                 )))?;
                 Ok(Some(format!(
@@ -2419,9 +2437,9 @@ impl Host for DashHost {
             ),
             ("REXOMP_SOURCE_PARAMS".to_owned(), "{}".to_owned()),
         ];
-        if let Ok(worker) = self.worker() {
-            env.push(("REXOMP_WORKTREE_PATH".to_owned(), worker.worktree));
-            env.push(("REXOMP_SLUG".to_owned(), worker.slug));
+        if let Ok(rexomp_tab) = self.rexomp_tab() {
+            env.push(("REXOMP_WORKTREE_PATH".to_owned(), rexomp_tab.worktree));
+            env.push(("REXOMP_SLUG".to_owned(), rexomp_tab.slug));
         }
         env
     }
@@ -2518,7 +2536,7 @@ impl Host for DashHost {
     fn cwd(&self, kind: &str) -> PathBuf {
         match kind {
             "worktree" => self
-                .worker()
+                .rexomp_tab()
                 .map_or_else(|_| self.root.clone(), |w| PathBuf::from(w.worktree)),
             "config" => self.config_dir.clone(),
             _ => self.root.clone(),

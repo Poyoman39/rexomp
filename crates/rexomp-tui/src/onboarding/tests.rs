@@ -502,7 +502,7 @@ fn new_features_are_those_after_seen_up_to_current() {
         [
             "setting ui.icons About ui.icons.",
             "setting worktree.editor About worktree.editor.",
-            "template worktrees Workers grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
+            "template worktrees RexompTabs grouped by state: branch, current task, diffstat, tokens and cost, commits behind main",
         ]
     );
     assert!(get_new_features("1.0.0-rc.1", "1.0.0-rc.1", &keys).is_empty());

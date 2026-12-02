@@ -1,4 +1,4 @@
-// The rexomp extension (architecture §14): master pings and session record, worker transcript,
+// The rexomp extension (architecture §14): master pings and session record, rexompTab transcript,
 // subagent view panes, service panes, write guards and status pushed to the core. Everything here
 // is fire and forget: the core may be down, and nothing waits on it (§5.1).
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -407,9 +407,9 @@ export default function rexomp(pi: Api) {
 		if (ctx.agent?.kind !== "main") return;
 		if (ROLE === "master") startMaster(pi, ctx);
 		const file = ctx.sessionManager?.getSessionFile?.();
-		if (ROLE === "worker" && file) report({ transcript: file }, true);
-		// A reopened worker resumes silently: the note is context for its next turn.
-		if (ROLE === "worker" && respawnNote) {
+		if (ROLE === "rexomp_tab" && file) report({ transcript: file }, true);
+		// A reopened rexompTab resumes silently: the note is context for its next turn.
+		if (ROLE === "rexomp_tab" && respawnNote) {
 			try {
 				pi.sendMessage({ customType: "rexomp-respawn", content: respawnNote, display: false, attribution: "agent" }, { deliverAs: "nextTurn" });
 			} catch {}

@@ -8,11 +8,13 @@
 pub mod edit;
 pub mod history;
 mod load;
+pub mod migrate;
 mod render;
 mod schema;
 pub mod scripts;
 mod setup;
 mod tree;
+pub mod version;
 mod views;
 
 pub use load::{

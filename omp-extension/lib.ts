@@ -128,7 +128,7 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	if (!targets.length && tool !== "generate_image" && repoGuarded) {
 		return `rexomp ${scope.role}: cannot tell which files this ${tool} writes; refused.`;
 	}
-	const own = scope.role === "worker" && scope.slug ? join(scope.memory, "summaries", `${scope.slug}.md`) : undefined;
+	const own = scope.role === "rexomp_tab" && scope.slug ? join(scope.memory, "summaries", `${scope.slug}.md`) : undefined;
 	const memory = targets.filter(t => insideRoot(t, scope.memory, scope.cwd) && !(own && insideRoot(t, own, scope.cwd)));
 	if (memory.length) {
 		return `rexomp: memory is written with rexomp memory put (keeps concurrent masters consistent): ${memory.join(", ")}`;
@@ -159,11 +159,11 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	if (!inside.length) return undefined;
 	switch (scope.role) {
 		case "master":
-			return `rexomp master: no changes in the main checkout (${inside.join(", ")}); code changes go to a worker (/rx-spawn).`;
+			return `rexomp master: no changes in the main checkout (${inside.join(", ")}); code changes go to a rexompTab (/rx-spawn).`;
 		case "setup":
 			return `rexomp setup: never write the repository (${inside.join(", ")}); rexomp's settings live in its config dir, changed with rexomp config set and project script set.`;
 		default:
-			return `rexomp ask: no code changes in the main checkout (${inside.join(", ")}). Write scratch files under /tmp; a code change needs a worker (/rx-spawn).`;
+			return `rexomp ask: no code changes in the main checkout (${inside.join(", ")}). Write scratch files under /tmp; a code change needs a rexompTab (/rx-spawn).`;
 	}
 }
 

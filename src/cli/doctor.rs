@@ -925,7 +925,7 @@ mod tests {
                 RejectedIntent {
                     reason: "slug taken".to_owned(),
                     rejected_at: 1_000,
-                    intent: json!({ "op": { "type": "WorkerSpawned" } }),
+                    intent: json!({ "op": { "type": "RexompTabSpawned" } }),
                 },
             )],
             last_error: Some("boom".to_owned()),
@@ -949,7 +949,7 @@ mod tests {
         let lines = fine.lines().join("\n");
         assert!(lines.contains("running (pid 9, v1.0.0"), "{lines}");
         assert!(lines.contains("pending     2, oldest 1m ago"), "{lines}");
-        assert!(lines.contains("WorkerSpawned: slug taken"), "{lines}");
+        assert!(lines.contains("RexompTabSpawned: slug taken"), "{lines}");
         assert!(lines.contains("last error  boom"), "{lines}");
         assert!(!lines.contains("core offline"));
         assert!(core(CoreProcessState::Offline, 0).problems().is_empty());

@@ -1,10 +1,10 @@
 ---
-description: Finish this rexomp worker - summary, ping master, remove worktree, close its tab
+description: Finish this rexompTab - summary, ping master, remove worktree, close its tab
 argument-hint: [success|cancelled|error]
 ---
-Wrap up this rexomp worker. Result given by the user (may be empty): $ARGUMENTS
+Wrap up this rexompTab. Result given by the user (may be empty): $ARGUMENTS
 
-1. Check with bash that `$REXOMP_ROLE` is `worker`. If not, stop and say `/rx-wrap` is only for rexomp workers.
+1. Check with bash that `$REXOMP_ROLE` is `rexomp_tab`. If not, stop and say `/rx-wrap` is only for rexompTabs.
 2. Check the work has landed the way this project delivers work (its rules and the brief say how: a merged PR, a push to the default branch, a local merge…). If the project uses PRs, run `gh pr view --json number,url,state`: never close a PR; an open PR blocks `success`; a PR closed without merge means `cancelled` or `error`.
 3. Pick the result: the user's value above if given (success, cancelled or error); otherwise `success` if the goal was achieved and the work has landed, `cancelled` if the user abandoned or redirected the goal, `error` if it could not be done.
 4. Write the summary in English with `rexomp memory put "summaries/$REXOMP_SLUG.md" --base none`, content on stdin (if it exists, `rexomp memory get` it first and pass its rev). First line: `Result: <result>`. Then at most 5 short paragraphs:
