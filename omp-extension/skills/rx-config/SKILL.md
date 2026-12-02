@@ -8,7 +8,8 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 
 ## Rules
 - Change only what the user asked. Show the change first when it is more than one value (for a script, the full text or a `diff -u`), and apply it when they agree; a request that names the value is that agreement.
-- Global by default (`~/.config/rexomp/config.toml`, shared with rexomp 0.x, whose tables are kept); `--project` for this project only (`~/.config/rexomp/projects/<project>/config.toml`). rexomp reads no config from the repo: never create a `.rexomp.toml` there (rexomp 0.x's file is ignored).
+- Global by default (`~/.config/rexomp/config.toml`, shared with rexomp 0.x, whose tables are kept); `--project` for this project only (`~/.config/rexomp/projects/<project>/config.toml`). `rexomp config` and `project script` write only these user files.
+- A shared project default may live in the repo's `.rexomp/` (`config.toml`, `init.sh`, `init-cleanup.sh`, `deploy.sh`, mirroring `~/.config/rexomp/projects/<project>/`): it is written with normal file edits by whoever changes the repo and committed like code; the user's files override it. Repo scripts run only after `rexomp trust`, which the user runs themselves in a terminal: an agent cannot, so tell them to. Never create a `.rexomp.toml` (rexomp 0.x's file is ignored).
 - Never write secrets: reference environment variables or files. The one exception is `plugins.issues.notion_token`, when the user prefers it to an env var (see Issues plugin).
 - Tell the user which file changed. New settings apply to agents and panes started afterwards; a running master keeps its prompt until it restarts.
 - omp's own config (`~/.omp`, model roles) is never edited: print the exact YAML lines for the user to add under `modelRoles:` (roles `rexomp`, `rexomp-worker`, `rexomp-ask`, `rexomp-setup`, `rexomp-dashboard`), or set `models.<role>` to a model omp knows.

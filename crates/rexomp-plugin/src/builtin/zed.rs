@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::api::{Context, InitCommand, Plugin, PluginError, method};
-use crate::builtin::scripts::INIT;
+use crate::builtin::scripts::{INIT, ScriptFiles};
 use crate::manifest::Manifest;
 
 pub const MANIFEST: &str = r#"
@@ -91,7 +91,7 @@ impl Zed {
 
     /// Zed's `create_worktree` tasks as one init script, unless the project has `init.sh`.
     fn init(&self, worker: &Value) -> Result<Vec<InitCommand>, String> {
-        if self.ctx.project_config().join(INIT).is_file() {
+        if ScriptFiles::of(&self.ctx).find(INIT).is_some() {
             return Ok(Vec::new());
         }
         let tasks: Vec<Value> = Self::read(&self.ctx.root.join(".zed").join("tasks.json"))?

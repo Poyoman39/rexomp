@@ -80,7 +80,12 @@ impl Sources {
 
     /// The file layers, in merge order; the global per-project tables live in the global file.
     pub fn file_layers(&self) -> Vec<Layer> {
-        let mut layers = vec![Layer::Global(self.global_file())];
+        let mut layers: Vec<Layer> = self
+            .project
+            .iter()
+            .map(|project| Layer::Repo(project.root.join(".rexomp").join("config.toml")))
+            .collect();
+        layers.push(Layer::Global(self.global_file()));
         if let Some(project) = &self.project {
             layers.push(Layer::ProjectDir(
                 self.config_home

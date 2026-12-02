@@ -91,7 +91,7 @@ Every section and sequence diagram is checked against these.
 | P7 | **Disabled means free.** | A plugin that is not enabled is not loaded, starts no process, shows no UI and needs no config. |
 | P8 | **Zero-config first run.** | `rexomp` in any git repo inside Rex works on defaults. Setup is optional and never in the launch path (§19). |
 | P9 | **No silent half-states.** | Every multi-step operation reports its pre-PONR refusal cleanly, reports its post-PONR failures one by one, and can be resumed (Spec §8 lessons 1, 5). |
-| P10 | **Rexomp never writes repo files**, except through workers' normal coding work in their own worktrees. | Memory, dashboard definitions, scripts, prompts, caches and state live in rexomp's config and state dirs. Rexomp never writes the repo's `.agents/`, `.zed/` or any other tracked or untracked repo file, and reads no config from the repo. The master and ask agents are guarded from writing the main checkout (§14.4). Repo files are only read. |
+| P10 | **Rexomp never writes repo files**, except through workers' normal coding work in their own worktrees. | Memory, dashboard definitions, user scripts, prompts, caches and state live in rexomp's config and state dirs. Rexomp never writes the repo's `.agents/`, `.zed/`, `.rexomp/` or any other tracked or untracked repo file. The repo's `.rexomp/` (shared project config and scripts, §12.3) is only read, and its scripts run only once the user trusts them. The master and ask agents are guarded from writing the main checkout (§14.4). Repo files are only read. |
 | P11 | **No recompilation for user customization, ever.** | Everything a user customizes is data or a runtime-loaded process, hot-reloaded: dashboard definitions, sources, actions, CLI and omp commands, hooks, personas, project scripts, prompts. The widget set and extension points in the binary are generic enough that new panels or integrations never need a Rust change. A request that cannot be expressed is reported as a feature request; no agent ever edits rexomp's source. Only rexomp's own contributors recompile. |
 
 ---
@@ -980,12 +980,20 @@ tests/                    dependency_rules.rs
 **Layers, in order, later wins:**
 
 1. built-in defaults;
-2. global `$XDG_CONFIG_HOME/rexomp/config.toml`;
-3. the global per-project table `[projects."<root path>"]` in the same file;
-4. project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`, `<project>` being the display name (§12.4);
-5. env `REXOMP_<SECTION>__<KEY>`.
+2. repo `<root>/.rexomp/config.toml`, the project's shared default (`<root>` the main checkout, label `repo`);
+3. global `$XDG_CONFIG_HOME/rexomp/config.toml`;
+4. the global per-project table `[projects."<root path>"]` in the same file;
+5. project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`, `<project>` being the display name (§12.4);
+6. env `REXOMP_<SECTION>__<KEY>`.
 
-There is no config file in the repo: settings are the user's, never the team's. rexomp 0.x's `<root>/.rexomp.toml` is ignored by rexomp.
+**Repo dir `<root>/.rexomp/`** mirrors the user's project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/`: `config.toml`, `init.sh`, `init-cleanup.sh`, `deploy.sh`, committed like code. The user's files override it: a user script, when present, replaces the repo one. A `projects` key in the repo file is ignored with a warning. rexomp 0.x's `<root>/.rexomp.toml` is ignored by rexomp. This reverses the earlier "no config in the repo" decision.
+
+**Trust for repo scripts:**
+
+- The repo `config.toml` always applies. Repo scripts never run until the user runs `rexomp trust`.
+- `rexomp trust` prints each repo script (path and content), asks `Trust these scripts? [y/N]` and on yes stores a sha256 of the repo scripts in the project's state dir (`trusted-scripts`). It needs stdin and stdout on a terminal, else it refuses, so an agent cannot trust on its own. It says so and exits 0 when there is nothing to trust or the scripts are already trusted.
+- Any change to a repo script changes the hash, so the user is asked again.
+- Spawn refuses, creating nothing, while the effective `init.sh` or `init-cleanup.sh` is an untrusted repo script. An untrusted repo `deploy.sh` is not run: the deploy panel says to run `rexomp trust`.
 
 **Merge rules:**
 
@@ -996,10 +1004,10 @@ There is no config file in the repo: settings are the user's, never the team's. 
 
 **Security:**
 
-- Every layer is the user's own (or their environment), so no layer can be used by a repository to make rexomp run code (§16.5).
+- The repo layer can set config values but cannot make rexomp run code without the user's trust: its scripts wait for `rexomp trust`, and plugins come only from the user's config dir (§16.5).
 - Missing config is never an error (P8).
 - An invalid value is ignored with its file, line and column, and the lower layers keep the key. A file that does not parse is skipped, or replaced by its last good version in a long-lived process. Reading is bounded by a 500 ms deadline, past which the defaults apply. A bad file never blocks a launch.
-- Rexomp writes the user's config only on request, through `rexomp config set|unset|undo`, `rexomp plugin enable|disable` and `rexomp project script set|rm|undo`, validated and with history.
+- Rexomp writes the user's config only on request, through `rexomp config set|unset|undo`, `rexomp plugin enable|disable` and `rexomp project script set|rm|undo`, validated and with history. These never write the repo's `.rexomp/`.
 
 **Sharing the file with rexomp 0.x**: the global file is the one rexomp 0.x read.
 
@@ -1603,7 +1611,7 @@ Hooks run in manifest-name order, sequentially, so their outcome is deterministi
 
 ### 16.5 Discovery, enabling, versioning
 
-- Search path: `$XDG_CONFIG_HOME/rexomp/plugins/<name>/plugin.toml`. Nothing is read from the repository, so a cloned repo cannot make rexomp run code.
+- Search path: `$XDG_CONFIG_HOME/rexomp/plugins/<name>/plugin.toml`. No plugin is read from the repository, and repo scripts (§12.3) run only after `rexomp trust`, so a cloned repo cannot make rexomp run code without the user's trust.
 - Built-ins:
   - `scripts` (deploy, init, init-cleanup);
   - `zed` (worktree location detection, `tasks.json` init source and task runner);
@@ -1923,7 +1931,7 @@ The dashboard (master band) and the Work pane (worker band) are **user-editable 
    - Every source is fetched in the background with a timeout and cached (`$STATE/cache/sources/`).
    - Panels render the cache, with a `stale` marker after a failure or after 2 × `every`.
 5. **Rendering rules from eclips stay** (§17.4): exact widths, no flicker (the diff renderer, drawing only on change), `unicode-width`, control characters stripped from all source data, btop look.
-6. **P10 holds.** Definitions and user scripts live in `$XDG_CONFIG_HOME/rexomp/`, never in the repo.
+6. **P10 holds.** Definitions live in `$XDG_CONFIG_HOME/rexomp/`, never in the repo.
 
 ### 18.2 Files and merge
 
@@ -2454,7 +2462,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-G2 | Open in editor, file, ticket, PR | 6 | ✅ `open`/`xdg-open` |
 | R-X1 | omp commands and skill, embedded | 5 | ✅ `-e` package |
 | R-X2 | Personas | 7 | ✅ data plus plugins |
-| R-C1 | Per-project config | 1 | ✅ layered; user-owned in `~/.config/rexomp/projects/<p>/` or the global file's per-project table, never in the repository |
+| R-C1 | Per-project config | 1 | ✅ layered; the repo's `.rexomp/` as shared default, overridden by the user's `~/.config/rexomp/projects/<p>/` or the global file's per-project table |
 | R-C2 | Config layering | 1 | ✅ new |
 | R-X3 | Button themes, icons, hover pointer | 6 | ✅ |
 | R-X4 | Screensaver | 6 | ✅ optional |

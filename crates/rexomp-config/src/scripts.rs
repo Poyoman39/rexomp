@@ -1,5 +1,5 @@
 //! Project scripts (§7.5, E-P1): `~/.config/rexomp/projects/<project>/<name>.sh`, written by
-//! `project script set` with history, never in the repository (P10).
+//! `project script set` with history; they override the repo's `.rexomp/<name>.sh`.
 
 use std::path::{Path, PathBuf};
 

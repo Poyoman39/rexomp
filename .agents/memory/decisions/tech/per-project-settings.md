@@ -1,6 +1,6 @@
 # Per-project settings
 
-Decided for rexomp (`docs/architecture.md` §12.3): per-project settings are layers of the merged configuration: the `[projects."<root path>"]` table of the global file and the file `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`. They deep-merge over the global settings, so a project sets only the keys it changes, and `plugins.enabled` turns modules on and off.
+Decided for rexomp (`docs/architecture.md` §12.3): per-project settings are layers of the merged configuration: the repo's `.rexomp/config.toml` (a shared default, below the user's layers), the `[projects."<root path>"]` table of the global file and the file `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`. They deep-merge over the global settings, so a project sets only the keys it changes, and `plugins.enabled` turns modules on and off.
 
 ## Superseded: rexomp 0.x
 

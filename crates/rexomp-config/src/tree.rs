@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Layer {
     Defaults,
+    Repo(PathBuf),
     Global(PathBuf),
     /// A `[projects."<key>"]` table of the global file.
     GlobalProject {
@@ -22,9 +23,10 @@ pub enum Layer {
 impl Layer {
     pub fn file(&self) -> Option<&Path> {
         match self {
-            Layer::Global(file) | Layer::GlobalProject { file, .. } | Layer::ProjectDir(file) => {
-                Some(file)
-            }
+            Layer::Repo(file)
+            | Layer::Global(file)
+            | Layer::GlobalProject { file, .. }
+            | Layer::ProjectDir(file) => Some(file),
             Layer::Defaults | Layer::Env(_) => None,
         }
     }
@@ -32,6 +34,7 @@ impl Layer {
     pub fn label(&self) -> &'static str {
         match self {
             Layer::Defaults => "defaults",
+            Layer::Repo(_) => "repo",
             Layer::Global(_) => "global",
             Layer::GlobalProject { .. } => "global project table",
             Layer::ProjectDir(_) => "project",

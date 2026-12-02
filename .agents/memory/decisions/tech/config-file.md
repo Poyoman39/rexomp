@@ -1,8 +1,10 @@
 # Configuration file
 
-Decided for rexomp (`docs/architecture.md` §12.3): configuration is layered TOML, merged in order, later wins: built-in defaults; `$XDG_CONFIG_HOME/rexomp/config.toml`; its `[projects."<root>"]` table; `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`; environment variables `REXOMP_<SECTION>__<KEY>`. Tables deep-merge, scalars and arrays replace, unknown keys warn once, and a missing file is never an error. Jonas decided there is no config file in the repo: no layer can come from a repository, and 0.x's `.rexomp.toml` is ignored by rexomp.
+Decided for rexomp (`docs/architecture.md` §12.3): configuration is layered TOML, merged in order, later wins: built-in defaults; the repo's `<root>/.rexomp/config.toml`, the project's shared default; `$XDG_CONFIG_HOME/rexomp/config.toml`; its `[projects."<root>"]` table; `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`; environment variables `REXOMP_<SECTION>__<KEY>`. Tables deep-merge, scalars and arrays replace, unknown keys warn once, and a missing file is never an error. The repo's `.rexomp/` mirrors the user's project dir (`config.toml` and the project scripts), and the user's files override it; its scripts need the user's trust ([`repo-script-trust.md`](repo-script-trust.md)). 0.x's `.rexomp.toml` is ignored by rexomp.
 
-An invalid value or file never blocks: the value or file is ignored with its location, and the lower layers apply. Rexomp writes the user's config only on request, through `rexomp config set|unset|undo`, `rexomp plugin enable|disable` and `rexomp project script set|rm|undo`, validated and with history. It shares the global file with rexomp 0.x and ignores the 0.x settings with a note.
+The repo layer reverses Jonas's earlier decision that there is no config file in the repo (no layer could come from a repository). Johan decided the reversal on 2026-12-02, with trust of repo scripts as the safeguard.
+
+An invalid value or file never blocks: the value or file is ignored with its location, and the lower layers apply. Rexomp writes the user's config only on request, through `rexomp config set|unset|undo`, `rexomp plugin enable|disable` and `rexomp project script set|rm|undo`, validated and with history; these never write the repo's `.rexomp/`. It shares the global file with rexomp 0.x and ignores the 0.x settings with a note.
 
 ## Superseded: rexomp 0.x
 

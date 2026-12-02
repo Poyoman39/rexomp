@@ -102,7 +102,7 @@ impl Context {
         self.state.join("plugins").join(plugin)
     }
 
-    /// `$XDG_CONFIG_HOME/rexomp/projects/<project>/`: project scripts live there.
+    /// `$XDG_CONFIG_HOME/rexomp/projects/<project>/`: the user's project scripts live there.
     pub fn project_config(&self) -> PathBuf {
         self.config.join("projects").join(&self.project)
     }
