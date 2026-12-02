@@ -135,7 +135,7 @@ Every section and sequence diagram is checked against these.
 
 | Item | Fate | Reference |
 |---|---|---|
-| Roles master, rexompTab and ask, each an exec'd omp with its own prompt and config | **Keep** | Spec §2 |
+| Roles master, rexompTab and ask, each an omp with its own prompt and config (exec'd, except the master, which runs omp as a child and closes the panes opened beside it when omp exits) | **Keep** | Spec §2 |
 | Gate: the extension does nothing without its role env | **Keep**, with `REXOMP_*` variables | Spec §5.2 |
 | Ping delivery: claim by rename, watch plus 15 s sweep, first ping starts a turn and the rest are follow-ups | **Keep**, extended to several masters (§6.4) | Spec §5.2, lesson 11 |
 | Subagent view panes keyed by session id; `advisor` excluded | **Keep** | Spec §5.2, lesson 18 |
@@ -293,7 +293,7 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 | Path | Budget | How it is met |
 |---|---|---|
 | `rexomp` when a session for the project exists → app shows it | 100 ms | Read `masters.json` from disk, `rex session inspect`, then `rex -C <app> do session.select`. No core. |
-| `rexomp` → `exec omp` in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written. Renames and the dashboard band are effects done by the core, or by a detached helper when the core is down. |
+| `rexomp` → omp as a child in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written. Renames and the dashboard band are effects done by the core, or by a detached helper when the core is down. |
 | Dashboard band visible after master launch | 500 ms | Core layout step. Core down: a detached helper runs the split and queues the pane row. |
 | `rexomp spawn` returns | 500 ms + `git worktree add` + fetch (capped at 3 s) | Effects (worktree, tab) in the client, state as intents; init runs in its own pane |
 | Append an intent | 5 ms | tmp + `fsync` + `link()`; `intents.kick` is fire-and-forget. **Measured in phase 4: about 8 ms** (15 ms for the whole CLI, minus about 7 ms of process start), over budget because of the file and directory `fsync`s; accepted for now |
@@ -664,9 +664,11 @@ sequenceDiagram
     CLI--)Core: intents.kick + ensure_band (fire and forget)
   end
   CLI->>FS: ensure launch package (version-hashed dir exists?)
-  CLI->>Omp: exec omp -e <pkg> --append-system-prompt <master.md> [--resume f]
+  CLI->>Omp: run omp -e <pkg> --append-system-prompt <master.md> [--resume f] as a child
   Note over Omp: silent start, ext session_start → master.attach, sweep inbox
   Core->>Rex: rename session/window, split dashboard band (async)
+  Omp-->>CLI: exit
+  CLI->>Rex: close the panes anchored to the master pane, print the `rexomp resume` hint
 ```
 
 ### 10.2 /rx-spawn rexompTab with init

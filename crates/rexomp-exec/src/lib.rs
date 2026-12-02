@@ -110,6 +110,28 @@ impl Foreground {
     }
 }
 
+pub struct Attached;
+
+impl Attached {
+    pub fn status(command: &mut Command) -> io::Result<std::process::ExitStatus> {
+        let mut child = command.spawn()?;
+        // SAFETY: plain signal(2) calls on this process's own dispositions.
+        let (int, quit) = unsafe {
+            (
+                libc::signal(libc::SIGINT, libc::SIG_IGN),
+                libc::signal(libc::SIGQUIT, libc::SIG_IGN),
+            )
+        };
+        let status = child.wait();
+        // SAFETY: restores the dispositions saved above.
+        unsafe {
+            libc::signal(libc::SIGINT, int);
+            libc::signal(libc::SIGQUIT, quit);
+        }
+        status
+    }
+}
+
 pub struct Detached;
 
 impl Detached {
