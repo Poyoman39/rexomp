@@ -236,7 +236,13 @@ impl Loop {
             let saver = idle.running();
             #[cfg(not(feature = "screensaver"))]
             let saver = false;
-            if dirty && !saver {
+            let pending = (dirty && !saver).then(|| rx.try_recv().ok()).flatten();
+            let motion_pending = matches!(
+                &pending,
+                Some(Msg::Input(Event::Mouse(mouse)))
+                    if matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Drag(MouseButton::Left))
+            );
+            if dirty && !saver && !motion_pending {
                 terminal
                     .draw(|frame| self.dash.render(frame.area(), frame.buffer_mut(), now_ms()))?;
                 dirty = false;
@@ -248,7 +254,7 @@ impl Loop {
             let wait = idle.wait(next_tick);
             #[cfg(not(feature = "screensaver"))]
             let wait = next_tick.saturating_duration_since(Instant::now());
-            let msg = match rx.recv_timeout(wait) {
+            let msg = match pending.map_or_else(|| rx.recv_timeout(wait), Ok) {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => {
                     if Instant::now() >= next_tick {
