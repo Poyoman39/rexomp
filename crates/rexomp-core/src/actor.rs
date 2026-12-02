@@ -356,7 +356,7 @@ impl Loop<'_> {
             let next_poll = self
                 .scheduler
                 .as_mut()
-                .and_then(|scheduler| scheduler.tick(Instant::now()));
+                .and_then(|scheduler| scheduler.tick(Instant::now(), state.session_started_at()));
             let wait = if backoff.is_zero() {
                 SWEEP
                     .saturating_sub(last_sweep.elapsed())

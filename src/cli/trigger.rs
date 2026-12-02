@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use rexomp_config::triggers::TriggerFiles;
 use rexomp_core::scheduler::TriggerSetup;
+use rexomp_memory::Kit;
 use rexomp_store::clock::{Millis, SystemClock};
+use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
 use rexomp_store::triggers::TriggerRecord;
 use serde::Serialize;
@@ -57,8 +59,10 @@ pub struct Listed {
     pub every: String,
     pub file: String,
     pub last_run_ms: Option<u64>,
+    pub next_run_ms: Option<u64>,
     pub last_error: Option<String>,
     pub seen: Option<usize>,
+    pub fired: u64,
 }
 
 #[derive(Serialize)]
@@ -90,7 +94,7 @@ impl TriggerCli {
         TriggerFiles::new(&session.config_home.join("rexomp"), &session.project)
     }
 
-    pub fn listing(config_dir: &Path, project: &str, dir: &StateDir) -> Listing {
+    pub fn listing(config_dir: &Path, project: &str, dir: &StateDir, session: u64) -> Listing {
         let loaded = TriggerFiles::new(config_dir, project).load();
         Listing {
             triggers: loaded
@@ -98,14 +102,16 @@ impl TriggerCli {
                 .into_iter()
                 .map(|defined| {
                     let record = TriggerRecord::read(dir, &defined.trigger.id);
+                    let every =
+                        u64::try_from(defined.trigger.every.as_millis()).unwrap_or(u64::MAX);
                     Listed {
                         source: defined.trigger.source.name(),
                         action: defined.trigger.action.name(),
-                        every: Shared::age(
-                            u64::try_from(defined.trigger.every.as_millis()).unwrap_or(u64::MAX),
-                        ),
+                        every: Shared::age(every),
                         file: defined.file.display().to_string(),
+                        fired: record.fired_in(session),
                         last_run_ms: record.last_run_ms,
+                        next_run_ms: record.last_run_ms.map(|last| last.saturating_add(every)),
                         last_error: record.last_error,
                         seen: record.seen.map(|seen| seen.len()),
                         id: defined.trigger.id,
@@ -171,6 +177,9 @@ pub fn run(args: Args) -> ExitCode {
                 &session.config_home.join("rexomp"),
                 &session.project,
                 &session.dir,
+                Overlay::read(&session.dir, &Kit)
+                    .map(|overlay| overlay.state.session_started_at())
+                    .unwrap_or(0),
             );
             if json {
                 println!(

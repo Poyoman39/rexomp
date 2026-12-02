@@ -82,7 +82,7 @@ impl Scheduler {
             .collect()
     }
 
-    pub fn tick(&mut self, now: Instant) -> Option<Duration> {
+    pub fn tick(&mut self, now: Instant, session: u64) -> Option<Duration> {
         let is_due = |trigger: &Trigger| self.due.get(&trigger.id).is_none_or(|at| *at <= now);
         let started: BTreeMap<String, JoinHandle<()>> = self
             .triggers
@@ -93,7 +93,12 @@ impl Scheduler {
                     .get(&trigger.id)
                     .is_none_or(JoinHandle::is_finished)
             })
-            .map(|trigger| (trigger.id.clone(), self.poller.spawn(trigger.clone())))
+            .map(|trigger| {
+                (
+                    trigger.id.clone(),
+                    self.poller.spawn(trigger.clone(), session),
+                )
+            })
             .collect();
         let due: BTreeMap<String, Instant> = self
             .triggers
@@ -122,23 +127,21 @@ impl Scheduler {
 }
 
 impl Poller {
-    fn spawn(self: &Arc<Poller>, trigger: Trigger) -> JoinHandle<()> {
+    fn spawn(self: &Arc<Poller>, trigger: Trigger, session: u64) -> JoinHandle<()> {
         let poller = Arc::clone(self);
-        thread::spawn(move || poller.poll(&trigger))
+        thread::spawn(move || poller.poll(&trigger, session))
     }
 
-    fn poll(&self, trigger: &Trigger) {
+    fn poll(&self, trigger: &Trigger, session: u64) {
         let record = TriggerRecord::read(&self.dir, &trigger.id);
         let now = SystemClock.millis();
+        let base = record.fired_in(session);
         let next = match self.fetch(trigger.source) {
             Ok(events) => {
                 let (fresh, seen) = trigger::sift(record.seen.as_deref(), events);
                 let failures = self.post(trigger, &fresh, now);
-                tracing::info!(
-                    trigger = %trigger.id,
-                    posted = fresh.len() - failures.len(),
-                    "trigger polled"
-                );
+                let posted = fresh.len() - failures.len();
+                tracing::info!(trigger = %trigger.id, posted, "trigger polled");
                 TriggerRecord {
                     seen: Some(
                         seen.into_iter()
@@ -150,6 +153,8 @@ impl Poller {
                         .values()
                         .next()
                         .map(|error| format!("inbox: {error}")),
+                    fired: base + u64::try_from(posted).unwrap_or(u64::MAX),
+                    fired_since: session,
                     ..record
                 }
             }
@@ -158,6 +163,8 @@ impl Poller {
                 TriggerRecord {
                     last_run_ms: Some(now),
                     last_error: Some(error),
+                    fired: base,
+                    fired_since: session,
                     ..record
                 }
             }

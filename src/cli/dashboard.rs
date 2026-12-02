@@ -1356,8 +1356,10 @@ impl DashHost {
                 "every": listed.every,
                 "file": listed.file,
                 "last_run": listed.last_run_ms,
+                "next_run": listed.next_run_ms,
                 "error": listed.last_error,
                 "seen": listed.seen,
+                "fired": listed.fired,
             })
         });
         let errors = listing.errors.into_iter().map(|broken| {
@@ -2361,6 +2363,7 @@ impl Host for DashHost {
                 &self.config_dir,
                 &self.project,
                 &self.dir,
+                self.state()?.session_started_at(),
             ))),
             "rexomp_tab.task" => self.rexomp_tab_task(),
             "agent.todo" => self.todo(),
@@ -2737,8 +2740,10 @@ mod tests {
                 every: "2m".to_owned(),
                 file: "triggers/pr-reviews.toml".to_owned(),
                 last_run_ms: Some(42),
+                next_run_ms: Some(120_042),
                 last_error: Some("gh: timed out".to_owned()),
                 seen: Some(3),
+                fired: 2,
             }],
             errors: vec![Broken {
                 id: "slack".to_owned(),
@@ -2756,7 +2761,7 @@ mod tests {
             [
                 serde_json::json!({
                     "id": "pr-reviews", "source": "builtin:github.pr_review", "action": "spawn", "every": "2m",
-                    "file": "triggers/pr-reviews.toml", "last_run": 42, "error": "gh: timed out", "seen": 3,
+                    "file": "triggers/pr-reviews.toml", "last_run": 42, "next_run": 120_042, "error": "gh: timed out", "seen": 3, "fired": 2,
                 }),
                 serde_json::json!({ "id": "slack", "file": "triggers/slack.toml", "error": "unknown source" }),
             ]

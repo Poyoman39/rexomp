@@ -21,6 +21,16 @@ pub struct State {
     pub done: BTreeMap<String, BTreeMap<String, String>>,
 }
 
+impl State {
+    pub fn session_started_at(&self) -> u64 {
+        self.masters
+            .iter()
+            .map(|master| master.started_at)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 /// One state file. Every op touches exactly one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Doc {

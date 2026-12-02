@@ -17,9 +17,9 @@ pub trait Vars {
 pub struct Format;
 
 impl Format {
-    pub const NAMES: [&'static str; 16] = [
-        "age", "ago", "time", "hm", "date", "pct", "bytes", "upper", "lower", "icon", "pr_state",
-        "model", "count", "json", "ci", "reset",
+    pub const NAMES: [&'static str; 17] = [
+        "age", "ago", "in", "time", "hm", "date", "pct", "bytes", "upper", "lower", "icon",
+        "pr_state", "model", "count", "json", "ci", "reset",
     ];
 
     /// Whether `spec` names a format: a known name, `trunc:N`, `join:SEP` or a `#{}` pattern.
@@ -38,6 +38,9 @@ impl Format {
             "age" => Self::number(value).map_or(text, |secs| Self::duration(secs.max(0.0) as u64)),
             "ago" => Self::number(value).map_or(text, |ms| {
                 Self::duration(now_ms.saturating_sub(ms as u64) / 1000)
+            }),
+            "in" => Self::number(value).map_or(text, |ms| {
+                Self::duration((ms as u64).saturating_sub(now_ms) / 1000)
             }),
             "time" => Self::local(value, "%H:%M:%S"),
             "hm" => Self::local(value, "%H:%M"),
@@ -345,6 +348,7 @@ mod tests {
         assert_eq!(Format::apply("#{}", &json!(42), 0), "#42");
         assert_eq!(Format::apply("trunc:4", &json!("abcdef"), 0), "abc…");
         assert_eq!(Format::apply("ago", &json!(940_000), 1_000_000), "1m");
+        assert_eq!(Format::apply("in", &json!(1_120_000), 1_000_000), "2m");
         assert_eq!(Format::apply("ci", &json!("running"), 0), "◐");
     }
 

@@ -18,6 +18,10 @@ pub struct TriggerRecord {
     pub last_run_ms: Option<u64>,
     #[serde(default)]
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub fired: u64,
+    #[serde(default)]
+    pub fired_since: u64,
 }
 
 impl Default for TriggerRecord {
@@ -27,11 +31,21 @@ impl Default for TriggerRecord {
             seen: None,
             last_run_ms: None,
             last_error: None,
+            fired: 0,
+            fired_since: 0,
         }
     }
 }
 
 impl TriggerRecord {
+    pub fn fired_in(&self, session: u64) -> u64 {
+        if self.fired_since == session {
+            self.fired
+        } else {
+            0
+        }
+    }
+
     pub fn file(dir: &StateDir, id: &str) -> PathBuf {
         dir.triggers().join(format!("{id}.json"))
     }
