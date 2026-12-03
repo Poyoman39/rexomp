@@ -57,6 +57,12 @@ impl Axo {
 
 impl Updater for Axo {
     fn receipt(&mut self) -> Receipt {
+        let homebrew = std::env::current_exe()
+            .and_then(std::fs::canonicalize)
+            .is_ok_and(|exe| exe.to_string_lossy().contains("/Cellar/rexomp/"));
+        if homebrew {
+            return Receipt::Homebrew;
+        }
         match self.inner.load_receipt() {
             Ok(_) => {}
             Err(AxoupdateError::NoReceipt { .. }) => return Receipt::Missing,
@@ -130,6 +136,12 @@ impl UpdateCli {
                 ),
                 &running,
             ),
+            Ok(Outcome::Homebrew) => {
+                println!(
+                    "rexomp was installed with Homebrew. Update it with:\n  brew upgrade poyoman39/tap/rexomp"
+                );
+                ExitCode::SUCCESS
+            }
             Err(error) => {
                 eprintln!("rexomp: update failed: {error}");
                 ExitCode::FAILURE
@@ -181,6 +193,7 @@ impl UpdateCli {
             Ok(Outcome::OtherReceipt { prefix }) => {
                 format!("the receipt points to {prefix}: not updating")
             }
+            Ok(Outcome::Homebrew) => "installed with Homebrew: not updating".to_owned(),
             Err(error) => format!("update failed: {error}"),
         };
         println!("[{started}] {line}");

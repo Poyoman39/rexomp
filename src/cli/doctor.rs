@@ -80,7 +80,7 @@ pub struct Tool {
 #[derive(Serialize)]
 pub struct Update {
     /// `release`: the installer's receipt, it updates itself; `dev`: a cargo or dev install;
-    /// `other`: the receipt belongs to another copy.
+    /// `other`: the receipt belongs to another copy; `homebrew`: brew installed it, `brew upgrade` updates it.
     pub install: &'static str,
     pub receipt_prefix: Option<String>,
     pub channel: &'static str,
@@ -360,11 +360,14 @@ impl Doctor {
             Receipt::Ours => ("release", None),
             Receipt::Missing => ("dev", None),
             Receipt::Other { prefix } => ("other", Some(prefix)),
+            Receipt::Homebrew => ("homebrew", None),
         };
         let off_by = if !auto_config {
             Some("update.auto = false")
         } else if no_update_env {
             Some("REXOMP_NO_UPDATE")
+        } else if install == "homebrew" {
+            Some("installed with Homebrew")
         } else if install != "release" {
             Some("no install receipt for this binary")
         } else {
@@ -660,6 +663,7 @@ impl Report {
         ));
         let install = match (self.update.install, &self.update.receipt_prefix) {
             ("release", _) => "release install".to_owned(),
+            ("homebrew", _) => "Homebrew install".to_owned(),
             (_, Some(prefix)) => format!("receipt of another copy ({prefix})"),
             _ => "dev or cargo install (no receipt)".to_owned(),
         };
@@ -938,6 +942,11 @@ mod tests {
         assert_eq!(dev.install, "dev");
         assert!(!dev.auto);
         assert_eq!(dev.last_check.as_deref(), Some("[t] up to date"));
+        let brew = Doctor::update(Receipt::Homebrew, true, false, None);
+        assert_eq!(
+            (brew.install, brew.off_by),
+            ("homebrew", Some("installed with Homebrew"))
+        );
         assert_eq!(
             Doctor::update(Receipt::Ours, false, true, None).off_by,
             Some("update.auto = false")

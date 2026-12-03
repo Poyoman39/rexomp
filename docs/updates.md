@@ -26,6 +26,7 @@ rexomp updates itself when it was installed with the official installer. It neve
 
 - **No install receipt** (installed with `cargo install`, or a dev build): rexomp does not update itself, and `rexomp update` prints the installer line to reinstall.
 - **The receipt belongs to another copy** of rexomp: rexomp says so once and does not update. Reinstall with the line it prints.
+- **Installed with Homebrew**: rexomp does not update itself; update it with `brew upgrade poyoman39/tap/rexomp`.
 
 A release candidate's installer line names its own release, because GitHub's "latest" never points at a pre-release:
 

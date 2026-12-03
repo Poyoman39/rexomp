@@ -63,6 +63,50 @@ case "$version" in
 *)
   gh release create "$tag" --title "$tag" --notes-file "$body" $files
   installer="https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh"
+  tap=$(mktemp -d)
+  gh repo clone Poyoman39/homebrew-tap "$tap" -- -q
+  sha() { cut -d ' ' -f 1 "target/distrib/rexomp-$1.tar.xz.sha256"; }
+  base="https://github.com/Poyoman39/rexomp/releases/download/$tag"
+  cat > "$tap/Formula/rexomp.rb" <<EOF
+class Rexomp < Formula
+  desc "Orchestrate oh-my-pi coding agents in Rex terminal panes"
+  homepage "https://github.com/Poyoman39/rexomp"
+  license "LGPL-3.0-only"
+
+  on_macos do
+    on_arm do
+      url "$base/rexomp-aarch64-apple-darwin.tar.xz"
+      sha256 "$(sha aarch64-apple-darwin)"
+    end
+    on_intel do
+      url "$base/rexomp-x86_64-apple-darwin.tar.xz"
+      sha256 "$(sha x86_64-apple-darwin)"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "$base/rexomp-aarch64-unknown-linux-gnu.tar.xz"
+      sha256 "$(sha aarch64-unknown-linux-gnu)"
+    end
+    on_intel do
+      url "$base/rexomp-x86_64-unknown-linux-gnu.tar.xz"
+      sha256 "$(sha x86_64-unknown-linux-gnu)"
+    end
+  end
+
+  def install
+    bin.install "rexomp"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/rexomp --version")
+  end
+end
+EOF
+  git -C "$tap" commit -qam "rexomp $version"
+  git -C "$tap" push -q origin main
+  rm -rf "$tap"
   ;;
 esac
 

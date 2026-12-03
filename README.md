@@ -21,6 +21,13 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releas
 
 The installer puts `rexomp` in `~/.cargo/bin`, and also installs [omp](https://github.com/can1357/oh-my-pi) if it is missing, and [Rex](https://www.superlogical.com/rex/docs) on Linux. Rexomp then keeps itself up to date: see [Updates](docs/updates.md).
 
+Or with Homebrew (it updates with `brew upgrade`, not by itself):
+
+```sh
+brew trust poyoman39/tap
+brew install poyoman39/tap/rexomp
+```
+
 Installing from a checkout: [Development](docs/development.md).
 
 ## What it looks like
