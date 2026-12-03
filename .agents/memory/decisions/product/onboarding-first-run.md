@@ -2,7 +2,7 @@
 
 Decided: the first launch (no `seen` in `$XDG_CONFIG_HOME/rexomp/setup.toml`) opens the master directly on defaults (built-in dashboard, no templates installed), shows one display-only notice offering `rexomp onboard --pane`, and records `seen` as the current version (`docs/architecture.md` §19). Onboarding is never in the launch path; `rexomp onboard [--pane]` runs the TUI below. Why: simple by default, depth on demand: a calm first screen, depth opt-in.
 
-The steps are `settings` (scalar config keys, after detection), `templates` (built-in dashboard templates with a live preview) and `theme` (`ui.color_theme` and `ui.panel_colors`, applied live over a dashboard preview, saved on Enter or Continue, restored on `q` or `s`). `s` skips everything; `q` or Esc stops for later, keeps the finished steps, and the next `rexomp onboard` resumes at the first unfinished one.
+The steps are `settings` (scalar config keys, after detection), `templates` (built-in dashboard templates with a live preview) and `theme` (`ui.color_theme`, `ui.panel_colors` and `ui.button_style` (two-tone or left-bar), applied live over a dashboard preview, saved on Enter or Continue, restored on `q` or `s`). `s` skips everything; `q` or Esc stops for later, keeps the finished steps, and the next `rexomp onboard` resumes at the first unfinished one.
 
 The `settings` step shows the selected key's schema description (and an Enum's values) as a dim line under the list; Zed's user `tasks.json` under `$XDG_CONFIG_HOME/zed/` is suggested for `worktree.tasks.zed_tasks`.
 

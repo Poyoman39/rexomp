@@ -23,44 +23,14 @@ fn button(style: ButtonStyle, icons: bool, state: State) -> Buffer {
 fn every_design_puts_its_icon_label_and_key_where_the_sheet_shows() {
     let cases = [
         (
-            ButtonStyle::TopIcon,
+            ButtonStyle::LeftBar,
             true,
-            "╭─ \u{f408} ────────────╮\n│    Open PR     │\n╰──────────── p ─╯\n",
+            "▌────────────────╮\n▌ \u{f408}   Open PR p  │\n▌────────────────╯\n",
         ),
         (
-            ButtonStyle::TopIcon,
+            ButtonStyle::LeftBar,
             false,
-            "╭─ p ────────────╮\n│    Open PR     │\n╰────────────────╯\n",
-        ),
-        (
-            ButtonStyle::Outline,
-            true,
-            "╭──────────── p ─╮\n│   \u{f408}  Open PR   │\n╰────────────────╯\n",
-        ),
-        (
-            ButtonStyle::Outline,
-            false,
-            "╭────────────────╮\n│   p  Open PR   │\n╰────────────────╯\n",
-        ),
-        (
-            ButtonStyle::Pill,
-            true,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█\u{f408}   Open PR    p█\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
-        ),
-        (
-            ButtonStyle::Pill,
-            false,
-            "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█p     Open PR   █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
-        ),
-        (
-            ButtonStyle::Notch,
-            true,
-            "█  ──────────────╮\n█\u{f408}    Open PR    │\n█  ────────── p ─╯\n",
-        ),
-        (
-            ButtonStyle::Notch,
-            false,
-            "█  ──────────────╮\n█p    Open PR    │\n█  ──────────────╯\n",
+            "▌────────────────╮\n▌ p    Open PR   │\n▌────────────────╯\n",
         ),
         (
             ButtonStyle::TwoTone,
@@ -98,11 +68,9 @@ fn every_state_of_every_design_looks_different_in_the_same_place() {
                     State::NAMES[i]
                 );
                 for (j, b) in looks.iter().enumerate().skip(i + 1) {
-                    let zero_x_focus = style == ButtonStyle::Outline
-                        && (State::NAMES[i], State::NAMES[j]) == ("hover", "selected");
-                    assert_eq!(
-                        a == b,
-                        zero_x_focus,
+                    assert_ne!(
+                        a,
+                        b,
                         "{} icons={icons}: {} and {}",
                         style.name(),
                         State::NAMES[i],
@@ -207,13 +175,15 @@ fn a_bar_on_one_line_keeps_natural_widths_and_one_wider_than_the_bar_is_left_out
 }
 
 #[test]
-fn outline_fills_with_its_kind_color_on_hover_and_disabled_buttons_dim_it() {
-    let green = Color::Rgb(47, 167, 77);
-    let hover = button(ButtonStyle::Outline, true, State::named("hover"));
-    assert_eq!(hover[(8, 1)].bg, green);
-    let normal = button(ButtonStyle::Outline, true, State::default());
-    assert_eq!(normal[(0, 0)].fg, green);
-    assert_eq!(normal[(8, 1)].bg, Color::Reset);
+fn a_left_bar_paints_its_bar_in_the_kind_color_and_disabled_buttons_dim_it() {
+    let (red, green, blue) = Theme::button_kind("pr").unwrap().rgb;
+    let color = Color::Rgb(red, green, blue);
+    let normal = button(ButtonStyle::LeftBar, true, State::default());
+    assert!((0..3).all(|y| normal[(0, y)].symbol() == "▌" && normal[(0, y)].fg == color));
+    assert!(
+        (0..3).all(|y| [0, 17].iter().all(|&x| normal[(x, y)].bg == Color::Reset)),
+        "left-bar paints an edge background"
+    );
     for style in ButtonStyle::ALL {
         let disabled = button(style, true, State::named("disabled"));
         let colored = disabled.content.iter().any(|cell| {
@@ -241,18 +211,22 @@ fn styles_come_from_the_config_and_an_unknown_one_warns_and_falls_back() {
             icons: false
         }
     );
-    assert!(warning.is_some_and(|w| w.contains("\"rounded\"") && w.contains("notch")));
+    assert!(warning.is_some_and(|w| w.contains("\"rounded\"") && w.contains("left-bar")));
 }
 
 #[test]
 fn the_demo_shows_every_design_in_every_state_and_marks_the_one_in_use() {
-    let text = plain(&demo(true, Some(ButtonStyle::Notch)));
+    let text = plain(&demo(true, Some(ButtonStyle::LeftBar)));
     for (i, style) in ButtonStyle::ALL.into_iter().enumerate() {
         assert!(
             text.contains(&format!("{} — {}:", i + 1, style.name())),
             "{text}"
         );
     }
-    assert!(text.contains("notch: outline with a colored left notch holding the icon  ← in use"));
+    assert!(
+        text.contains(
+            "left-bar: thin rounded outline with a colored bar on the left edge  ← in use"
+        )
+    );
     assert!(text.contains("normal · hover · selected · pressed · disabled"));
 }

@@ -16,7 +16,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use semver::Version;
 
-use crate::button::{self, Face, Look, State};
+use crate::button::{self, ButtonStyle, Face, Look, State};
 use crate::dashboard::Dashboard;
 use crate::shell::{drain_events, now_ms, show_pointer};
 use crate::templates::{PanelTemplate, TEMPLATES};
@@ -186,7 +186,7 @@ const STEPS: [Step; 3] = [
             if wizard.theme_settings.is_empty() {
                 0
             } else {
-                RAINBOW_ROW + 2
+                STYLE_ROW + 2
             }
         },
         press: Wizard::press_theme,
@@ -218,9 +218,19 @@ enum Action {
     OpenSetup,
 }
 
-const THEME_KEYS: [&str; 2] = ["ui.color_theme", "ui.panel_colors"];
+const THEME_KEYS: [&str; 3] = ["ui.color_theme", "ui.panel_colors", "ui.button_style"];
 
 const RAINBOW_ROW: usize = COLOR_THEMES.len();
+
+const STYLE_ROW: usize = RAINBOW_ROW + 1;
+
+fn get_next_style(style: ButtonStyle) -> ButtonStyle {
+    let index = ButtonStyle::ALL
+        .iter()
+        .position(|each| *each == style)
+        .unwrap_or(0);
+    ButtonStyle::ALL[(index + 1) % ButtonStyle::ALL.len()]
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Palette {
@@ -681,6 +691,13 @@ impl Wizard {
                 self.palette.apply();
                 None
             }
+            KeyCode::Char(' ') if self.cursor == STYLE_ROW => {
+                self.look = Look {
+                    style: get_next_style(self.look.style),
+                    ..self.look
+                };
+                None
+            }
             KeyCode::Enter => self.save_theme(host),
             _ => None,
         }
@@ -690,6 +707,7 @@ impl Wizard {
         let values = [
             COLOR_THEMES[self.palette.preset],
             PANEL_COLORS[usize::from(self.palette.rainbow)],
+            self.look.style.name(),
         ];
         let results: Vec<Result<String, String>> = THEME_KEYS
             .iter()
@@ -699,8 +717,8 @@ impl Wizard {
         let saved = results.iter().all(Result::is_ok);
         self.status = results.into_iter().find(Result::is_err).or_else(|| {
             Some(Ok(format!(
-                "color theme {} · panel colors {}",
-                values[0], values[1]
+                "color theme {} · panel colors {} · button style {}",
+                values[0], values[1], values[2]
             )))
         });
         if saved {
@@ -1137,6 +1155,15 @@ impl Wizard {
                     ),
                 ],
             }))
+            .chain(iter::once(Line {
+                spans: vec![
+                    to_marker(self.cursor == STYLE_ROW),
+                    (
+                        format!("button style  {}", self.look.style.name()),
+                        Style::default(),
+                    ),
+                ],
+            }))
             .collect();
         let left = get_left_width(&lines, area);
         let list = Rect {
@@ -1147,16 +1174,11 @@ impl Wizard {
         let shown = u16::try_from(lines.len()).map_or(list.height, |rows| rows.min(list.height));
         draw_rows(
             lines.into_iter(),
-            get_offset(self.cursor.min(RAINBOW_ROW), list.height),
+            get_offset(self.cursor.min(STYLE_ROW), list.height),
             list,
             buf,
         );
-        self.draw_continue(
-            area,
-            list.y + shown + 1,
-            self.cursor == RAINBOW_ROW + 1,
-            buf,
-        );
+        self.draw_continue(area, list.y + shown + 1, self.cursor == STYLE_ROW + 1, buf);
         let template = self.get_theme_template();
         self.draw_side(area, left, template, "Preview on sample data", buf, now);
     }
@@ -1221,9 +1243,11 @@ impl Wizard {
             });
         }
         let pointer = self.pointer;
+        let look = self.look;
         match self.preview.as_mut().map(|preview| &mut preview.dashboard) {
             Some(Ok(dashboard)) => {
                 dashboard.hover = pointer;
+                dashboard.look = look;
                 dashboard.render(area, buf, now);
             }
             Some(Err(message)) => Line {
