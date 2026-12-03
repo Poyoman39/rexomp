@@ -2168,13 +2168,23 @@ impl Dashboard {
             ..inner
         });
         let placed = button::place(bar, &widths);
-        let rects = [
-            placed.first().copied().flatten(),
-            placed.get(1).copied().flatten().map(|rect| Rect {
-                x: bar.right().saturating_sub(rect.width).max(rect.x),
-                ..rect
-            }),
-        ];
+        let rects = match (placed.first().copied().flatten(), placed.get(1).copied().flatten()) {
+            (Some(yes), Some(no)) if yes.y == no.y => {
+                let free = bar.width.saturating_sub(yes.width.saturating_add(no.width));
+                let yes = Rect {
+                    x: bar.x.saturating_add(free / 4),
+                    ..yes
+                };
+                [
+                    Some(yes),
+                    Some(Rect {
+                        x: yes.right().saturating_add(free / 2),
+                        ..no
+                    }),
+                ]
+            }
+            (yes, no) => [yes, no],
+        };
         choices.map(|(index, key, label, kind)| {
             let rect = rects.get(index).copied().flatten().unwrap_or_default();
             let face = Face {
