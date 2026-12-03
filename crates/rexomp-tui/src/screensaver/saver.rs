@@ -44,6 +44,7 @@ enum Phase {
     Tired,
     Asleep(u16),
     Nibble(u8),
+    Throw(u8),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -112,6 +113,7 @@ pub struct Saver {
     loot: Option<(String, Color)>,
     pistache_line: usize,
     eclips_line: usize,
+    stomach: Vec<(String, Color)>,
 }
 
 const CREAM: Color = Color::Rgb(255, 246, 220);
@@ -203,24 +205,28 @@ fn eclips_pose(x: i32, y: i32, right: bool, frame: usize) -> Pose {
     }
 }
 
+const MOUND_LETTERS: &str = "pistachejavamooncat";
+
+const MOUND_COLORS: [Color; 3] = [
+    Color::Rgb(TEXT.0, TEXT.1, TEXT.2),
+    Color::Rgb(240, 198, 116),
+    Color::Rgb(138, 190, 183),
+];
+
+fn to_mound_letter(index: usize) -> (String, Color) {
+    let letters = MOUND_LETTERS.as_bytes();
+    (
+        char::from(letters[index % letters.len()]).to_string(),
+        MOUND_COLORS[index % MOUND_COLORS.len()],
+    )
+}
+
 fn mound(width: u16) -> Vec<Vec<(String, Color)>> {
     let center = i32::from(width) / 2;
-    let letters = "pistachejavamooncat".chars().collect::<Vec<_>>();
-    let colors = [
-        Color::Rgb(TEXT.0, TEXT.1, TEXT.2),
-        Color::Rgb(240, 198, 116),
-        Color::Rgb(138, 190, 183),
-    ];
     (0..i32::from(width))
         .map(|column| {
             (0..4 - (column - center).abs() / 3)
-                .map(|level| {
-                    let index = usize::try_from(column * 7 + level * 3).unwrap_or(0);
-                    (
-                        letters[index % letters.len()].to_string(),
-                        colors[index % colors.len()],
-                    )
-                })
+                .map(|level| to_mound_letter(usize::try_from(column * 7 + level * 3).unwrap_or(0)))
                 .collect()
         })
         .collect()
@@ -255,6 +261,7 @@ impl Saver {
             loot: None,
             pistache_line: 0,
             eclips_line: 0,
+            stomach: Vec::new(),
         }
     }
 
@@ -498,6 +505,7 @@ impl Saver {
                 Phase::Tired => self.tired(),
                 Phase::Asleep(left) => self.asleep(left),
                 Phase::Nibble(left) => self.nibble(left),
+                Phase::Throw(left) => self.throw(left),
             };
         }
         self.rival = self.lullaby.map(|start| self.serenade(start));
@@ -567,13 +575,16 @@ impl Saver {
             };
             if self.linked {
                 self.float(to_f32(x), to_f32(y), "·", color, 12);
+                self.stomach.push((cell.symbol().to_owned(), color));
             } else {
                 let symbol = cell.symbol().to_owned();
                 let drift = self.between(-0.25, 0.25);
                 self.fall(x, y, symbol, color, (drift, 0.0));
             }
         });
-        if left == 0 {
+        if left == 0 && self.linked {
+            Phase::Throw(23)
+        } else if left == 0 {
             Phase::Tired
         } else {
             Phase::Feast(left - 1)
@@ -637,6 +648,28 @@ impl Saver {
             let (x, y) = ((self.x + 15) as f32, (self.y / 2 + 4) as f32);
             self.float(x, y, symbol, Color::Rgb(170, 160, 235), 26);
         }
+    }
+
+    fn throw(&mut self, left: u8) -> Phase {
+        self.look = if left % 4 < 2 {
+            Look::Chomp
+        } else {
+            Look::Walk
+        };
+        let (side, mouth) = if self.right {
+            (1.0, self.x + WIDTH - 1)
+        } else {
+            (-1.0, self.x)
+        };
+        let velocity = (side * self.between(0.3, 1.0), self.between(-2.0, -1.2));
+        let index = usize::from(left);
+        let (symbol, color) = self
+            .stomach
+            .get(index % self.stomach.len().max(1))
+            .cloned()
+            .unwrap_or_else(|| to_mound_letter(index));
+        self.fall(mouth, self.y / 2 + 2, symbol, color, velocity);
+        left.checked_sub(1).map_or(Phase::Tired, Phase::Throw)
     }
 
     fn nibble(&mut self, left: u8) -> Phase {
