@@ -2,7 +2,7 @@ use rexomp_domain::layout::Rect;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const BEAT: Duration = Duration::from_millis(500);
@@ -30,9 +30,21 @@ pub struct Peer {
     pub at_ms: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Scene {
+    pub start_ms: u64,
+    pub seed: u32,
+    pub width: u16,
+    pub height: u16,
+}
+
 #[derive(Default)]
 struct Status {
     leading: AtomicBool,
+    linked: AtomicBool,
+    rect: Mutex<Option<Rect>>,
+    scene: Mutex<Option<Scene>>,
+    proposal: Mutex<Option<Scene>>,
     wake_ms: AtomicU64,
     raised_ms: AtomicU64,
     stop: AtomicBool,
@@ -114,6 +126,19 @@ fn read_peers(dir: &Path) -> Vec<Peer> {
         .unwrap_or_default()
 }
 
+fn parse_scene(text: &str) -> Option<Scene> {
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    match fields.as_slice() {
+        [start, seed, width, height] => Some(Scene {
+            start_ms: start.parse().ok()?,
+            seed: seed.parse().ok()?,
+            width: width.parse().ok()?,
+            height: height.parse().ok()?,
+        }),
+        _ => None,
+    }
+}
+
 fn read_ms(path: &Path) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
@@ -136,12 +161,18 @@ impl Tab {
             let mut dir = PathBuf::new();
             for turn in (0u64..).take_while(|_| !shared.stop.load(Ordering::Relaxed)) {
                 let mut moved = false;
+                shared
+                    .linked
+                    .store(link.root.join("linked").exists(), Ordering::Relaxed);
                 if turn.is_multiple_of(LOCATE_EVERY)
                     && let Some(found) = (link.locate)()
                 {
                     moved = place
                         .as_ref()
                         .is_none_or(|p| p.window != found.window || p.rect != found.rect);
+                    if let Ok(mut rect) = shared.rect.lock() {
+                        *rect = Some(found.rect);
+                    }
                     place = Some(found);
                 }
                 match &place {
@@ -151,6 +182,7 @@ impl Tab {
                             let _ = fs::create_dir_all(&dir);
                         }
                         Self::exchange_wake(&dir, &own, &shared);
+                        Self::exchange_scene(&dir, &own, &shared);
                         if moved || turn.is_multiple_of(WRITE_EVERY) {
                             let leading = Self::write_beat(&dir, &own, place, &shared);
                             shared.leading.store(leading, Ordering::Relaxed);
@@ -173,6 +205,37 @@ impl Tab {
         }
         if let Some(ms) = read_ms(&wake) {
             status.wake_ms.fetch_max(ms, Ordering::Relaxed);
+        }
+    }
+
+    fn exchange_scene(dir: &Path, own: &str, status: &Status) {
+        let path = dir.join("scene");
+        let found = fs::read_to_string(&path)
+            .ok()
+            .as_deref()
+            .and_then(parse_scene);
+        let wake = status.wake_ms.load(Ordering::Relaxed);
+        let proposal = status
+            .proposal
+            .lock()
+            .ok()
+            .and_then(|mut proposal| proposal.take());
+        let scene = match proposal {
+            Some(proposal) if found.is_none_or(|scene| scene.start_ms <= wake) => {
+                write_atomic(
+                    &path,
+                    own,
+                    &format!(
+                        "{} {} {} {}",
+                        proposal.start_ms, proposal.seed, proposal.width, proposal.height
+                    ),
+                );
+                Some(proposal)
+            }
+            _ => found,
+        };
+        if let Ok(mut current) = status.scene.lock() {
+            *current = scene;
         }
     }
 
@@ -199,6 +262,24 @@ impl Tab {
 
     pub fn is_leading(&self) -> bool {
         self.status.leading.load(Ordering::Relaxed)
+    }
+
+    pub fn is_linked(&self) -> bool {
+        self.status.linked.load(Ordering::Relaxed)
+    }
+
+    pub fn get_rect(&self) -> Option<Rect> {
+        self.status.rect.lock().ok().and_then(|rect| *rect)
+    }
+
+    pub fn get_scene(&self) -> Option<Scene> {
+        self.status.scene.lock().ok().and_then(|scene| *scene)
+    }
+
+    pub fn propose(&self, scene: Scene) {
+        if let Ok(mut proposal) = self.status.proposal.lock() {
+            *proposal = Some(scene);
+        }
     }
 
     pub fn get_wake_ms(&self) -> u64 {
