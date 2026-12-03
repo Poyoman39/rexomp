@@ -46,6 +46,7 @@ enum Phase {
     Asleep(u16),
     Nibble(u8),
     Throw(u8),
+    Center,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -514,6 +515,7 @@ impl Saver {
                 Phase::Asleep(left) => self.asleep(left),
                 Phase::Nibble(left) => self.nibble(left),
                 Phase::Throw(left) => self.throw(left),
+                Phase::Center => self.center(),
             };
         }
         self.rival = self.lullaby.map(|start| self.serenade(start));
@@ -591,7 +593,7 @@ impl Saver {
             }
         });
         if left == 0 && self.linked {
-            Phase::Throw(49)
+            Phase::Center
         } else if left == 0 {
             Phase::Tired
         } else {
@@ -626,13 +628,27 @@ impl Saver {
             self.right = true;
             return Phase::Asleep(90);
         }
+        self.walk_to((x, y));
+        Phase::Tired
+    }
+
+    fn walk_to(&mut self, (x, y): (i32, i32)) {
         self.look = Look::Walk;
         if x != self.x {
             self.right = x > self.x;
             self.x += (x - self.x).signum();
         }
         self.y += (y - self.y).clamp(-2, 2);
-        Phase::Tired
+    }
+
+    fn center(&mut self) -> Phase {
+        let target = (i32::from(self.width) / 2 - WIDTH / 2, self.bottom());
+        if (self.x, self.y) == target {
+            Phase::Throw(49)
+        } else {
+            self.walk_to(target);
+            Phase::Center
+        }
     }
 
     fn asleep(&mut self, left: u16) -> Phase {
@@ -664,13 +680,9 @@ impl Saver {
         } else {
             Look::Walk
         };
-        let (side, mouth) = if self.right {
-            (1.0, self.x + WIDTH - 1)
-        } else {
-            (-1.0, self.x)
-        };
+        let mouth = self.x + WIDTH / 2;
         (0..2).for_each(|turn| {
-            let velocity = (side * self.between(0.3, 1.0), self.between(-2.0, -1.2));
+            let velocity = (self.between(-1.0, 1.0), self.between(-2.0, -1.2));
             let index = usize::from(left) * 2 + turn;
             let (symbol, color) = self
                 .stomach
