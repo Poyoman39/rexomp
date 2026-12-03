@@ -529,8 +529,18 @@ fn run_rexomp_tab(
     let state = ctx.state()?;
     let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
     let mut omp = Launch::omp(session, ctx, Role::RexompTab, slug, model, "")?;
-    let memory = ctx.dir.memory().display().to_string();
-    let brief = format!("Your brief is in {memory}/briefs/{slug}.md. Read it first, then start.");
+    let bin = ctx
+        .env
+        .bin
+        .file_name()
+        .map_or_else(|| "rexomp".into(), |n| n.to_string_lossy().into_owned());
+    let get = format!("`{bin} memory get briefs/{slug}.md`");
+    let brief = match state.memory.get(&format!("briefs/{slug}.md")) {
+        Some(text) => format!("Your brief (re-read it any time with {get}):\n\n{text}"),
+        None => format!(
+            "Read your brief with {get} first, then start. If it finds nothing, ask the user for your brief."
+        ),
+    };
     let resume = rexomp_tab
         .omp_session_file
         .as_deref()
