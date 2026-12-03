@@ -2016,14 +2016,14 @@ impl Dashboard {
         let [column] = Layout::horizontal([Constraint::Percentage(80)])
             .flex(Flex::Center)
             .areas(area);
-        let text_width = usize::from(column.width.saturating_sub(2).max(1));
+        let text_width = usize::from(column.width.saturating_sub(4).max(1));
         let text_rows =
             u16::try_from(text.chars().count().div_ceil(text_width).max(1)).unwrap_or(u16::MAX);
         let choices = [(0, "y", "Yes", "finish"), (1, "n", "No", "close")];
         let widths = choices.map(|(_, _, label, _)| button::width(label));
         let bar_height = button::get_bar_height(column.width.saturating_sub(2), &widths);
         let [modal] = Layout::vertical([Constraint::Length(
-            text_rows.saturating_add(bar_height).saturating_add(2),
+            text_rows.saturating_add(bar_height).saturating_add(3),
         )])
         .flex(Flex::Center)
         .areas(column);
@@ -2033,16 +2033,29 @@ impl Dashboard {
             .border_style(Theme::warn())
             .title(" Confirm ");
         let inner = block.inner(modal);
-        Paragraph::new(text)
-            .wrap(Wrap { trim: true })
-            .block(block)
-            .render(modal, buf);
+        block.render(modal, buf);
+        Paragraph::new(text).wrap(Wrap { trim: true }).render(
+            Rect {
+                x: inner.x.saturating_add(1),
+                y: inner.y.saturating_add(1),
+                width: inner.width.saturating_sub(2),
+                height: inner.height.saturating_sub(1),
+            },
+            buf,
+        );
         let bar = button::get_bar_area(Rect {
             y: inner.bottom().saturating_sub(bar_height).max(inner.y),
             height: inner.height.min(bar_height),
             ..inner
         });
-        let rects = button::place(bar, &widths);
+        let placed = button::place(bar, &widths);
+        let rects = [
+            placed.first().copied().flatten(),
+            placed.get(1).copied().flatten().map(|rect| Rect {
+                x: bar.right().saturating_sub(rect.width).max(rect.x),
+                ..rect
+            }),
+        ];
         choices.map(|(index, key, label, kind)| {
             let rect = rects.get(index).copied().flatten().unwrap_or_default();
             let face = Face {
