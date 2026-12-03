@@ -170,6 +170,7 @@ pub enum Column {
     R,
     /// The anchor's own column: above the anchor in `column`, below it in `top`.
     Stack,
+    Command,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

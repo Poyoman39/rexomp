@@ -122,6 +122,9 @@ export interface GuardScope {
 
 /** Why a write tool call is refused, or undefined when it may run. */
 export function guard(tool: string, input: Record<string, unknown>, scope: GuardScope): string | undefined {
+	if (tool === "bash" && /(^|[\s;&|(])rex\s+split\b/.test(String(input.command ?? ""))) {
+		return "rexomp: never open panes with rex split; run the command with a named bash call (the bash tool's name parameter) and rexomp opens it in its command column.";
+	}
 	const targets = writeTargets(tool, input);
 	if (!targets) return undefined;
 	const repoGuarded = (scope.role === "master" || scope.role === "ask" || scope.role === "setup") && scope.root;
