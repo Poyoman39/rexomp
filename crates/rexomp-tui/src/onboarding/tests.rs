@@ -1,4 +1,5 @@
 use std::sync::LazyLock;
+use std::sync::mpsc::{self, Receiver};
 
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
@@ -9,7 +10,7 @@ use super::{
     Feature, OnboardingHost, OnboardingInput, Outcome, Setting, SettingChoice, Wizard,
     get_new_features,
 };
-use crate::button::Look;
+use crate::button::{ButtonStyle, Look};
 use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::plain;
 use crate::theme::Theme;
@@ -32,13 +33,15 @@ impl OnboardingHost for Recorder {
         }
     }
 
-    fn apply_templates(&mut self, names: &[&str]) -> Result<String, String> {
+    fn apply_templates(&mut self, names: &[&str]) -> Receiver<Result<String, String>> {
         self.calls.push(format!("apply {}", names.join(",")));
-        if self.refuse {
+        let (sender, receiver) = mpsc::channel();
+        let _ = sender.send(if self.refuse {
             Err("apply refused".to_owned())
         } else {
             Ok("applied".to_owned())
-        }
+        });
+        receiver
     }
 
     fn open_config(&mut self) -> Result<String, String> {
@@ -115,6 +118,26 @@ fn build_wizard(done: &[&str]) -> Wizard {
     })
 }
 
+fn build_theme_wizard(done: &[&str], color_theme: Option<&str>) -> Wizard {
+    let theme_settings = [
+        build_setting("ui.color_theme", SettingChoice::Text, color_theme, None),
+        build_setting("ui.button_style", SettingChoice::Text, None, None),
+    ];
+    Wizard::new(OnboardingInput {
+        settings: build_settings("1.0.0-rc.1")
+            .into_iter()
+            .chain(theme_settings)
+            .collect(),
+        templates: TEMPLATES.iter().collect(),
+        done: done.iter().map(|step| (*step).to_owned()).collect(),
+        installed: vec!["issues".to_owned()],
+        seen: None,
+        look: Look::default(),
+        step: None,
+        current: "1.0.0-rc.1".to_owned(),
+    })
+}
+
 static UPGRADE_TEMPLATES: LazyLock<[PanelTemplate; 2]> = LazyLock::new(|| {
     let [mut issues, mut worktrees, ..] = TEMPLATES;
     issues.since = "1.0.0-rc.1";
@@ -163,6 +186,11 @@ fn find_text(buf: &Buffer, text: &str) -> (u16, u16) {
             })
         })
         .unwrap_or_else(|| panic!("{text:?} not in\n{}", plain(buf)))
+}
+
+fn click_text(wizard: &mut Wizard, host: &mut Recorder, text: &str) -> Option<Outcome> {
+    let (x, y) = find_text(&render_buffer(wizard, 120), text);
+    wizard.click(x, y, host)
 }
 
 fn build_worktrees_preview() -> Wizard {
@@ -251,12 +279,7 @@ fn going_through_every_step_applies_the_picked_templates_and_finishes() {
     );
     assert_eq!(
         host.calls,
-        [
-            "done settings",
-            "apply issues,worktrees",
-            "done templates",
-            "finish"
-        ]
+        ["done settings", "apply issues,worktrees", "finish"]
     );
 }
 
@@ -276,15 +299,110 @@ fn no_picked_template_moves_on_without_applying() {
 }
 
 #[test]
-fn a_refused_apply_stays_on_the_templates_step() {
+fn an_apply_runs_while_the_next_step_shows_and_only_a_success_marks_templates_done() {
+    [
+        (false, vec!["settings", "templates"]),
+        (true, vec!["settings"]),
+    ]
+    .into_iter()
+    .for_each(|(refuse, done)| {
+        let mut wizard = build_theme_wizard(&["settings"], None);
+        let mut host = Recorder {
+            refuse,
+            ..Recorder::default()
+        };
+        assert_eq!(wizard.press(KeyCode::Enter, &mut host), None);
+        assert_eq!(super::STEPS[wizard.step].name, "theme");
+        assert!(render(&mut wizard, 120).contains("Pistache is applying templates"));
+        wizard.receive_apply(&mut host, None);
+        assert_eq!(wizard.done, done);
+        assert_eq!(wizard.status.as_ref().map(Result::is_ok), Some(!refuse));
+        assert!(!render(&mut wizard, 120).contains("Pistache is applying templates"));
+    });
+}
+
+#[test]
+fn right_and_tab_on_the_last_step_do_nothing_and_save_and_finish_finishes() {
+    let mut wizard = build_theme_wizard(&["settings", "templates"], None);
+    let mut host = Recorder::default();
+    assert_eq!(super::STEPS[wizard.step].name, "theme");
+    assert_eq!(
+        press_all(
+            &mut wizard,
+            &mut host,
+            &[KeyCode::Right, KeyCode::Tab, KeyCode::Enter]
+        ),
+        None
+    );
+    assert_eq!(super::STEPS[wizard.step].name, "theme");
+    assert!(host.calls.is_empty(), "{:?}", host.calls);
+    assert!(!render(&mut wizard, 120).contains("Continue"));
+    assert_eq!(
+        click_text(&mut wizard, &mut host, "Save and finish"),
+        Some(Outcome::Finished)
+    );
+    assert_eq!(
+        host.calls,
+        [
+            "set ui.color_theme=btop",
+            "set ui.button_style=two-tone",
+            "done theme",
+            "finish"
+        ]
+    );
+}
+
+#[test]
+fn hover_and_arrows_move_only_the_marker_and_a_click_selects_a_theme_or_a_style() {
+    let mut wizard = build_theme_wizard(&["settings", "templates"], Some("classic"));
+    let mut host = Recorder::default();
+    let (x, y) = find_text(&render_buffer(&mut wizard, 120), "○ btop");
+    wizard.move_pointer(x, y);
+    assert_eq!(wizard.press(KeyCode::Up, &mut host), None);
+    let text = render(&mut wizard, 120);
+    assert!(
+        text.contains("› ○ btop") && text.contains("● classic"),
+        "{text}"
+    );
+    assert_eq!(wizard.click(x, y, &mut host), None);
+    assert!(render(&mut wizard, 120).contains("› ● btop"));
+    assert_eq!(click_text(&mut wizard, &mut host, "○ left-bar"), None);
+    assert_eq!(wizard.look.style, ButtonStyle::LeftBar);
+    assert!(render(&mut wizard, 120).contains("› ● left-bar"));
+    assert!(host.calls.is_empty(), "{:?}", host.calls);
+}
+
+#[test]
+fn clicking_a_template_row_toggles_it() {
     let mut wizard = build_wizard(&["settings"]);
-    let mut host = Recorder {
-        refuse: true,
-        ..Recorder::default()
-    };
+    let mut host = Recorder::default();
+    assert_eq!(click_text(&mut wizard, &mut host, "[ ] worktrees"), None);
+    assert_eq!(wizard.picked[..2], [true, true]);
+    assert_eq!(wizard.cursor, 1);
+    assert_eq!(click_text(&mut wizard, &mut host, "[x] worktrees"), None);
+    assert_eq!(wizard.picked[..2], [true, false]);
+    assert!(host.calls.is_empty(), "{:?}", host.calls);
+}
+
+#[test]
+fn finishing_while_an_apply_runs_keeps_the_spinner_on_screen_and_does_not_mark_templates() {
+    let mut wizard = build_theme_wizard(&["settings"], None);
+    let mut host = Recorder::default();
     assert_eq!(wizard.press(KeyCode::Enter, &mut host), None);
-    assert_eq!(host.calls, ["apply issues"]);
-    assert_eq!(super::STEPS[wizard.step].name, "templates");
+    assert_eq!(
+        click_text(&mut wizard, &mut host, "Save and finish"),
+        Some(Outcome::Finished)
+    );
+    let text = render(&mut wizard, 120);
+    assert!(text.contains("Color theme"), "{text}");
+    assert!(text.contains("Pistache is applying templates"), "{text}");
+    wizard.receive_apply(&mut host, Some(Outcome::Finished));
+    assert!(wizard.applying.is_none());
+    assert!(
+        !host.calls.iter().any(|call| call == "done templates"),
+        "{:?}",
+        host.calls
+    );
 }
 
 #[test]
@@ -468,10 +586,7 @@ fn an_upgrade_lists_new_templates_first_with_a_tag() {
         &mut host,
         &[KeyCode::Char(' '), KeyCode::Enter],
     );
-    assert_eq!(
-        host.calls,
-        ["apply worktrees,issues", "done templates", "finish"]
-    );
+    assert_eq!(host.calls, ["apply worktrees,issues", "finish"]);
 }
 
 #[test]
@@ -510,6 +625,22 @@ fn clicking_the_continue_button_continues() {
     assert_eq!(wizard.click(x, y, &mut host), None);
     assert_eq!(host.calls, ["done settings"]);
     assert_eq!(super::STEPS[wizard.step].name, "templates");
+}
+
+#[test]
+fn clicking_a_breadcrumb_step_shows_it_without_saving_and_skips_hidden_steps() {
+    let mut wizard = build_wizard(&[]);
+    let mut host = Recorder::default();
+    let (x, y) = find_text(&render_buffer(&mut wizard, 100), "templates");
+    assert_eq!(wizard.click(x + 8, y, &mut host), None);
+    assert_eq!(super::STEPS[wizard.step].name, "templates");
+    let (x, y) = find_text(&render_buffer(&mut wizard, 100), "theme");
+    assert_eq!(wizard.click(x, y, &mut host), None);
+    assert_eq!(super::STEPS[wizard.step].name, "templates");
+    let (x, y) = find_text(&render_buffer(&mut wizard, 100), "settings");
+    assert_eq!(wizard.click(x, y, &mut host), None);
+    assert_eq!(super::STEPS[wizard.step].name, "settings");
+    assert!(host.calls.is_empty(), "{:?}", host.calls);
 }
 
 #[test]

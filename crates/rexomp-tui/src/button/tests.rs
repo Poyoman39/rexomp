@@ -25,12 +25,12 @@ fn every_design_puts_its_icon_label_and_key_where_the_sheet_shows() {
         (
             ButtonStyle::LeftBar,
             true,
-            "▌────────────────╮\n▌ \u{f408}   Open PR p  │\n▌────────────────╯\n",
+            "▗────────────────╮\n▐ \u{f408}   Open PR p  │\n▝────────────────╯\n",
         ),
         (
             ButtonStyle::LeftBar,
             false,
-            "▌────────────────╮\n▌ p    Open PR   │\n▌────────────────╯\n",
+            "▗────────────────╮\n▐ p    Open PR   │\n▝────────────────╯\n",
         ),
         (
             ButtonStyle::TwoTone,
@@ -189,7 +189,12 @@ fn a_left_bar_paints_its_bar_in_the_kind_color_and_disabled_buttons_dim_it() {
     let (red, green, blue) = Theme::button_kind("pr").unwrap().rgb;
     let color = Color::Rgb(red, green, blue);
     let normal = button(ButtonStyle::LeftBar, true, State::default());
-    assert!((0..3).all(|y| normal[(0, y)].symbol() == "▌" && normal[(0, y)].fg == color));
+    assert!(
+        ["▗", "▐", "▝"]
+            .into_iter()
+            .zip(0..)
+            .all(|(symbol, y)| normal[(0, y)].symbol() == symbol && normal[(0, y)].fg == color)
+    );
     assert!(
         (0..3).all(|y| [0, 17].iter().all(|&x| normal[(x, y)].bg == Color::Reset)),
         "left-bar paints an edge background"

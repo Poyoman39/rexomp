@@ -439,7 +439,10 @@ fn left_bar(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
             1.0
         },
     );
-    (area.y..area.bottom()).for_each(|y| put(buf, area.x, y, "▌", Style::new().fg(bar)));
+    ["▗", "▐", "▝"]
+        .into_iter()
+        .zip(area.y..)
+        .for_each(|(symbol, y)| put(buf, area.x, y, symbol, Style::new().fg(bar)));
     let y = area.y + 1;
     let ink = if state.disabled { MUTED } else { WHITE };
     put(
