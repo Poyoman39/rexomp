@@ -140,6 +140,13 @@ pub enum LifecycleCommand {
         dismiss: bool,
         #[arg(long, help = "Open it in a pane beside the master and return at once.")]
         pane: bool,
+        #[arg(
+            long,
+            value_parser = ["settings", "templates", "theme"],
+            conflicts_with = "dismiss",
+            help = "Open on this step, even when it is done."
+        )]
+        step: Option<String>,
     },
     #[command(name = "_run-agent", hide = true)]
     RunAgent {
@@ -441,9 +448,12 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         LifecycleCommand::Dashboard { command } => {
             super::dashboard::run(&session, &ctx, command, console)
         }
-        LifecycleCommand::Onboard { new, dismiss, pane } => {
-            super::onboard::OnboardCli::run(&session, &ctx, new, dismiss, pane, console)
-        }
+        LifecycleCommand::Onboard {
+            new,
+            dismiss,
+            pane,
+            step,
+        } => super::onboard::OnboardCli::run(&session, &ctx, new, dismiss, pane, step, console),
         LifecycleCommand::RunAgent { role, file, model } => {
             MasterCli::run_agent(&session, &ctx, &role, &file, model.as_deref())
         }
