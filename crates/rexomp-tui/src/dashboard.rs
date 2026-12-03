@@ -394,7 +394,7 @@ impl Dashboard {
             self.draw_panel(built, *rect, buf, &mut number, &mut d_number, now);
         }
         if let Some(confirm) = &self.confirm {
-            self.choices = Self::draw_confirm(&confirm.question, self.hover, area, buf);
+            self.choices = Self::draw_confirm(&confirm.question, self.look, self.hover, area, buf);
         } else if let Some(dropdown) = self.dropdown.as_mut() {
             let data = self.data.get(dropdown.source());
             dropdown.draw(data, area, self.look.icons, buf);
@@ -1854,42 +1854,57 @@ impl Dashboard {
 
     fn draw_confirm(
         question: &str,
+        look: Look,
         hover: Option<(u16, u16)>,
         area: Rect,
         buf: &mut Buffer,
     ) -> [Rect; 2] {
-        let [row] = Layout::vertical([Constraint::Length(6)])
+        let text = format!("{question} [y/N]");
+        let [column] = Layout::horizontal([Constraint::Percentage(80)])
             .flex(Flex::Center)
             .areas(area);
-        let [modal] = Layout::horizontal([Constraint::Percentage(80)])
-            .flex(Flex::Center)
-            .areas(row);
+        let text_width = usize::from(column.width.saturating_sub(2).max(1));
+        let text_rows =
+            u16::try_from(text.chars().count().div_ceil(text_width).max(1)).unwrap_or(u16::MAX);
+        let [modal] = Layout::vertical([Constraint::Length(
+            text_rows.saturating_add(button::HEIGHT).saturating_add(2),
+        )])
+        .flex(Flex::Center)
+        .areas(column);
         Clear.render(modal, buf);
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Theme::warn())
             .title(" Confirm ");
         let inner = block.inner(modal);
-        Paragraph::new(format!("{question} [y/N]"))
+        Paragraph::new(text)
             .wrap(Wrap { trim: true })
             .block(block)
             .render(modal, buf);
-        let y = inner.bottom().saturating_sub(1);
-        let yes = Rect::new(inner.x, y, 7, 1).intersection(inner);
-        let no = Rect::new(inner.x + 10, y, 6, 1).intersection(inner);
-        let yes_style = if covers(yes, hover) {
-            Theme::get("ok reverse bold")
-        } else {
-            Theme::get("ok")
+        let bar = Rect {
+            y: inner.bottom().saturating_sub(button::HEIGHT).max(inner.y),
+            height: inner.height.min(button::HEIGHT),
+            ..inner
         };
-        let no_style = if covers(no, hover) {
-            Theme::get("error bold reverse")
-        } else {
-            Theme::get("error bold")
-        };
-        buf.set_stringn(yes.x, yes.y, "[ Yes ]", usize::from(yes.width), yes_style);
-        buf.set_stringn(no.x, no.y, "[ No ]", usize::from(no.width), no_style);
-        [yes, no]
+        let choices = [(0, "y", "Yes", "finish"), (1, "n", "No", "close")];
+        let widths = choices.map(|(_, _, label, _)| button::width(label));
+        let rects = button::place(bar, &widths);
+        choices.map(|(index, key, label, kind)| {
+            let rect = rects.get(index).copied().flatten().unwrap_or_default();
+            let face = Face {
+                key,
+                label,
+                kind: Theme::button_kind(kind).unwrap_or(crate::theme::BUTTON_KINDS[0].1),
+            };
+            let state = State {
+                hover: covers(rect, hover),
+                ..State::default()
+            };
+            if !rect.is_empty() {
+                button::draw(buf, rect, &face, look, state);
+            }
+            rect
+        })
     }
 
     /// A centered box; long lines wrap to the area's width.

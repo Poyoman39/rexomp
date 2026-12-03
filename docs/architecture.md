@@ -1012,7 +1012,7 @@ tests/                    dependency_rules.rs
 
 **Sharing the file with rexomp 0.x**: the global file is the one rexomp 0.x read.
 
-- Its 0.x settings (`notion`, `assistant`, `screensaver`, `work`, `preview`, `run`, `github`, `templates`, `prompts`, `worktree.init`, `worktree.init_pane_percent`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command`, `ui.button_style`, `ui.icons`, `persona.name` and `worktree.tasks` mean the same in both (a 1.0 task has only `label`, `command`, `args` and `cwd`).
+- Its 0.x settings (`notion`, `assistant`, `screensaver`, `work`, `preview`, `run`, `github`, `templates`, `prompts`, `worktree.init`, `worktree.init_pane_percent`, `ui.main_tab_prefix`) are ignored with a note, not a warning. `editor.command`, `ui.icons`, `persona.name` and `worktree.tasks` mean the same in both (a 1.0 task has only `label`, `command`, `args` and `cwd`). `ui.button_style = "two-tone"` means the same in both; 0.x's `outline` falls back to `two-tone` with the unknown-style warning.
 - 0.x per-project tables (`[projects."<root>"]`) replace whole tables; rexomp deep-merges them, so an empty table no longer turns a 0.x feature off there.
 
 ```toml
@@ -1036,7 +1036,7 @@ location = "auto"               # auto | sibling | zed
 rex_ms = 3000                   # fetch_background_ms, gh_ms, omp_config_ms, omp_usage_ms
 
 [ui]
-button_style = "two-tone"       # top-icon | outline | pill | notch | two-tone
+button_style = "two-tone"       # two-tone | left-bar
 icons = true
 screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
@@ -1939,7 +1939,7 @@ These come from eclips (Spec §7.4, lesson 8) and are enforced in the shell's `L
 - no emoji in data; Nerd Font icons only for chrome, with ASCII fallbacks when `ui.icons = false`;
 - ratatui's diff renderer replaces eclips' one-`printf`-per-frame rule.
 
-Theme: btop look, with rounded borders, dim chrome, five button designs with key caps (`[ui] button_style`: `top-icon`, `outline`, `pill`, `notch`, `two-tone`; `ui.icons = false` puts the key letter in place of the icon), a color preset (`ui.color_theme`, default `btop`), one border color or a color per panel (`ui.panel_colors`), and a spinner.
+Theme: btop look, with rounded borders, dim chrome, two button designs with key caps (`[ui] button_style`: `two-tone` or `left-bar`, picked in onboarding's theme step; `ui.icons = false` puts the key letter in place of the icon), a color preset (`ui.color_theme`, default `btop`), one border color or a color per panel (`ui.panel_colors`), and a spinner.
 
 ### 17.5 Screensaver
 
@@ -2297,7 +2297,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
 3. **Steps**, in order (step names are these exact strings):
    - `settings`: the scalar config keys (kinds Str, Bool, Enum; Int, lists, tables and plugins are left to `/rx-config`). Bool toggles, Enum cycles its values, Str is typed inline. Each change is written at once through the `rexomp config set` path (global scope, validated, with history). A dim line under the list shows the selected key's schema description, and its values for an Enum. The step opens in simple mode, listing only the keys the schema flags `simple` (every Bool and Enum key, plus `user.name` and `user.language`; Bool plugin settings too); `a` toggles advanced mode, which lists every key. Two buttons sit beside Continue and a third below them: `c` Open config opens the global config file in the editor (`editor.command`), creating it empty when missing; `d` Open defaults writes a read-only `defaults.toml` in the project's state dir, regenerated each time from the schema and the built-in defaults (`v`, then each table with every key under its description, a key without a default commented out), and opens it the same way; `i` opens the setup agent (as `rexomp setup` does) stacked with the master, labelled `Heeey, it's <year>, forms are so <year - 1>: Configure with an Agent`, or `It's <year>, forms are so <year - 1>: Configure with an Agent` when that does not fit, else `Configure with an Agent`, on its own row under the others.
    - `templates`: the built-in dashboard templates, with an instant live preview of the highlighted one by the real renderer. The picked fragments are written through the dashboard staging, `check` and `apply` path with history (§18.6). A template whose command sources fail their dry run is left staged and handed to the dashboard agent to fill the user values.
-   - `theme`: `ui.color_theme` (one of the ten color presets, default `btop`) and `ui.panel_colors` (`single` or `rainbow`, default `single`). Moving the cursor over a color theme applies it live to the whole onboarding, beside a dashboard preview on sample data; Space on the panel colors row toggles it live. Enter or Continue saves both; `q` or `s` restores the saved values. The settings step leaves these two keys to this step.
+   - `theme`: `ui.color_theme` (one of the ten color presets, default `btop`), `ui.panel_colors` (`single` or `rainbow`, default `single`) and `ui.button_style` (`two-tone` or `left-bar`, default `two-tone`). Moving the cursor over a color theme applies it live to the whole onboarding, beside a dashboard preview on sample data; Space on the panel colors row or the button style row toggles it live, in the preview and the onboarding's own buttons. Enter or Continue saves all three; `q` or `s` restores the saved values. The settings step leaves these three keys to this step.
 4. **Progress** in `$XDG_CONFIG_HOME/rexomp/setup.toml`:
 
    ```toml
