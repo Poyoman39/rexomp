@@ -75,6 +75,7 @@ pub enum LifecycleCommand {
     Ls,
     /// Open dinoculus, the review app, on a rexompTab (slug or worktree path) or a GitHub PR URL;
     /// default: this rexompTab, else the one holding the current directory.
+    /// Without dinoculus on PATH, opens the PR's files page in the browser or the worktree in the editor.
     Review { target: Option<String> },
     /// Rename this rexompTab's tab (rexompTab pane only).
     Rename {
@@ -408,7 +409,9 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             })
         }
         LifecycleCommand::Ls => ls(&ctx, console),
-        LifecycleCommand::Review { target } => super::review::open(&ctx, target, console),
+        LifecycleCommand::Review { target } => {
+            super::review::open(&ctx, &session.config, target, console)
+        }
         LifecycleCommand::Rename { kind, title } => {
             RenameCommand::run(&ctx, kind.as_deref(), title.as_deref(), console)
                 .map(|()| ExitCode::SUCCESS)

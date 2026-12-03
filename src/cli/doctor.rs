@@ -68,6 +68,7 @@ pub struct Versions {
     pub rexomp: String,
     pub omp: Tool,
     pub rex: Tool,
+    pub dinoculus: Tool,
 }
 
 #[derive(Serialize, Default, PartialEq, Eq, Debug)]
@@ -206,29 +207,33 @@ impl Doctor {
             root: project.root,
             name: project.name,
         }));
-        let (omp, rex, core, plugin_status, receipt, loaded) = std::thread::scope(|scope| {
-            let omp = scope.spawn(|| Self::omp(&System));
-            let rex = scope.spawn(|| Self::rex(&System));
-            let core = scope.spawn(|| dir.as_ref().map(CoreSection::read));
-            let plugins = scope.spawn(|| {
-                dir.as_ref()
-                    .and_then(|dir| PluginCli::core(dir, method::PLUGIN_STATUS))
+        let (omp, rex, dinoculus, core, plugin_status, receipt, loaded) =
+            std::thread::scope(|scope| {
+                let omp = scope.spawn(|| Self::omp(&System));
+                let rex = scope.spawn(|| Self::rex(&System));
+                let dinoculus = scope.spawn(|| Self::dinoculus(&System));
+                let core = scope.spawn(|| dir.as_ref().map(CoreSection::read));
+                let plugins = scope.spawn(|| {
+                    dir.as_ref()
+                        .and_then(|dir| PluginCli::core(dir, method::PLUGIN_STATUS))
+                });
+                let receipt = scope.spawn(UpdateCli::receipt);
+                let loaded = sources
+                    .as_ref()
+                    .map(|sources| Loader::default().load(sources, CONFIG_DEADLINE));
+                let join = |handle: std::thread::ScopedJoinHandle<'_, Tool>| {
+                    handle.join().unwrap_or_default()
+                };
+                (
+                    join(omp),
+                    join(rex),
+                    join(dinoculus),
+                    core.join().ok().flatten(),
+                    plugins.join().ok().flatten(),
+                    receipt.join().unwrap_or(Receipt::Missing),
+                    loaded,
+                )
             });
-            let receipt = scope.spawn(UpdateCli::receipt);
-            let loaded = sources
-                .as_ref()
-                .map(|sources| Loader::default().load(sources, CONFIG_DEADLINE));
-            let join =
-                |handle: std::thread::ScopedJoinHandle<'_, Tool>| handle.join().unwrap_or_default();
-            (
-                join(omp),
-                join(rex),
-                core.join().ok().flatten(),
-                plugins.join().ok().flatten(),
-                receipt.join().unwrap_or(Receipt::Missing),
-                loaded,
-            )
-        });
         let config_dir = sources
             .as_ref()
             .map(|sources| sources.config_home.join("rexomp"));
@@ -284,6 +289,7 @@ impl Doctor {
                 rexomp: updates::VERSION.to_owned(),
                 omp,
                 rex,
+                dinoculus,
             },
             update,
             core.and_then(Result::ok),
@@ -312,6 +318,14 @@ impl Doctor {
                 let first = out.lines().next().unwrap_or_default().trim();
                 first.strip_prefix("rex ").unwrap_or(first).to_owned()
             },
+        )
+    }
+
+    pub fn dinoculus(runner: &dyn Runner) -> Tool {
+        Self::tool(
+            runner,
+            Cmd::new("dinoculus", TOOL_DEADLINE).arg("--version"),
+            |out| out.trim().trim_start_matches("dinoculus ").to_owned(),
         )
     }
 
@@ -636,6 +650,14 @@ impl Report {
         line(format!("  rexomp      {}", self.versions.rexomp));
         line(format!("  omp         {}", tool(&self.versions.omp)));
         line(format!("  rex         {}", tool(&self.versions.rex)));
+        line(format!(
+            "  dinoculus   {}",
+            self.versions
+                .dinoculus
+                .version
+                .as_deref()
+                .unwrap_or("not installed (optional, for rexomp review)")
+        ));
         let install = match (self.update.install, &self.update.receipt_prefix) {
             ("release", _) => "release install".to_owned(),
             (_, Some(prefix)) => format!("receipt of another copy ({prefix})"),
@@ -836,6 +858,7 @@ mod tests {
             rexomp: "1.0.0".to_owned(),
             omp: found("19.4.0"),
             rex: found("0.1.0"),
+            dinoculus: found("0.1.0"),
         }
     }
 
@@ -850,11 +873,34 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_dinoculus_is_shown_but_never_a_problem() {
+        let versions = Versions {
+            dinoculus: Doctor::dinoculus(&Fake(Mutex::new(Vec::new()))),
+            ..versions()
+        };
+        let report = report(
+            versions,
+            None,
+            Vec::new(),
+            ConfigSection::default(),
+            Terminal::Ok,
+        );
+        assert!(report.healthy, "{:?}", report.problems);
+        assert!(
+            report
+                .text()
+                .contains("dinoculus   not installed (optional, for rexomp review)")
+        );
+    }
+
+    #[test]
     fn versions_parse_omp_and_rex_and_name_a_missing_or_hung_tool() {
         let fake = Fake(Mutex::new(vec![
             ("omp", out("omp/19.4.0\n")),
             ("rex", out("rex 0.1.0-preview.25\ncommit: abc\n")),
+            ("dinoculus", out("dinoculus 0.2.0\n")),
         ]));
+        assert_eq!(Doctor::dinoculus(&fake).version.as_deref(), Some("0.2.0"));
         assert_eq!(Doctor::omp(&fake).version.as_deref(), Some("19.4.0"));
         assert_eq!(
             Doctor::rex(&fake).version.as_deref(),

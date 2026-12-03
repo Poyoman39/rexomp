@@ -3,11 +3,14 @@ use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
+use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
+use rexomp_config::Config;
 use rexomp_domain::ports::PortResult;
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
-use rexomp_exec::Detached;
+use rexomp_exec::{Cmd, Detached, Runner, System};
 use rexomp_gh::{DraftThread, GhCli, PrRef};
 use rexomp_git::GitCli;
 use rexomp_store::paths::StateDir;
@@ -18,7 +21,8 @@ use super::shared::Shared;
 
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 const IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
-const NOT_INSTALLED: &str = "dinoculus is not installed; build it with: cargo install --path dinoculus --locked (from the rexomp repo)";
+const INSTALL: &str = "cargo install --git https://github.com/Poyoman39/dinoculus --locked";
+const LOAD_VERSION: u64 = 1;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
@@ -80,6 +84,7 @@ struct Reply {
 
 pub(super) fn open(
     ctx: &Ctx<'_>,
+    config: &Config,
     target: Option<String>,
     console: &mut dyn Console,
 ) -> Result<ExitCode, Failure> {
@@ -110,7 +115,14 @@ pub(super) fn open(
         }
         Target::Pr(_) => ctx.root.clone(),
     };
-    let dinoculus = find_dinoculus()?;
+    let Some(dinoculus) = find_dinoculus() else {
+        let app = open_fallback(ctx, config, &target)?;
+        console.out(&format!(
+            "dinoculus is not installed ({INSTALL}); opened {} in {app} instead",
+            target.argument()
+        ));
+        return Ok(ExitCode::SUCCESS);
+    };
     let bin = Shared::quote(&ctx.env.bin.to_string_lossy());
     let argument = Shared::quote(&target.argument());
     let load = format!("{bin} _review-load {argument}");
@@ -192,14 +204,35 @@ pub(super) fn submit(
     Ok(ExitCode::SUCCESS)
 }
 
-fn find_dinoculus() -> Result<PathBuf, Failure> {
-    std::env::var_os("PATH")
-        .and_then(|path| {
-            std::env::split_paths(&path)
-                .map(|dir| dir.join("dinoculus"))
-                .find(|file| file.is_file())
-        })
-        .ok_or_else(|| Failure::new(1, NOT_INSTALLED))
+fn find_dinoculus() -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("dinoculus"))
+            .find(|file| file.is_file())
+    })
+}
+
+fn open_fallback(ctx: &Ctx<'_>, config: &Config, target: &Target) -> Result<String, Failure> {
+    match target {
+        Target::Worktree(path) => {
+            let editor = Editor::from_config(config).map_err(|e| Failure::new(1, e))?;
+            editor
+                .open(path, path, &ctx.dir.logs().join("editor.log"))
+                .map_err(|e| Failure::new(1, e))?;
+            Ok(editor.name)
+        }
+        Target::Pr(pr) => {
+            let opener = if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            System
+                .run(&Cmd::new(opener, Duration::from_secs(5)).arg(format!("{}/files", pr.url())))
+                .map_err(|e| Failure::new(1, e.to_string()))?;
+            Ok("the browser".to_owned())
+        }
+    }
 }
 
 fn find_owner<'a>(rexomp_tabs: &'a [RexompTab], worktree: &Path) -> Option<&'a RexompTab> {
@@ -264,6 +297,7 @@ fn load_worktree(
         .and_then(|pr| gh.review_threads(worktree, pr).ok())
         .unwrap_or_default();
     Ok(json!({
+        "version": LOAD_VERSION,
         "title": branch,
         "mode": {
             "label": format!("🦖 Agent · {name}"),
@@ -294,6 +328,7 @@ fn load_pr(gh: &GhCli, ctx: &Ctx<'_>, pr: &PrRef) -> Result<Value, Failure> {
         .unwrap_or_default();
     let number = pr.number;
     Ok(json!({
+        "version": LOAD_VERSION,
         "title": format!("#{number} {}", field("title")),
         "mode": {
             "label": format!("GitHub · #{number} by {author}"),
