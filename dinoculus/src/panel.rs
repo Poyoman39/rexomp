@@ -5,6 +5,7 @@ use gpui::{
     div, prelude::*, px, rgb, rgba,
 };
 
+use crate::badge::render_comment_body;
 use crate::button::{ButtonSize, Segment, render_button, render_segmented, render_small_button};
 use crate::diff::{DiffLine, LineKind};
 use crate::mode::describe_event;
@@ -150,7 +151,11 @@ impl ReviewView {
     ) -> AnyElement {
         let line = self.diff_line(anchor);
         let quote = line.text.trim();
-        let body = self.comments.get(&anchor).cloned().unwrap_or_default();
+        let body = self
+            .comments
+            .get(&anchor)
+            .map(String::as_str)
+            .unwrap_or_default();
         let hover = palette.hover;
         render_card(("comment-card", index), palette)
             .border_l_2()
@@ -176,7 +181,10 @@ impl ReviewView {
                         .child(SharedString::from(quote.to_string())),
                 )
             })
-            .child(div().text_color(rgb(palette.text)).child(body))
+            .child(render_comment_body(
+                body,
+                div().text_color(rgb(palette.text)),
+            ))
             .child(
                 div()
                     .flex()
@@ -305,7 +313,7 @@ impl ReviewView {
                                         ),
                                     ),
                             )
-                            .child(div().child(comment.body.clone()))
+                            .child(render_comment_body(&comment.body, div()))
                     })),
             )
             .map(|card| match draft {
@@ -326,7 +334,7 @@ impl ReviewView {
                                 .text_color(rgb(palette.text_muted))
                                 .child("Draft reply"),
                         )
-                        .child(div().child(body.clone()))
+                        .child(render_comment_body(body, div()))
                         .child(
                             div()
                                 .flex()

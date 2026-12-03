@@ -3,11 +3,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, ImgResourceLoader, IntoElement, ObjectFit,
-    ParentElement, Resource, Styled, StyledImage, StyledText, Window, div, img, prelude::*, px,
-    rgb, rgba,
+    AnyElement, Context, Div, FontWeight, HighlightStyle, ImgResourceLoader, IntoElement,
+    ObjectFit, ParentElement, Resource, Stateful, Styled, StyledImage, StyledText, Window, div,
+    img, prelude::*, px, rgb, rgba,
 };
 
+use crate::badge::{BADGE_TEXT, DECORATIONS, LABELS, Tag, render_comment_body};
 use crate::button::{ButtonSize, render_button, render_small_button};
 use crate::diff::LineKind;
 use crate::highlight::Token;
@@ -43,7 +44,7 @@ impl ReviewView {
             Some(Row::Line(anchor)) => self.render_line(row, anchor, palette, cx),
             Some(Row::Thread(thread)) => self.render_inline_thread(row, thread, palette, cx),
             Some(Row::Comment(anchor)) => self.render_inline_comment(row, anchor, palette, cx),
-            Some(Row::Editor) => self.render_editor(palette),
+            Some(Row::Editor) => self.render_editor(palette, cx),
             None => div().into_any_element(),
         }
     }
@@ -318,7 +319,11 @@ impl ReviewView {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let body = self.comments.get(&anchor).cloned().unwrap_or_default();
+        let body = self
+            .comments
+            .get(&anchor)
+            .map(String::as_str)
+            .unwrap_or_default();
         let accent = self.review.mode.colors(palette).accent;
         let hover = palette.hover;
         render_note_row()
@@ -343,14 +348,14 @@ impl ReviewView {
                             view.open_editor(anchor, window, cx)
                         }),
                     )
-                    .child(
+                    .child(render_comment_body(
+                        body,
                         div()
                             .flex_1()
                             .min_w_0()
                             .text_size(px(12.5))
-                            .text_color(rgb(palette.text))
-                            .child(body),
-                    )
+                            .text_color(rgb(palette.text)),
+                    ))
                     .child(
                         div()
                             .flex_none()
@@ -423,23 +428,28 @@ impl ReviewView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(comment.author.clone()),
                             )
-                            .child(
+                            .child(render_comment_body(
+                                &comment.body,
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .text_color(rgb(palette.text_muted))
-                                    .line_clamp(2)
-                                    .child(comment.body.clone()),
-                            )
+                                    .line_clamp(2),
+                            ))
                     })),
             )
             .into_any_element()
     }
 
-    fn render_editor(&self, palette: &Palette) -> AnyElement {
+    fn render_editor(&self, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(editor) = self.editor.as_ref() else {
             return div().into_any_element();
         };
+        let badge = editor.badge;
+        let selected_label = badge.map(|badge| badge.label.name);
+        let selected_decoration = badge
+            .and_then(|badge| badge.decoration)
+            .map(|decoration| decoration.name);
         render_note_row()
             .child(
                 div()
@@ -452,6 +462,45 @@ impl ReviewView {
                     .flex()
                     .flex_col()
                     .gap_1p5()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .children(LABELS.iter().map(|&label| {
+                                render_badge_chip(
+                                    label,
+                                    selected_label == Some(label.name),
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| view.toggle_badge_label(label, cx),
+                                ))
+                            }))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(1.))
+                                    .h(px(14.))
+                                    .mx_1()
+                                    .bg(rgb(palette.button_divider)),
+                            )
+                            .children(DECORATIONS.iter().map(|&decoration| {
+                                render_badge_chip(
+                                    decoration,
+                                    selected_decoration == Some(decoration.name),
+                                    badge.is_some(),
+                                    palette,
+                                )
+                                .when(badge.is_some(), |chip| {
+                                    chip.on_click(cx.listener(move |view, _, _, cx| {
+                                        view.toggle_badge_decoration(decoration, cx)
+                                    }))
+                                })
+                            })),
+                    )
                     .child(editor.input.clone())
                     .child(
                         div()
@@ -466,6 +515,16 @@ impl ReviewView {
 
 fn render_note_row() -> gpui::Div {
     div().pl(px(GUTTER_WIDTH)).pr_4().py_1()
+}
+
+fn render_badge_chip(tag: Tag, selected: bool, enabled: bool, palette: &Palette) -> Stateful<Div> {
+    render_button(tag.name, ButtonSize::Small, enabled, palette)
+        .child(tag.name)
+        .when(selected, |chip| {
+            chip.bg(rgb(tag.color))
+                .text_color(rgb(BADGE_TEXT))
+                .hover(move |style| style.bg(rgb(tag.color)))
+        })
 }
 
 fn render_viewed_toggle(

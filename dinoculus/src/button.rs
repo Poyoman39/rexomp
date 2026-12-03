@@ -98,9 +98,7 @@ pub fn render_segmented(
                         .cursor_pointer()
                         .map(|button| {
                             if segment.selected {
-                                button
-                                    .bg(rgb(hover))
-                                    .text_color(rgb(palette.button_text))
+                                button.bg(rgb(hover)).text_color(rgb(palette.button_text))
                             } else {
                                 button
                                     .text_color(rgb(palette.text_muted))

@@ -60,9 +60,7 @@ fn parse_file(chunk: &str) -> FileDiff {
         status: parse_status(header),
         added: count_kind(LineKind::Added),
         removed: count_kind(LineKind::Removed),
-        binary: header
-            .lines()
-            .any(|line| line.starts_with("Binary files ")),
+        binary: header.lines().any(|line| line.starts_with("Binary files ")),
         hunks,
     }
 }

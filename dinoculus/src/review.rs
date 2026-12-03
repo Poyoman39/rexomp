@@ -10,6 +10,7 @@ use gpui::{
     Styled, Subscription, Task, Window, div, list, prelude::*, px, rgb, rgba,
 };
 
+use crate::badge::{Badge, Tag, build_badge_markdown, parse_badge};
 use crate::command::{first_line, run_shell};
 use crate::diff::{DiffLine, FileDiff, LineKind};
 use crate::highlight::{FileSpans, Highlighter};
@@ -48,6 +49,7 @@ pub enum Row {
 pub struct Editor {
     pub anchor: LineRef,
     pub input: Entity<TextInput>,
+    pub badge: Option<Badge>,
     _subscription: Subscription,
 }
 
@@ -301,7 +303,9 @@ impl ReviewView {
             return;
         }
         let existing = self.comments.get(&anchor).map(String::as_str).unwrap_or("");
-        let input = cx.new(|cx| TextInput::new("Leave a comment", existing, cx));
+        let (badge, text) =
+            parse_badge(existing).map_or((None, existing), |(badge, rest)| (Some(badge), rest));
+        let input = cx.new(|cx| TextInput::new("Leave a comment", text, cx));
         let subscription = cx.subscribe(&input, |view: &mut Self, _, event, cx| match event {
             InputEvent::Submit => view.save_editor(cx),
             InputEvent::Cancel => view.close_editor(cx),
@@ -310,6 +314,7 @@ impl ReviewView {
         self.editor = Some(Editor {
             anchor,
             input,
+            badge,
             _subscription: subscription,
         });
         self.sync_rows();
@@ -323,6 +328,30 @@ impl ReviewView {
         self.comments.remove(&anchor);
         self.sync_rows();
         cx.notify();
+    }
+
+    pub fn toggle_badge_label(&mut self, label: Tag, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.badge = match editor.badge {
+                Some(badge) if badge.label.name == label.name => None,
+                badge => Some(Badge {
+                    label,
+                    decoration: badge.and_then(|badge| badge.decoration),
+                }),
+            };
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_badge_decoration(&mut self, decoration: Tag, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.badge = editor.badge.map(|badge| Badge {
+                decoration: (badge.decoration.map(|tag| tag.name) != Some(decoration.name))
+                    .then_some(decoration),
+                ..badge
+            });
+            cx.notify();
+        }
     }
 
     pub fn reveal_line(&mut self, anchor: LineRef, cx: &mut Context<Self>) {
@@ -443,11 +472,13 @@ impl ReviewView {
 
     fn save_editor(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor.as_ref() {
-            let body = editor.input.read(cx).text().trim().to_string();
-            if body.is_empty() {
+            let text = editor.input.read(cx).text().trim();
+            if text.is_empty() {
                 self.comments.remove(&editor.anchor);
             } else {
-                self.comments.insert(editor.anchor, body);
+                let badge = editor.badge.map(build_badge_markdown).unwrap_or_default();
+                self.comments
+                    .insert(editor.anchor, format!("{badge}{text}"));
             }
         }
         self.close_editor(cx);

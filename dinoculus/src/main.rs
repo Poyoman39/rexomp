@@ -1,3 +1,4 @@
+mod badge;
 mod button;
 mod command;
 mod diff;

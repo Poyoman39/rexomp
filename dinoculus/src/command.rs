@@ -33,8 +33,12 @@ pub fn run_shell(command: &str, input: Option<&str>) -> Result<String, String> {
         Ok(Ok(output)) if output.status.success() => {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         }
-        Ok(Ok(output)) => Err(first_line(&String::from_utf8_lossy(&output.stderr))
-            .map_or_else(|| format!("command failed ({})", output.status), str::to_string)),
+        Ok(Ok(output)) => Err(
+            first_line(&String::from_utf8_lossy(&output.stderr)).map_or_else(
+                || format!("command failed ({})", output.status),
+                str::to_string,
+            ),
+        ),
         Ok(Err(error)) => Err(format!("command failed: {error}")),
         Err(_) => {
             Command::new("kill")

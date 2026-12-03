@@ -29,6 +29,7 @@ A rexompTab or worktree opens in agent mode (comments go as one prompt to the ag
 - The file tree on the left lists the changed files (click one to jump to it); the button next to the window controls hides or shows it.
 - Changed files are syntax highlighted in the background. Image files show a Before/After preview under their header.
 - Click a line to comment: Enter saves, Esc cancels. A saved comment shows under its line and as a card in the side panel (Edit, Delete); click either to edit or jump. Comments are drafts kept in memory until you submit them.
+- The comment editor offers [conventional comment](https://conventionalcomments.org) badges (label, then optional decoration), written in the pullpo extension's markdown; comments and replies starting with such a badge show it as a colored pill.
 - Review threads appear under their lines and in the panel's Threads section. Enter in a thread's Reply box saves a draft reply; drafts and replies go out together with the submit button. Refresh reloads everything; drafts stay on their lines, and a draft whose line left the diff is dropped with a notice in the footer.
 
 ## Adapter contract
