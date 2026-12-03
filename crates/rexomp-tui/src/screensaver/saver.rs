@@ -96,8 +96,7 @@ pub struct Saver {
     particles: Vec<Particle>,
     pile: Vec<Vec<(String, Color)>>,
     seed: u32,
-    crumbs: u32,
-    linked: bool,
+    screen_seed: u32,
     x: i32,
     y: i32,
     dx: i32,
@@ -244,8 +243,7 @@ impl Saver {
             particles: Vec::new(),
             pile: vec![Vec::new(); usize::from(width)],
             seed: seed | 1,
-            crumbs: seed.rotate_left(16) | 1,
-            linked: false,
+            screen_seed: seed.rotate_left(16) | 1,
             x: -WIDTH,
             y: 2,
             dx: 1,
@@ -267,19 +265,8 @@ impl Saver {
         }
     }
 
-    pub fn linked(self) -> Saver {
-        Saver {
-            linked: true,
-            ..self
-        }
-    }
-
     pub fn get_tick(&self) -> u32 {
         self.tick
-    }
-
-    pub fn fits(&self, buffer: &Buffer) -> bool {
-        (buffer.area.width, buffer.area.height) == (self.width, self.height)
     }
 
     fn frame(&self) -> usize {
@@ -339,11 +326,7 @@ impl Saver {
     }
 
     fn roll_screen(&mut self, below: u32) -> u32 {
-        if self.linked {
-            roll(&mut self.crumbs, below)
-        } else {
-            self.random(below)
-        }
+        roll(&mut self.screen_seed, below)
     }
 
     fn between_screen(&mut self, low: f32, high: f32) -> f32 {
@@ -584,18 +567,11 @@ impl Saver {
                 cell.fg
             };
             let symbol = cell.symbol().to_owned();
-            if self.linked {
-                self.stomach.push((symbol.clone(), color));
-                self.burst(x, y, symbol, color);
-            } else {
-                let drift = self.between(-0.25, 0.25);
-                self.fall(x, y, symbol, color, (drift, 0.0));
-            }
+            self.stomach.push((symbol.clone(), color));
+            self.burst(x, y, symbol, color);
         });
-        if left == 0 && self.linked {
+        if left == 0 {
             Phase::Center
-        } else if left == 0 {
-            Phase::Tired
         } else {
             Phase::Feast(left - 1)
         }
