@@ -10,13 +10,29 @@ use std::time::{Duration, Instant};
 use tab::{Scene, Tab, TabLink};
 
 pub const FRAME: Duration = Duration::from_millis(83);
-const FOLLOW_POLL: Duration = Duration::from_millis(500);
 const CHROME_ROWS: u16 = 4;
 
-struct Linked {
+const FULL: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: 1.0,
+    h: 1.0,
+};
+
+struct Stage {
+    saver: Saver,
     scene: Scene,
     offset: (i32, i32),
     world: Buffer,
+}
+
+fn build_stage(scene: Scene, offset: (i32, i32)) -> Stage {
+    Stage {
+        saver: Saver::new(scene.width, scene.height, scene.seed),
+        scene,
+        offset,
+        world: Buffer::empty(ratatui::layout::Rect::new(0, 0, scene.width, scene.height)),
+    }
 }
 
 fn to_world_size(size: u16, share: f64) -> u16 {
@@ -25,6 +41,13 @@ fn to_world_size(size: u16, share: f64) -> u16 {
 
 fn to_offset(share: f64, size: u16) -> i32 {
     (share * f64::from(size)).round() as i32
+}
+
+fn get_offset(scene: &Scene, rect: Rect) -> (i32, i32) {
+    (
+        to_offset((rect.x - scene.area.x) / scene.area.w, scene.width),
+        to_offset((rect.y - scene.area.y) / scene.area.h, scene.height) + i32::from(CHROME_ROWS),
+    )
 }
 
 fn pull(target: &mut Buffer, source: &Buffer, (dx, dy): (i32, i32)) {
@@ -47,9 +70,8 @@ pub struct Idle {
     after: Option<Duration>,
     last_input: Instant,
     input_ms: u64,
-    saver: Option<Saver>,
+    stage: Option<Stage>,
     screen: Option<Buffer>,
-    linked: Option<Linked>,
     next_frame: Instant,
     tab: Option<Tab>,
 }
@@ -72,32 +94,19 @@ impl Idle {
     pub fn new(minutes: u64, link: Option<TabLink>) -> Idle {
         let after =
             seconds_override().or_else(|| (minutes > 0).then(|| Duration::from_secs(minutes * 60)));
-        // Without a screensaver, no pane needs to know which one leads.
-        Idle::build(after, link.filter(|_| after.is_some()).map(Tab::spawn))
-    }
-
-    fn build(after: Option<Duration>, tab: Option<Tab>) -> Idle {
         Idle {
             after,
             last_input: Instant::now(),
             input_ms: tab::now_ms(),
-            saver: None,
+            stage: None,
             screen: None,
-            linked: None,
             next_frame: Instant::now(),
-            tab,
+            tab: link.filter(|_| after.is_some()).map(Tab::spawn),
         }
     }
 
-    fn is_leading(&self) -> bool {
-        self.tab.as_ref().is_none_or(Tab::is_leading)
-    }
-
     fn get_place(&self) -> Option<(Rect, Rect)> {
-        self.tab
-            .as_ref()
-            .filter(|tab| tab.is_linked())
-            .and_then(Tab::get_place)
+        self.tab.as_ref().and_then(Tab::get_place)
     }
 
     fn get_scene(&self) -> Option<Scene> {
@@ -107,36 +116,28 @@ impl Idle {
             .filter(|scene| scene.start_ms > self.input_ms)
     }
 
-    fn is_linked(&self) -> bool {
-        self.get_place().is_some()
-    }
-
     pub fn sync(&mut self) -> bool {
         let wake = self.tab.as_ref().map_or(0, Tab::get_wake_ms);
         let moved = self.get_scene().zip(self.get_place()).filter(|(scene, _)| {
-            self.linked
+            self.stage
                 .as_ref()
-                .is_some_and(|linked| linked.scene != *scene)
+                .is_some_and(|stage| stage.scene != *scene)
         });
         if wake > self.input_ms {
             self.last_input = Instant::now();
             self.input_ms = wake;
             self.screen = None;
-            self.linked = None;
-            self.saver.take().is_some()
-        } else if let Some((scene, (rect, _))) = moved {
-            self.link(scene, rect);
-            false
-        } else if self.running() && self.linked.is_none() && !self.is_leading() {
-            self.stop();
-            true
+            self.stage.take().is_some()
         } else {
+            if let Some((scene, (rect, _))) = moved {
+                self.stage = Some(build_stage(scene, get_offset(&scene, rect)));
+            }
             false
         }
     }
 
     pub fn running(&self) -> bool {
-        self.saver.is_some()
+        self.stage.is_some()
     }
 
     pub fn input(&mut self) -> bool {
@@ -146,14 +147,12 @@ impl Idle {
             tab.raise(self.input_ms);
         }
         self.screen = None;
-        self.linked = None;
-        self.saver.take().is_some()
+        self.stage.take().is_some()
     }
 
     pub fn stop(&mut self) {
         self.screen = None;
-        self.linked = None;
-        self.saver = None;
+        self.stage = None;
     }
 
     pub fn due(&self) -> bool {
@@ -161,21 +160,30 @@ impl Idle {
             && self
                 .after
                 .is_some_and(|after| self.last_input.elapsed() >= after)
-            && (self.is_leading() || self.is_linked())
     }
 
     pub fn start(&mut self, screen: Buffer) {
         let seed =
             u32::try_from(self.last_input.elapsed().as_nanos() % u128::from(u32::MAX)).unwrap_or(1);
-        match self.get_place() {
+        let (scene, offset) = match self.get_place() {
             Some((rect, area)) => {
                 let scene = self
                     .get_scene()
                     .unwrap_or_else(|| self.propose(&screen, (rect, area), seed));
-                self.link(scene, rect);
+                (scene, get_offset(&scene, rect))
             }
-            None => self.saver = Some(Saver::new(screen.area.width, screen.area.height, seed)),
-        }
+            None => (
+                Scene {
+                    start_ms: tab::now_ms(),
+                    seed,
+                    width: screen.area.width,
+                    height: screen.area.height,
+                    area: FULL,
+                },
+                (0, 0),
+            ),
+        };
+        self.stage = Some(build_stage(scene, offset));
         self.screen = Some(screen);
         self.next_frame = Instant::now();
     }
@@ -194,32 +202,12 @@ impl Idle {
         scene
     }
 
-    fn link(&mut self, scene: Scene, rect: Rect) {
-        self.saver = Some(Saver::new(scene.width, scene.height, scene.seed).linked());
-        self.linked = Some(Linked {
-            scene,
-            offset: (
-                to_offset((rect.x - scene.area.x) / scene.area.w, scene.width),
-                to_offset((rect.y - scene.area.y) / scene.area.h, scene.height)
-                    + i32::from(CHROME_ROWS),
-            ),
-            world: Buffer::empty(ratatui::layout::Rect::new(0, 0, scene.width, scene.height)),
-        });
-    }
-
     pub fn wait(&self, refresh: Instant) -> Duration {
         let now = Instant::now();
         let idle = self
             .after
             .filter(|_| !self.running())
-            .map(|after| self.last_input + after)
-            .map(|deadline| {
-                if self.is_leading() || self.is_linked() {
-                    deadline
-                } else {
-                    deadline.max(now + FOLLOW_POLL)
-                }
-            });
+            .map(|after| self.last_input + after);
         let frame = self.running().then_some(self.next_frame);
         [Some(refresh), idle, frame]
             .into_iter()
@@ -236,29 +224,18 @@ impl Idle {
 
     pub fn animate(&mut self, buffer: &mut Buffer) {
         self.next_frame = Instant::now() + FRAME;
-        if let (Some(saver), Some(screen), Some(linked)) = (
-            self.saver.as_mut(),
-            self.screen.as_ref(),
-            self.linked.as_mut(),
-        ) {
-            let elapsed = tab::now_ms().saturating_sub(linked.scene.start_ms);
+        if let (Some(stage), Some(screen)) = (self.stage.as_mut(), self.screen.as_ref()) {
+            let elapsed = tab::now_ms().saturating_sub(stage.scene.start_ms);
             let ticks = u64::try_from(FRAME.as_millis()).map_or(0, |frame| elapsed / frame);
             let target = u32::try_from(ticks).unwrap_or(u32::MAX);
-            let (x, y) = linked.offset;
-            linked.world.reset();
-            pull(&mut linked.world, screen, (-x, -y));
-            (saver.get_tick()..target).for_each(|_| saver.step(&linked.world));
-            saver.draw(&mut linked.world);
+            let (x, y) = stage.offset;
+            stage.world.reset();
+            pull(&mut stage.world, screen, (-x, -y));
+            (stage.saver.get_tick()..target).for_each(|_| stage.saver.step(&stage.world));
+            stage.saver.draw(&mut stage.world);
             buffer.reset();
             pull(buffer, screen, (0, 0));
-            pull(buffer, &linked.world, linked.offset);
-        } else if let (Some(saver), Some(screen)) = (self.saver.as_mut(), self.screen.as_ref())
-            && saver.fits(buffer)
-            && saver.fits(screen)
-        {
-            buffer.clone_from(screen);
-            saver.step(screen);
-            saver.draw(buffer);
+            pull(buffer, &stage.world, stage.offset);
         }
     }
 }

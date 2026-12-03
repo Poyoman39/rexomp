@@ -23,7 +23,7 @@ pub struct TabLink {
     pub locate: Box<dyn Fn() -> Option<Place> + Send>,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(PartialEq, Debug)]
 pub struct Peer {
     pub block: String,
     pub rect: Rect,
@@ -41,8 +41,6 @@ pub struct Scene {
 
 #[derive(Default)]
 struct Status {
-    leading: AtomicBool,
-    linked: AtomicBool,
     place: Mutex<Option<(Rect, Rect)>>,
     scene: Mutex<Option<Scene>>,
     proposal: Mutex<Option<Scene>>,
@@ -66,27 +64,6 @@ pub fn now_ms() -> u64 {
 
 fn is_fresh(peer: &Peer, now_ms: u64) -> bool {
     now_ms.saturating_sub(peer.at_ms) < FRESH_MS
-}
-
-pub fn get_leader(peers: &[Peer], now_ms: u64) -> Option<&str> {
-    peers
-        .iter()
-        .filter(|peer| is_fresh(peer, now_ms))
-        .min_by(|a, b| {
-            (b.rect.w * b.rect.h)
-                .total_cmp(&(a.rect.w * a.rect.h))
-                .then(a.rect.y.total_cmp(&b.rect.y))
-                .then(a.rect.x.total_cmp(&b.rect.x))
-                .then(a.block.cmp(&b.block))
-        })
-        .map(|peer| peer.block.as_str())
-}
-
-fn check_leading(own: &Peer, peers: &[Peer], now_ms: u64) -> bool {
-    let all: Vec<Peer> = std::iter::once(own.clone())
-        .chain(peers.iter().filter(|peer| peer.block != own.block).cloned())
-        .collect();
-    get_leader(&all, now_ms).is_none_or(|leader| leader == own.block)
 }
 
 fn get_area(own: &Peer, peers: &[Peer], now_ms: u64) -> Rect {
@@ -190,10 +167,7 @@ fn write_atomic(path: &Path, own: &str, text: &str) {
 
 impl Tab {
     pub fn spawn(link: TabLink) -> Tab {
-        let status = Arc::new(Status {
-            leading: AtomicBool::new(true),
-            ..Status::default()
-        });
+        let status = Arc::new(Status::default());
         let shared = Arc::clone(&status);
         std::thread::spawn(move || {
             let own = sanitize(&link.block);
@@ -201,9 +175,6 @@ impl Tab {
             let mut dir = PathBuf::new();
             for turn in (0u64..).take_while(|_| !shared.stop.load(Ordering::Relaxed)) {
                 let mut moved = false;
-                shared
-                    .linked
-                    .store(link.root.join("linked").exists(), Ordering::Relaxed);
                 if turn.is_multiple_of(LOCATE_EVERY)
                     && let Some(found) = (link.locate)()
                 {
@@ -212,20 +183,16 @@ impl Tab {
                         .is_none_or(|p| p.window != found.window || p.rect != found.rect);
                     place = Some(found);
                 }
-                match &place {
-                    Some(place) => {
-                        if moved {
-                            dir = link.root.join(sanitize(&place.window));
-                            let _ = fs::create_dir_all(&dir);
-                        }
-                        Self::exchange_wake(&dir, &own, &shared);
-                        Self::exchange_scene(&dir, &own, &shared);
-                        if moved || turn.is_multiple_of(WRITE_EVERY) {
-                            let leading = Self::write_beat(&dir, &own, place, &shared);
-                            shared.leading.store(leading, Ordering::Relaxed);
-                        }
+                if let Some(place) = &place {
+                    if moved {
+                        dir = link.root.join(sanitize(&place.window));
+                        let _ = fs::create_dir_all(&dir);
                     }
-                    None => shared.leading.store(true, Ordering::Relaxed),
+                    Self::exchange_wake(&dir, &own, &shared);
+                    Self::exchange_scene(&dir, &own, &shared);
+                    if moved || turn.is_multiple_of(WRITE_EVERY) {
+                        Self::write_beat(&dir, &own, place, &shared);
+                    }
                 }
                 std::thread::sleep(BEAT);
             }
@@ -283,7 +250,7 @@ impl Tab {
         }
     }
 
-    fn write_beat(dir: &Path, own: &str, place: &Place, status: &Status) -> bool {
+    fn write_beat(dir: &Path, own: &str, place: &Place, status: &Status) {
         let heartbeat = status
             .heartbeat
             .get_or_init(|| dir.join(format!("{own}.peer")));
@@ -301,19 +268,9 @@ impl Tab {
             rect,
             at_ms: now,
         };
-        let peers = read_peers(dir);
         if let Ok(mut current) = status.place.lock() {
-            *current = Some((rect, get_area(&own_peer, &peers, now)));
+            *current = Some((rect, get_area(&own_peer, &read_peers(dir), now)));
         }
-        check_leading(&own_peer, &peers, now)
-    }
-
-    pub fn is_leading(&self) -> bool {
-        self.status.leading.load(Ordering::Relaxed)
-    }
-
-    pub fn is_linked(&self) -> bool {
-        self.status.linked.load(Ordering::Relaxed)
     }
 
     pub fn get_place(&self) -> Option<(Rect, Rect)> {
@@ -350,7 +307,6 @@ impl Drop for Tab {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Idle;
     use super::*;
 
     fn build_peer(block: &str, x: f64, y: f64, w: f64, h: f64, at_ms: u64) -> Peer {
@@ -359,69 +315,6 @@ mod tests {
             rect: Rect { x, y, w, h },
             at_ms,
         }
-    }
-
-    fn build_tab(leading: bool) -> Tab {
-        Tab {
-            status: Arc::new(Status {
-                leading: AtomicBool::new(leading),
-                ..Status::default()
-            }),
-        }
-    }
-
-    #[test]
-    fn largest_pane_leads() {
-        let peers = [
-            build_peer("a", 0.0, 0.0, 0.5, 0.5, 10_000),
-            build_peer("b", 0.5, 0.0, 0.5, 1.0, 10_000),
-            build_peer("c", 0.0, 0.5, 0.5, 0.5, 10_000),
-        ];
-        assert_eq!(get_leader(&peers, 10_500), Some("b"));
-    }
-
-    #[test]
-    fn ties_break_by_position_then_id() {
-        let by_y = [
-            build_peer("a", 0.0, 0.5, 0.5, 0.5, 10_000),
-            build_peer("b", 0.5, 0.0, 0.5, 0.5, 10_000),
-        ];
-        let by_x = [
-            build_peer("a", 0.5, 0.0, 0.5, 0.5, 10_000),
-            build_peer("b", 0.0, 0.0, 0.5, 0.5, 10_000),
-        ];
-        let by_id = [
-            build_peer("b", 0.0, 0.0, 0.5, 0.5, 10_000),
-            build_peer("a", 0.0, 0.0, 0.5, 0.5, 10_000),
-        ];
-        assert_eq!(get_leader(&by_y, 10_000), Some("b"));
-        assert_eq!(get_leader(&by_x, 10_000), Some("b"));
-        assert_eq!(get_leader(&by_id, 10_000), Some("a"));
-    }
-
-    #[test]
-    fn stale_leader_hands_over() {
-        let own = build_peer("small", 0.0, 0.5, 0.5, 0.5, 20_000);
-        let peers = [build_peer("big", 0.0, 0.0, 1.0, 0.5, 17_000)];
-        assert!(check_leading(&own, &peers, 20_000));
-        let fresh = [build_peer("big", 0.0, 0.0, 1.0, 0.5, 19_000)];
-        assert!(!check_leading(&own, &fresh, 20_000));
-    }
-
-    #[test]
-    fn alone_pane_leads() {
-        let own = build_peer("only", 0.0, 0.0, 0.2, 0.2, 5_000);
-        assert!(check_leading(&own, &[], 5_000));
-        assert!(check_leading(&own, std::slice::from_ref(&own), 5_000));
-    }
-
-    #[test]
-    fn follower_never_starts() {
-        let idle = Idle::build(Some(Duration::ZERO), Some(build_tab(false)));
-        assert!(!idle.due());
-        assert!(!idle.running());
-        let leader = Idle::build(Some(Duration::ZERO), Some(build_tab(true)));
-        assert!(leader.due());
     }
 
     #[test]
