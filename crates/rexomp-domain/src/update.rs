@@ -153,6 +153,7 @@ pub enum Receipt {
     Missing,
     /// The receipt belongs to another copy, installed under `prefix`.
     Other { prefix: String },
+    Homebrew,
 }
 
 /// The self-update port: the install receipt (local) and the releases (network).
@@ -201,6 +202,7 @@ pub enum Skip {
     InFlight,
     NoReceipt,
     AlreadyWarned,
+    Homebrew,
 }
 
 /// What an update run did.
@@ -210,6 +212,7 @@ pub enum Outcome {
     Updated { from: Version, to: Version },
     NoReceipt,
     OtherReceipt { prefix: String },
+    Homebrew,
 }
 
 pub struct SelfUpdate;
@@ -232,6 +235,7 @@ impl SelfUpdate {
         }
         match &input.receipt {
             Receipt::Missing => LaunchDecision::Skip(Skip::NoReceipt),
+            Receipt::Homebrew => LaunchDecision::Skip(Skip::Homebrew),
             Receipt::Other { prefix } if input.warned.as_ref() == Some(prefix) => {
                 LaunchDecision::Skip(Skip::AlreadyWarned)
             }
@@ -249,6 +253,7 @@ impl SelfUpdate {
         match updater.receipt() {
             Receipt::Missing => return Ok(Outcome::NoReceipt),
             Receipt::Other { prefix } => return Ok(Outcome::OtherReceipt { prefix }),
+            Receipt::Homebrew => return Ok(Outcome::Homebrew),
             Receipt::Ours => {}
         }
         let latest = updater.latest(Channel::of(running))?;
@@ -408,6 +413,22 @@ mod tests {
             ));
             assert!(updater.asked.is_empty() && updater.installed.is_empty());
         }
+    }
+
+    #[test]
+    fn a_homebrew_install_never_updates_itself() {
+        let input = LaunchInput {
+            receipt: Receipt::Homebrew,
+            ..launch()
+        };
+        assert_eq!(
+            SelfUpdate::at_launch(&input),
+            LaunchDecision::Skip(Skip::Homebrew)
+        );
+        let mut updater = FakeUpdater::new(Receipt::Homebrew, Some("9.0.0"));
+        let outcome = SelfUpdate::run(&mut updater, &v("1.0.0")).unwrap();
+        assert_eq!(outcome, Outcome::Homebrew);
+        assert!(updater.asked.is_empty() && updater.installed.is_empty());
     }
 
     #[test]
