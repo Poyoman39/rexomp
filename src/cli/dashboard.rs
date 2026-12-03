@@ -739,7 +739,7 @@ fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, St
         master.insert("panes", get_default_master("panes")?);
     }
     if let Some(panes) = master.get_mut("panes").and_then(Item::as_value_mut) {
-        add_panes(panes, &ids);
+        add_panes(panes, picked);
     }
     let recorded = doc
         .entry("templates")
@@ -900,17 +900,35 @@ fn add_panels(root: &mut toml_edit::Value, ids: &[&str]) -> bool {
     !missing.is_empty() && (add_after_active(root, &missing) || add_to_first_col(root, &missing))
 }
 
-fn add_panes(panes: &mut toml_edit::Value, ids: &[&str]) {
-    let missing = ids
+fn add_panes(panes: &mut toml_edit::Value, picked: &[&PanelTemplate]) {
+    let missing = picked
         .iter()
-        .copied()
-        .filter(|id| !has_panel(panes, id))
+        .flat_map(|template| template.panels.iter().map(|id| (template.overview, *id)))
+        .filter(|(_, id)| !has_panel(panes, id))
         .collect::<Vec<_>>();
-    if !missing.is_empty()
-        && !add_after_active(panes, &missing)
+    let group = match panes {
+        toml_edit::Value::Array(array) => array.iter_mut().find_map(toml_edit::Value::as_array_mut),
+        _ => None,
+    };
+    let grouped = group.is_some();
+    if let Some(group) = group {
+        group.extend(
+            missing
+                .iter()
+                .filter(|(overview, _)| *overview)
+                .map(|(_, id)| *id),
+        );
+    }
+    let rest = missing
+        .iter()
+        .filter(|(overview, _)| !(grouped && *overview))
+        .map(|(_, id)| *id)
+        .collect::<Vec<_>>();
+    if !rest.is_empty()
+        && !add_after_active(panes, &rest)
         && let toml_edit::Value::Array(array) = panes
     {
-        missing.iter().for_each(|id| array.push(*id));
+        array.extend(rest.iter().copied());
     }
 }
 
@@ -3195,6 +3213,23 @@ mod tests {
         assert_eq!(
             def.views["master"].layouts.len(),
             get_layout_ids(DEFAULT).len()
+        );
+    }
+
+    #[test]
+    fn actions_and_triggers_join_the_first_overview_pane() {
+        let picked = [
+            get_template("actions").unwrap(),
+            get_template("triggers").unwrap(),
+        ];
+        let staged = stage_templates("", &picked).unwrap();
+        assert_eq!(
+            staged.parse::<DocumentMut>().unwrap()["views"]["master"]["panes"]
+                .as_value()
+                .unwrap()
+                .to_string()
+                .trim(),
+            r#"[["status", "whats_new", "deploy", "usage", "actions", "triggers"], "active", "done"]"#
         );
     }
 

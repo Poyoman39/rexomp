@@ -7,3 +7,4 @@ Decided for rexomp 1.13: the master tab shows its dashboard as several Rex panes
 - The view header is not drawn in these panes (only a definition or config warning is). The built-in default moves it into a `status` panel (project, core health banner, held pings with `i deliver`, active count) at the top of its "Overview" pane.
 - Heights are measured at master start from the cached source data; panes are reclaimed by key (`band-<block>-<index>-<panels>`) and their rows, else every dashboard pane of the master closes and the stack opens again. Changes to `panes` apply at the next master start.
 - Known limits kept: Tab moves focus only inside one pane, digit numbering restarts in each pane, the Rex labels do not follow later title changes.
+- Installing a template adds its panels to `panes`: `actions` and `triggers` join the first Overview group (array entry), the others go after `active`.
