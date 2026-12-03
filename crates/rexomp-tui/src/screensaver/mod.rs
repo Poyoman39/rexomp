@@ -11,6 +11,7 @@ use tab::{Scene, Tab, TabLink};
 
 pub const FRAME: Duration = Duration::from_millis(83);
 const FOLLOW_POLL: Duration = Duration::from_millis(500);
+const CHROME_ROWS: u16 = 4;
 
 struct Linked {
     scene: Scene,
@@ -184,7 +185,7 @@ impl Idle {
             start_ms: tab::now_ms(),
             seed,
             width: to_world_size(screen.area.width, rect.w / area.w),
-            height: to_world_size(screen.area.height, rect.h / area.h),
+            height: to_world_size(screen.area.height + CHROME_ROWS, rect.h / area.h),
             area,
         };
         if let Some(tab) = &self.tab {
@@ -199,7 +200,8 @@ impl Idle {
             scene,
             offset: (
                 to_offset((rect.x - scene.area.x) / scene.area.w, scene.width),
-                to_offset((rect.y - scene.area.y) / scene.area.h, scene.height),
+                to_offset((rect.y - scene.area.y) / scene.area.h, scene.height)
+                    + i32::from(CHROME_ROWS),
             ),
             world: Buffer::empty(ratatui::layout::Rect::new(0, 0, scene.width, scene.height)),
         });
