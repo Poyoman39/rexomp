@@ -15,16 +15,18 @@ use rexomp_config::scripts::ProjectScripts;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
-use rexomp_domain::ports::PortError;
+use rexomp_domain::ports::{PortError, Rex};
 use rexomp_domain::state::{Master, RexompTabStatus, State};
 use rexomp_exec::{Cmd, Runner, System};
 use rexomp_memory::Kit;
 use rexomp_omp::agent::AgentCommand;
 use rexomp_omp::package::LaunchPackage;
 use rexomp_omp::prompt::{Prompt, PromptVars, Role};
-use rexomp_omp::roles::ModelRoles;
+use rexomp_omp::roles::{ModelRoles, RolesCache};
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
+use rexomp_rex::RexCli;
 use rexomp_store::atomic::Atomic;
+use rexomp_store::clock::Millis;
 
 use super::lifecycle::Session;
 use super::update::UpdateCli;
@@ -133,6 +135,9 @@ impl Launch {
         let dir = ctx.dir.path().join("prompts");
         std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
         let file = dir.join(format!("{}.md", role.name()));
+        if std::fs::read(&file).is_ok_and(|old| old == text.as_bytes()) {
+            return Ok(file);
+        }
         Atomic::write(&ctx.dir.tmp(), &file, text.as_bytes())
             .map_err(|e| Failure::new(1, e.to_string()))?;
         Ok(file)
@@ -174,7 +179,12 @@ impl Launch {
             ]);
         }
         let deadline = session.config.timeouts().omp_config;
-        let chosen = ModelRoles::model(&System, deadline, &configured);
+        let cache = RolesCache::new(
+            ctx.dir.path().join("cache").join("omp-roles.json"),
+            &std::env::current_dir().unwrap_or_default(),
+            ctx.clock.millis(),
+        );
+        let chosen = ModelRoles::model(&System, deadline, &configured, &cache);
         if let Some(model) = chosen {
             argv.extend(["--model".to_owned(), model]);
         }
@@ -339,13 +349,7 @@ impl MasterCli {
             .flatten();
         let master = MasterCommand::register(ctx, &block, resume.clone())?;
         let _ = super::shared::Shared::nudge_core(ctx.dir, true);
-        let _ = ctx
-            .rex
-            .session_rename(&master.rex_session, &format!("{} - rexomp", ctx.project));
-        let _ = ctx
-            .rex
-            .window_rename(&master.rex_session, &master.window, "rexomp - master");
-        let _ = ctx.rex.block_rename(&block, "rexomp:master");
+        Self::rename(session, ctx, &master, &block);
         Launch::band(ctx, &block, &["--view", "master"]);
         let mut omp = Launch::omp(
             session,
@@ -432,6 +436,23 @@ impl MasterCli {
                 .unwrap_or(1)
         };
         Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+    }
+
+    /// The session, tab and pane labels, on a thread: omp starts without waiting on Rex (§5.2).
+    fn rename(session: &Session, ctx: &Ctx<'_>, master: &Master, block: &str) {
+        let rex = RexCli::new(session.config.timeouts().rex);
+        let labels = (
+            master.rex_session.clone(),
+            format!("{} - rexomp", ctx.project),
+            master.window.clone(),
+            block.to_owned(),
+        );
+        std::thread::spawn(move || {
+            let (rex_session, session_label, window, block) = labels;
+            let _ = rex.session_rename(&rex_session, &session_label);
+            let _ = rex.window_rename(&rex_session, &window, "rexomp - master");
+            let _ = rex.block_rename(&block, "rexomp:master");
+        });
     }
 
     /// The memory index and the work in flight, appended to the master's prompt (§6.3).

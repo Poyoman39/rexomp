@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::cell::OnceCell;
 use std::fs::{self, File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
@@ -41,8 +42,6 @@ pub struct Opened {
 pub struct LayoutExec;
 
 impl LayoutExec {
-    /// After a split, the next view may lag the answer by a moment (§13.4).
-    const VIEW_RETRY: Duration = Duration::from_millis(300);
     const UNSHOWN: BlockSize = BlockSize {
         columns: 80,
         rows: 24,
@@ -55,22 +54,29 @@ impl LayoutExec {
         }
         let session = Self::session(ctx, &spec.anchor)?;
         let _lock = LayoutLock::acquire(ctx.dir, &session);
+        // Measured only for a placement: a reuse does not depend on it.
+        let fit = OnceCell::new();
         // A refused split names a block or split that just went away: plan once more on a
         // fresh view.
         let view = ctx.rex.session_view(&session)?;
-        let fit = Self::fit(ctx, &view, &spec.anchor);
-        let opened = match Self::place(ctx, &session, spec, &view, fit)? {
-            Attempt::Done(opened) => opened,
+        let (opened, panes) = match Self::place(ctx, &session, spec, &view, &fit)? {
+            Attempt::Done(opened, panes) => (opened, panes),
             Attempt::Stale(_) => {
                 let view = ctx.rex.session_view(&session)?;
-                match Self::place(ctx, &session, spec, &view, fit)? {
-                    Attempt::Done(opened) => opened,
+                match Self::place(ctx, &session, spec, &view, &fit)? {
+                    Attempt::Done(opened, panes) => (opened, panes),
                     Attempt::Stale(error) => return Err(error.into()),
                 }
             }
         };
         if opened.how == How::Opened {
-            Self::equalize_in(ctx, &session, &spec.anchor, Some(&opened.block), Some(fit));
+            Self::equalize_in(
+                ctx,
+                &session,
+                &spec.anchor,
+                Some((&opened.block, panes)),
+                fit.get().copied(),
+            );
         }
         Ok(opened)
     }
@@ -152,16 +158,23 @@ impl LayoutExec {
         session: &str,
         spec: &PaneSpec,
         view: &RexView,
-        fit: Fit,
+        fit: &OnceCell<Fit>,
     ) -> Result<Attempt, Failure> {
-        let panes = Self::live(ctx, view)?;
+        let mut panes = Self::live(ctx, view)?;
         let req = OpenReq {
             anchor: spec.anchor.clone(),
             kind: spec.kind,
             key: spec.key.clone(),
         };
-        let ops = Layout::plan_open(view, &panes, &req, ctx.now(), fit)
-            .map_err(|e| Failure::new(1, e.to_string()))?;
+        let now = ctx.now();
+        let ops = match Layout::reusable(view, &panes, &req, now) {
+            Some(reuse) => vec![reuse],
+            None => {
+                let fit = *fit.get_or_init(|| Self::fit(ctx, view, &spec.anchor));
+                Layout::plan_open(view, &panes, &req, now, fit)
+                    .map_err(|e| Failure::new(1, e.to_string()))?
+            }
+        };
         let row = |pane_id: &str| {
             panes
                 .iter()
@@ -177,21 +190,27 @@ impl LayoutExec {
                     .iter()
                     .find(|p| p.anchor == spec.anchor && p.kind == PaneKind::Band)
                     .ok_or_else(|| Failure::new(1, "the planner returned nothing"))?;
-                return Ok(Attempt::Done(Opened {
-                    pane_id: band.pane_id.clone(),
-                    block: band.block.clone(),
-                    how: How::Running,
-                }));
+                return Ok(Attempt::Done(
+                    Opened {
+                        pane_id: band.pane_id.clone(),
+                        block: band.block.clone(),
+                        how: How::Running,
+                    },
+                    panes,
+                ));
             }
         };
         match op {
             LayoutOp::Noop { pane } => {
                 let pane = row(&pane)?;
-                Ok(Attempt::Done(Opened {
-                    pane_id: pane.pane_id,
-                    block: pane.block,
-                    how: How::Running,
-                }))
+                Ok(Attempt::Done(
+                    Opened {
+                        pane_id: pane.pane_id,
+                        block: pane.block,
+                        how: How::Running,
+                    },
+                    panes,
+                ))
             }
             LayoutOp::Handoff { pane } => {
                 let mut pane = row(&pane)?;
@@ -203,11 +222,14 @@ impl LayoutExec {
                 pane.state = PaneState::Running;
                 pane.done_at = None;
                 ctx.queue(Op::PaneOpened { pane: pane.clone() })?;
-                Ok(Attempt::Done(Opened {
-                    pane_id: pane.pane_id,
-                    block: pane.block,
-                    how: How::Reused,
-                }))
+                Ok(Attempt::Done(
+                    Opened {
+                        pane_id: pane.pane_id,
+                        block: pane.block,
+                        how: How::Reused,
+                    },
+                    panes,
+                ))
             }
             LayoutOp::Resize { .. } => Err(Failure::new(1, "the planner returned a resize")),
             placement @ (LayoutOp::Split { .. } | LayoutOp::NewSplit { .. }) => {
@@ -245,55 +267,66 @@ impl LayoutExec {
                         };
                     }
                 };
-                ctx.queue(Op::PaneOpened {
-                    pane: Pane {
-                        pane_id: pane_id.clone(),
-                        block: block.clone(),
-                        anchor: spec.anchor.clone(),
-                        col: Layout::column(
-                            spec.kind,
-                            Layout::arrangement(view, &panes, &spec.anchor, fit.arrangement),
-                        ),
-                        kind: spec.kind,
-                        label: spec.label.clone(),
-                        key: spec.key.clone(),
-                        state: PaneState::Running,
-                        done_at: None,
-                        host_pid: None,
-                        runner_pid: None,
-                        child_pgid: None,
-                        owner_pid: None,
-                        created_at: ctx.now(),
+                let fit = *fit.get_or_init(|| Self::fit(ctx, view, &spec.anchor));
+                let pane = Pane {
+                    pane_id: pane_id.clone(),
+                    block: block.clone(),
+                    anchor: spec.anchor.clone(),
+                    col: Layout::column(
+                        spec.kind,
+                        Layout::arrangement(view, &panes, &spec.anchor, fit.arrangement),
+                    ),
+                    kind: spec.kind,
+                    label: spec.label.clone(),
+                    key: spec.key.clone(),
+                    state: PaneState::Running,
+                    done_at: None,
+                    host_pid: None,
+                    runner_pid: None,
+                    child_pgid: None,
+                    owner_pid: None,
+                    created_at: ctx.now(),
+                };
+                ctx.queue(Op::PaneOpened { pane: pane.clone() })?;
+                panes.push(pane);
+                Ok(Attempt::Done(
+                    Opened {
+                        pane_id,
+                        block,
+                        how: How::Opened,
                     },
-                })?;
-                Ok(Attempt::Done(Opened {
-                    pane_id,
-                    block,
-                    how: How::Opened,
-                }))
+                    panes,
+                ))
             }
         }
     }
 
-    /// Resizes are best effort: equalize is idempotent and the next one catches up.
+    /// Resizes are best effort: equalize is idempotent and the next one catches up. After an
+    /// open, `opened` is the new block and the pane rows it was placed among, plus its own.
     fn equalize_in(
         ctx: &Ctx<'_>,
         session: &str,
         anchor: &str,
-        expect: Option<&str>,
+        opened: Option<(&str, Vec<Pane>)>,
         fit: Option<Fit>,
     ) {
         let mut view = ctx.rex.session_view(session);
-        if let (Ok(seen), Some(block)) = (&view, expect)
+        if let (Ok(seen), Some((block, _))) = (&view, &opened)
             && !seen.alive(block)
         {
-            thread::sleep(Self::VIEW_RETRY);
             view = ctx.rex.session_view(session);
         }
         let Ok(view) = view else {
             return;
         };
-        let Ok(panes) = Self::live(ctx, &view) else {
+        let panes = match opened {
+            // A view that still lags the split would prune the new pane: the next equalize
+            // catches up.
+            Some((block, _)) if !view.alive(block) => return,
+            Some((_, panes)) => Self::pruned(ctx, &view, panes),
+            None => Self::live(ctx, &view),
+        };
+        let Ok(panes) = panes else {
             return;
         };
         let fit = fit.unwrap_or_else(|| Self::fit(ctx, &view, anchor));
@@ -312,7 +345,10 @@ impl LayoutExec {
 
     /// The pane rows, minus those whose block closed in this session (queued as closed).
     fn live(ctx: &Ctx<'_>, view: &RexView) -> Result<Vec<Pane>, Failure> {
-        let mut panes = ctx.state()?.panes;
+        Self::pruned(ctx, view, ctx.state()?.panes)
+    }
+
+    fn pruned(ctx: &Ctx<'_>, view: &RexView, mut panes: Vec<Pane>) -> Result<Vec<Pane>, Failure> {
         let gone = Layout::prune(view, &panes);
         for pane_id in &gone {
             ctx.queue(Op::PaneClosed {
@@ -335,7 +371,7 @@ impl LayoutExec {
 }
 
 enum Attempt {
-    Done(Opened),
+    Done(Opened, Vec<Pane>),
     Stale(PortError),
 }
 

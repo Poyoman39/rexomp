@@ -163,10 +163,14 @@ impl Core {
         }
     }
 
-    /// `intents.kick`: apply now. `false` when no core answered.
+    /// `intents.kick`: apply now. `false` when no core listens. Never waits for the core, so
+    /// it never restarts an older one either: the handshakes that wait do (§5.1).
     pub fn kick(dir: &StateDir) -> bool {
-        CoreLink::connect(dir, Self::hello("cli"))
-            .is_some_and(|mut link| link.notify(method::INTENTS_KICK, ()))
+        let line = Message::notification(method::INTENTS_KICK, ()).line();
+        UnixStream::connect(dir.socket()).is_ok_and(|mut stream| {
+            stream.set_write_timeout(Some(CONNECT)).is_ok()
+                && stream.write_all(line.as_bytes()).is_ok()
+        })
     }
 
     pub fn status(dir: &StateDir) -> Option<CoreStatus> {
@@ -186,5 +190,35 @@ impl Core {
     pub fn report(dir: &StateDir, report: AgentReport) -> bool {
         CoreLink::connect(dir, Self::hello("ext"))
             .is_some_and(|mut link| link.notify(method::AGENT_REPORT, report))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    use rexomp_proto::rpc::{Message, method};
+    use rexomp_store::paths::StateDir;
+
+    use super::Core;
+
+    #[test]
+    fn a_kick_is_sent_without_waiting_for_a_core_that_does_not_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("state"));
+        assert!(!Core::kick(&dir), "no core listens");
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let listener = UnixListener::bind(dir.socket()).unwrap();
+        assert!(
+            Core::kick(&dir),
+            "sent before the core accepted or answered"
+        );
+        let (stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        let message: Message = serde_json::from_str(&line).unwrap();
+        assert_eq!(message.method.as_deref(), Some(method::INTENTS_KICK));
+        assert_eq!(message.id, None);
     }
 }
