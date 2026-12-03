@@ -25,6 +25,7 @@ use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 use rexomp_exec::{Cmd, Detached, Runner, System};
 use rexomp_memory::Kit;
 use rexomp_plugin::api::{Consent, DataList};
+use rexomp_plugin::builtin::zed::Zed;
 use rexomp_plugin::host::Plugins;
 use rexomp_proto::rpc::{ClientHello, PluginInvalidate, notification, topic};
 use rexomp_rex::RexCli;
@@ -2167,46 +2168,17 @@ impl DashHost {
             .filter(|t| t["command"].is_string())
             .map(|t| {
                 let label = name(&t);
-                let shell = std::iter::once(t["command"].as_str().unwrap_or_default().to_owned())
-                    .chain(
-                        t["args"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|a| a.as_str().map(Self::quote)),
-                    )
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let command = Zed::run_line(&t, &self.root, &rexomp_tab.worktree);
                 let pin = tasks
                     .pinned
                     .iter()
                     .take(9)
                     .position(|p| *p == label)
                     .map(|i| i + 1);
-                let cwd = t["cwd"].as_str().map_or_else(
-                    || rexomp_tab.worktree.clone(),
-                    |c| {
-                        Path::new(&rexomp_tab.worktree)
-                            .join(c)
-                            .display()
-                            .to_string()
-                    },
-                );
-                json!({"label": label, "command": shell, "pin": pin, "cwd": cwd})
+                json!({"label": label, "command": command, "pin": pin})
             })
             .collect();
         Ok(Self::records(items))
-    }
-
-    fn quote(arg: &str) -> String {
-        if arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c))
-        {
-            arg.to_owned()
-        } else {
-            format!("'{}'", arg.replace('\'', "'\\''"))
-        }
     }
 
     /// Image paths in the agent's last report (`write agent://…`), as rexomp 0.x lists them.

@@ -95,4 +95,37 @@ impl Shared {
             Err(error) => format!("core not started: {error}"),
         }
     }
+
+    pub fn quote_line(words: &[String]) -> String {
+        words
+            .iter()
+            .map(|word| Self::quote(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn quote(arg: &str) -> String {
+        if arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c))
+        {
+            arg.to_owned()
+        } else {
+            format!("'{}'", arg.replace('\'', "'\\''"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_line_keeps_a_shell_c_script_one_word() {
+        let words = ["sh", "-c", "npm i --no-save && npm run storybook"].map(str::to_owned);
+        assert_eq!(
+            Shared::quote_line(&words),
+            "sh -c 'npm i --no-save && npm run storybook'"
+        );
+    }
 }

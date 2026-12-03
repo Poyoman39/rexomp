@@ -52,12 +52,11 @@ impl Zed {
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| self.ctx.root.display().to_string());
-        let exports = self.build_exports(&worktree);
         let items: Vec<Value> = Self::read(&file)?
             .into_iter()
             .filter(|t| !Self::is_init(t) && t["command"].is_string())
             .map(|mut t| {
-                t["run"] = json!(format!("{exports}{}", Self::shell(&t)));
+                t["run"] = json!(Self::run_line(&t, &self.ctx.root, &worktree));
                 t
             })
             .collect();
@@ -69,8 +68,16 @@ impl Zed {
         }))
     }
 
-    fn build_exports(&self, worktree: &str) -> String {
-        let main = Self::single(&self.ctx.root.display().to_string());
+    pub fn run_line(task: &Value, main: &Path, worktree: &str) -> String {
+        format!(
+            "{}{}",
+            Self::build_exports(main, worktree),
+            Self::shell(task)
+        )
+    }
+
+    fn build_exports(main: &Path, worktree: &str) -> String {
+        let main = Self::single(&main.display().to_string());
         let root = Self::single(worktree);
         format!(
             "export ZED_MAIN_GIT_WORKTREE={main} ZED_WORKTREE_ROOT={root} REXOMP_MAIN_WORKTREE={main} REXOMP_WORKTREE_ROOT={root} && "
@@ -123,7 +130,10 @@ impl Zed {
         if tasks.is_empty() {
             return Ok(Vec::new());
         }
-        let exports = self.build_exports(rexomp_tab["worktree"].as_str().unwrap_or_default());
+        let exports = Self::build_exports(
+            &self.ctx.root,
+            rexomp_tab["worktree"].as_str().unwrap_or_default(),
+        );
         let steps = tasks
             .iter()
             .map(|t| {
@@ -233,6 +243,16 @@ mod tests {
             zed.call("init/commands", rexomp_tab, Duration::ZERO)
                 .unwrap(),
             json!([])
+        );
+    }
+
+    #[test]
+    fn run_line_keeps_each_arg_one_word() {
+        let task =
+            json!({ "command": "sh", "args": ["-c", "npm i --no-save && npm run storybook"] });
+        assert_eq!(
+            Zed::run_line(&task, Path::new("/main"), "/wt"),
+            "export ZED_MAIN_GIT_WORKTREE='/main' ZED_WORKTREE_ROOT='/wt' REXOMP_MAIN_WORKTREE='/main' REXOMP_WORKTREE_ROOT='/wt' && (cd \"$ZED_WORKTREE_ROOT\" && sh \"-c\" \"npm i --no-save && npm run storybook\")"
         );
     }
 }
