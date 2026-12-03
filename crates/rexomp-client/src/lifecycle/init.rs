@@ -180,6 +180,7 @@ impl Init {
             kind: PaneKind::Init,
             label: label.to_owned(),
             key: None,
+            rows: None,
             argv,
             cwd: PathBuf::from(&rexomp_tab.worktree),
         };

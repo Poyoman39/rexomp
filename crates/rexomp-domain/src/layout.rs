@@ -218,6 +218,7 @@ pub struct Fit {
     pub arrangement: Arrangement,
     pub percent: u8,
     pub strip_percent: u8,
+    pub tab_rows: Option<u16>,
 }
 
 /// One Rex action. The executor adds the label and the host command (§13.4).
@@ -255,14 +256,14 @@ pub enum PlanError {
     AnchorMissing(String),
 }
 
-/// A pane's children beside its anchor: each column top to bottom, and the band.
+/// A pane's children beside its anchor: each column top to bottom, and the band stack.
 struct Children<'a> {
     anchor: Rect,
     l: Vec<(&'a Pane, Rect)>,
     r: Vec<(&'a Pane, Rect)>,
     stack: Vec<(&'a Pane, Rect)>,
     command: Vec<(&'a Pane, Rect)>,
-    band: Option<&'a Pane>,
+    bands: Vec<(&'a Pane, Rect)>,
 }
 
 impl Children<'_> {
@@ -318,6 +319,7 @@ impl Layout {
     const STRIP_ROWS: u16 = 6;
     const MAX_STRIP_PERCENT: u8 = 50;
     const REX_DEFAULT_ROWS: u16 = 24;
+    const REX_PANE_ROWS: u16 = 4;
 
     pub fn fit_agent_column_percent(configured: u8, tab_columns: Option<u16>) -> u8 {
         tab_columns
@@ -381,7 +383,7 @@ impl Layout {
             r: Vec::new(),
             stack: Vec::new(),
             command: Vec::new(),
-            band: None,
+            bands: Vec::new(),
         };
         for pane in panes.iter().filter(|p| p.anchor == anchor) {
             let Some(rect) = tree.rect(&pane.block) else {
@@ -392,7 +394,7 @@ impl Layout {
                 Some(Column::R) => children.r.push((pane, rect)),
                 Some(Column::Stack) => children.stack.push((pane, rect)),
                 Some(Column::Command) => children.command.push((pane, rect)),
-                None => children.band = Some(pane),
+                None => children.bands.push((pane, rect)),
             }
         }
         for column in [
@@ -400,6 +402,7 @@ impl Layout {
             &mut children.r,
             &mut children.stack,
             &mut children.command,
+            &mut children.bands,
         ] {
             column.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
         }
@@ -466,7 +469,7 @@ impl Layout {
         let children = Self::children(tree, panes, &req.anchor);
         let arrangement = children.placed().unwrap_or(fit.arrangement);
         let Some(column) = Self::column(req.kind, arrangement) else {
-            return Self::plan_band(view, panes, &req.anchor);
+            return Self::plan_band(view, panes, &req.anchor, req.key.as_deref());
         };
         let strip = column == Column::L && arrangement == Arrangement::Top;
         if let Some((last, _)) = children.column(column).last() {
@@ -477,7 +480,7 @@ impl Layout {
             }]);
         }
         let home = children.home(&req.anchor);
-        let op = match (column, children.band) {
+        let op = match (column, children.bands.last()) {
             (Column::Stack, _) => LayoutOp::Split {
                 target: req.anchor.clone(),
                 side: if arrangement == Arrangement::Top {
@@ -498,7 +501,7 @@ impl Layout {
                     50
                 },
             ),
-            (Column::R, Some(band)) => LayoutOp::Split {
+            (Column::R, Some((band, _))) => LayoutOp::Split {
                 target: band.block.clone(),
                 side: Side::Below,
                 ratio: 50,
@@ -574,10 +577,11 @@ impl Layout {
 
     /// Equal shares (Spec §4.2 rule 5, simplified): the agent column sits right of the anchor
     /// with `percent` of the width, the anchor, the command column and the right area share the
-    /// rest equally, and every pane of a column the same height, the band counting as one pane on
-    /// top of the right column. The anchor keeps half of its own column's height and its stack
-    /// shares the other half. Ratios are the before part's leaf count over all leaves, so Rex's
-    /// rounding leaves any spare cell to the first pane.
+    /// rest equally, and every pane of a column the same height. The right area is the band
+    /// stack on top of column R: a band asking for `rows` keeps them (plus Rex's chrome) when the
+    /// tab's rows are known, and the other panes share the rest. The anchor keeps half of its own
+    /// column's height and its stack shares the other half. Ratios are the before part's leaf
+    /// count over all leaves, so Rex's rounding leaves any spare cell to the first pane.
     pub fn plan_equalize(view: &RexView, panes: &[Pane], anchor: &str, fit: Fit) -> Vec<LayoutOp> {
         let Some(tree) = view.tree_of(anchor) else {
             return Vec::new();
@@ -585,15 +589,42 @@ impl Layout {
         let children = Self::children(tree, panes, anchor);
         let top = children.placed() == Some(Arrangement::Top);
         let l: Vec<&str> = children.l.iter().map(|(p, _)| p.block.as_str()).collect();
-        let r: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
         let command: Vec<&str> = children
             .command
             .iter()
             .map(|(p, _)| p.block.as_str())
             .collect();
         let home = children.home(anchor);
-        let band = children.band.map(|p| p.block.as_str());
-        let right: Vec<&str> = r.iter().copied().chain(band).collect();
+        let right: Vec<&str> = children
+            .bands
+            .iter()
+            .chain(&children.r)
+            .map(|(p, _)| p.block.as_str())
+            .collect();
+        let fixed = |block: &str| {
+            children
+                .bands
+                .iter()
+                .find(|(p, _)| p.block == block)
+                .and_then(|(p, _)| p.rows.zip(fit.tab_rows))
+                .map(|(rows, tab)| {
+                    f64::from(rows.saturating_add(Self::REX_PANE_ROWS)) / f64::from(tab.max(1))
+                })
+        };
+        let taken: f64 = right.iter().filter_map(|b| fixed(b)).sum();
+        let flexible = right.iter().filter(|b| fixed(b).is_none()).count();
+        let share_of_rest = (1.0 - taken) / flexible.max(1) as f64;
+        let height = |side: &[&str]| {
+            side.iter()
+                .map(|b| {
+                    if taken < 1.0 {
+                        fixed(b).unwrap_or(share_of_rest)
+                    } else {
+                        1.0
+                    }
+                })
+                .sum::<f64>()
+        };
         let agent_area: Vec<&str> = home.iter().chain(&l).copied().collect();
         let left_area: Vec<&str> = agent_area.iter().chain(&command).copied().collect();
         let agents = if l.is_empty() || top {
@@ -628,11 +659,8 @@ impl Layout {
                     Dir::Vertical if top && exactly(&l, before) && exactly(&home, after) => {
                         Some(f64::from(fit.strip_percent) / 100.0)
                     }
-                    Dir::Vertical if inside(&r, before) && inside(&r, after) => {
-                        Some(before.len() as f64 / leaves)
-                    }
-                    Dir::Vertical if band.is_some_and(|b| before == [b]) && inside(&r, after) => {
-                        Some(1.0 / (1 + r.len()) as f64)
+                    Dir::Vertical if inside(&right, before) && inside(&right, after) => {
+                        Some(height(before) / (height(before) + height(after)))
                     }
                     Dir::Vertical if inside(&command, before) && inside(&command, after) => {
                         Some(before.len() as f64 / leaves)
@@ -664,19 +692,27 @@ impl Layout {
             .collect()
     }
 
-    /// The band (dashboard or Work pane) at the top of the right area (§13.3, Spec §4.3).
-    /// Nothing when the anchor already has one.
+    /// A band (dashboard pane or Work pane) at the top of the right area (§13.3, Spec §4.3),
+    /// below the anchor's last band when it has some. Nothing when a band of `key` is there.
     pub fn plan_band(
         view: &RexView,
         panes: &[Pane],
         anchor: &str,
+        key: Option<&str>,
     ) -> Result<Vec<LayoutOp>, PlanError> {
         let tree = view
             .tree_of(anchor)
             .ok_or_else(|| PlanError::AnchorMissing(anchor.to_owned()))?;
         let children = Self::children(tree, panes, anchor);
-        if children.band.is_some() {
+        if children.bands.iter().any(|(p, _)| p.key.as_deref() == key) {
             return Ok(Vec::new());
+        }
+        if let Some((last, _)) = children.bands.last() {
+            return Ok(vec![LayoutOp::Split {
+                target: last.block.clone(),
+                side: Side::Below,
+                ratio: 50,
+            }]);
         }
         let blocks: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
         let op = match blocks.as_slice() {

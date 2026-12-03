@@ -39,39 +39,45 @@ const PANE_DEADLINE: Duration = Duration::from_secs(5);
 pub(super) struct Launch;
 
 impl Launch {
-    /// Opens the band above an agent's columns (§13.3): the dashboard for a master, the Work
-    /// pane for a rexompTab. Detached, so the agent never waits on Rex or the layout lock.
+    /// Opens the Work pane band above a rexompTab's columns (§13.3). Detached, so the agent
+    /// never waits on Rex or the layout lock.
     pub(super) fn band(ctx: &Ctx<'_>, block: &str, args: &[&str]) {
-        let bin = ctx.env.bin.display().to_string();
-        let label = if args.contains(&"rexomp_tab") {
-            "Work"
-        } else {
-            "Dashboard"
-        };
-        let mut argv: Vec<String> = [
-            "pane",
-            "open",
-            "--kind",
-            "band",
-            "--label",
-            label,
-            "--key",
-            &format!("band-{block}"),
+        let key = format!("band-{block}");
+        let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let argv = [
+            "pane", "open", "--kind", "band", "--label", "Work", "--key", &key, "--",
         ]
         .iter()
         .map(|s| (*s).to_owned())
+        .chain(Self::dashboard_argv(ctx, block, &args))
         .collect();
-        argv.extend(["--".to_owned(), "env".to_owned()]);
-        argv.extend(ctx.env.forward.iter().map(|(k, v)| format!("{k}={v}")));
-        argv.extend([
-            format!("REXOMP_STATE={}", ctx.dir.path().display()),
-            format!("REXOMP_ROOT_PATH={}", ctx.root.display()),
-            format!("REXOMP_ANCHOR_BLOCK={block}"),
-            bin,
-            "dashboard".to_owned(),
-            "run".to_owned(),
-        ]);
-        argv.extend(args.iter().map(|s| (*s).to_owned()));
+        Self::detach(ctx, block, argv);
+    }
+
+    pub(super) fn dashboard(ctx: &Ctx<'_>, block: &str) {
+        Self::detach(
+            ctx,
+            block,
+            vec!["dashboard".to_owned(), "_panes".to_owned()],
+        );
+    }
+
+    pub(super) fn dashboard_argv(ctx: &Ctx<'_>, block: &str, args: &[String]) -> Vec<String> {
+        std::iter::once("env".to_owned())
+            .chain(ctx.env.forward.iter().map(|(k, v)| format!("{k}={v}")))
+            .chain([
+                format!("REXOMP_STATE={}", ctx.dir.path().display()),
+                format!("REXOMP_ROOT_PATH={}", ctx.root.display()),
+                format!("REXOMP_ANCHOR_BLOCK={block}"),
+                ctx.env.bin.display().to_string(),
+                "dashboard".to_owned(),
+                "run".to_owned(),
+            ])
+            .chain(args.iter().cloned())
+            .collect()
+    }
+
+    fn detach(ctx: &Ctx<'_>, block: &str, argv: Vec<String>) {
         let log = ctx.dir.logs().join("band.log");
         let _ = ctx.dir.create();
         let _ = rexomp_exec::Detached::spawn(
@@ -350,7 +356,7 @@ impl MasterCli {
         let master = MasterCommand::register(ctx, &block, resume.clone())?;
         let _ = super::shared::Shared::nudge_core(ctx.dir, true);
         Self::rename(session, ctx, &master, &block);
-        Launch::band(ctx, &block, &["--view", "master"]);
+        Launch::dashboard(ctx, &block);
         let mut omp = Launch::omp(
             session,
             ctx,

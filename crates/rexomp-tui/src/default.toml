@@ -13,16 +13,26 @@ hovered = "bg:#22252e"
 frame = "rounded"
 # Pings held when the master opened (inbox.on_open = "hold"): i hands them over now.
 keys = { i = { action = "run", command = ["rexomp", "dashboard", "deliver-inbox"] } }
-header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:core.health/meta.held|{source:core.health/meta.held} pending · i deliver  }{source:rexomp_tabs.active|count} active " }
+panes = [["status", "whats_new", "deploy", "usage"], "active", "done"]
 
 [[views.master.layouts]]
 when = "width >= 130"
-root = { row = [ { col = ["active", "whats_new", "done", "deploy"], size = "fill" },
+root = { row = [ { col = ["status", "active", "whats_new", "done", "deploy"], size = "fill" },
                  { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
 
 [[views.master.layouts]]
 when = "true"
-root = { col = ["active", "whats_new", "done", "deploy", "usage"] }
+root = { col = ["status", "active", "whats_new", "done", "deploy", "usage"] }
+
+[panels.status]
+widget = "table"
+source = "builtin:core.health"
+frame = "none"
+height = { min = 1, max = 1, priority = 5 }
+columns = [
+  { field = "online", parts = [{ text = " rexomp · {project}", style = "bold" }], flex = 1 },
+  { field = "held", parts = [{ text = "{banner}{banner|  }{held|{held} pending · i deliver  }{source:rexomp_tabs.active|count} active ", style = "dim" }], align = "right", max = "content" },
+]
 
 [panels.active]
 title = "¹ active"

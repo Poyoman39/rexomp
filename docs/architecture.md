@@ -295,8 +295,8 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 | Path | Budget | How it is met |
 |---|---|---|
 | `rexomp` when a session for the project exists → app shows it | 100 ms | Read `masters.json` from disk, `rex session inspect`, then `rex -C <app> do session.select`. No core. |
-| `rexomp` → omp as a child in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written, model roles from `cache/omp-roles.json` (§7.6). The session, tab and pane renames run on a thread of the master process, alongside omp's start. The dashboard band is an effect done by the core, or by a detached helper when the core is down. |
-| Dashboard band visible after master launch | 500 ms | Core layout step. Core down: a detached helper runs the split and queues the pane row. |
+| `rexomp` → omp as a child in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written, model roles from `cache/omp-roles.json` (§7.6). The session, tab and pane renames run on a thread of the master process, alongside omp's start. The dashboard panes are opened by a detached helper (`rexomp dashboard _panes`). |
+| Dashboard panes visible after master launch | 500 ms | A detached helper measures the panes from the cached sources, runs the splits and queues the pane rows. |
 | `rexomp spawn` returns | 500 ms + `git worktree add` + fetch (capped at 3 s) | Effects (worktree, tab) in the client, state as intents; init runs in its own pane |
 | Append an intent | 5 ms | tmp + `fsync` + `link()`; `intents.kick` is fire-and-forget. **Measured in phase 4: about 8 ms** (15 ms for the whole CLI, minus about 7 ms of process start), over budget because of the file and directory `fsync`s; accepted for now |
 | Overlay read (`ls`, a TUI refresh, preconditions) | 10 ms with ≤100 pending intents | State files + parse pending intents + pure fold |
@@ -333,7 +333,7 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
   2. Outside Rex: run `rex new <project> -c <root> --json -- rexomp master`, then select it in the app.
 - **`rexomp master [--model m]`** always starts a fresh master in the current pane. This is how to open a second master on purpose.
 - **`rexomp resume [--model m]`** is `rexomp` resuming instead: it resumes the most recent master omp session whose file exists and is not leased by a live process, else starts a fresh one (outside Rex the new session runs `rexomp resume`).
-- Each master tab gets its own dashboard band (§13.3).
+- Each master tab gets its own stack of dashboard panes (§13.3).
 - Subagent, ask and service panes anchor at the master that opened them.
 - Pings go to exactly one master (§6.4).
 - Memory writes from several masters are serialized and merged (§6.5).
@@ -1136,7 +1136,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `project.json` | `{schema,id,name,root,created_at,imported_from?}` | first launch | all |
 | `masters.json` | `{schema,rev,masters:[{id,block,rex_session,window,pid,omp_session_file,started_at,last_active_at,dashboard_block?}]}` | core (from intents by the launcher and the extension) | launcher, core, inbox |
 | `rexomp-tabs.json` | `{schema,rev,rexomp_tabs:[{slug,type,title,branch,base,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],omp_session_file,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]}}]}` | core (from intents) | everyone, via the overlay |
-| `panes.json` | `{schema,rev,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
+| `panes.json` | `{schema,rev,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,rows?,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` (`rows`: the content rows a band asks for) | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
 | `intents/<op-id>.json`, `intents/rejected/` | §12.5 | clients (append-only) | core (apply), every reader (overlay) |
 | `journal.jsonl` | applied ops | core | core (replay) |
 | `inbox/{new,claimed/<m>,done}/<ulid>.json` | message (§6.4) | writers / ext | ext, core |
@@ -1241,7 +1241,7 @@ impl Layout {                                  // times are Unix ms from the `Cl
     pub fn fit_arrangement(configured: SubagentLayout, tab_columns: Option<u16>) -> Arrangement; // auto: top under 240 columns, else or unknown column
     pub fn arrangement(v: &RexView, panes: &[Pane], anchor: &str, wanted: Arrangement) -> Arrangement; // the anchor's L panes keep theirs, else its Stack panes
     pub fn column(kind: PaneKind, arrangement: Arrangement) -> Option<Column>;
-    pub fn plan_band(v: &RexView, panes: &[Pane], anchor: &str) -> Result<Vec<LayoutOp>, PlanError>;
+    pub fn plan_band(v: &RexView, panes: &[Pane], anchor: &str, key: Option<&str>) -> Result<Vec<LayoutOp>, PlanError>;
     pub fn prune(v: &RexView, panes: &[Pane]) -> Vec<String>; // rows of this session (anchor alive) whose block is gone
     pub fn reusable(v: &RexView, panes: &[Pane], req: &OpenReq, now: u64) -> Option<LayoutOp>;
 }
@@ -1269,7 +1269,7 @@ A tab is laid out as `[ stack / anchor | agent column | command column | right a
    - Else → `Split{target: anchor, side: right, ratio: 50}`.
 5. **Equalize** after every open or close:
    - Width: the agent column keeps `percent` of the tab; the anchor's column (the anchor and its stack), the command column and the right area share the rest equally among those present. At 18%, the split between the anchor's column and the agent column gets 0.82 alone, about 0.695 with one more area, about 0.603 with both; the split between them and the command column gets 0.59 without a right area, about 0.624 with one; the split between all of these and the right area gets 0.59 without a command column, about 0.727 with one. Without agents, the split before the command column gets 0.5 and the one before the right area 0.5, or 2/3 with a command column. In `top`, the strip takes no width: the anchor's column, the command column and the right area share the width equally, the split between the strip and the anchor's column gives the strip its percent, and every horizontal split inside the strip gets `|before leaves| / |all leaves|`, so its panes are equally wide.
-   - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal; the band counts as one more pane on top of column R (`1 / (1 + its panes)`). In the anchor's column, the anchor keeps half and its stacked panes share the other half equally (1 pane: 50/50, 2 panes: 25/25); in `top`, that is the height under the strip. Rex rounds to whole cells; any spare cell goes to the first pane.
+   - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal. In the right area, the bands (top to bottom) and column R form one column: a band with `rows` keeps `(rows + 4) / tab rows` of the height (4 rows of Rex chrome, measured) when the tab's rows are known, and every other pane shares the rest equally; with unknown rows, or fixed bands taking the whole height, all its panes are equal. In the anchor's column, the anchor keeps half and its stacked panes share the other half equally (1 pane: 50/50, 2 panes: 25/25); in `top`, that is the height under the strip. Rex rounds to whole cells; any spare cell goes to the first pane.
    - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
 6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).
 7. **Reclaim on respawn**:
@@ -1279,18 +1279,19 @@ A tab is laid out as `[ stack / anchor | agent column | command column | right a
 
 **rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views and the onboarding pane their own column right next to the anchor, 18% of the tab by default (`ui.subagent_pane_percent`), never under 30 columns, capped at 50%, stacked and equalized; ask panes stack in the anchor's own column; services stack in the command column right of the agent column; the init goes to column R under the band, right of the command column. Why: the anchor and the Work pane (the band) keep their full height however many subagents or commands run, the subagent views stay together beside the agent that runs them instead of stacking under one pane, and the panes are planned from IDs by tested pure code.
 
-### 13.3 Band (dashboard or Work pane)
+### 13.3 Bands (dashboard panes or Work pane)
 
-The band is a pane of kind `band`, at the top of the right area, right of the command column (else of the agent column, else of the anchor). Alone, it is the whole right area at full height; with R panes below, it is one more pane of column R (equalize, §13.2). Agent and service panes never go below it. It is placed by `plan_band`, following Spec §4.3, around the R panes only:
+A band is a pane of kind `band`, at the top of the right area, right of the command column (else of the agent column, else of the anchor). An anchor's bands stack top to bottom; alone, they are the whole right area at full height; with R panes below the last one, they are panes of column R (equalize, §13.2). Agent and service panes never go below them. A band is placed by `plan_band`, following Spec §4.3, around the R panes only; a band of the same key already there needs nothing:
 
+- Another band of the anchor: `Split{last band, below, 50}`.
 - No R pane: like a first R pane (§13.2 rule 4): `NewSplit{split holding the anchor, its stack, the agent column and the command column, horizontal, After}` with agents, a stack or services, else `Split{anchor, right, 50}`.
 - One R pane: `Split{pane, above, 50}`.
 - Several R panes: `NewSplit{split holding exactly the R panes, vertical, Before}`, then equalize.
 
 Where bands go:
 
-- **Master tab**: the dashboard band, one per master, created at launch. Wrap never closes it.
-- **rexompTab**: the Work pane band (rexomp's Work pane), created after spawn. Configurable with `ui.work_band`.
+- **Master tab**: the dashboard panes, one Rex pane per entry of `[views.master] panes` (§17.2), created at launch by a detached `rexomp dashboard _panes` (log `band.log`). Each is keyed `band-<block>-<index>-<panels>` and asks for its measured `rows` (none for a pane that shares the height). `LayoutExec::open_stack` reclaims the stack when every key and rows match the master's live bands, else closes them all and opens the stack again, top to bottom. Wrap never closes them.
+- **rexompTab**: the Work pane band (rexomp's Work pane), created after spawn, keyed `band-<block>`. Configurable with `ui.work_band`.
 
 ### 13.4 Executor
 
@@ -1319,7 +1320,7 @@ Where bands go:
   - the command column sits right of the agent column (of the anchor without one), full height, its panes stacked;
   - the band and column R sit right of the command column (else of the agent column) and reach the right edge;
   - each column's heights are equal within ±1%;
-  - the band stays on top of column R;
+  - the bands stay on top of column R, those with `rows` at their height when the tab's rows are known;
   - reuse happens only within 12 s.
 
 ---
@@ -1916,15 +1917,18 @@ pub struct Shell { panels: Vec<Box<dyn Panel>>, overlays: Vec<Box<dyn Overlay>>,
 - All IO is in background tasks through `rexomp-client`, with results as `Msg`.
 - **Panels**: dashboard and Work pane panels are all instances of one generic `DefinitionPanel`, built from the dashboard definition (§18). Each renders a generic widget (table, list, kv, …) over source data. **The renderer has no built-in or plugin special case**: "active rexompTabs" is a default definition entry like any other. The `Panel` trait exists for the generic widgets and for modals and overlays only. Plugins never draw directly.
 
-### 17.2 Dashboard (master band)
+### 17.2 Dashboard (master panes)
 
-The **default definition** (§18.5) reproduces Spec §7.2 exactly. Everything below is data in that definition, not renderer code:
+The master tab shows the dashboard as Rex panes stacked on top of its right column (§13.3), one per entry of `[views.master] panes`. Each runs `rexomp dashboard run --view master --panel <id>…`, which draws only those panels, bare: the Rex pane header is the title. A string entry is one panel alone, labeled with its rendered title (else its id), sharing the height left unless its `height.max` is a number; an array stacks panels in one pane labeled "Overview", each under its title without a frame, as high as the sum of their rows unless one has `height.fill`. The last panel of a pane draws its button bar on the pane's bottom row. Heights and labels are measured once, at master start, at the master pane's size, from the cached source data; a pane whose panels are all hidden then is not opened. Without `panes`, each panel of the layout that applies is its own pane. A layer that sets `layouts` without `panes` drops the `panes` below it. The view's keys (`i` deliver) work in every pane; its header and footer are not drawn there, except the corner warning of a definition or config problem. Known limits: Tab moves focus inside one pane only, digit numbering restarts in each pane, labels are not renamed later, and a changed `panes` applies at the next master start.
 
-- **Header**:
+The **default definition** (§18.5) reproduces Spec §7.2. Everything below is data in that definition, not renderer code:
+
+- **Panes**: `[["status", "whats_new", "deploy", "usage"], "active", "done"]`.
+- **Status line** (`status`, a one-row table over `builtin:core.health`):
   - left: ` rexomp · <project>`;
   - right: `[N pending · i deliver]  N active` (the pending part only while pings are held);
   - `core offline · N pending` in dim when the core is unreachable (N = pending intents).
-- **Panels** in the left column: ¹ active, ² `done · this week`, ⁴ next deploy (shown only when `deploy.sh` exists), ³ usage. Plugin panels go where the definition's layout puts them.
+- **Panels** in the left column of the whole view (`dashboard check`, `dashboard render`): status, ¹ active, ² `done · this week`, ⁴ next deploy (shown only when `deploy.sh` exists), ³ usage. Plugin panels go where the definition's layout puts them.
   - **Wide** (≥130 columns): usage is the right column, width = 38% of the pane, capped at `width − need`, clamped to [46, 64].
   - Narrow: stacked.
 - **Height budget**: as in Spec §7.2. Overflow shows `… N more`; empty shows `none`.
@@ -1991,7 +1995,7 @@ Theme: btop look, with rounded borders, dim chrome, two button designs with key 
 
 ## 18. Customizable dashboard
 
-The dashboard (master band) and the Work pane (rexompTab band) are **user-editable and arbitrarily custom**. The user asks in natural language (`/rx-dashboard add my open PRs`) and an agent edits a declarative definition, which the live panes reload.
+The dashboard (master panes) and the Work pane (rexompTab band) are **user-editable and arbitrarily custom**. The user asks in natural language (`/rx-dashboard add my open PRs`) and an agent edits a declarative definition, which the live panes reload.
 
 ### 18.1 Invariants
 
@@ -2040,7 +2044,8 @@ The dashboard (master band) and the Work pane (rexompTab band) are **user-editab
 v = "1.4"                                     # rexomp version (major.minor) the file was written for
 
 [views.master]                                # also: [views.rexomp_tab] (Work pane)
-header = { left = " rexomp · {project}", right = "{source:sync_main|sync}  {now|time}  {source:rexomp_tabs.active|count} active · {source:rexomp_tabs.done_week|count} done" }
+header = { left = " rexomp · {project}", right = "{source:sync_main|sync}  {now|time}  {source:rexomp_tabs.active|count} active · {source:rexomp_tabs.done_week|count} done" }   # drawn only in the whole view (rexomp_tab's Work pane, `dashboard render`)
+panes = [["status", "usage"], "active", "done"]   # master only: the Rex panes of the master tab, top to bottom (§17.2)
 
 # Responsive layouts: the first whose `when` holds is used. `when` is a tiny expression over width/height.
 [[views.master.layouts]]
@@ -2158,14 +2163,15 @@ shape = "records"                             # records | meters | text | lines 
 
 ```toml
 [views.master]
-header = { left = " rexomp · {project}", right = "{source:core.health/meta.banner}{source:core.health/meta.banner|  }{source:core.health/meta.held|{source:core.health/meta.held} pending · i deliver  }{source:rexomp_tabs.active|count} active " }
+panes = [["status", "whats_new", "deploy", "usage"], "active", "done"]
 [[views.master.layouts]]
 when = "width >= 130"
-root = { row = [ { col = ["active", "whats_new", "done", "deploy"], size = "fill" },
+root = { row = [ { col = ["status", "active", "whats_new", "done", "deploy"], size = "fill" },
                  { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
 [[views.master.layouts]]
 when = "true"
-root = { col = ["active", "whats_new", "done", "deploy", "usage"] }
+root = { col = ["status", "active", "whats_new", "done", "deploy", "usage"] }
+# panels.status: a one-row table over builtin:core.health (online, pending, banner, held; also in meta): " rexomp · {project}", then the banner, "N pending · i deliver" while pings are held and "N active", right-aligned
 # panels.whats_new: builtin:setup.new, hide_when = "empty", keys o (onboard --pane --new) and x (onboard --dismiss), §19
 
 [panels.active]

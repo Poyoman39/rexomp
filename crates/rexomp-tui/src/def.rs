@@ -94,8 +94,8 @@ impl Definition {
             .map(|(p, _)| p)
     }
 
-    /// Drops the panels of plugins that are not enabled, and every mention of them in layouts
-    /// and sections: a disabled plugin's panels disappear (§16.7).
+    /// Drops the panels of plugins that are not enabled, and every mention of them in layouts,
+    /// panes and sections: a disabled plugin's panels disappear (§16.7).
     pub fn retain_plugins(&mut self, enabled: &[String]) {
         let off =
             |source: &str| Self::plugin_of(source).is_some_and(|p| !enabled.iter().any(|e| e == p));
@@ -121,6 +121,19 @@ impl Definition {
                     layout.root = root;
                 }
             }
+            view.panes = view
+                .panes
+                .iter()
+                .map(|pane| {
+                    pane.panels()
+                        .iter()
+                        .filter(|id| !gone.contains(*id))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .filter(|ids| !ids.is_empty())
+                .map(PaneGroup::Stack)
+                .collect();
         }
     }
 }
@@ -165,6 +178,24 @@ pub struct View {
     pub frame: Option<String>,
     #[serde(default)]
     pub layouts: Vec<LayoutRule>,
+    #[serde(default)]
+    pub panes: Vec<PaneGroup>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum PaneGroup {
+    Panel(String),
+    Stack(Vec<String>),
+}
+
+impl PaneGroup {
+    pub fn panels(&self) -> &[String] {
+        match self {
+            PaneGroup::Panel(id) => std::slice::from_ref(id),
+            PaneGroup::Stack(ids) => ids,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -806,7 +837,8 @@ impl Definitions {
         }
     }
 
-    /// Tables merge by key; `remove = true` deletes a panel or source; `layouts` replace whole.
+    /// Tables merge by key; `remove = true` deletes a panel or source; `layouts` replace whole,
+    /// and so drop the `panes` below them unless they come with their own.
     fn merge(base: &mut Table, over: Table) {
         for (key, value) in over {
             match (base.get_mut(&key), value) {
@@ -814,6 +846,9 @@ impl Definitions {
                     if over_table.get("remove").and_then(Value::as_bool) == Some(true) {
                         base.remove(&key);
                         continue;
+                    }
+                    if over_table.contains_key("layouts") && !over_table.contains_key("panes") {
+                        base_table.remove("panes");
                     }
                     Self::merge(base_table, over_table);
                 }
@@ -830,7 +865,7 @@ impl Definitions {
     }
 
     /// Semantic checks: widgets, sources, expressions, templates, formats, styles, actions,
-    /// and layouts naming panels that exist.
+    /// and layouts and panes naming panels that exist.
     fn check(def: &Definition) -> Vec<(&'static str, String, Option<String>, String)> {
         let mut out = Vec::new();
         for (name, style) in &def.styles {
@@ -1143,6 +1178,18 @@ impl Definitions {
                 }
                 Self::size_ok(&rule.root, name, &mut out);
             }
+            view.panes
+                .iter()
+                .flat_map(PaneGroup::panels)
+                .filter(|id| !def.panels.contains_key(*id))
+                .for_each(|id| {
+                    out.push((
+                        "views",
+                        name.clone(),
+                        Some(id.clone()),
+                        format!("views.{name}: panes name panel \"{id}\", which does not exist"),
+                    ))
+                });
         }
         out
     }
@@ -1418,6 +1465,18 @@ root = { col = ["active", "mine"] }
         assert_eq!(def.panels["active"].title, "running");
         assert_eq!(def.panels["active"].widget, "table");
         assert_eq!(def.views["master"].layouts.len(), 1);
+        assert!(def.views["master"].panes.is_empty());
+        let unknown = layer(
+            "dashboard.toml",
+            "[views.master]\npanes = [[\"active\", \"nope\"], \"done\"]\n",
+        );
+        let errors = Definitions::load(&[default(), unknown]).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("panes name panel \"nope\"")),
+            "{errors:?}"
+        );
         assert!(def.sources.contains_key("mine"));
     }
 

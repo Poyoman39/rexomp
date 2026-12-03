@@ -205,6 +205,8 @@ pub struct Pane {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u16>,
     pub state: PaneState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_at: Option<u64>,

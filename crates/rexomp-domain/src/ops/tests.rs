@@ -115,6 +115,7 @@ fn pane(id: &str, state: PaneState) -> Pane {
         kind: PaneKind::Agent,
         label: id.to_owned(),
         key: None,
+        rows: None,
         state,
         done_at: None,
         host_pid: None,

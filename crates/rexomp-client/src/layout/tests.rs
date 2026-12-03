@@ -16,6 +16,7 @@ fn spec(kind: PaneKind, label: &str, key: Option<&str>) -> PaneSpec {
         kind,
         label: label.to_owned(),
         key: key.map(str::to_owned),
+        rows: None,
         argv: vec!["sleep".to_owned(), "1".to_owned()],
         cwd: "/".into(),
     }

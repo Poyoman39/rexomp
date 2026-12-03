@@ -1,4 +1,4 @@
-//! `rexomp dashboard …` (§17, §18): the dashboard and Work pane bands, and the commands the
+//! `rexomp dashboard …` (§17, §18): the master's dashboard panes, the Work pane band, and the
 //! `/rx-dashboard` agent edits them with. Built-in sources and action effects live here; the
 //! renderer in `rexomp-tui` knows only definitions.
 
@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 
 use clap::Subcommand;
 use rexomp_client::health::CoreHealth;
+use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::init::InitFiles;
 use rexomp_client::lifecycle::{Console, Failure};
+use rexomp_client::pane::PaneSpec;
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
 use rexomp_config::SetupProgress;
@@ -22,7 +24,7 @@ use rexomp_config::history::Versioned;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ports::Rex;
-use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
+use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus, State};
 use rexomp_exec::{Cmd, Detached, Runner, System};
 use rexomp_memory::Kit;
 use rexomp_plugin::api::{Consent, DataList};
@@ -47,7 +49,7 @@ use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
 
 use super::lifecycle::Session;
-use super::master::MasterCli;
+use super::master::{Launch, MasterCli};
 use super::shared::Shared;
 use super::trigger::{Listing, TriggerCli};
 
@@ -56,12 +58,15 @@ const PLUGIN_EVERY: Duration = Duration::from_secs(60);
 
 #[derive(Subcommand)]
 pub enum DashboardCommand {
-    /// Run a band: the dashboard (master) or the Work pane of a rexompTab.
+    /// Run a band: the dashboard (master; `--panel` once per panel of one Rex pane) or the Work
+    /// pane of a rexompTab.
     Run {
         #[arg(long, default_value = "master")]
         view: String,
         #[arg(long)]
         slug: Option<String>,
+        #[arg(long = "panel")]
+        panels: Vec<String>,
     },
     /// Print a view once as plain text, its sources fetched now.
     Render {
@@ -77,6 +82,8 @@ pub enum DashboardCommand {
         #[arg(long)]
         staging: bool,
     },
+    #[command(name = "_panes", hide = true)]
+    Panes,
     /// Validate the staged definition (or the live one): schema, a dry run of every command
     /// source, and a render at 80, 130 and 200 columns.
     Check {
@@ -190,7 +197,7 @@ pub(super) fn run(
     let files = Files::new(session);
     let host = |view: &str, slug: Option<String>| DashHost::new(session, ctx, view, slug);
     match command {
-        DashboardCommand::Run { view, slug } => {
+        DashboardCommand::Run { view, slug, panels } => {
             let host = Arc::new(host(&view, slug.clone()));
             host.refresh_fragments();
             let cache = session
@@ -214,6 +221,7 @@ pub(super) fn run(
             shell::run(
                 ShellConfig {
                     view,
+                    panels,
                     project: session.project.clone(),
                     files: Self_::with_fragments(session, files.live()),
                     // The whole config dir: definitions, source scripts and config.toml
@@ -252,6 +260,7 @@ pub(super) fn run(
             print!("{text}");
             Ok(ExitCode::SUCCESS)
         }
+        DashboardCommand::Panes => open_panes(session, ctx, &files),
         DashboardCommand::Check { live } => {
             let staged = !live && files.staging_dir().is_dir();
             let paths = if staged { files.staged() } else { files.live() };
@@ -716,13 +725,22 @@ fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, St
                 .as_table_mut()
         })
         .ok_or("`views.master` is not a table in the staged dashboard.toml")?;
+    let without_layouts = !master.contains_key("layouts");
     let layouts = match master.get_mut("layouts") {
         Some(layouts) => layouts,
-        None => master.entry("layouts").or_insert(get_default_layouts()?),
+        None => master
+            .entry("layouts")
+            .or_insert(get_default_master("layouts")?),
     };
     get_roots(layouts).into_iter().for_each(|root| {
         add_panels(root, &ids);
     });
+    if without_layouts && !master.contains_key("panes") {
+        master.insert("panes", get_default_master("panes")?);
+    }
+    if let Some(panes) = master.get_mut("panes").and_then(Item::as_value_mut) {
+        add_panes(panes, &ids);
+    }
     let recorded = doc
         .entry("templates")
         .or_insert_with(|| Item::Table(Table::new()))
@@ -848,15 +866,15 @@ fn get_implicit_table() -> Item {
     Item::Table(table)
 }
 
-fn get_default_layouts() -> Result<Item, String> {
+fn get_default_master(key: &str) -> Result<Item, String> {
     def::DEFAULT
         .parse::<DocumentMut>()
         .map_err(|e| e.to_string())?
         .get("views")
         .and_then(|views| views.get("master"))
-        .and_then(|master| master.get("layouts"))
+        .and_then(|master| master.get(key))
         .cloned()
-        .ok_or_else(|| "the default dashboard has no master layouts".to_owned())
+        .ok_or_else(|| format!("the default dashboard has no master {key}"))
 }
 
 fn get_roots(layouts: &mut Item) -> Vec<&mut toml_edit::Value> {
@@ -880,6 +898,20 @@ fn add_panels(root: &mut toml_edit::Value, ids: &[&str]) -> bool {
         .filter(|id| !has_panel(root, id))
         .collect::<Vec<_>>();
     !missing.is_empty() && (add_after_active(root, &missing) || add_to_first_col(root, &missing))
+}
+
+fn add_panes(panes: &mut toml_edit::Value, ids: &[&str]) {
+    let missing = ids
+        .iter()
+        .copied()
+        .filter(|id| !has_panel(panes, id))
+        .collect::<Vec<_>>();
+    if !missing.is_empty()
+        && !add_after_active(panes, &missing)
+        && let toml_edit::Value::Array(array) = panes
+    {
+        missing.iter().for_each(|id| array.push(*id));
+    }
 }
 
 fn has_panel(value: &toml_edit::Value, id: &str) -> bool {
@@ -992,11 +1024,16 @@ impl Self_ {
         format!(
             "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
 dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
-source; a view's `layouts` replace the default's whole. Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
-[views.master|rexomp_tab] (master: the dashboard band; rexomp_tab: the Work pane of each rexompTab's Rex tab) header = {{ left, right }}, \
+source; a view's `layouts` replace the default's whole, and so do `panes` (`layouts` without `panes` drop the default's `panes`). Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
+[views.master|rexomp_tab] (master: the dashboard panes of the master's Rex tab; rexomp_tab: the Work pane of each rexompTab's Rex tab) header = {{ left, right }}, \
 footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused zone's keys); frame = rounded|rule; \
 keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
-root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \"fill\" | N columns | {{ pct, min, max, fit = \"width - need\" }}.\n\n\
+root = {{ row|col = [panel ids or nested {{ row|col = …, size }}] }}; size = \"fill\" | N columns | {{ pct, min, max, fit = \"width - need\" }}.\n\
+[views.master] panes = [\"<panel id>\" | [\"<panel id>\", …], …]: the Rex panes stacked on top of the master tab's right column, top to bottom. \
+A string is one panel alone, drawn without its title or frame (the Rex pane header shows its title), sharing the height \
+left (unless its height.max is a number); an array stacks panels in one pane labeled \"Overview\" (each under its title, no frame), as high as \
+their rows unless one has height.fill. Without `panes`, each \
+panel of the layout is its own pane. The master view's header and footer are not drawn there; changes to `panes` apply at the next master start.\n\n\
 [panels.<id>] title, widget, source, filter (expr), sort = [{{field, order = asc|desc}}], height = {{ min, max = N|\"rows\"|\"rows+N\", priority }}, \
 number_rows, row_keys = digits|d|none, row_action (one action, or a list: the first whose `when` holds), keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
 overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
@@ -2519,10 +2556,14 @@ impl Host for DashHost {
             }
             "core.health" => {
                 let health = CoreHealth::read(&self.dir);
-                Ok(Self::meta(json!({
+                let fields = json!({
                     "online": health.live.is_some(), "pending": health.pending, "banner": health.banner(),
                     "held": Self::held(&self.dir).len(),
-                })))
+                });
+                Ok(SourceData {
+                    items: Self::records(vec![fields.clone()]).items,
+                    ..Self::meta(fields)
+                })
             }
             "master" => Ok(Self::meta(json!({
                 "block": self.anchor.as_ref().filter(|_| self.view == "master"),
@@ -2883,6 +2924,66 @@ impl Host for DashHost {
     }
 }
 
+fn open_panes(
+    session: &Session,
+    ctx: &rexomp_client::lifecycle::Ctx<'_>,
+    files: &Files,
+) -> Result<ExitCode, Failure> {
+    let block = ctx
+        .env
+        .rex_block
+        .clone()
+        .ok_or_else(|| Failure::new(1, "run it inside a Rex pane"))?;
+    let size = ctx
+        .rex
+        .block_size(&block)
+        .map_or((80, 24), |size| (size.columns, size.rows));
+    let host = DashHost::new(session, ctx, "master", None);
+    let (def, _) = shell::load(
+        &Self_::with_fragments(session, files.live()),
+        &host.plugins(),
+    );
+    let cache = session
+        .dir
+        .path()
+        .join("cache")
+        .join("sources")
+        .join("master");
+    let specs: Vec<PaneSpec> = shell::measure_panes(
+        &def,
+        "master",
+        &session.project,
+        &cache,
+        host.look().0,
+        size,
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(index, pane)| {
+        let args: Vec<String> = ["--view", "master"]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(
+                pane.panels
+                    .iter()
+                    .flat_map(|id| ["--panel".to_owned(), id.clone()]),
+            )
+            .collect();
+        PaneSpec {
+            anchor: block.clone(),
+            kind: PaneKind::Band,
+            label: pane.label,
+            key: Some(format!("band-{block}-{index}-{}", pane.panels.join("+"))),
+            rows: pane.rows,
+            argv: Launch::dashboard_argv(ctx, &block, &args),
+            cwd: ctx.root.clone(),
+        }
+    })
+    .collect();
+    LayoutExec::open_stack(ctx, &block, &specs)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn build_tab_link(session: &Session, ctx: &rexomp_client::lifecycle::Ctx<'_>) -> Option<TabLink> {
     let block = ctx.env.rex_block.clone().filter(|b| !b.is_empty())?;
     let rex = RexCli::new(session.config.timeouts().rex);
@@ -3063,6 +3164,22 @@ mod tests {
                 .all(|ids| ids.contains(&"worktrees".to_owned()))
         );
         assert_eq!(get_layout_ids(&staged), expected);
+        assert_eq!(
+            get_ids(
+                staged.parse::<DocumentMut>().unwrap()["views"]["master"]["panes"]
+                    .as_value()
+                    .unwrap()
+            ),
+            [
+                "status",
+                "whats_new",
+                "deploy",
+                "usage",
+                "active",
+                "worktrees",
+                "done"
+            ]
+        );
         let def = Definitions::load(&[
             LayerText {
                 file: None,

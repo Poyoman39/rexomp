@@ -53,6 +53,10 @@ fn master() -> Dashboard {
         "builtin:prs",
         serde_json::from_value(json!({"meta": {"open": 1}})).unwrap(),
     );
+    dash.set_data(
+        "builtin:core.health",
+        records(json!([{"online": true, "pending": 0, "banner": "", "held": 0}])),
+    );
     dash
 }
 
@@ -124,16 +128,51 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     // No deploy.sh: its panel is hidden.
     assert!(!narrow.contains("next deploy"), "{narrow}");
 
-    // Wide: claude is the right column, and the jump hint goes to the last left panel.
+    // Wide: the status line tops the left column, claude is the right column, and the jump hint
+    // goes to the last left panel.
     let wide = render(&mut dash, 140, 14);
     let lines: Vec<&str> = wide.lines().collect();
+    assert!(lines[0].starts_with(" rexomp · demo"), "{wide}");
     assert!(lines[1].starts_with("╭─¹ active ─"), "{wide}");
-    let claude_at = lines[1].find("╭─³ claude").unwrap();
+    let claude_at = lines[0].find("╭─³ claude").unwrap();
     // eclips: claude takes 38% of 140 = 53 columns.
-    assert_eq!(text::width(&lines[1][..claude_at]), 87, "{wide}");
-    assert!(lines[1].ends_with('╮'), "{wide}");
-    assert_eq!(text::width(lines[1]), 140, "{wide}");
+    assert_eq!(text::width(&lines[0][..claude_at]), 87, "{wide}");
+    assert!(lines[0].ends_with('╮'), "{wide}");
+    assert_eq!(text::width(lines[0]), 140, "{wide}");
     assert!(lines[11].starts_with("╰─ ¹⁻⁹ jump ─"), "{wide}");
+}
+
+fn isolated(panels: &[&str]) -> Dashboard {
+    let mut dash = master();
+    dash.isolate(&panels.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
+    dash
+}
+
+#[test]
+fn each_master_pane_is_measured_and_draws_its_panels_bare_with_the_view_keys() {
+    let overview = ["status", "whats_new", "deploy", "usage"];
+    assert_eq!(
+        master().get_panes(80, 40),
+        [overview.to_vec(), vec!["active"], vec!["done"]]
+    );
+    let group = isolated(&overview).measure_pane(80, NOW).unwrap();
+    assert_eq!((group.label.as_str(), group.rows), ("Overview", Some(6)));
+    let active = isolated(&["active"]).measure_pane(80, NOW).unwrap();
+    assert_eq!((active.label.as_str(), active.rows), ("¹ active", None));
+    assert_eq!(isolated(&["deploy"]).measure_pane(80, NOW), None);
+
+    let mut dash = isolated(&["active"]);
+    let screen = render(&mut dash, 80, 8);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(lines[0].starts_with("     rexompTab"), "{screen}");
+    assert!(
+        !screen.contains('╭') && !screen.contains("rexomp · demo"),
+        "{screen}"
+    );
+    assert!(
+        matches!(dash.key("i"), Some(Request::Run { .. })),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -214,7 +253,7 @@ fn a_definition_problem_shows_in_the_corner_while_the_last_good_one_renders() {
     ])
     .unwrap_err();
     dash.badge = Some(broken[0].to_string());
-    let screen = render(&mut dash, 120, 16);
+    let screen = render(&mut dash, 120, 17);
     assert!(
         screen
             .lines()
@@ -696,14 +735,14 @@ root = { col = ["tickets"] }
     let screen = render(&mut dash, 60, 14);
     let lines: Vec<&str> = screen.lines().collect();
     assert!(!screen.contains("Open the selected"), "{screen}");
-    assert!(lines[7].starts_with("│ ▗"), "{screen}");
+    assert!(lines[6].starts_with("│ ▗"), "{screen}");
     assert!(
-        lines[8].contains("New ticket from scratch here"),
+        lines[7].contains("New ticket from scratch here"),
         "{screen}"
     );
-    assert!(lines[9].starts_with("│ ▝"), "{screen}");
-    assert!(lines[10].trim_matches('│').trim().is_empty(), "{screen}");
-    assert!(lines[11].starts_with('╰'), "{screen}");
+    assert!(lines[8].starts_with("│ ▝"), "{screen}");
+    assert!(lines[9].trim_matches('│').trim().is_empty(), "{screen}");
+    assert!(lines[10].starts_with('╰'), "{screen}");
 }
 
 fn build_colored_worktrees() -> Dashboard {
@@ -927,7 +966,7 @@ fn the_open_dropdown_draws_under_its_button_and_a_click_outside_closes_it() {
     let screen = render(&mut dash, 44, 16);
     let lines: Vec<&str> = screen.lines().collect();
     assert_eq!(
-        lines[6..=14],
+        lines[5..=13],
         [
             "│ ╭─────────────────────────────────╮      │",
             "╰─│ Tasks     zed · .zed/tasks.json │──────╯",
@@ -945,7 +984,7 @@ fn the_open_dropdown_draws_under_its_button_and_a_click_outside_closes_it() {
     let mut buf = Buffer::empty(area);
     dash.render(area, &mut buf, NOW);
     assert!(
-        (6..=14).all(|y| (2..37).all(|x| buf[(x, y)].bg == Color::Reset)),
+        (5..=13).all(|y| (2..37).all(|x| buf[(x, y)].bg == Color::Reset)),
         "the box paints no background"
     );
     dash.press(40, 14);

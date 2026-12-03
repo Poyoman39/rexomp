@@ -135,6 +135,7 @@ struct Built {
     buttons: Vec<BuiltButton>,
     /// Rows the button bar reserves at this width, its margins included.
     button_height: u16,
+    flush: bool,
     keys: Vec<(String, Bound)>,
     row_keys: String,
     number: bool,
@@ -175,9 +176,17 @@ pub struct Confirm {
     pub bound: Bound,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StackPane {
+    pub panels: Vec<String>,
+    pub label: String,
+    pub rows: Option<u16>,
+}
+
 pub struct Dashboard {
     def: Definition,
     view: String,
+    solo: Option<Node>,
     project: String,
     data: HashMap<String, SourceData>,
     /// The definition problem shown in the corner, when the live one is not the last edit.
@@ -225,6 +234,7 @@ impl Dashboard {
         Dashboard {
             def,
             view: view.to_owned(),
+            solo: None,
             project: project.to_owned(),
             data: HashMap::new(),
             badge: None,
@@ -257,6 +267,70 @@ impl Dashboard {
 
     pub fn definition(&self) -> &Definition {
         &self.def
+    }
+
+    pub fn isolate(&mut self, panels: &[String]) {
+        self.solo = Some(match panels {
+            [panel] => Node::Panel(panel.clone()),
+            _ => Node::Col {
+                col: panels.iter().cloned().map(Node::Panel).collect(),
+                size: None,
+            },
+        });
+    }
+
+    pub fn get_panes(&self, width: u16, height: u16) -> Vec<Vec<String>> {
+        match self
+            .def
+            .views
+            .get(&self.view)
+            .map(|view| &view.panes)
+            .filter(|panes| !panes.is_empty())
+        {
+            Some(panes) => panes.iter().map(|pane| pane.panels().to_vec()).collect(),
+            None => self
+                .root(width, height)
+                .map(|root| {
+                    let mut ids = Vec::new();
+                    Definitions::panel_ids(root, &mut ids);
+                    ids
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(|id| vec![id])
+                .collect(),
+        }
+    }
+
+    pub fn measure_pane(&self, width: u16, now: u64) -> Option<StackPane> {
+        let root = self.solo.as_ref()?;
+        let mut panels = Vec::new();
+        Definitions::panel_ids(root, &mut panels);
+        let built: Vec<Built> = panels
+            .iter()
+            .filter_map(|id| self.build(id, width, now))
+            .filter(|built| !built.hidden)
+            .collect();
+        let first = built.first()?;
+        let label = match panels.as_slice() {
+            [id] if first.title_text.is_empty() => id.clone(),
+            [_] => first.title_text.clone(),
+            _ => "Overview".to_owned(),
+        };
+        let bounded = match root {
+            Node::Panel(id) => self
+                .def
+                .panels
+                .get(id)
+                .is_some_and(|panel| matches!(panel.height.max, Some(toml::Value::Integer(_)))),
+            _ => built.iter().all(|built| !built.fill),
+        };
+        let rows = bounded.then(|| built.iter().map(Built::want).fold(0, u16::saturating_add));
+        Some(StackPane {
+            panels,
+            label,
+            rows,
+        })
     }
 
     /// Swaps in a new valid definition (hot reload).
@@ -353,7 +427,12 @@ impl Dashboard {
 
     /// The templates of the view's header and footer.
     fn view_texts(&self) -> Vec<&str> {
-        let Some(view) = self.def.views.get(&self.view) else {
+        let Some(view) = self
+            .def
+            .views
+            .get(&self.view)
+            .filter(|_| self.solo.is_none())
+        else {
             return Vec::new();
         };
         [&view.header.left, &view.header.right]
@@ -394,6 +473,9 @@ impl Dashboard {
     }
 
     fn root(&self, width: u16, height: u16) -> Option<&Node> {
+        if let Some(solo) = &self.solo {
+            return Some(solo);
+        }
         let view = self.def.views.get(&self.view)?;
         let vars = Screen {
             width,
@@ -435,24 +517,28 @@ impl Dashboard {
             return;
         }
         self.selectable.clear();
-        let (left, right) = self.header(now);
-        let rw = u16::try_from(right.width())
-            .unwrap_or(u16::MAX)
-            .min(area.width);
-        right.draw(buf, area.x + area.width - rw, area.y, rw, Style::default());
-        left.draw(
-            buf,
-            area.x,
-            area.y,
-            area.width.saturating_sub(rw + u16::from(rw > 0)),
-            Style::default(),
-        );
+        let header = self.header(now);
+        let top = u16::from(header.is_some());
+        if let Some((left, right)) = header {
+            let rw = u16::try_from(right.width())
+                .unwrap_or(u16::MAX)
+                .min(area.width);
+            right.draw(buf, area.x + area.width - rw, area.y, rw, Style::default());
+            left.draw(
+                buf,
+                area.x,
+                area.y,
+                area.width.saturating_sub(rw + u16::from(rw > 0)),
+                Style::default(),
+            );
+        }
         let footer = self.footer(now);
         let body = Rect::new(
             area.x,
-            area.y + 1,
+            area.y + top,
             area.width,
-            area.height.saturating_sub(1 + u16::from(footer.is_some())),
+            area.height
+                .saturating_sub(top + u16::from(footer.is_some())),
         );
         if let Some(footer) = footer {
             footer.draw(
@@ -525,29 +611,43 @@ impl Dashboard {
     }
 
     /// The view's header line: left (title style by default) and right (dim), with the corner
-    /// warning first on the right.
-    fn header(&self, now: u64) -> (Line, Line) {
+    /// warning first on the right; none when the view defines no header and nothing is wrong.
+    /// Isolated panels draw only the warning.
+    fn header(&self, now: u64) -> Option<(Line, Line)> {
         let none = Header::default();
         let view = self
             .def
             .views
             .get(&self.view)
+            .filter(|_| self.solo.is_none())
             .map_or(&none, |view| &view.header);
+        let badge = self.badge.as_ref().or(self.warning.as_ref());
+        let defined = [&view.left, &view.right]
+            .into_iter()
+            .flat_map(Segments::parts)
+            .any(|(text, _)| !text.is_empty());
+        if !defined && badge.is_none() {
+            return None;
+        }
         let vars = self.vars(None, None, now, 0);
         let left = Self::segments(&view.left, &vars, Theme::title());
         let mut right = Line::new();
-        if let Some(badge) = self.badge.as_ref().or(self.warning.as_ref()) {
+        if let Some(badge) = badge {
             right.push(format!("⚠ {badge}  "), Theme::warn());
         }
         right
             .spans
             .extend(Self::segments(&view.right, &vars, Theme::dim()).spans);
-        (left, right)
+        Some((left, right))
     }
 
     /// The view's last line, when it has one; typing a filter shows how to end it instead.
     fn footer(&self, now: u64) -> Option<Line> {
-        let view = self.def.views.get(&self.view)?;
+        let view = self
+            .def
+            .views
+            .get(&self.view)
+            .filter(|_| self.solo.is_none())?;
         let footer = view.footer.as_ref()?;
         if self.typing {
             let mut line = Line::new();
@@ -808,12 +908,21 @@ impl Dashboard {
         measure: bool,
     ) -> Option<Built> {
         let panel = self.def.panels.get(id)?;
-        let bare = nested || panel.frame.as_deref() == Some("none");
+        let grouped = match &self.solo {
+            Some(Node::Col { col, .. }) => col
+                .iter()
+                .any(|node| matches!(node, Node::Panel(member) if member == id)),
+            _ => false,
+        };
+        let bare = nested
+            || panel.frame.as_deref() == Some("none")
+            || matches!(&self.solo, Some(Node::Panel(solo)) if solo == id);
         let frame = match panel.frame.as_deref() {
             Some("rounded") => true,
             Some(_) => false,
             None => self.framed(),
-        } && !bare;
+        } && !bare
+            && !grouped;
         let width = if frame {
             width.saturating_sub(2)
         } else {
@@ -996,7 +1105,14 @@ impl Dashboard {
             }
         }
         let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
-        let button_height = button::get_bar_height(width, &widths);
+        let flush = match &self.solo {
+            Some(Node::Panel(solo)) => solo == id,
+            Some(Node::Col { col, .. }) => {
+                matches!(col.last(), Some(Node::Panel(last)) if last == id)
+            }
+            _ => false,
+        };
+        let button_height = button::get_bar_height(width, &widths).saturating_sub(u16::from(flush));
         let max = match &panel.height.max {
             Some(toml::Value::Integer(n)) => (*n).clamp(1, i64::from(u16::MAX)) as u16,
             Some(toml::Value::String(s)) if s.starts_with("rows+") => {
@@ -1024,6 +1140,7 @@ impl Dashboard {
             footer,
             buttons,
             button_height,
+            flush,
             keys,
             row_keys,
             number,
@@ -1841,8 +1958,10 @@ impl Dashboard {
             })
             .collect();
         let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
-        let top =
-            bottom.saturating_sub(u16::from(footer.is_some()) + button::get_bar_height(w, &widths));
+        let trim = u16::from(built.flush);
+        let top = bottom.saturating_sub(
+            u16::from(footer.is_some()) + button::get_bar_height(w, &widths).saturating_sub(trim),
+        );
         if let Some(footer) = footer
             && top < bottom
         {
@@ -1850,7 +1969,7 @@ impl Dashboard {
         }
         let y = top + u16::from(footer.is_some());
         if !buttons.is_empty() && y < bottom {
-            let area = button::get_bar_area(Rect::new(x, y, w, bottom - y));
+            let area = button::get_bar_area(Rect::new(x, y, w, bottom - y + trim));
             let inside = |rect: Rect, at: Option<(u16, u16)>| {
                 at.is_some_and(|(px, py)| {
                     px >= rect.x && px < rect.right() && py >= rect.y && py < rect.bottom()

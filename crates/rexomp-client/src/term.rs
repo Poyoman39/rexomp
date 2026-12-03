@@ -167,6 +167,7 @@ impl Term {
             kind: PaneKind::Service,
             label: meta.label.clone(),
             key: None,
+            rows: None,
             argv: ctx.pane_argv(&[], &["_term-run", &term.path.display().to_string()]),
             cwd: meta.cwd.clone(),
         };

@@ -29,6 +29,8 @@ pub struct PaneSpec {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u16>,
     pub argv: Vec<String>,
     pub cwd: PathBuf,
 }
@@ -387,6 +389,7 @@ mod tests {
             kind: PaneKind::Agent,
             label: "Explore".to_owned(),
             key: Some("01ab/cd".to_owned()),
+            rows: None,
             argv: vec!["true".to_owned()],
             cwd: "/".into(),
         };

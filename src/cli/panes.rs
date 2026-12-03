@@ -185,6 +185,7 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
                         kind: kind.into(),
                         label,
                         key,
+                        rows: None,
                         argv: cmd,
                         cwd: cwd(),
                     };

@@ -13,6 +13,7 @@ const COLUMN: Fit = Fit {
     arrangement: Arrangement::Column,
     percent: PERCENT,
     strip_percent: STRIP,
+    tab_rows: None,
 };
 const TOP: Fit = Fit {
     arrangement: Arrangement::Top,
@@ -28,6 +29,7 @@ fn row(pane_id: &str, block: &str, kind: PaneKind) -> Pane {
         kind,
         label: format!("label of {pane_id}"),
         key: None,
+        rows: None,
         state: PaneState::Running,
         done_at: None,
         host_pid: None,
@@ -119,10 +121,17 @@ impl World {
     }
 
     fn band(&mut self) {
-        let ops = Layout::plan_band(&self.sim.view(), &self.panes, ANCHOR).unwrap();
+        self.stack("band", None);
+    }
+
+    fn stack(&mut self, key: &str, rows: Option<u16>) {
+        let ops = Layout::plan_band(&self.sim.view(), &self.panes, ANCHOR, Some(key)).unwrap();
         if let Some(op) = ops.first() {
             let block = self.sim.apply(op).unwrap().unwrap();
-            self.panes.push(row("band", &block, PaneKind::Band));
+            let mut pane = row(key, &block, PaneKind::Band);
+            pane.key = Some(key.to_owned());
+            pane.rows = rows;
+            self.panes.push(pane);
             self.equalize();
         }
     }
@@ -211,18 +220,20 @@ impl World {
         let l = self.column(Column::L);
         let command = self.column(Column::Command);
         let r = self.column(Column::R);
-        let band = self
+        let mut bands: Vec<Rect> = self
             .panes
             .iter()
-            .find(|p| p.kind == PaneKind::Band)
-            .map(|p| self.rect(&p.block));
+            .filter(|p| p.kind == PaneKind::Band)
+            .map(|p| self.rect(&p.block))
+            .collect();
+        bands.sort_by(|a, b| a.y.total_cmp(&b.y));
         let agents = if l.is_empty() {
             0.0
         } else {
             f64::from(PERCENT) / 100.0
         };
         let shares =
-            1 + usize::from(!command.is_empty()) + usize::from(!r.is_empty() || band.is_some());
+            1 + usize::from(!command.is_empty()) + usize::from(!r.is_empty() || !bands.is_empty());
         let width = (1.0 - agents) / shares as f64;
         let anchor_right = anchor.x + anchor.w;
         assert!(anchor.x.abs() < EPS, "anchor at the left edge");
@@ -252,7 +263,7 @@ impl World {
             })
         );
         let command_right = command.first().map_or(agents_right, |rect| rect.x + rect.w);
-        let below_band = band.map_or(1.0, |band| 1.0 - band.h);
+        let below_band = 1.0 - bands.iter().map(|band| band.h).sum::<f64>();
         [(&l, 1.0), (&command, 1.0), (&r, below_band)]
             .iter()
             .filter_map(|(col, total)| col.first().map(|first| (col, first, total)))
@@ -268,13 +279,18 @@ impl World {
         assert!(r.iter().all(|rect| {
             (rect.x - command_right).abs() < EPS && (rect.x + rect.w - 1.0).abs() < EPS
         }));
-        if let Some(band) = band {
-            assert!(band.y.abs() < EPS && (band.x - command_right).abs() < EPS);
+        let share = 1.0 / (bands.len() + r.len()) as f64;
+        let top = bands.iter().fold(0.0, |top, band| {
+            assert!((band.y - top).abs() < EPS && (band.x - command_right).abs() < EPS);
             assert!((band.x + band.w - 1.0).abs() < EPS);
-            let share = 1.0 / (1 + r.len()) as f64;
-            assert!((band.h - share).abs() < 0.01, "band height {}", band.h);
-            assert!(r.iter().all(|c| c.y >= band.h - EPS));
-        }
+            assert!(
+                self.fit.tab_rows.is_some() || (band.h - share).abs() < 0.01,
+                "band height {}",
+                band.h
+            );
+            top + band.h
+        });
+        assert!(r.iter().all(|c| c.y >= top - EPS));
     }
 }
 
@@ -947,7 +963,7 @@ fn the_band_goes_above_one_r_pane_or_around_several() {
     let mut world = World::new();
     world.open(PaneKind::Agent, None);
     assert!(matches!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR)
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Some("band"))
             .unwrap()
             .as_slice(),
         [LayoutOp::NewSplit {
@@ -960,7 +976,7 @@ fn the_band_goes_above_one_r_pane_or_around_several() {
     world.open(PaneKind::Init, None);
     let child = world.panes[1].block.clone();
     assert_eq!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap(),
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Some("band")).unwrap(),
         [LayoutOp::Split {
             target: child,
             side: Side::Above,
@@ -968,7 +984,7 @@ fn the_band_goes_above_one_r_pane_or_around_several() {
         }]
     );
     world.open(PaneKind::Init, None);
-    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap();
+    let ops = Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Some("band")).unwrap();
     assert!(matches!(
         ops.as_slice(),
         [LayoutOp::NewSplit {
@@ -981,7 +997,7 @@ fn the_band_goes_above_one_r_pane_or_around_several() {
     world.band();
     world.check();
     assert!(
-        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR)
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Some("band"))
             .unwrap()
             .is_empty()
     );
@@ -994,6 +1010,36 @@ fn a_band_alone_takes_the_whole_right_column() {
     world.check();
     let band = world.rect(&world.panes[0].block);
     assert!((band.h - 1.0).abs() < EPS && (band.w - 0.5).abs() < EPS);
+}
+
+#[test]
+fn a_band_stack_keeps_its_fixed_rows_reclaims_keys_and_the_others_share_the_rest() {
+    let mut world = World::with(Fit {
+        tab_rows: Some(60),
+        ..COLUMN
+    });
+    world.stack("overview", Some(8));
+    world.stack("issues", None);
+    let issues = world.panes[1].block.clone();
+    assert_eq!(
+        Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR, Some("worktrees")).unwrap(),
+        [LayoutOp::Split {
+            target: issues,
+            side: Side::Below,
+            ratio: 50,
+        }]
+    );
+    world.stack("worktrees", None);
+    world.stack("issues", None);
+    assert_eq!(world.panes.len(), 3);
+    world.open(PaneKind::Init, None);
+    world.check();
+    let overview = 12.0 / 60.0;
+    let share = (1.0 - overview) / 3.0;
+    let rects: Vec<Rect> = world.panes.iter().map(|p| world.rect(&p.block)).collect();
+    assert!((rects[0].y).abs() < EPS && (rects[0].h - overview).abs() < EPS);
+    assert!(rects[1..].iter().all(|rect| (rect.h - share).abs() < EPS));
+    assert!(rects.windows(2).all(|pair| pair[0].y < pair[1].y));
 }
 
 #[test]
@@ -1011,7 +1057,7 @@ fn rows_whose_block_closed_are_pruned_but_not_other_sessions() {
 #[derive(Clone, Debug)]
 enum Step {
     Open(PaneKind, Option<u8>),
-    Band,
+    Band(u8),
     Done(usize),
     Close(usize),
     Tick(u64),
@@ -1028,7 +1074,7 @@ fn step() -> impl Strategy<Value = Step> {
     ];
     prop_oneof![
         4 => (kind, proptest::option::of(0u8..4)).prop_map(|(k, key)| Step::Open(k, key)),
-        1 => Just(Step::Band),
+        1 => (0u8..3).prop_map(Step::Band),
         2 => (0usize..8).prop_map(Step::Done),
         1 => (0usize..8).prop_map(Step::Close),
         2 => (0u64..16_000).prop_map(Step::Tick),
@@ -1041,7 +1087,7 @@ proptest! {
     /// §13.6: the anchor leftmost and full height, the agent column right next to it, 18 % wide
     /// and full height, the command column after it, then the right area, the anchor's column,
     /// the command column and the right area sharing the rest equally, equal heights per column
-    /// with the band as one more pane on top of R, reuse only within 12 s (asserted in
+    /// with the band stack as more panes on top of R, reuse only within 12 s (asserted in
     /// `World::open`), and no label read.
     #[test]
     fn random_open_done_close_sequences_keep_the_layout_invariants(
@@ -1054,7 +1100,7 @@ proptest! {
                     let key = key.map(|k| format!("k{k}"));
                     world.open(kind, key.as_deref());
                 }
-                Step::Band => world.band(),
+                Step::Band(key) => world.stack(&format!("band{key}"), None),
                 Step::Done(index) => world.done(index),
                 Step::Close(index) => world.close_nth(index),
                 Step::Tick(ms) => world.tick(ms),

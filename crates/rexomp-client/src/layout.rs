@@ -81,6 +81,27 @@ impl LayoutExec {
         Ok(opened)
     }
 
+    pub fn open_stack(
+        ctx: &Ctx<'_>,
+        anchor: &str,
+        specs: &[PaneSpec],
+    ) -> Result<Vec<Opened>, Failure> {
+        let view = ctx.rex.session_view(&Self::session(ctx, anchor)?)?;
+        let panes = Self::live(ctx, &view)?;
+        let bands: Vec<&Pane> = panes
+            .iter()
+            .filter(|p| p.kind == PaneKind::Band && p.anchor == anchor)
+            .collect();
+        let unchanged = bands.len() == specs.len()
+            && bands
+                .iter()
+                .all(|p| specs.iter().any(|s| s.key == p.key && s.rows == p.rows));
+        bands.iter().filter(|_| !unchanged).for_each(|p| {
+            let _ = ctx.rex.block_close(&p.block);
+        });
+        specs.iter().map(|spec| Self::open(ctx, spec)).collect()
+    }
+
     /// The session holding `block`, asked of Rex every time (P3); `session inspect` resolves a
     /// block of any session.
     fn session(ctx: &Ctx<'_>, block: &str) -> Result<String, Failure> {
@@ -150,6 +171,7 @@ impl LayoutExec {
             arrangement: Layout::fit_arrangement(ctx.subagent_layout, tab_columns),
             percent: Layout::fit_agent_column_percent(ctx.subagent_pane_percent, tab_columns),
             strip_percent: Layout::fit_strip_percent(tab_rows),
+            tab_rows,
         }
     }
 
@@ -184,11 +206,13 @@ impl LayoutExec {
         };
         let op = match ops.into_iter().next() {
             Some(op) => op,
-            // The band is already there.
+            // The band of this key is already there.
             None => {
                 let band = panes
                     .iter()
-                    .find(|p| p.anchor == spec.anchor && p.kind == PaneKind::Band)
+                    .find(|p| {
+                        p.anchor == spec.anchor && p.kind == PaneKind::Band && p.key == spec.key
+                    })
                     .ok_or_else(|| Failure::new(1, "the planner returned nothing"))?;
                 return Ok(Attempt::Done(
                     Opened {
@@ -279,6 +303,7 @@ impl LayoutExec {
                     kind: spec.kind,
                     label: spec.label.clone(),
                     key: spec.key.clone(),
+                    rows: spec.rows,
                     state: PaneState::Running,
                     done_at: None,
                     host_pid: None,

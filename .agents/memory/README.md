@@ -68,6 +68,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`settings-simple-mode.md`](decisions/product/settings-simple-mode.md)
   - [`triggers.md`](decisions/product/triggers.md)
   - [`dinoculus.md`](decisions/product/dinoculus.md)
+  - [`dashboard-rex-panes.md`](decisions/product/dashboard-rex-panes.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

@@ -26,7 +26,7 @@ use ratatui::crossterm::terminal::{
 };
 
 use crate::button::Look;
-use crate::dashboard::{Dashboard, Request, TOAST_MS};
+use crate::dashboard::{Dashboard, Request, StackPane, TOAST_MS};
 use crate::data::SourceData;
 use crate::def::{CommandSource, Definition, Definitions};
 
@@ -61,6 +61,7 @@ pub trait Host: Send + Sync + 'static {
 
 pub struct ShellConfig {
     pub view: String,
+    pub panels: Vec<String>,
     pub project: String,
     /// The definition layers after the embedded default, in merge order.
     pub files: Vec<PathBuf>,
@@ -121,20 +122,57 @@ pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String
     }
 }
 
+fn read_caches(dash: &mut Dashboard, cache: &Path) {
+    dash.sources(u16::MAX, u16::MAX)
+        .into_iter()
+        .filter_map(|id| {
+            let text = std::fs::read_to_string(cache_file(cache, &id)).ok()?;
+            let data = serde_json::from_str::<SourceData>(&text).ok()?;
+            Some((id, data))
+        })
+        .for_each(|(id, data)| {
+            dash.set_data(
+                &id,
+                SourceData {
+                    refreshing: true,
+                    ..data
+                },
+            )
+        });
+}
+
+pub fn measure_panes(
+    def: &Definition,
+    view: &str,
+    project: &str,
+    cache: &Path,
+    look: Look,
+    size: (u16, u16),
+) -> Vec<StackPane> {
+    let now = now_ms();
+    Dashboard::new(def.clone(), view, project)
+        .get_panes(size.0, size.1)
+        .into_iter()
+        .filter_map(|panels| {
+            let mut dash = Dashboard::new(def.clone(), view, project);
+            dash.look = look;
+            dash.isolate(&panels);
+            read_caches(&mut dash, cache);
+            dash.measure_pane(size.0, now)
+        })
+        .collect()
+}
+
 pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
     let (def, badge) = load(&config.files, &host.plugins());
     let mut dash = Dashboard::new(def, &config.view, &config.project);
+    if !config.panels.is_empty() {
+        dash.isolate(&config.panels);
+    }
     dash.badge = badge;
     (dash.look, dash.warning) = host.look();
     // The first frame comes from the caches.
-    for id in dash.sources(u16::MAX, u16::MAX) {
-        if let Ok(text) = std::fs::read_to_string(cache_file(&config.cache, &id))
-            && let Ok(mut data) = serde_json::from_str::<SourceData>(&text)
-        {
-            data.refreshing = true;
-            dash.set_data(&id, data);
-        }
-    }
+    read_caches(&mut dash, &config.cache);
 
     let (tx, rx) = mpsc::channel();
     let refetch = Mutex::new(tx.clone());
