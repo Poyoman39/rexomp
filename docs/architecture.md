@@ -1420,6 +1420,7 @@ After the child exits, the service pane shows `── exited (N) ──` and clo
   - `✗ error` in red, truncated to 200 characters.
 - Control characters are stripped (Spec §5.3, lesson 8).
 - On `pane.done` (or the done key's file), it waits 1 s, prints `── done ── closing in 15 s` and exits, and the host takes over.
+- Opening a pane for a key clears that key's done mark first, so a revived subagent (same session id) is followed again; the host clears it again once the view exits.
 
 ---
 
