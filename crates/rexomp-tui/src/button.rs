@@ -5,7 +5,7 @@
 use std::iter;
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Clear, Widget};
 
@@ -13,7 +13,7 @@ use crate::text;
 use crate::theme::{ButtonKind, Theme};
 
 pub const HEIGHT: u16 = 3;
-const MIN_WIDTH: u16 = 18;
+const MARGIN: u16 = 1;
 const CYAN: Color = Color::Rgb(86, 196, 220);
 const WHITE: Color = Color::Rgb(236, 238, 242);
 const TEXT: Color = Color::Rgb(200, 202, 208);
@@ -145,21 +145,28 @@ impl Face<'_> {
 }
 
 pub fn width(label: &str) -> u16 {
-    let label = u16::try_from(text::width(label)).unwrap_or(u16::MAX);
-    MIN_WIDTH.max(label.saturating_add(7))
+    u16::try_from(text::width(label))
+        .unwrap_or(u16::MAX)
+        .saturating_add(7)
 }
 
-/// Buttons flow left to right with one blank column between them, wrapping to new rows;
-/// `None` for one that does not fit in `area`.
+pub fn get_bar_area(area: Rect) -> Rect {
+    area.inner(Margin::new(MARGIN, MARGIN))
+}
+
+/// Buttons flow left to right with one blank column between them, wrapping to new rows; every
+/// row but the last widens its gaps evenly to fill the width, the last keeps the gap of the row
+/// above when it fits. `None` for one that does not fit in `area`.
 pub fn place(area: Rect, widths: &[u16]) -> Vec<Option<Rect>> {
     let lines = get_lines(area.width, widths);
-    let sizes = get_justified_widths(area.width, widths, &lines);
+    let gaps = get_gaps(area.width, widths, &lines);
     lines
         .iter()
-        .zip(&sizes)
+        .zip(widths)
         .scan((0u16, 0u16), |(current, x), (&line, &w)| {
             let left = if line == *current { *x } else { 0 };
-            (*current, *x) = (line, left.saturating_add(w).saturating_add(1));
+            let gap = gaps[usize::from(line)];
+            (*current, *x) = (line, left.saturating_add(w).saturating_add(gap));
             Some(Rect::new(
                 area.x.saturating_add(left),
                 area.y.saturating_add(line.saturating_mul(HEIGHT)),
@@ -188,56 +195,53 @@ fn get_lines(width: u16, widths: &[u16]) -> Vec<u16> {
         .collect()
 }
 
-fn get_justified_widths(width: u16, widths: &[u16], lines: &[u16]) -> Vec<u16> {
+fn get_gaps(width: u16, widths: &[u16], lines: &[u16]) -> Vec<u16> {
     let last = lines.last().copied().unwrap_or(0);
-    if last == 0 {
-        return widths.to_vec();
-    }
-    let full: Vec<Vec<u16>> = (0..last)
-        .map(|line| grow_line(width, widths, lines, line, None))
+    let justified: Vec<u16> = (0..last)
+        .map(|line| get_justified_gap(width, &get_line_widths(widths, lines, line)))
         .collect();
-    let widest = full.last().and_then(|above| above.iter().max().copied());
-    full.into_iter()
-        .chain(iter::once(grow_line(width, widths, lines, last, widest)))
-        .flatten()
+    let above = justified.last().copied().unwrap_or(1);
+    let last_fits = get_line_width(&get_line_widths(widths, lines, last), above) <= width;
+    justified
+        .into_iter()
+        .chain(iter::once(if last_fits { above } else { 1 }))
         .collect()
 }
 
-fn grow_line(
-    width: u16,
-    widths: &[u16],
-    lines: &[u16],
-    line: u16,
-    widest: Option<u16>,
-) -> Vec<u16> {
-    let naturals: Vec<u16> = widths
+fn get_line_widths(widths: &[u16], lines: &[u16], line: u16) -> Vec<u16> {
+    widths
         .iter()
         .zip(lines)
         .filter(|(_, at)| **at == line)
         .map(|(w, _)| *w)
-        .collect();
-    let count = u16::try_from(naturals.len()).unwrap_or(u16::MAX);
-    let taken = naturals
-        .iter()
-        .fold(count.saturating_sub(1), |sum, w| sum.saturating_add(*w));
-    let free = width.saturating_sub(taken);
-    naturals
-        .iter()
-        .zip(0u16..)
-        .map(|(&natural, index)| {
-            let extra = free / count + u16::from(index < free % count);
-            let max = widest.map_or(u16::MAX, |above| above.max(natural));
-            natural.saturating_add(extra).min(max)
-        })
         .collect()
 }
 
-/// The rows of buttons the widths need at this width.
-pub fn rows(width: u16, widths: &[u16]) -> u16 {
-    place(Rect::new(0, 0, width, u16::MAX), widths)
+fn get_gap_count(widths: &[u16]) -> u16 {
+    u16::try_from(widths.len().saturating_sub(1)).unwrap_or(u16::MAX)
+}
+
+fn get_line_width(widths: &[u16], gap: u16) -> u16 {
+    widths
+        .iter()
+        .fold(gap.saturating_mul(get_gap_count(widths)), |sum, w| {
+            sum.saturating_add(*w)
+        })
+}
+
+fn get_justified_gap(width: u16, widths: &[u16]) -> u16 {
+    width
+        .saturating_sub(get_line_width(widths, 1))
+        .checked_div(get_gap_count(widths))
+        .map_or(1, |extra| extra.saturating_add(1))
+}
+
+/// The rows a bar of these widths reserves at this width, its margins included.
+pub fn get_bar_height(width: u16, widths: &[u16]) -> u16 {
+    place(get_bar_area(Rect::new(0, 0, width, u16::MAX)), widths)
         .iter()
         .flatten()
-        .map(|rect| rect.y / HEIGHT + 1)
+        .map(|rect| rect.bottom().saturating_add(MARGIN))
         .max()
         .unwrap_or(0)
 }
@@ -482,9 +486,27 @@ pub fn demo(icons: bool, current: Option<ButtonStyle>) -> Buffer {
         ("d", "Delete", "remove"),
     ];
     let widths: Vec<u16> = faces.iter().map(|(_, label, _)| width(label)).collect();
+    let captions: Vec<String> = ButtonStyle::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(row, style)| {
+            let mark = if current == Some(style) {
+                "  ← in use"
+            } else {
+                ""
+            };
+            format!("{} — {}: {}{mark}", row + 1, style.name(), style.caption())
+        })
+        .collect();
+    let caption_width = captions
+        .iter()
+        .map(|caption| u16::try_from(text::width(caption)).unwrap_or(u16::MAX))
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
     let total = widths.iter().sum::<u16>() + widths.len() as u16 + 1;
     let height = 2 + ButtonStyle::ALL.len() as u16 * (HEIGHT + 2);
-    let mut buf = Buffer::empty(Rect::new(0, 0, total.max(80), height));
+    let mut buf = Buffer::empty(Rect::new(0, 0, total.max(caption_width).max(80), height));
     let mut states = String::from(" states, left to right: ");
     states.push_str(&State::NAMES.join(" · "));
     put(&mut buf, 0, 0, &states, Theme::dim());
@@ -502,20 +524,9 @@ pub fn demo(icons: bool, current: Option<ButtonStyle>) -> Buffer {
         ),
         Theme::dim(),
     );
-    for (row, style) in ButtonStyle::ALL.into_iter().enumerate() {
+    for (row, (style, caption)) in ButtonStyle::ALL.into_iter().zip(&captions).enumerate() {
         let y = 2 + row as u16 * (HEIGHT + 2);
-        let mark = if current == Some(style) {
-            "  ← in use"
-        } else {
-            ""
-        };
-        put(
-            &mut buf,
-            1,
-            y + 1,
-            &format!("{} — {}: {}{mark}", row + 1, style.name(), style.caption()),
-            Theme::title(),
-        );
+        put(&mut buf, 1, y + 1, caption, Theme::title());
         let look = Look { style, icons };
         let mut x = 1;
         for ((key, label, kind), (w, state)) in faces.iter().zip(widths.iter().zip(State::NAMES)) {

@@ -133,8 +133,8 @@ struct Built {
     rows: Vec<Row>,
     footer: Option<Line>,
     buttons: Vec<BuiltButton>,
-    /// Rows of buttons at this width.
-    button_rows: u16,
+    /// Rows the button bar reserves at this width, its margins included.
+    button_height: u16,
     keys: Vec<(String, Bound)>,
     row_keys: String,
     number: bool,
@@ -153,7 +153,7 @@ impl Built {
             + u16::from(self.header.is_some())
             + u16::from(self.labels.is_some())
             + u16::from((self.frame && !self.bare) || self.footer.is_some())
-            + self.button_rows * button::HEIGHT
+            + self.button_height
     }
 
     fn want(&self) -> u16 {
@@ -996,7 +996,7 @@ impl Dashboard {
             }
         }
         let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
-        let button_rows = button::rows(width, &widths);
+        let button_height = button::get_bar_height(width, &widths);
         let max = match &panel.height.max {
             Some(toml::Value::Integer(n)) => (*n).clamp(1, i64::from(u16::MAX)) as u16,
             Some(toml::Value::String(s)) if s.starts_with("rows+") => {
@@ -1023,7 +1023,7 @@ impl Dashboard {
             rows,
             footer,
             buttons,
-            button_rows,
+            button_height,
             keys,
             row_keys,
             number,
@@ -1731,7 +1731,7 @@ impl Dashboard {
             y += 1;
         }
         let indent = "   ";
-        let tail = u16::from(footer.is_some()) + built.button_rows * button::HEIGHT;
+        let tail = u16::from(footer.is_some()) + built.button_height;
         let room = bottom.saturating_sub(y).saturating_sub(tail);
         let rows = &built.rows;
         if rows.is_empty() && built.buttons.is_empty() && room > 0 {
@@ -1841,9 +1841,8 @@ impl Dashboard {
             })
             .collect();
         let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
-        let top = bottom.saturating_sub(
-            u16::from(footer.is_some()) + button::rows(w, &widths) * button::HEIGHT,
-        );
+        let top =
+            bottom.saturating_sub(u16::from(footer.is_some()) + button::get_bar_height(w, &widths));
         if let Some(footer) = footer
             && top < bottom
         {
@@ -1851,7 +1850,7 @@ impl Dashboard {
         }
         let y = top + u16::from(footer.is_some());
         if !buttons.is_empty() && y < bottom {
-            let area = Rect::new(x, y, w, bottom - y);
+            let area = button::get_bar_area(Rect::new(x, y, w, bottom - y));
             let inside = |rect: Rect, at: Option<(u16, u16)>| {
                 at.is_some_and(|(px, py)| {
                     px >= rect.x && px < rect.right() && py >= rect.y && py < rect.bottom()
@@ -2020,8 +2019,11 @@ impl Dashboard {
         let text_width = usize::from(column.width.saturating_sub(2).max(1));
         let text_rows =
             u16::try_from(text.chars().count().div_ceil(text_width).max(1)).unwrap_or(u16::MAX);
+        let choices = [(0, "y", "Yes", "finish"), (1, "n", "No", "close")];
+        let widths = choices.map(|(_, _, label, _)| button::width(label));
+        let bar_height = button::get_bar_height(column.width.saturating_sub(2), &widths);
         let [modal] = Layout::vertical([Constraint::Length(
-            text_rows.saturating_add(button::HEIGHT).saturating_add(2),
+            text_rows.saturating_add(bar_height).saturating_add(2),
         )])
         .flex(Flex::Center)
         .areas(column);
@@ -2035,13 +2037,11 @@ impl Dashboard {
             .wrap(Wrap { trim: true })
             .block(block)
             .render(modal, buf);
-        let bar = Rect {
-            y: inner.bottom().saturating_sub(button::HEIGHT).max(inner.y),
-            height: inner.height.min(button::HEIGHT),
+        let bar = button::get_bar_area(Rect {
+            y: inner.bottom().saturating_sub(bar_height).max(inner.y),
+            height: inner.height.min(bar_height),
             ..inner
-        };
-        let choices = [(0, "y", "Yes", "finish"), (1, "n", "No", "close")];
-        let widths = choices.map(|(_, _, label, _)| button::width(label));
+        });
         let rects = button::place(bar, &widths);
         choices.map(|(index, key, label, kind)| {
             let rect = rects.get(index).copied().flatten().unwrap_or_default();
