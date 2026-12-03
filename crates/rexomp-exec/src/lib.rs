@@ -135,10 +135,13 @@ impl Attached {
 pub struct Detached;
 
 impl Detached {
+    /// A log is emptied before a new run appends to it once it grows past this size.
+    pub const LOG_MAX: u64 = 256 * 1024;
+
     /// Starts `program` in its own session with stdin closed and stdout and stderr appended to
-    /// `log`, and returns its pid without waiting for it. It is forked twice, so init adopts it:
-    /// a caller that then execs (the master becomes omp) would never reap it, and a zombie
-    /// still answers `kill -0`.
+    /// `log` (emptied first past `LOG_MAX`), and returns its pid without waiting for it. It is
+    /// forked twice, so init adopts it: a caller that then execs (the master becomes omp) would
+    /// never reap it, and a zombie still answers `kill -0`.
     pub fn spawn<I, S>(
         program: &Path,
         args: I,
@@ -210,11 +213,15 @@ impl Detached {
     }
 
     fn log(path: &Path) -> io::Result<File> {
-        OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .append(true)
             .mode(0o600)
-            .open(path)
+            .open(path)?;
+        if file.metadata()?.len() > Self::LOG_MAX {
+            file.set_len(0)?;
+        }
+        Ok(file)
     }
 }
 
@@ -238,6 +245,23 @@ mod tests {
             unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
         assert_eq!(status, -1, "the grandchild belongs to init, not to us");
         let _ = std::fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn a_log_past_the_limit_is_emptied_before_a_run_appends() {
+        let dir = std::env::temp_dir().join(format!("rexomp-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("small.log");
+        let big = dir.join("big.log");
+        std::fs::write(&small, "kept\n").unwrap();
+        std::fs::write(&big, vec![b'x'; super::Detached::LOG_MAX as usize + 1]).unwrap();
+        let mut log = super::Detached::log(&small).unwrap();
+        std::io::Write::write_all(&mut log, b"new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&small).unwrap(), "kept\nnew\n");
+        let mut log = super::Detached::log(&big).unwrap();
+        std::io::Write::write_all(&mut log, b"new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&big).unwrap(), "new\n");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

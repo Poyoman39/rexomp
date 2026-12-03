@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -38,6 +39,7 @@ pub struct Issues {
     github: bool,
     notion_token: Option<String>,
     notion: BTreeMap<String, NotionSource>,
+    repo: OnceLock<String>,
 }
 
 impl Issues {
@@ -63,6 +65,7 @@ impl Issues {
             github: config["github"].as_bool().unwrap_or(false),
             notion_token: config["notion_token"].as_str().map(str::to_owned),
             notion,
+            repo: OnceLock::new(),
         }
     }
 
@@ -209,35 +212,41 @@ impl Issues {
         serde_json::from_str(&out.stdout).map_err(|e| format!("gh: {e}"))
     }
 
+    /// `owner/name` from the origin remote, else from `gh` (a remote not on github.com); kept
+    /// once found.
     fn get_repo(&self, runner: &dyn Runner) -> Option<String> {
-        let viewed = runner
+        if let Some(repo) = self.repo.get() {
+            return Some(repo.clone());
+        }
+        let repo = runner
             .run(
-                &Cmd::new("gh", GH_DEADLINE)
-                    .args([
-                        "repo",
-                        "view",
-                        "--json",
-                        "nameWithOwner",
-                        "-q",
-                        ".nameWithOwner",
-                    ])
+                &Cmd::git(GH_DEADLINE)
+                    .args(["remote", "get-url", "origin"])
                     .cwd(&self.root),
             )
             .ok()
             .filter(|out| out.success())
-            .map(|out| out.stdout.trim().to_owned())
-            .filter(|name| !name.is_empty());
-        viewed.or_else(|| {
-            runner
-                .run(
-                    &Cmd::git(GH_DEADLINE)
-                        .args(["remote", "get-url", "origin"])
-                        .cwd(&self.root),
-                )
-                .ok()
-                .filter(|out| out.success())
-                .and_then(|out| parse_github_remote(&out.stdout))
-        })
+            .and_then(|out| parse_github_remote(&out.stdout))
+            .or_else(|| {
+                runner
+                    .run(
+                        &Cmd::new("gh", GH_DEADLINE)
+                            .args([
+                                "repo",
+                                "view",
+                                "--json",
+                                "nameWithOwner",
+                                "-q",
+                                ".nameWithOwner",
+                            ])
+                            .cwd(&self.root),
+                    )
+                    .ok()
+                    .filter(|out| out.success())
+                    .map(|out| out.stdout.trim().to_owned())
+                    .filter(|name| !name.is_empty())
+            })?;
+        Some(self.repo.get_or_init(|| repo).clone())
     }
 }
 
@@ -459,7 +468,7 @@ mod tests {
         let issues = build_issues(json!({ "github": true }));
         let runner = scripted(|cmd| {
             match to_args(cmd)[0].as_str() {
-            "repo" => "acme/app\n".to_owned(),
+            "remote" => "git@github.com:acme/app.git\n".to_owned(),
             _ => json!([{ "number": 7, "title": "Crash", "url": "https://github.com/acme/app/issues/7", "createdAt": "2026-11-01T00:00:00Z" }, { "number": 8, "title": "Old", "url": "https://github.com/acme/app/issues/8" }])
                 .to_string(),
         }
@@ -470,6 +479,40 @@ mod tests {
             json!([{ "id": "7", "ref": "#7", "title": "Crash", "url": "https://github.com/acme/app/issues/7", "days": 32 }, { "id": "8", "ref": "#8", "title": "Old", "url": "https://github.com/acme/app/issues/8" }])
         );
         assert_eq!(value["meta"], json!({ "repo": "acme/app" }));
+    }
+
+    #[test]
+    fn the_repo_comes_from_the_remote_before_gh_and_is_looked_up_once() {
+        let issues = build_issues(Value::Null);
+        let runner = scripted(|cmd| match to_args(cmd)[0].as_str() {
+            "remote" => "git@github.com:acme/app.git\n".to_owned(),
+            _ => "[]".to_owned(),
+        });
+        issues.fetch_reviews(&runner, get_now()).unwrap();
+        issues.fetch_reviews(&runner, get_now()).unwrap();
+        let firsts: Vec<String> = runner
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|cmd| to_args(cmd)[0].clone())
+            .collect();
+        assert_eq!(firsts, ["remote", "pr", "pr"]);
+
+        let issues = build_issues(Value::Null);
+        let runner = scripted(|cmd| match to_args(cmd)[0].as_str() {
+            "remote" => "https://gitlab.com/acme/app.git\n".to_owned(),
+            "repo" => "acme/mirror\n".to_owned(),
+            _ => "[]".to_owned(),
+        });
+        let value = issues.fetch_reviews(&runner, get_now()).unwrap();
+        assert_eq!(value["meta"], json!({ "repo": "acme/mirror" }));
+        let seen = runner.seen.lock().unwrap();
+        let order: Vec<&str> = seen
+            .iter()
+            .map(|cmd| cmd.program().to_str().unwrap())
+            .collect();
+        assert_eq!(order, ["git", "gh", "gh"]);
     }
 
     #[test]

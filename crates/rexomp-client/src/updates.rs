@@ -70,6 +70,11 @@ impl UpdateFiles {
     fn warned(&self) -> Option<String> {
         self.read("receipt-warned")
     }
+
+    /// When the last launch check started, in ms since the epoch.
+    fn checked_at(&self) -> Option<u64> {
+        self.read("last-check")?.parse().ok()
+    }
 }
 
 /// What the launch knows about the person and the settings (no file, no network).
@@ -87,6 +92,8 @@ pub enum Launched {
     /// The detached check started; the launch did not wait for it.
     Checking,
     Skipped(Skip),
+    /// A launch checked less than `AutoUpdate::INTERVAL_MS` ago.
+    Recent,
     /// The detached check could not start; the launch goes on.
     NotStarted(String),
     /// Shown once: the install receipt belongs to another copy.
@@ -126,12 +133,16 @@ impl UpdateLock {
 pub struct AutoUpdate;
 
 impl AutoUpdate {
-    /// At every interactive launch: reads the receipt (local), then starts `start`, the detached
-    /// `rexomp update --background`, unless one is still running. Never waits on the network, never fails the launch.
+    pub const INTERVAL_MS: u64 = 24 * 3_600_000;
+
+    /// At an interactive launch: reads the receipt (local), then starts `start`, the detached
+    /// `rexomp update --background`, unless one is still running or a launch checked less than a
+    /// day before `now` (ms since the epoch). Never waits on the network, never fails the launch.
     pub fn at_launch(
         files: &UpdateFiles,
         updater: &mut dyn Updater,
         env: LaunchEnv,
+        now: u64,
         start: &mut dyn FnMut(&UpdateFiles) -> io::Result<()>,
     ) -> Launched {
         let input = LaunchInput {
@@ -152,8 +163,18 @@ impl AutoUpdate {
                     SelfUpdate::install_line(&running())
                 ))
             }
+            LaunchDecision::Check
+                if files
+                    .checked_at()
+                    .is_some_and(|at| at <= now && now - at < Self::INTERVAL_MS) =>
+            {
+                Launched::Recent
+            }
             LaunchDecision::Check => match start(files) {
-                Ok(()) => Launched::Checking,
+                Ok(()) => {
+                    let _ = files.write("last-check", &now.to_string());
+                    Launched::Checking
+                }
                 Err(error) => Launched::NotStarted(error.to_string()),
             },
         }
@@ -206,8 +227,10 @@ mod tests {
         (dir, files)
     }
 
+    const NOW: u64 = 1_800_000_000_000;
+
     #[test]
-    fn every_launch_starts_a_detached_check_unless_one_runs_and_never_touches_the_network() {
+    fn a_launch_starts_a_detached_check_unless_one_runs_and_never_touches_the_network() {
         let (_dir, files) = files();
         let mut updater = ours();
         let mut started = 0;
@@ -215,33 +238,49 @@ mod tests {
             started += 1;
             Ok(())
         };
-        assert_eq!(
-            AutoUpdate::at_launch(&files, &mut updater, ENV, &mut start),
-            Launched::Checking
-        );
-        // Every launch checks, except while a background update still runs.
         let running = UpdateLock::acquire(&files).unwrap().unwrap();
         assert!(UpdateLock::acquire(&files).unwrap().is_none());
         assert_eq!(
-            AutoUpdate::at_launch(&files, &mut updater, ENV, &mut start),
+            AutoUpdate::at_launch(&files, &mut updater, ENV, NOW, &mut start),
             Launched::Skipped(Skip::InFlight)
         );
         drop(running);
         assert_eq!(
-            AutoUpdate::at_launch(&files, &mut updater, ENV, &mut start),
+            AutoUpdate::at_launch(&files, &mut updater, ENV, NOW, &mut start),
             Launched::Checking
         );
-        assert_eq!(started, 2);
+        assert_eq!(started, 1);
         assert_eq!(updater.network, 0);
     }
 
     #[test]
-    fn a_failed_start_does_not_fail_the_launch() {
+    fn launches_check_at_most_once_a_day() {
         let (_dir, files) = files();
-        let launched = AutoUpdate::at_launch(&files, &mut ours(), ENV, &mut |_| {
+        let mut started = 0;
+        let mut start = |_: &UpdateFiles| {
+            started += 1;
+            Ok(())
+        };
+        let mut launch = |now| AutoUpdate::at_launch(&files, &mut ours(), ENV, now, &mut start);
+        assert_eq!(launch(NOW), Launched::Checking);
+        assert_eq!(launch(NOW + 1), Launched::Recent);
+        assert_eq!(launch(NOW + AutoUpdate::INTERVAL_MS - 1), Launched::Recent);
+        assert_eq!(launch(NOW + AutoUpdate::INTERVAL_MS), Launched::Checking);
+        // A clock set back does not silence the checks.
+        assert_eq!(launch(NOW), Launched::Checking);
+        drop(launch);
+        assert_eq!(started, 3);
+    }
+
+    #[test]
+    fn a_failed_start_is_not_counted_as_a_check() {
+        let (_dir, files) = files();
+        let launched = AutoUpdate::at_launch(&files, &mut ours(), ENV, NOW, &mut |_| {
             Err(io::Error::other("no fork"))
         });
         assert!(matches!(launched, Launched::NotStarted(_)));
+        let launched = AutoUpdate::at_launch(&files, &mut ours(), ENV, NOW, &mut |_| Ok(()));
+        assert_eq!(launched, Launched::Checking);
     }
 
     #[test]
@@ -256,14 +295,15 @@ mod tests {
         ];
         for env in envs {
             let launched =
-                AutoUpdate::at_launch(&files, &mut ours(), env, &mut |_| panic!("started"));
+                AutoUpdate::at_launch(&files, &mut ours(), env, NOW, &mut |_| panic!("started"));
             assert_eq!(launched, Launched::Skipped(Skip::OptedOut));
         }
         let mut missing = FakeUpdater {
             receipt: Receipt::Missing,
             network: 0,
         };
-        let launched = AutoUpdate::at_launch(&files, &mut missing, ENV, &mut |_| panic!("started"));
+        let launched =
+            AutoUpdate::at_launch(&files, &mut missing, ENV, NOW, &mut |_| panic!("started"));
         assert_eq!(launched, Launched::Skipped(Skip::NoReceipt));
     }
 
@@ -277,7 +317,7 @@ mod tests {
             network: 0,
         };
         let mut start = |_: &UpdateFiles| -> io::Result<()> { panic!("started") };
-        let first = AutoUpdate::at_launch(&files, &mut other, ENV, &mut start);
+        let first = AutoUpdate::at_launch(&files, &mut other, ENV, NOW, &mut start);
         let Launched::Warning(line) = first else {
             panic!("{first:?}")
         };
@@ -285,7 +325,7 @@ mod tests {
         if running().is_prerelease() {
             assert!(line.contains(&format!("/download/v{VERSION}/")));
         }
-        let second = AutoUpdate::at_launch(&files, &mut other, ENV, &mut start);
+        let second = AutoUpdate::at_launch(&files, &mut other, ENV, NOW, &mut start);
         assert_eq!(second, Launched::Skipped(Skip::AlreadyWarned));
     }
 }

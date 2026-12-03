@@ -2,8 +2,8 @@
 //! the pane's scrollback works.
 
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -15,10 +15,42 @@ const RED: &str = "\x1b[31m";
 const BOLD: &str = "\x1b[1m";
 const RESET: &str = "\x1b[0m";
 
+/// A file only ever appended to, read from where the last read stopped: opened once it exists
+/// and kept open, read only when it grew.
+pub struct Tail {
+    path: PathBuf,
+    file: Option<File>,
+    offset: u64,
+}
+
+impl Tail {
+    pub fn new(path: &Path) -> Tail {
+        Tail {
+            path: path.to_owned(),
+            file: None,
+            offset: 0,
+        }
+    }
+
+    /// Appends what was added since the last read to `buf`.
+    pub fn read(&mut self, buf: &mut Vec<u8>) -> io::Result<()> {
+        if self.file.is_none() {
+            self.file = File::open(&self.path).ok();
+        }
+        let Some(file) = &mut self.file else {
+            return Ok(());
+        };
+        if file.metadata()?.len() > self.offset {
+            self.offset += file.read_to_end(buf)? as u64;
+        }
+        Ok(())
+    }
+}
+
 pub struct View;
 
 impl View {
-    const POLL: Duration = Duration::from_millis(200);
+    const POLL: Duration = Duration::from_millis(500);
     const USER_LINES: usize = 12;
     const TOOL_CHARS: usize = 140;
     const ERROR_CHARS: usize = 200;
@@ -84,11 +116,11 @@ impl View {
             .unwrap_or_default();
         writeln!(out, "{BOLD}{name}{RESET}")?;
         out.flush()?;
-        let mut offset = 0u64;
+        let mut tail = Tail::new(transcript);
         let mut pending = Vec::new();
         let mut finishing = false;
         loop {
-            Self::drain(transcript, &mut offset, &mut pending, out)?;
+            Self::drain(&mut tail, &mut pending, out)?;
             if finishing {
                 writeln!(out, "{DIM}{}{RESET}", Self::DONE)?;
                 return out.flush();
@@ -103,18 +135,8 @@ impl View {
         }
     }
 
-    fn drain(
-        path: &Path,
-        offset: &mut u64,
-        pending: &mut Vec<u8>,
-        out: &mut dyn Write,
-    ) -> io::Result<()> {
-        let Ok(mut file) = File::open(path) else {
-            return Ok(());
-        };
-        file.seek(SeekFrom::Start(*offset))?;
-        let read = file.read_to_end(pending)?;
-        *offset += read as u64;
+    fn drain(tail: &mut Tail, pending: &mut Vec<u8>, out: &mut dyn Write) -> io::Result<()> {
+        tail.read(pending)?;
         while let Some(end) = pending.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = pending.drain(..=end).collect();
             for shown in Self::render(&String::from_utf8_lossy(&line)) {

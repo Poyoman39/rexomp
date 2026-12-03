@@ -244,7 +244,7 @@ impl Host {
         })
     }
 
-    /// Waits up to `ms` for a handoff, a key or a hangup, keys not echoed.
+    /// Waits up to `ms` for a handoff, a key (when `any_key`) or a hangup, keys not echoed.
     fn linger(
         dir: &StateDir,
         pane_id: &str,
@@ -257,12 +257,16 @@ impl Host {
         let deadline = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < deadline && !hangup.load(Ordering::Relaxed) {
             if handoff && let Some(spec) = PaneFiles::take(dir, pane_id) {
+                Quiet::discard();
                 return Some(spec);
             }
-            if Quiet::key(Self::POLL) && any_key {
+            if !any_key {
+                thread::sleep(Self::POLL);
+            } else if Quiet::key(Self::POLL) {
                 return None;
             }
         }
+        Quiet::discard();
         None
     }
 
@@ -320,6 +324,12 @@ impl Quiet {
             let mut buf = [0u8; 64];
             libc::read(0, buf.as_mut_ptr().cast(), buf.len()) > 0
         }
+    }
+
+    /// Drops the keys typed while no key was awaited, so the next process does not get them.
+    fn discard() {
+        // SAFETY: tcflush(3) on this process's stdin.
+        unsafe { libc::tcflush(0, libc::TCIFLUSH) };
     }
 }
 

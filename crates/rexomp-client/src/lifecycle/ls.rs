@@ -1,7 +1,9 @@
 //! `ls` (§9, E-W9): the registry from the overlay, pane liveness from Rex, PRs from the cache.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
 use rexomp_domain::naming::Naming;
@@ -43,6 +45,27 @@ impl PrCache {
         let bytes =
             serde_json::to_vec_pretty(entries).map_err(|e| Failure::new(1, e.to_string()))?;
         Atomic::write(&dir.tmp(), &path, &bytes).map_err(|e| Failure::new(1, e.to_string()))
+    }
+
+    /// Held by the running `_pr-refresh` for its whole run: `None` while another one runs.
+    pub fn refresh_lock(dir: &StateDir) -> io::Result<Option<File>> {
+        let path = dir.path().join("locks").join("pr-refresh.lock");
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        // SAFETY: flock(2) on a descriptor we own; it is released when the file closes.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(file));
+        }
+        match io::Error::last_os_error() {
+            error if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            error => Err(error),
+        }
     }
 }
 
@@ -116,5 +139,21 @@ impl LsCommand {
             console.out(line.join("  ").trim_end());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_pr_refresh_runs_at_a_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("state"));
+        let running = PrCache::refresh_lock(&dir).unwrap();
+        assert!(running.is_some());
+        assert!(PrCache::refresh_lock(&dir).unwrap().is_none());
+        drop(running);
+        assert!(PrCache::refresh_lock(&dir).unwrap().is_some());
     }
 }

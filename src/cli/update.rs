@@ -102,9 +102,6 @@ impl Updater for Axo {
 pub struct UpdateCli;
 
 impl UpdateCli {
-    /// The background log is trimmed past this size before a new check appends to it.
-    const LOG_MAX: u64 = 256 * 1024;
-
     pub fn run(args: Args) -> ExitCode {
         if args.background {
             Self::background();
@@ -194,9 +191,9 @@ impl UpdateCli {
         Axo::new(false).receipt()
     }
 
-    /// At every interactive launch (`rexomp`, `rexomp master`, `rexomp resume`): starts the detached check (unless
-    /// one runs) and
-    /// returns a warning to show once. Never waits on the network, never fails the launch.
+    /// At every interactive launch (`rexomp`, `rexomp master`, `rexomp resume`): starts the
+    /// detached check (unless one runs or a launch checked less than a day ago) and returns a
+    /// warning to show once. Never waits on the network, never fails the launch.
     pub fn at_launch(config: &Config) -> Option<String> {
         let files = UpdateFiles::from_env()?;
         let var = |key| std::env::var_os(key).filter(|value| !value.is_empty());
@@ -207,16 +204,23 @@ impl UpdateCli {
             just_updated: var("REXOMP_UPDATED").is_some(),
         };
         let mut start = |files: &UpdateFiles| -> io::Result<()> {
-            let log = files.log();
-            if std::fs::metadata(&log).is_ok_and(|meta| meta.len() > Self::LOG_MAX) {
-                let _ = std::fs::remove_file(&log);
-            }
             let exe = std::env::current_exe()?;
-            Detached::spawn(&exe, ["update", "--background"], &[], &files.dir(), &log).map(|_| ())
+            Detached::spawn(
+                &exe,
+                ["update", "--background"],
+                &[],
+                &files.dir(),
+                &files.log(),
+            )
+            .map(|_| ())
         };
-        match AutoUpdate::at_launch(&files, &mut Axo::new(false), env, &mut start) {
+        let now = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(0);
+        match AutoUpdate::at_launch(&files, &mut Axo::new(false), env, now, &mut start) {
             Launched::Warning(line) => Some(line),
-            Launched::Checking | Launched::Skipped(_) | Launched::NotStarted(_) => None,
+            Launched::Checking
+            | Launched::Skipped(_)
+            | Launched::Recent
+            | Launched::NotStarted(_) => None,
         }
     }
 

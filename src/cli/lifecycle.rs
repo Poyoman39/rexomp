@@ -493,10 +493,17 @@ fn ls(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// One at a time: a second helper leaves at once. The cache is rewritten first, so callers
+/// stop spawning helpers while this one runs.
 fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
+    let Some(_lock) = PrCache::refresh_lock(ctx.dir).map_err(|e| Failure::new(1, e.to_string()))?
+    else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    let mut prs = PrCache::read(ctx.dir).0;
+    PrCache::write(ctx.dir, &prs)?;
     let state = ctx.state()?;
     let since = ctx.now().saturating_sub(7 * 24 * 3_600_000);
-    let mut prs = PrCache::read(ctx.dir).0;
     for rexomp_tab in state.rexomp_tabs.iter().filter(|w| {
         w.status != RexompTabStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= since)
     }) {
