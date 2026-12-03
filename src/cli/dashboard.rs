@@ -48,6 +48,7 @@ use toml_edit::{DocumentMut, Item, Table};
 
 use super::lifecycle::Session;
 use super::master::MasterCli;
+use super::shared::Shared;
 use super::trigger::{Listing, TriggerCli};
 
 /// A plugin source with no `refresh_every` hint.
@@ -2691,39 +2692,20 @@ impl Host for DashHost {
                 }
             }
             Request::SendToMaster(text) => {
-                let message = InboxMessage {
-                    id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
-                    kind: MessageKind::Plugin,
-                    from: format!("dashboard:{}", self.view),
-                    text: text.clone(),
-                    reference: None,
-                };
-                Inbox::post(&self.dir, &message).map_err(|e| e.to_string())?;
+                Shared::post_to_master(
+                    &self.dir,
+                    format!("dashboard:{}", self.view),
+                    text.clone(),
+                )?;
                 Ok(Some("sent to the master".to_owned()))
             }
-            Request::SendToAgent { block, text } => {
-                let deadline = Duration::from_secs(5);
-                let sent = !block.is_empty()
-                    && System
-                        .run(&Cmd::new("rex", deadline).args(["block", "send", "-b", block, text]))
-                        .is_ok_and(|out| out.success());
-                if sent {
-                    let _ = System.run(
-                        &Cmd::new("rex", deadline)
-                            .args(["block", "send-key", "-b", block, "Enter"]),
-                    );
-                    return Ok(None);
-                }
-                // The agent's pane is gone: the master does what it does for a dead rexompTab.
-                let slug = self.slug.as_deref().ok_or("no agent pane")?;
-                self.request(&Request::SendToMaster(format!(
-                    "The agent pane of rexompTab {slug} is gone and the user asked it to run `{text}`: \
-                     respawn it with /rx-respawn {slug}, then have it run `{text}`."
-                )))?;
-                Ok(Some(format!(
-                    "{slug}'s agent is gone: asked the master to respawn it and run {text}"
-                )))
-            }
+            Request::SendToAgent { block, text } => Shared::send_to_agent(
+                &self.dir,
+                &format!("dashboard:{}", self.view),
+                self.slug.as_deref(),
+                block,
+                text,
+            ),
             Request::Copy(text) => shell::copy(text)
                 .map(|()| Some("copied".to_owned()))
                 .map_err(|e| e.to_string()),

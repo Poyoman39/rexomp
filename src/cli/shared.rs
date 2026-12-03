@@ -4,8 +4,12 @@ use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
 use rexomp_config::{Loader, Sources, Timeouts};
+use rexomp_domain::ids::OpId;
+use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
-use rexomp_store::clock::SystemClock;
+use rexomp_exec::{Cmd, Runner, System};
+use rexomp_store::clock::{Millis, SystemClock};
+use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::{Project, StateDir};
 
 pub struct Shared;
@@ -104,7 +108,51 @@ impl Shared {
             .join(" ")
     }
 
-    fn quote(arg: &str) -> String {
+    pub fn post_to_master(dir: &StateDir, from: String, text: String) -> Result<(), String> {
+        let message = InboxMessage {
+            id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
+            kind: MessageKind::Plugin,
+            from,
+            text,
+            reference: None,
+        };
+        Inbox::post(dir, &message)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn send_to_agent(
+        dir: &StateDir,
+        from: &str,
+        slug: Option<&str>,
+        block: &str,
+        text: &str,
+    ) -> Result<Option<String>, String> {
+        let deadline = Duration::from_secs(5);
+        let sent = !block.is_empty()
+            && System
+                .run(&Cmd::new("rex", deadline).args(["block", "send", "-b", block, text]))
+                .is_ok_and(|out| out.success());
+        if sent {
+            let _ = System
+                .run(&Cmd::new("rex", deadline).args(["block", "send-key", "-b", block, "Enter"]));
+            return Ok(None);
+        }
+        let slug = slug.ok_or("no agent pane")?;
+        Self::post_to_master(
+            dir,
+            from.to_owned(),
+            format!(
+                "The agent pane of rexompTab {slug} is gone and the user asked it to run `{text}`: \
+                 respawn it with /rx-respawn {slug}, then have it run `{text}`."
+            ),
+        )?;
+        Ok(Some(format!(
+            "{slug}'s agent is gone: asked the master to respawn it and run {text}"
+        )))
+    }
+
+    pub fn quote(arg: &str) -> String {
         if arg
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c))
