@@ -49,6 +49,13 @@ impl StateFiles {
     /// Loads every state file. With `write_migrations` (the core), upgraded files are written back,
     /// each keeping a `.bak` of its previous version; readers only upgrade in memory.
     pub fn load(dir: &StateDir, write_migrations: bool) -> Result<Loaded> {
+        let mut loaded = Self::load_state(dir, write_migrations)?;
+        loaded.state.memory = MemoryFiles::load(dir)?;
+        Ok(loaded)
+    }
+
+    /// [`Self::load`] without the memory tree: `state.memory` stays empty.
+    pub fn load_state(dir: &StateDir, write_migrations: bool) -> Result<Loaded> {
         Self::load_with(dir, write_migrations, Migrate::STEPS)
     }
 
@@ -91,7 +98,6 @@ impl StateFiles {
             loaded.stamps[doc.index()] = Some(stamp);
             Self::decode(doc, value, &mut loaded.state).at(&path)?;
         }
-        loaded.state.memory = MemoryFiles::load(dir)?;
         Ok(loaded)
     }
 

@@ -1,8 +1,8 @@
 //! How the core stands, for `core status` and the dashboard's `core offline · N pending` (§5.1).
 
 use rexomp_proto::rpc::CoreStatus as Live;
+use rexomp_store::intents::Intents;
 use rexomp_store::paths::StateDir;
-use rexomp_store::status::CoreStatus;
 
 use crate::rpc::Core;
 
@@ -21,7 +21,7 @@ impl CoreHealth {
             },
             None => CoreHealth {
                 live: None,
-                pending: CoreStatus::read(dir).map_or(0, |report| report.pending),
+                pending: Intents::list(dir).map_or(0, |pending| pending.len()),
             },
         }
     }

@@ -4,11 +4,12 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::hash::Hash;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use clap::Subcommand;
 use rexomp_client::health::CoreHealth;
@@ -30,6 +31,7 @@ use rexomp_plugin::host::Plugins;
 use rexomp_proto::rpc::{ClientHello, PluginInvalidate, notification, topic};
 use rexomp_rex::RexCli;
 use rexomp_store::clock::{Millis, SystemClock};
+use rexomp_store::files::{DOCS, FileStamp, StateFiles};
 use rexomp_store::inbox::Inbox;
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
@@ -1115,8 +1117,27 @@ struct DashHost {
     gh_deadline: Duration,
     tasks_config: TasksConfig,
     ask: bool,
-    /// Per transcript: bytes read, tokens and dollars so far.
-    usage: std::sync::Mutex<HashMap<PathBuf, (u64, u64, f64)>>,
+    /// Per transcript: tokens and dollars so far.
+    usage: Tails<(u64, f64)>,
+    /// Per transcript: the details of the last `todo` result.
+    todos: Tails<Option<Value>>,
+    /// Per transcript: the last report written to `agent://…`.
+    reports: Tails<Option<String>>,
+    /// Per transcript: the last assistant model, and the last `model_change`.
+    models: Tails<(Option<String>, Option<String>)>,
+    /// The state without memory, shared by the sources of one fetch round.
+    states: Memo<(), Stamps, Arc<State>>,
+    /// The state with memory, for the sources that show it.
+    full_states: Memo<(), Stamps, Arc<State>>,
+    /// The core's `agent.status`, shared by the sources of one fetch round.
+    agents: Memo<(), (), Arc<Value>>,
+    /// `git status --porcelain=v2 --branch` per worktree, shared by `git.status` and
+    /// `rexomp_tab.upstream`.
+    statuses: Memo<PathBuf, (), Arc<str>>,
+    /// `git.commits` per worktree, kept while HEAD and the base stay.
+    branches: Memo<PathBuf, String, Arc<Branch>>,
+    /// `rexomp_tabs.worktrees`' diffstat against the worktree and commits behind the base.
+    stats: Memo<PathBuf, String, Arc<(String, u64)>>,
     /// The enabled plugins, rebuilt when `plugins.enabled` changes.
     plugins: std::sync::Mutex<DashPlugins>,
     /// The shell's refetch, once it watches: plugin sources to fetch again now.
@@ -1127,6 +1148,110 @@ struct DashHost {
 
 /// The shell's refetch, set once it watches.
 type Refetch = Arc<std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>>>;
+
+type Stamps = [Option<FileStamp>; DOCS];
+
+/// Commits since the fork with their diffstat, and how far the base moved on.
+struct Branch {
+    log: String,
+    stat: String,
+    behind: u64,
+}
+
+/// Values kept per key while their tag stays and for at most `ttl`. The lock is held while a value
+/// is computed, so concurrent fetches wait for one computation instead of repeating it.
+struct Memo<K, T, V> {
+    ttl: Duration,
+    slots: Mutex<HashMap<K, (Instant, T, V)>>,
+}
+
+impl<K: Eq + Hash, T: PartialEq, V: Clone> Memo<K, T, V> {
+    fn new(ttl: Duration) -> Memo<K, T, V> {
+        Memo {
+            ttl,
+            slots: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn get<E>(&self, key: K, tag: T, compute: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, seen, value)) = slots.get(&key)
+            && *seen == tag
+            && at.elapsed() < self.ttl
+        {
+            return Ok(value.clone());
+        }
+        let value = compute()?;
+        slots.insert(key, (Instant::now(), tag, value.clone()));
+        Ok(value)
+    }
+}
+
+/// What a scan of a growing jsonl file has seen so far.
+struct Tail<S> {
+    offset: u64,
+    /// The scan started inside a line, which is skipped.
+    mid_line: bool,
+    seen: S,
+}
+
+/// Line scans of growing jsonl files: each file is read only past where its last scan stopped,
+/// from scratch when it shrank.
+struct Tails<S> {
+    /// How far from its end a file is first read.
+    window: u64,
+    files: Mutex<HashMap<PathBuf, Tail<S>>>,
+}
+
+impl<S: Clone + Default> Tails<S> {
+    fn new(window: u64) -> Tails<S> {
+        Tails {
+            window,
+            files: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Feeds `each` the whole lines added since the last scan, and returns what it has seen.
+    fn scan(&self, path: &Path, mut each: impl FnMut(&mut S, &str)) -> Option<S> {
+        let mut file = fs::File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        let start = |len: u64| Tail {
+            offset: len.saturating_sub(self.window),
+            mid_line: len > self.window,
+            seen: S::default(),
+        };
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let tail = files.entry(path.to_owned()).or_insert_with(|| start(len));
+        if len < tail.offset {
+            *tail = start(len);
+        }
+        let mut chunk = Vec::new();
+        file.seek(SeekFrom::Start(tail.offset)).ok()?;
+        file.take(len - tail.offset).read_to_end(&mut chunk).ok()?;
+        // Only whole lines count: a line still being written is read next time.
+        let complete = chunk.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let from = if tail.mid_line {
+            chunk[..complete]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(0, |i| i + 1)
+        } else {
+            0
+        };
+        for line in chunk[from..complete].split(|&b| b == b'\n') {
+            if let Ok(line) = std::str::from_utf8(line)
+                && !line.is_empty()
+            {
+                each(&mut tail.seen, line);
+            }
+        }
+        if complete > 0 {
+            tail.mid_line = false;
+        }
+        tail.offset += complete as u64;
+        Some(tail.seen.clone())
+    }
+}
 
 struct DashPlugins {
     enabled: Vec<String>,
@@ -1202,7 +1327,16 @@ impl DashHost {
             gh_deadline: timeouts.gh,
             tasks_config: TasksConfig::from(&session.config),
             ask: session.config.ask_enabled(),
-            usage: std::sync::Mutex::new(HashMap::new()),
+            usage: Tails::new(u64::MAX),
+            todos: Tails::new(u64::MAX),
+            reports: Tails::new(u64::MAX),
+            models: Tails::new(256 * 1024),
+            states: Memo::new(Duration::from_secs(1)),
+            full_states: Memo::new(Duration::from_secs(1)),
+            agents: Memo::new(Duration::from_secs(1)),
+            statuses: Memo::new(Duration::from_secs(8)),
+            branches: Memo::new(Duration::MAX),
+            stats: Memo::new(Duration::from_secs(60)),
             plugins: std::sync::Mutex::new(DashPlugins {
                 enabled: session.config.plugins_enabled(),
                 plugins: Arc::clone(&session.plugins),
@@ -1276,7 +1410,23 @@ impl DashHost {
         }
     }
 
-    /// `plugin.invalidate` from the core, for as long as the band runs; reconnects with backoff.
+    /// Built-in sources derived from the state, fetched again on `state.changed`.
+    const STATE_SOURCES: [&str; 11] = [
+        "builtin:rexomp_tabs.active",
+        "builtin:rexomp_tabs.worktrees",
+        "builtin:rexomp_tabs.done_week",
+        "builtin:masters",
+        "builtin:triggers",
+        "builtin:rexomp_tab.task",
+        "builtin:rexomp_tab.tasks",
+        "builtin:memory.index",
+        "builtin:memory.open_questions",
+        "builtin:memory.recent",
+        "builtin:core.health",
+    ];
+
+    /// `plugin.invalidate` and `state.changed` from the core, for as long as the band runs;
+    /// reconnects with backoff.
     fn follow_core(dir: StateDir, refetch: Refetch) {
         std::thread::spawn(move || {
             let mut backoff = Duration::from_secs(2);
@@ -1289,16 +1439,26 @@ impl DashHost {
                     block: None,
                 };
                 if let Some(mut link) = CoreLink::connect(&dir, hello)
-                    .and_then(|link| link.subscribe(&[topic::PLUGINS], None))
+                    .and_then(|link| link.subscribe(&[topic::PLUGINS, topic::STATE], None))
                 {
                     backoff = Duration::from_secs(2);
                     while let Ok(message) = link.next(Duration::from_secs(60)) {
                         let Some(message) = message else { continue };
-                        if message.method.as_deref() == Some(notification::PLUGIN_INVALIDATE)
-                            && let Some(about) = message.params::<PluginInvalidate>()
-                            && let Some(refetch) = refetch.get()
-                        {
-                            refetch(format!("plugin:{}/{}", about.plugin, about.source));
+                        let Some(refetch) = refetch.get() else {
+                            continue;
+                        };
+                        match message.method.as_deref() {
+                            Some(notification::PLUGIN_INVALIDATE) => {
+                                if let Some(about) = message.params::<PluginInvalidate>() {
+                                    refetch(format!("plugin:{}/{}", about.plugin, about.source));
+                                }
+                            }
+                            Some(notification::STATE_CHANGED) => {
+                                for id in Self::STATE_SOURCES {
+                                    refetch(id.to_owned());
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -1331,10 +1491,30 @@ impl DashHost {
         })
     }
 
-    fn state(&self) -> Result<State, String> {
-        Overlay::read(&self.dir, &Kit)
-            .map(|o| o.state)
-            .map_err(|e| e.to_string())
+    /// The state without memory, read once per fetch round while the state files stay.
+    fn state(&self) -> Result<Arc<State>, String> {
+        self.states.get((), StateFiles::stamps(&self.dir), || {
+            Overlay::read_state(&self.dir, &Kit)
+                .map(|o| Arc::new(o.state))
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn full_state(&self) -> Result<Arc<State>, String> {
+        self.full_states.get((), StateFiles::stamps(&self.dir), || {
+            Overlay::read(&self.dir, &Kit)
+                .map(|o| Arc::new(o.state))
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn agent_status(&self) -> Arc<Value> {
+        let Ok(status) = self.agents.get((), (), || {
+            Ok::<_, std::convert::Infallible>(Arc::new(
+                Core::agent_status(&self.dir).unwrap_or(Value::Null),
+            ))
+        });
+        status
     }
 
     fn rexomp_tab(&self) -> Result<RexompTab, String> {
@@ -1344,8 +1524,9 @@ impl DashHost {
             .ok_or("no rexompTab: run the Work pane with --slug")?;
         self.state()?
             .rexomp_tabs
-            .into_iter()
+            .iter()
             .find(|w| w.slug == slug)
+            .cloned()
             .ok_or_else(|| format!("no rexompTab {slug}"))
     }
 
@@ -1482,10 +1663,20 @@ impl DashHost {
 
     fn rexomp_tabs_active(&self) -> Result<SourceData, String> {
         let state = self.state()?;
+        let items = self
+            .active_rows(&state)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
+        Ok(Self::records(items))
+    }
+
+    /// The active rexompTabs, each with its `rexomp_tabs.active` row.
+    fn active_rows<'s>(&self, state: &'s State) -> Vec<(&'s RexompTab, Value)> {
         let prs = self.prs();
-        let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
+        let status = self.agent_status();
         let now = SystemClock.millis();
-        let items = state
+        state
             .rexomp_tabs
             .iter()
             .filter(|w| w.status != RexompTabStatus::Wrapped)
@@ -1530,71 +1721,59 @@ impl DashHost {
                 } else {
                     report["activity"].as_str().filter(|a| !a.is_empty()).unwrap_or(if agent == "idle" { "Idle" } else { "" }).to_owned()
                 };
-                json!({
+                (w, json!({
                     "slug": w.slug, "name": Self::name(w), "type": w.kind, "title": w.title, "branch": w.branch,
                     "status": status, "group": group, "dot": "●",
                     "pr_state": Self::pr_state(&prs, &w.branch),
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| {
-                        report["transcript"].as_str().or(w.omp_session_file.as_deref()).and_then(Self::transcript_model)
+                        report["transcript"].as_str().or(w.omp_session_file.as_deref()).and_then(|path| self.transcript_model(path))
                     }),
                     "activity": activity,
                     "rexomp_tab": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
                     "block": block,
                     "created_at": w.created_at,
-                })
+                }))
             })
-            .collect();
-        Ok(Self::records(items))
+            .collect()
     }
 
     fn rexomp_tabs_worktrees(&self) -> Result<SourceData, String> {
         let state = self.state()?;
-        let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
+        let status = self.agent_status();
         let items = self
-            .rexomp_tabs_active()?
-            .items
+            .active_rows(&state)
             .into_iter()
-            .map(|row| {
-                let extra = row
-                    .get("slug")
-                    .and_then(Value::as_str)
-                    .and_then(|slug| state.rexomp_tabs.iter().find(|w| w.slug == slug))
-                    .map_or(Value::Null, |w| {
-                        let report = &status["reports"][w.block.as_deref().unwrap_or_default()];
-                        self.worktree_stats(w, report, &row)
-                    });
-                Value::Object(
-                    row.into_iter()
-                        .chain(extra.as_object().cloned().unwrap_or_default())
-                        .collect(),
-                )
+            .map(|(w, mut row)| {
+                let report = &status["reports"][w.block.as_deref().unwrap_or_default()];
+                if let (Value::Object(extra), Some(row)) =
+                    (self.worktree_stats(w, report, &row), row.as_object_mut())
+                {
+                    row.extend(extra);
+                }
+                row
             })
             .collect();
         Ok(Self::records(items))
     }
 
-    fn worktree_stats(
-        &self,
-        rexomp_tab: &RexompTab,
-        report: &Value,
-        row: &rexomp_tui::data::Record,
-    ) -> Value {
+    fn worktree_stats(&self, rexomp_tab: &RexompTab, report: &Value, row: &Value) -> Value {
         let cwd = Path::new(&rexomp_tab.worktree);
-        let stat = self
-            .git(cwd, &["merge-base", "HEAD", &rexomp_tab.base])
-            .ok()
-            .and_then(|fork| self.git(cwd, &["diff", "--shortstat", fork.trim()]).ok())
-            .unwrap_or_default();
-        let behind = self
-            .git(
-                cwd,
-                &["rev-list", "--count", &format!("HEAD..{}", rexomp_tab.base)],
-            )
-            .ok()
-            .and_then(|n| n.trim().parse::<u64>().ok())
-            .unwrap_or(0);
+        let base = &rexomp_tab.base;
+        let (stat, behind) = self
+            .git(cwd, &["rev-parse", "HEAD", base])
+            .and_then(|heads| {
+                self.stats
+                    .get(cwd.to_owned(), format!("{base}\n{heads}"), || {
+                        let stat = self
+                            .git(cwd, &["merge-base", "HEAD", base])
+                            .and_then(|fork| self.git(cwd, &["diff", "--shortstat", fork.trim()]))
+                            .unwrap_or_default();
+                        Ok(Arc::new((stat, self.behind(cwd, base))))
+                    })
+            })
+            .map_or_else(|_| (String::new(), 0), |stats| (*stats).clone());
         let usage = report["transcript"]
             .as_str()
             .or(rexomp_tab.omp_session_file.as_deref())
@@ -1649,7 +1828,7 @@ impl DashHost {
                     "tab": "closed",
                     "result": w.result.clone(),
                     "age": wrapped.saturating_sub(w.created_at) / 1000,
-                    "model": w.model.clone().or_else(|| w.omp_session_file.as_deref().and_then(Self::transcript_model)),
+                    "model": w.model.clone().or_else(|| w.omp_session_file.as_deref().and_then(|path| self.transcript_model(path))),
                     "wrapped_at": wrapped,
                     "rexomp_tab": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
                 })
@@ -1660,30 +1839,25 @@ impl DashHost {
 
     /// The model of the last assistant message (else the last `model_change`) in the tail of the
     /// agent's transcript, as eclips reads it.
-    fn transcript_model(path: &str) -> Option<String> {
-        use std::io::{Seek, SeekFrom};
-        const TAIL: u64 = 256 * 1024;
-        let mut file = fs::File::open(path).ok()?;
-        let len = file.metadata().ok()?.len();
-        file.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
-        let mut tail = Vec::new();
-        file.take(TAIL).read_to_end(&mut tail).ok()?;
-        let tail = String::from_utf8_lossy(&tail);
-        let mut change = None;
-        for line in tail.lines().rev() {
+    fn transcript_model(&self, path: &str) -> Option<String> {
+        let (assistant, change) = self.models.scan(Path::new(path), |seen, line| {
+            if !line.contains("model") {
+                return;
+            }
             let Ok(entry) = serde_json::from_str::<Value>(line) else {
-                continue;
+                return;
             };
             if entry["message"]["role"] == "assistant"
                 && let Some(model) = entry["message"]["model"].as_str()
             {
-                return Some(model.to_owned());
+                seen.0 = Some(model.to_owned());
+            } else if entry["type"] == "model_change"
+                && let Some(model) = entry["model"].as_str()
+            {
+                seen.1 = Some(model.to_owned());
             }
-            if change.is_none() && entry["type"] == "model_change" {
-                change = entry["model"].as_str().map(str::to_owned);
-            }
-        }
-        change
+        })?;
+        assistant.or(change)
     }
 
     /// eclips' row name: `[Type] Title`, else the slug.
@@ -1728,8 +1902,8 @@ impl DashHost {
     /// The rexompTab's task (its brief, one line), and what the Work pane's buttons need.
     fn rexomp_tab_task(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
-        let state = self.state()?;
-        let brief = state
+        let brief = self
+            .full_state()?
             .memory
             .get(&format!("briefs/{}.md", rexomp_tab.slug))
             .cloned()
@@ -1771,7 +1945,7 @@ impl DashHost {
     fn todo(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let block = rexomp_tab.block.clone().unwrap_or_default();
-        let status = Core::agent_status(&self.dir).unwrap_or(Value::Null);
+        let status = self.agent_status();
         let report = &status["reports"][&block];
         let transcript = report["transcript"]
             .as_str()
@@ -1781,7 +1955,7 @@ impl DashHost {
         if todo.is_null()
             && let Some(path) = &transcript
         {
-            todo = Self::transcript_todo(path).unwrap_or(Value::Null);
+            todo = self.transcript_todo(path).unwrap_or(Value::Null);
         }
         let mut items = Vec::new();
         Self::tasks(&todo, None, &mut items);
@@ -1797,59 +1971,56 @@ impl DashHost {
         Ok(data)
     }
 
-    fn transcript_todo(path: &str) -> Option<Value> {
-        let text = fs::read_to_string(path).ok()?;
-        text.lines().rev().find_map(|line| {
-            let entry: Value = serde_json::from_str(line).ok()?;
-            let message = &entry["message"];
-            (message["role"] == "toolResult"
-                && message["toolName"] == "todo"
-                && !message["details"].is_null())
-            .then(|| message["details"].clone())
-        })
+    fn transcript_todo(&self, path: &str) -> Option<Value> {
+        self.todos
+            .scan(Path::new(path), |seen, line| {
+                if !line.contains("todo") {
+                    return;
+                }
+                let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                    return;
+                };
+                let message = &entry["message"];
+                if message["role"] == "toolResult"
+                    && message["toolName"] == "todo"
+                    && !message["details"].is_null()
+                {
+                    *seen = Some(message["details"].clone());
+                }
+            })
+            .flatten()
     }
 
     /// Tokens and dollars of a transcript and its subagents' (`<session>/*.jsonl`), read
-    /// incrementally: each file is parsed only past where the last call stopped.
+    /// incrementally.
     fn usage_of(&self, main: &Path) -> Option<(u64, f64)> {
-        use std::io::{Seek, SeekFrom};
         let subagents = fs::read_dir(main.with_extension(""))
             .into_iter()
             .flatten()
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
             .filter(|path| path.extension().is_some_and(|e| e == "jsonl"));
-        let mut cache = self.usage.lock().ok()?;
-        let (mut tokens, mut cost) = (0u64, 0f64);
-        for path in std::iter::once(main.to_path_buf()).chain(subagents) {
-            let entry = cache.entry(path.clone()).or_default();
-            if let Ok(mut file) = fs::File::open(&path) {
-                let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-                if len < entry.0 {
-                    *entry = (0, 0, 0.0);
-                }
-                if file.seek(SeekFrom::Start(entry.0)).is_ok() {
-                    let mut text = String::new();
-                    let _ = file.take(len - entry.0).read_to_string(&mut text);
-                    // Only whole lines count: a line still being written is read next time.
-                    let complete = text.rfind('\n').map_or(0, |i| i + 1);
-                    for line in text[..complete].lines() {
-                        let Ok(line) = serde_json::from_str::<Value>(line) else {
-                            continue;
-                        };
-                        let usage = if line["usage"].is_object() {
-                            &line["usage"]
-                        } else {
-                            &line["message"]["usage"]
-                        };
-                        entry.1 += usage["totalTokens"].as_u64().unwrap_or(0);
-                        entry.2 += usage["cost"]["total"].as_f64().unwrap_or(0.0);
+        let (tokens, cost) = std::iter::once(main.to_path_buf())
+            .chain(subagents)
+            .filter_map(|path| {
+                self.usage.scan(&path, |seen, line| {
+                    if !line.contains("usage") {
+                        return;
                     }
-                    entry.0 += complete as u64;
-                }
-            }
-            tokens += entry.1;
-            cost += entry.2;
-        }
+                    let Ok(line) = serde_json::from_str::<Value>(line) else {
+                        return;
+                    };
+                    let usage = if line["usage"].is_object() {
+                        &line["usage"]
+                    } else {
+                        &line["message"]["usage"]
+                    };
+                    seen.0 += usage["totalTokens"].as_u64().unwrap_or(0);
+                    seen.1 += usage["cost"]["total"].as_f64().unwrap_or(0.0);
+                })
+            })
+            .fold((0u64, 0f64), |(tokens, cost), seen| {
+                (tokens + seen.0, cost + seen.1)
+            });
         (tokens > 0).then_some((tokens, cost))
     }
 
@@ -1897,24 +2068,54 @@ impl DashHost {
         }
     }
 
+    /// `git status --porcelain=v2 --branch` of a worktree, run once for `git.status` and
+    /// `rexomp_tab.upstream`.
+    fn worktree_status(&self, worktree: &str) -> Result<Arc<str>, String> {
+        self.statuses.get(PathBuf::from(worktree), (), || {
+            self.git(
+                Path::new(worktree),
+                &["status", "--porcelain=v2", "--branch"],
+            )
+            .map(Arc::from)
+        })
+    }
+
+    /// A `--porcelain=v2` entry as `(X, Y, path)` with v1's codes: ` ` unchanged, `?` untracked,
+    /// and `orig -> path` for a rename.
+    fn status_entry(line: &str) -> Option<(char, char, String)> {
+        let (kind, rest) = line.split_once(' ')?;
+        let count = match kind {
+            "?" => return Some(('?', '?', rest.to_owned())),
+            "1" => 8,
+            "2" => 9,
+            "u" => 10,
+            _ => return None,
+        };
+        let fields: Vec<&str> = rest.splitn(count, ' ').collect();
+        let (Some(code), Some(path), true) = (fields.first(), fields.last(), fields.len() == count)
+        else {
+            return None;
+        };
+        let path = match path.split_once('\t') {
+            Some((path, orig)) if kind == "2" => format!("{orig} -> {path}"),
+            _ => (*path).to_owned(),
+        };
+        let mut code = code.chars().map(|c| if c == '.' { ' ' } else { c });
+        Some((code.next()?, code.next()?, path))
+    }
+
     /// rexomp 0.x's In progress: staged, not staged and untracked files under their headings.
     fn git_status(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
-        let out = self.git(
-            Path::new(&rexomp_tab.worktree),
-            &["status", "--porcelain=v1"],
-        )?;
+        let out = self.worktree_status(&rexomp_tab.worktree)?;
         let (mut staged, mut unstaged, mut untracked) = (Vec::new(), Vec::new(), Vec::new());
-        for line in out.lines() {
-            let (code, path) = (line.get(..2).unwrap_or("  "), line.get(3..).unwrap_or(""));
-            if code == "??" {
+        for (x, y, path) in out.lines().filter_map(Self::status_entry) {
+            if x == '?' {
                 untracked.push(('?', path));
                 continue;
             }
-            let mut chars = code.chars();
-            let (x, y) = (chars.next().unwrap_or(' '), chars.next().unwrap_or(' '));
             if x != ' ' {
-                staged.push((x, path));
+                staged.push((x, path.clone()));
             }
             if y != ' ' {
                 unstaged.push((y, path));
@@ -1933,7 +2134,7 @@ impl DashHost {
             for (code, path) in files {
                 items.push(json!({
                     "kind": group, "text": format!("   {code} {path}"), "path": path,
-                    "file": Path::new(&rexomp_tab.worktree).join(path),
+                    "file": Path::new(&rexomp_tab.worktree).join(&path),
                 }));
             }
         }
@@ -1943,42 +2144,53 @@ impl DashHost {
     /// Commits since the fork with their diffstat, and how far the base moved on (Rebase).
     fn git_commits(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
-        let cwd = Path::new(&rexomp_tab.worktree);
-        let fork = self
-            .git(cwd, &["merge-base", "HEAD", &rexomp_tab.base])
-            .map(|s| s.trim().to_owned())
-            .unwrap_or_else(|_| rexomp_tab.base.clone());
-        let range = format!("{fork}..HEAD");
-        let out = self.git(cwd, &["log", "--oneline", &range])?;
-        let items: Vec<Value> = out.lines().map(|line| json!({"line": line})).collect();
-        let stat = self
-            .git(cwd, &["diff", "--shortstat", &range])
-            .unwrap_or_default();
-        let behind = self
-            .git(
-                cwd,
-                &["rev-list", "--count", &format!("HEAD..{}", rexomp_tab.base)],
-            )
-            .ok()
-            .and_then(|n| n.trim().parse::<u64>().ok())
-            .unwrap_or(0);
+        let branch = self.branch(&rexomp_tab.worktree, &rexomp_tab.base)?;
+        let items: Vec<Value> = branch
+            .log
+            .lines()
+            .map(|line| json!({"line": line}))
+            .collect();
         let mut data = Self::records(items);
         let count = data.items.len();
-        data.meta =
-            json!({"count": count, "stat": stat.trim(), "behind": behind, "base": rexomp_tab.base})
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
+        data.meta = json!({
+            "count": count, "stat": branch.stat.trim(), "behind": branch.behind, "base": rexomp_tab.base,
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
         Ok(data)
+    }
+
+    /// [`Branch`] of a worktree, computed again only when HEAD or the base moved.
+    fn branch(&self, worktree: &str, base: &str) -> Result<Arc<Branch>, String> {
+        let cwd = Path::new(worktree);
+        let heads = self.git(cwd, &["rev-parse", "HEAD", base])?;
+        self.branches
+            .get(PathBuf::from(worktree), format!("{base}\n{heads}"), || {
+                let log = self.git(cwd, &["log", "--oneline", &format!("{base}..HEAD")])?;
+                let stat = self
+                    .git(cwd, &["diff", "--shortstat", &format!("{base}...HEAD")])
+                    .unwrap_or_default();
+                Ok(Arc::new(Branch {
+                    log,
+                    stat,
+                    behind: self.behind(cwd, base),
+                }))
+            })
+    }
+
+    /// Commits on `base` that HEAD lacks.
+    fn behind(&self, cwd: &Path, base: &str) -> u64 {
+        self.git(cwd, &["rev-list", "--count", &format!("HEAD..{base}")])
+            .ok()
+            .and_then(|n| n.trim().parse::<u64>().ok())
+            .unwrap_or(0)
     }
 
     /// `<branch> → <upstream> ↑a ↓b`, from `git status --branch`.
     fn upstream(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
-        let out = self.git(
-            Path::new(&rexomp_tab.worktree),
-            &["status", "--porcelain=v2", "--branch"],
-        )?;
+        let out = self.worktree_status(&rexomp_tab.worktree)?;
         let mut meta =
             json!({"branch": rexomp_tab.branch, "upstream": null, "ahead": 0, "behind": 0});
         for line in out.lines() {
@@ -2187,22 +2399,35 @@ impl DashHost {
         let Some(path) = rexomp_tab.omp_session_file.as_deref() else {
             return Ok(SourceData::default());
         };
-        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let report = text.lines().rev().find_map(|line| {
-            let entry: Value = serde_json::from_str(line).ok()?;
-            let message = &entry["message"];
-            if message["role"] != "assistant" {
-                return None;
-            }
-            message["content"].as_array()?.iter().rev().find_map(|c| {
-                let to_agent = c["arguments"]["path"]
-                    .as_str()
-                    .is_some_and(|p| p.starts_with("agent://"));
-                (c["type"] == "toolCall" && c["name"] == "write" && to_agent)
-                    .then(|| c["arguments"]["content"].as_str().map(str::to_owned))
-                    .flatten()
+        fs::metadata(path).map_err(|e| e.to_string())?;
+        let report = self
+            .reports
+            .scan(Path::new(path), |seen, line| {
+                if !line.contains("agent://") {
+                    return;
+                }
+                let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                    return;
+                };
+                let message = &entry["message"];
+                if message["role"] != "assistant" {
+                    return;
+                }
+                let written = message["content"].as_array().and_then(|content| {
+                    content.iter().rev().find_map(|c| {
+                        let to_agent = c["arguments"]["path"]
+                            .as_str()
+                            .is_some_and(|p| p.starts_with("agent://"));
+                        (c["type"] == "toolCall" && c["name"] == "write" && to_agent)
+                            .then(|| c["arguments"]["content"].as_str().map(str::to_owned))
+                            .flatten()
+                    })
+                });
+                if written.is_some() {
+                    *seen = written;
+                }
             })
-        });
+            .flatten();
         let items = report
             .unwrap_or_default()
             .split_whitespace()
@@ -2224,7 +2449,7 @@ impl DashHost {
     }
 
     fn memory(&self, id: &str) -> Result<SourceData, String> {
-        let state = self.state()?;
+        let state = self.full_state()?;
         match id {
             "memory.open_questions" => Ok(SourceData {
                 text: Some(
@@ -2383,9 +2608,6 @@ impl Host for DashHost {
             "prs" | "rexomp_tab.pr" => Duration::from_secs(60),
             "rexomp_tabs.active" | "rexomp_tabs.done_week" | "agent.todo" | "core.health" => {
                 Duration::from_secs(2)
-            }
-            "git.status" | "git.commits" | "rexomp_tab.upstream" | "rexomp_tabs.worktrees" => {
-                Duration::from_secs(3)
             }
             _ => Duration::from_secs(10),
         }
@@ -2711,8 +2933,61 @@ mod tests {
     use rexomp_tui::templates::get_template;
     use toml_edit::{DocumentMut, Item};
 
-    use super::{DashHost, stage_templates};
+    use super::{DashHost, Tails, stage_templates};
     use crate::cli::trigger::{Broken, Listed, Listing};
+
+    fn collect(tails: &Tails<Vec<String>>, path: &std::path::Path) -> Vec<String> {
+        tails
+            .scan(path, |seen, line| seen.push(line.to_owned()))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_tail_reads_only_whole_new_lines_and_starts_over_when_the_file_shrinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("t.jsonl");
+        let tails = Tails::new(u64::MAX);
+        std::fs::write(&path, "a\nb\npart").unwrap();
+        assert_eq!(collect(&tails, &path), ["a", "b"]);
+
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        std::io::Write::write_all(&mut file, b"ial\nc\n").unwrap();
+        assert_eq!(collect(&tails, &path), ["a", "b", "partial", "c"]);
+        assert_eq!(collect(&tails, &path), ["a", "b", "partial", "c"]);
+
+        std::fs::write(&path, "x\n").unwrap();
+        assert_eq!(collect(&tails, &path), ["x"]);
+    }
+
+    #[test]
+    fn a_first_read_of_a_long_file_starts_at_the_first_whole_line_of_its_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("t.jsonl");
+        std::fs::write(&path, "aaaa\nbb\ncc\n").unwrap();
+        assert_eq!(collect(&Tails::new(5), &path), ["cc"]);
+    }
+
+    #[test]
+    fn porcelain_v2_entries_read_as_v1_codes() {
+        let entry = DashHost::status_entry;
+        assert_eq!(
+            entry("1 M. N... 100644 100644 100644 abc abc src/a b.rs"),
+            Some(('M', ' ', "src/a b.rs".to_owned()))
+        );
+        assert_eq!(
+            entry("2 R. N... 100644 100644 100644 abc abc R100 new.rs\told.rs"),
+            Some(('R', ' ', "old.rs -> new.rs".to_owned()))
+        );
+        assert_eq!(
+            entry("u UU N... 100644 100644 100644 100644 a b c both.rs"),
+            Some(('U', 'U', "both.rs".to_owned()))
+        );
+        assert_eq!(entry("? new dir/"), Some(('?', '?', "new dir/".to_owned())));
+        assert_eq!(entry("# branch.head main"), None);
+    }
 
     #[test]
     fn the_triggers_source_lists_each_trigger_then_each_file_that_does_not_load() {
