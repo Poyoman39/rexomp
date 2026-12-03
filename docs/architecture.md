@@ -533,7 +533,7 @@ All of these are local and finish in under 50 ms.
 
 - Model: `--model` override, else `@rexomp-tab`, but only if that role exists in `omp config get modelRoles --json` (cached by the core, refreshed in the background).
   - Config `models.rexomp_tab` can map it to another name, for example `@eclips-tab`.
-- rexompTab first message: `Your brief is in <memory>/briefs/<slug>.md. Read it first, then start.` (Spec §2.2).
+- rexompTab first message: the brief itself, read from the overlay, with how to re-read it (`rexomp memory get briefs/<slug>.md`); if the brief is missing, a pointer to that command (Spec §2.2).
 - The prompt is the embedded `rexomp_tab.md`, rendered with `{{user_name}}`, `{{language}}`, persona and paths into `$STATE/prompts/rexomp_tab.md`, then passed to `--append-system-prompt`.
 - `--prepared` adds the rexomp rule: never commit, push, open a PR or write to external systems.
 
