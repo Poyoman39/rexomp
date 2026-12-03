@@ -21,6 +21,7 @@ struct Particle {
     symbol: String,
     color: Color,
     ttl: u16,
+    fade: Option<u16>,
     kind: Kind,
 }
 
@@ -344,6 +345,10 @@ impl Saver {
         }
     }
 
+    fn between_screen(&mut self, low: f32, high: f32) -> f32 {
+        low + (high - low) * self.roll_screen(1000) as f32 / 1000.0
+    }
+
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         let (width, height) = (i32::from(self.width), i32::from(self.height));
         ((0..width).contains(&x) && (0..height).contains(&y))
@@ -412,6 +417,7 @@ impl Saver {
             symbol: symbol.to_owned(),
             color,
             ttl: u16::MAX,
+            fade: None,
             kind: Kind::Float,
         });
     }
@@ -426,6 +432,7 @@ impl Saver {
             symbol: symbol.to_owned(),
             color,
             ttl,
+            fade: None,
             kind: Kind::Float,
         });
     }
@@ -440,6 +447,7 @@ impl Saver {
             symbol,
             color,
             ttl: u16::MAX,
+            fade: None,
             kind: Kind::Letter,
         });
     }
@@ -573,17 +581,17 @@ impl Saver {
             } else {
                 cell.fg
             };
+            let symbol = cell.symbol().to_owned();
             if self.linked {
-                self.float(to_f32(x), to_f32(y), "·", color, 12);
-                self.stomach.push((cell.symbol().to_owned(), color));
+                self.stomach.push((symbol.clone(), color));
+                self.burst(x, y, symbol, color);
             } else {
-                let symbol = cell.symbol().to_owned();
                 let drift = self.between(-0.25, 0.25);
                 self.fall(x, y, symbol, color, (drift, 0.0));
             }
         });
         if left == 0 && self.linked {
-            Phase::Throw(23)
+            Phase::Throw(49)
         } else if left == 0 {
             Phase::Tired
         } else {
@@ -661,15 +669,35 @@ impl Saver {
         } else {
             (-1.0, self.x)
         };
-        let velocity = (side * self.between(0.3, 1.0), self.between(-2.0, -1.2));
-        let index = usize::from(left);
-        let (symbol, color) = self
-            .stomach
-            .get(index % self.stomach.len().max(1))
-            .cloned()
-            .unwrap_or_else(|| to_mound_letter(index));
-        self.fall(mouth, self.y / 2 + 2, symbol, color, velocity);
+        (0..2).for_each(|turn| {
+            let velocity = (side * self.between(0.3, 1.0), self.between(-2.0, -1.2));
+            let index = usize::from(left) * 2 + turn;
+            let (symbol, color) = self
+                .stomach
+                .get(index % self.stomach.len().max(1))
+                .cloned()
+                .unwrap_or_else(|| to_mound_letter(index));
+            self.fall(mouth, self.y / 2 + 2, symbol, color, velocity);
+        });
         left.checked_sub(1).map_or(Phase::Tired, Phase::Throw)
+    }
+
+    fn burst(&mut self, x: i32, y: i32, symbol: String, color: Color) {
+        let angle = self.between_screen(0.0, std::f32::consts::TAU);
+        let speed = self.between_screen(0.4, 1.2);
+        let ttl = 12 + u16::try_from(self.roll_screen(7)).unwrap_or(0);
+        self.particles.push(Particle {
+            x: to_f32(x),
+            y: to_f32(y),
+            vx: 2.0 * speed * angle.cos(),
+            vy: speed * angle.sin() - 0.4,
+            gravity: 0.08,
+            symbol,
+            color,
+            ttl,
+            fade: Some(ttl),
+            kind: Kind::Float,
+        });
     }
 
     fn nibble(&mut self, left: u8) -> Phase {
@@ -810,6 +838,7 @@ impl Saver {
             symbol: symbol.to_owned(),
             color: Color::Rgb(170, 160, 235),
             ttl: 40,
+            fade: None,
             kind: Kind::Float,
         });
     }
@@ -853,7 +882,10 @@ impl Saver {
             {
                 let cell = &mut buffer[(x, y)];
                 cell.reset();
-                cell.set_symbol(&particle.symbol).set_fg(particle.color);
+                let color = particle.fade.map_or(particle.color, |life| {
+                    scaled(particle.color, f32::from(particle.ttl) / f32::from(life))
+                });
+                cell.set_symbol(&particle.symbol).set_fg(color);
             }
         });
         if self.lullaby.is_some() || !matches!(self.phase, Phase::Dusk(_)) {
