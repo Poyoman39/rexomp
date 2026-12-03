@@ -145,6 +145,7 @@ buttons = [
   { key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
   { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
+  { key = "v", label = "Review", kind = "pr", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}"] },
   { key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
   { key = "i", label = "Reinit", kind = "start", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-reinit", when = "{source:rexomp_tab.task/meta.init_failed} == true", confirm = "Restart this worktree's init? (/rx-reinit)" },
   { key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)" },

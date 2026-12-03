@@ -435,7 +435,7 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
     assert_eq!(dash.key("y"), Some(wrap.clone()));
     dash.press(x, row);
     assert_eq!(
-        dash.release(0, row, NOW),
+        dash.release(79, row, NOW),
         None,
         "down on one button, up on another"
     );
@@ -847,7 +847,7 @@ fn the_work_pane_buttons_wrap_justified_to_the_pane_width_and_hit_where_they_are
     assert_eq!(dash.release(57, 3, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
-        "Wrap this rexompTab? (/rx-wrap)"
+        "Ask the agent to rebase on origin/main (3 commits behind)?"
     );
 }
 
