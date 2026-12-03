@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use rexomp_exec::{Cmd, Runner, System};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::api::{Context, Plugin, PluginError, method};
 use crate::manifest::Manifest;
@@ -82,12 +83,12 @@ impl Issues {
             .or_else(|| self.notion_token.clone())
     }
 
-    fn fetch(&self, runner: &dyn Runner, source: &str) -> Result<Value, String> {
+    fn fetch(&self, runner: &dyn Runner, source: &str, now: Timestamp) -> Result<Value, String> {
         match source {
-            "github" => self.fetch_github(runner),
-            "reviews" => self.fetch_reviews(runner),
+            "github" => self.fetch_github(runner, now),
+            "reviews" => self.fetch_reviews(runner, now),
             other => match other.strip_prefix("notion.") {
-                Some(id) => self.fetch_notion(runner, id, self.get_token().as_deref()),
+                Some(id) => self.fetch_notion(runner, id, self.get_token().as_deref(), now),
                 None => Err(format!("no source {other}")),
             },
         }
@@ -98,6 +99,7 @@ impl Issues {
         runner: &dyn Runner,
         id: &str,
         token: Option<&str>,
+        now: Timestamp,
     ) -> Result<Value, String> {
         let Some(source) = self.notion.get(id) else {
             return Ok(to_off());
@@ -124,12 +126,12 @@ impl Issues {
             .as_array()
             .into_iter()
             .flatten()
-            .map(to_notion_record)
+            .map(|page| to_notion_record(page, now))
             .collect();
         Ok(json!({ "shape": "records", "items": items }))
     }
 
-    fn fetch_github(&self, runner: &dyn Runner) -> Result<Value, String> {
+    fn fetch_github(&self, runner: &dyn Runner, now: Timestamp) -> Result<Value, String> {
         if !self.github {
             return Ok(to_off());
         }
@@ -144,7 +146,7 @@ impl Issues {
                 "--state",
                 "open",
                 "--json",
-                "number,title,url",
+                "number,title,url,createdAt",
             ],
         )?;
         let items: Vec<Value> = issues
@@ -156,13 +158,15 @@ impl Issues {
                     "ref": format!("#{number}"),
                     "title": issue["title"],
                     "url": issue["url"],
+                    "days": to_days(&issue["createdAt"], now),
                 })
             })
+            .map(to_compact)
             .collect();
         Ok(json!({ "shape": "records", "items": items, "meta": { "repo": repo } }))
     }
 
-    fn fetch_reviews(&self, runner: &dyn Runner) -> Result<Value, String> {
+    fn fetch_reviews(&self, runner: &dyn Runner, now: Timestamp) -> Result<Value, String> {
         let Some(repo) = self.get_repo(runner) else {
             return Ok(to_off());
         };
@@ -176,7 +180,7 @@ impl Issues {
                 "--state",
                 "open",
                 "--json",
-                "number,title,url,author",
+                "number,title,url,author,createdAt",
             ],
         )?;
         let items: Vec<Value> = pulls
@@ -187,8 +191,10 @@ impl Issues {
                     "title": pull["title"],
                     "url": pull["url"],
                     "author": pull["author"]["login"],
+                    "days": to_days(&pull["createdAt"], now),
                 })
             })
+            .map(to_compact)
             .collect();
         Ok(json!({ "shape": "records", "items": items, "meta": { "repo": repo } }))
     }
@@ -244,7 +250,7 @@ impl Plugin for Issues {
         match (method, params["source"].as_str()) {
             (method::DATA_LIST, _) => Ok(self.get_sources()),
             (method::DATA_FETCH, Some(source)) => self
-                .fetch(&System, source)
+                .fetch(&System, source, Timestamp::now())
                 .map_err(|e| PluginError::failed("issues", e)),
             (other, _) => Err(PluginError::unsupported("issues", other)),
         }
@@ -262,7 +268,7 @@ fn to_off() -> Value {
     json!({ "shape": "records", "items": [], "meta": { "off": true } })
 }
 
-fn to_notion_record(page: &Value) -> Value {
+fn to_notion_record(page: &Value, now: Timestamp) -> Value {
     let properties: Vec<&Value> = page["properties"]
         .as_object()
         .into_iter()
@@ -287,26 +293,30 @@ fn to_notion_record(page: &Value) -> Value {
                 _ => number.to_string(),
             })
         });
-    let fields = [
-        (
-            "title",
-            json!(if title.trim().is_empty() {
-                "Untitled"
-            } else {
-                title.trim()
-            }),
+    to_compact(json!({
+        "title": if title.trim().is_empty() { "Untitled" } else { title.trim() },
+        "url": page["url"],
+        "id": reference.as_deref().map(str::to_lowercase),
+        "ref": reference,
+        "days": to_days(&page["created_time"], now),
+    }))
+}
+
+fn to_days(created: &Value, now: Timestamp) -> Option<i64> {
+    let created: Timestamp = created.as_str()?.parse().ok()?;
+    Some((now.as_second() - created.as_second()).max(0) / 86_400)
+}
+
+fn to_compact(record: Value) -> Value {
+    match record {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter(|(_, value)| !value.is_null())
+                .collect(),
         ),
-        ("url", page["url"].clone()),
-        ("id", json!(reference.as_deref().map(str::to_lowercase))),
-        ("ref", json!(reference)),
-    ];
-    Value::Object(
-        fields
-            .into_iter()
-            .filter(|(_, value)| !value.is_null())
-            .map(|(key, value)| (key.to_owned(), value))
-            .collect::<Map<String, Value>>(),
-    )
+        other => other,
+    }
 }
 
 fn parse_github_remote(url: &str) -> Option<String> {
@@ -368,6 +378,10 @@ mod tests {
             .collect()
     }
 
+    fn get_now() -> Timestamp {
+        "2026-12-03T00:00:00Z".parse().unwrap()
+    }
+
     #[test]
     fn a_notion_response_becomes_records_and_the_token_stays_out_of_argv() {
         let issues = build_issues(json!({ "notion": {
@@ -376,7 +390,7 @@ mod tests {
         } }));
         let runner = scripted(|_| {
             json!({ "object": "list", "results": [
-                { "url": "https://notion.so/a", "properties": {
+                { "url": "https://notion.so/a", "created_time": "2026-11-21T09:12:00.000Z", "properties": {
                     "Name": { "type": "title", "title": [{ "plain_text": "Fix " }, { "plain_text": "login" }] },
                     "ID": { "type": "unique_id", "unique_id": { "prefix": "ST", "number": 42 } },
                 } },
@@ -387,12 +401,12 @@ mod tests {
             .to_string()
         });
         let value = issues
-            .fetch_notion(&runner, "stories", Some("secret-token"))
+            .fetch_notion(&runner, "stories", Some("secret-token"), get_now())
             .unwrap();
         assert_eq!(
             value["items"],
             json!([
-                { "title": "Fix login", "url": "https://notion.so/a", "id": "st-42", "ref": "ST-42" },
+                { "title": "Fix login", "url": "https://notion.so/a", "id": "st-42", "ref": "ST-42", "days": 11 },
                 { "title": "Untitled", "url": "https://notion.so/b" },
             ])
         );
@@ -418,7 +432,7 @@ mod tests {
             json!({ "object": "error", "message": "API token is invalid." }).to_string()
         });
         assert_eq!(
-            issues.fetch_notion(&runner, "stories", Some("t")),
+            issues.fetch_notion(&runner, "stories", Some("t"), get_now()),
             Err("notion: API token is invalid.".to_owned())
         );
     }
@@ -428,10 +442,15 @@ mod tests {
         let issues = build_issues(Value::Null);
         let runner = scripted(|_| String::new());
         assert_eq!(
-            issues.fetch_notion(&runner, "stories", Some("t")).unwrap()["meta"]["off"],
+            issues
+                .fetch_notion(&runner, "stories", Some("t"), get_now())
+                .unwrap()["meta"]["off"],
             true
         );
-        assert_eq!(issues.fetch_github(&runner).unwrap()["meta"]["off"], true);
+        assert_eq!(
+            issues.fetch_github(&runner, get_now()).unwrap()["meta"]["off"],
+            true
+        );
         assert!(runner.seen.lock().unwrap().is_empty());
     }
 
@@ -441,14 +460,14 @@ mod tests {
         let runner = scripted(|cmd| {
             match to_args(cmd)[0].as_str() {
             "repo" => "acme/app\n".to_owned(),
-            _ => json!([{ "number": 7, "title": "Crash", "url": "https://github.com/acme/app/issues/7" }])
+            _ => json!([{ "number": 7, "title": "Crash", "url": "https://github.com/acme/app/issues/7", "createdAt": "2026-11-01T00:00:00Z" }, { "number": 8, "title": "Old", "url": "https://github.com/acme/app/issues/8" }])
                 .to_string(),
         }
         });
-        let value = issues.fetch_github(&runner).unwrap();
+        let value = issues.fetch_github(&runner, get_now()).unwrap();
         assert_eq!(
             value["items"],
-            json!([{ "id": "7", "ref": "#7", "title": "Crash", "url": "https://github.com/acme/app/issues/7" }])
+            json!([{ "id": "7", "ref": "#7", "title": "Crash", "url": "https://github.com/acme/app/issues/7", "days": 32 }, { "id": "8", "ref": "#8", "title": "Old", "url": "https://github.com/acme/app/issues/8" }])
         );
         assert_eq!(value["meta"], json!({ "repo": "acme/app" }));
     }

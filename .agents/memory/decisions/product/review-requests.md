@@ -1,6 +1,6 @@
 # Review requests
 
-Decided for rexomp 1.0: the `issues_reviews` section of the `issues` dashboard template reads `plugin:issues/reviews` from the built-in `issues` plugin: `gh pr list --search review-requested:@me --state open` in the project root, rows `#12 Title · @author`, "No review requests" when empty, hidden when the root has no GitHub repo. Start work asks the master to start a rexompTab reviewing the pull request.
+Decided for rexomp 1.0: the `issues_reviews` section of the `issues` dashboard template reads `plugin:issues/reviews` from the built-in `issues` plugin: `gh pr list --search review-requested:@me --state open` in the project root, rows `#12 Title · @author` followed by the pull request's open age `Nd`, right-aligned and muted, "No review requests" when empty, hidden when the root has no GitHub repo. Start work asks the master to start a rexompTab reviewing the pull request.
 
 ## Superseded: rexomp 0.x
 
