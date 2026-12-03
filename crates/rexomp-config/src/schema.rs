@@ -32,6 +32,7 @@ const V1_0_0: &str = "1.0.0";
 const V1_1_0: &str = "1.1.0";
 const V1_2_0: &str = "1.2.0";
 const V1_5_0: &str = "1.5.0";
+const V1_10_0: &str = "1.10.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -331,10 +332,10 @@ pub(crate) const ROOT: Fields = &[
         Kind::Table(&[
             (
                 "button_style",
-                Kind::Enum(&["top-icon", "outline", "pill", "notch", "two-tone"]),
-                RC1,
+                Kind::Enum(&["two-tone", "left-bar"]),
+                V1_10_0,
                 true,
-                "Design of the dashboard buttons; defaults to two-tone.",
+                "Design of the buttons: two-tone or left-bar; defaults to two-tone.",
             ),
             (
                 "icons",

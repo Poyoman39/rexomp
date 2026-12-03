@@ -1,6 +1,6 @@
-//! Buttons (§17.3): five designs, the one in use set by `ui.button_style`. `two-tone` and
-//! `outline` draw as Johan's rexomp 0.x buttons (`src/button.rs`); the other three come from his
-//! design sheet. Every design is 3 rows tall, and the whole drawn box is the mouse hit-box.
+//! Buttons (§17.3): two designs, the one in use set by `ui.button_style`. `two-tone` draws as
+//! Johan's rexomp 0.x buttons (`src/button.rs`); `left-bar` is a rounded outline with a colored
+//! left bar. Every design is 3 rows tall, and the whole drawn box is the mouse hit-box.
 
 use std::iter;
 
@@ -20,34 +20,21 @@ const TEXT: Color = Color::Rgb(200, 202, 208);
 const MUTED: Color = Color::Rgb(110, 112, 120);
 const GREY: (u8, u8, u8) = (88, 88, 96);
 const DISABLED: (u8, u8, u8) = (60, 62, 68);
-const BADGE: Color = Color::Rgb(70, 76, 90);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonStyle {
-    TopIcon,
-    Outline,
-    Pill,
-    Notch,
     #[default]
     TwoTone,
+    LeftBar,
 }
 
 impl ButtonStyle {
-    pub const ALL: [ButtonStyle; 5] = [
-        ButtonStyle::TopIcon,
-        ButtonStyle::Outline,
-        ButtonStyle::Pill,
-        ButtonStyle::Notch,
-        ButtonStyle::TwoTone,
-    ];
+    pub const ALL: [ButtonStyle; 2] = [ButtonStyle::TwoTone, ButtonStyle::LeftBar];
 
     pub fn name(self) -> &'static str {
         match self {
-            ButtonStyle::TopIcon => "top-icon",
-            ButtonStyle::Outline => "outline",
-            ButtonStyle::Pill => "pill",
-            ButtonStyle::Notch => "notch",
             ButtonStyle::TwoTone => "two-tone",
+            ButtonStyle::LeftBar => "left-bar",
         }
     }
 
@@ -57,15 +44,8 @@ impl ButtonStyle {
 
     fn caption(self) -> &'static str {
         match self {
-            ButtonStyle::TopIcon => {
-                "outline, icon on the top border, key badge on the bottom border"
-            }
-            ButtonStyle::Outline => {
-                "colored outline + icon inside, key on the border, fills on hover"
-            }
-            ButtonStyle::Pill => "filled pill, icon in a darker left cap, key badge at the end",
-            ButtonStyle::Notch => "outline with a colored left notch holding the icon",
             ButtonStyle::TwoTone => "two-tone pill: colored icon segment + neutral label segment",
+            ButtonStyle::LeftBar => "thin rounded outline with a colored bar on the left edge",
         }
     }
 }
@@ -269,11 +249,8 @@ pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
     let area = Rect::new(area.x, area.y, area.width, HEIGHT);
     Clear.render(area, buf);
     match look.style {
-        ButtonStyle::TopIcon => top_icon(buf, area, face, look, state),
-        ButtonStyle::Outline => outline(buf, area, face, look, state),
-        ButtonStyle::Pill => pill(buf, area, face, look, state),
-        ButtonStyle::Notch => notch(buf, area, face, look, state),
         ButtonStyle::TwoTone => two_tone(buf, area, face, look, state),
+        ButtonStyle::LeftBar => left_bar(buf, area, face, look, state),
     }
     clear_edge_backgrounds(buf, area);
 }
@@ -308,10 +285,6 @@ fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, style: Style) {
 
 fn fill(buf: &mut Buffer, area: Rect, style: Style) {
     buf.set_style(area, style);
-}
-
-fn inner(area: Rect) -> Rect {
-    Rect::new(area.x + 1, area.y + 1, area.width.saturating_sub(2), 1)
 }
 
 fn rounded(buf: &mut Buffer, area: Rect, style: Style) {
@@ -352,121 +325,6 @@ fn label_style(state: State) -> Style {
     }
 }
 
-/// The small filled key badge of `top-icon` and `notch`, on the bottom border at the right.
-fn badge(buf: &mut Buffer, area: Rect, face: &Face<'_>, state: State) {
-    let style = if state.disabled {
-        Style::new().bg(shade(DISABLED, 1.0)).fg(MUTED)
-    } else if state.selected {
-        Style::new()
-            .bg(CYAN)
-            .fg(Color::Black)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::new()
-            .bg(BADGE)
-            .fg(WHITE)
-            .add_modifier(Modifier::BOLD)
-    };
-    let key = format!(" {} ", face.key());
-    let x = area.right() - 2 - u16::try_from(text::width(&key)).unwrap_or(3);
-    put(buf, x, area.y + 2, &key, style);
-}
-
-/// The border of the plain-outline designs: grey, the kind's color on hover, cyan when focused.
-fn frame_color(face: &Face<'_>, state: State) -> Color {
-    if state.disabled {
-        shade(DISABLED, 1.0)
-    } else if state.selected {
-        CYAN
-    } else if state.hover || state.pressed {
-        shade(face.kind.rgb, 1.25)
-    } else {
-        shade(GREY, 1.0)
-    }
-}
-
-fn top_icon(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
-    rounded(buf, area, Style::new().fg(frame_color(face, state)));
-    if state.pressed {
-        fill(
-            buf,
-            inner(area),
-            Style::new().bg(shade(face.kind.rgb, 0.55)),
-        );
-    }
-    let icon = if state.disabled {
-        MUTED
-    } else {
-        shade(face.base(state), 1.6)
-    };
-    put(
-        buf,
-        area.x + 2,
-        area.y,
-        &format!(" {} ", face.glyph(look)),
-        Style::new().fg(icon).add_modifier(Modifier::BOLD),
-    );
-    centered(
-        buf,
-        inner(area),
-        &[(face.label.to_owned(), label_style(state))],
-    );
-    if look.icons {
-        badge(buf, area, face, state);
-    }
-}
-
-fn outline(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
-    let filled = (state.hover || state.selected || state.pressed) && !state.disabled;
-    let color = shade(face.base(state), 1.25);
-    rounded(buf, area, Style::new().fg(color));
-    if filled {
-        let bg = if state.pressed {
-            shade(face.kind.rgb, 0.8)
-        } else {
-            color
-        };
-        fill(buf, inner(area), Style::new().bg(bg));
-    }
-    let ink = if state.disabled {
-        MUTED
-    } else if filled {
-        WHITE
-    } else {
-        color
-    };
-    if look.icons {
-        let cap = format!(" {} ", face.key());
-        let x = area.right() - 2 - u16::try_from(text::width(&cap)).unwrap_or(3);
-        put(
-            buf,
-            x,
-            area.y,
-            &cap,
-            Style::new().fg(ink).add_modifier(Modifier::BOLD),
-        );
-    }
-    let label = if state.disabled {
-        Style::new().fg(MUTED)
-    } else if filled {
-        Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
-    } else {
-        Style::new()
-    };
-    centered(
-        buf,
-        inner(area),
-        &[
-            (
-                face.glyph(look),
-                Style::new().fg(ink).add_modifier(Modifier::BOLD),
-            ),
-            ("  ".to_owned(), Style::new()),
-            (face.label.to_owned(), label),
-        ],
-    );
-}
-
 /// Half-block caps above and below a one-row pill, so it reads as rounded (Johan's `pill_edges`).
 fn pill_edges(buf: &mut Buffer, area: Rect, colors: &[Color]) {
     let last = colors.len().saturating_sub(1);
@@ -480,106 +338,6 @@ fn pill_edges(buf: &mut Buffer, area: Rect, colors: &[Color]) {
         put(buf, x, area.y, top, Style::new().fg(color));
         put(buf, x, area.y + 2, bottom, Style::new().fg(color));
     });
-}
-
-fn pill(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
-    let base = face.base(state);
-    let body = shade(
-        base,
-        if state.pressed {
-            0.8
-        } else if state.hover {
-            1.2
-        } else {
-            1.0
-        },
-    );
-    let cap = shade(base, 0.6);
-    let end = shade(base, 0.75);
-    let badge = if look.icons { 3 } else { 0 };
-    let colors: Vec<Color> = (0..area.width)
-        .map(|i| {
-            if i < 3 {
-                cap
-            } else if i >= area.width - badge {
-                end
-            } else {
-                body
-            }
-        })
-        .collect();
-    let y = area.y + 1;
-    let ink = if state.disabled { MUTED } else { WHITE };
-    put(
-        buf,
-        area.x,
-        y,
-        &format!(" {} ", face.glyph(look)),
-        Style::new().bg(cap).fg(ink).add_modifier(Modifier::BOLD),
-    );
-    let body_area = Rect::new(area.x + 3, y, area.width - 3 - badge, 1);
-    fill(buf, body_area, Style::new().bg(body));
-    let label = Style::new().bg(body).fg(ink).add_modifier(Modifier::BOLD);
-    let label = if state.selected {
-        label
-            .add_modifier(Modifier::UNDERLINED)
-            .underline_color(CYAN)
-    } else {
-        label
-    };
-    centered(buf, body_area, &[(face.label.to_owned(), label)]);
-    if look.icons {
-        put(
-            buf,
-            area.right() - 3,
-            y,
-            &format!(" {} ", face.key()),
-            Style::new().bg(end).fg(ink).add_modifier(Modifier::BOLD),
-        );
-    }
-    pill_edges(buf, area, &colors);
-}
-
-fn notch(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
-    rounded(buf, area, Style::new().fg(frame_color(face, state)));
-    if state.pressed {
-        fill(
-            buf,
-            inner(area),
-            Style::new().bg(shade(face.kind.rgb, 0.55)),
-        );
-    }
-    let base = face.base(state);
-    let color = shade(
-        base,
-        if state.pressed {
-            0.8
-        } else if state.hover {
-            1.2
-        } else {
-            1.0
-        },
-    );
-    for y in area.y..area.y + HEIGHT {
-        put(buf, area.x, y, "   ", Style::new().bg(color));
-    }
-    let ink = if state.disabled { MUTED } else { WHITE };
-    put(
-        buf,
-        area.x + 1,
-        area.y + 1,
-        &face.glyph(look),
-        Style::new().bg(color).fg(ink).add_modifier(Modifier::BOLD),
-    );
-    let label_area = Rect::new(area.x + 3, area.y + 1, area.width - 4, 1);
-    centered(
-        buf,
-        label_area,
-        &[(face.label.to_owned(), label_style(state))],
-    );
-    if look.icons {
-        badge(buf, area, face, state);
-    }
 }
 
 fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
@@ -656,6 +414,62 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         );
     }
     pill_edges(buf, area, &colors);
+}
+
+fn left_bar(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
+    let frame = if state.disabled {
+        shade(DISABLED, 1.0)
+    } else if state.hover || state.selected || state.pressed {
+        shade(face.kind.rgb, 1.25)
+    } else {
+        shade(GREY, 1.0)
+    };
+    rounded(buf, area, Style::new().fg(frame));
+    let bar = shade(
+        face.base(state),
+        if state.pressed {
+            0.8
+        } else if state.selected {
+            1.35
+        } else {
+            1.0
+        },
+    );
+    (area.y..area.bottom()).for_each(|y| put(buf, area.x, y, "▌", Style::new().fg(bar)));
+    let y = area.y + 1;
+    let ink = if state.disabled { MUTED } else { WHITE };
+    put(
+        buf,
+        area.x + 2,
+        y,
+        &face.glyph(look),
+        Style::new().fg(ink).add_modifier(Modifier::BOLD),
+    );
+    let key = if state.disabled {
+        MUTED
+    } else if state.hover || state.selected {
+        WHITE
+    } else {
+        shade(face.kind.rgb, 1.6)
+    };
+    let label = (face.label.to_owned(), label_style(state));
+    let spans = if look.icons {
+        vec![
+            label,
+            (" ".to_owned(), Style::new()),
+            (
+                face.key(),
+                Style::new().fg(key).add_modifier(Modifier::BOLD),
+            ),
+        ]
+    } else {
+        vec![label]
+    };
+    centered(
+        buf,
+        Rect::new(area.x + 4, y, area.width.saturating_sub(5), 1),
+        &spans,
+    );
 }
 
 /// `rexomp dashboard demo buttons`: every design in every state, side by side.

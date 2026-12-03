@@ -359,7 +359,7 @@ token = "xoxp-1"
 user = "U1"
 
 [ui]
-button_style = "outline"
+button_style = "left-bar"
 icons = false
 main_tab_prefix = "◆ "
 
@@ -411,7 +411,7 @@ fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
     assert_eq!(config.persona(), "Kiki");
     assert_eq!(
         get(config.tree(), &["ui", "button_style"]).map(|node| &node.value),
-        Some(&Value::String("outline".into()))
+        Some(&Value::String("left-bar".into()))
     );
     let shown = render(config.tree(), false);
     assert!(
