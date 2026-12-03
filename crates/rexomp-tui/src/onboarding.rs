@@ -1286,6 +1286,7 @@ impl Wizard {
                     .enumerate()
                     .map(|(row, name)| to_radio(row, self.cursor, row == self.preset, name)),
             )
+            .chain(iter::once((None, Line::default())))
             .chain(iter::once(to_heading("Buttons")))
             .chain(ButtonStyle::ALL.iter().enumerate().map(|(index, style)| {
                 to_radio(
