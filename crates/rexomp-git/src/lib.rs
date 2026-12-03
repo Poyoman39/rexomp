@@ -60,6 +60,50 @@ impl GitCli {
         self.cmd(repo, self.deadlines.local).args(args)
     }
 
+    pub fn merge_base(&self, repo: &Path, rev: &str, other: &str) -> PortResult<String> {
+        let cmd = self.local(repo, ["merge-base", rev, other]);
+        Ok(self.ok(&cmd)?.trim().to_owned())
+    }
+
+    pub fn diff(&self, repo: &Path, rev: &str) -> PortResult<String> {
+        self.ok(&self.local(repo, Self::DIFF).arg(rev))
+    }
+
+    pub fn diff_names(&self, repo: &Path, rev: &str) -> PortResult<String> {
+        self.ok(&self.local(repo, Self::DIFF).args(["--name-status", rev]))
+    }
+
+    pub fn diff_new_file(&self, repo: &Path, path: &str) -> PortResult<String> {
+        let cmd = self
+            .local(repo, Self::DIFF)
+            .args(["--no-index", "--", "/dev/null", path]);
+        let output = self.output(&cmd)?;
+        match output.code {
+            0 | 1 => Ok(output.stdout),
+            code => Err(PortError::Failed {
+                cmd: cmd.to_string(),
+                code,
+                stderr: output.stderr.trim().to_owned(),
+            }),
+        }
+    }
+
+    pub fn show_to(&self, repo: &Path, rev: &str, path: &str, file: &Path) -> PortResult<()> {
+        let cmd = self
+            .local(repo, ["show"])
+            .arg(format!("{rev}:{path}"))
+            .stdout_to(file);
+        self.ok(&cmd).map(drop)
+    }
+
+    const DIFF: [&str; 5] = [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+    ];
+
     /// Runs `cmd`; any exit code is returned, only a failure to run is an error.
     fn output(&self, cmd: &Cmd) -> PortResult<Output> {
         self.runner.run(cmd).map_err(|error| match error {
