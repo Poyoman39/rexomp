@@ -9,7 +9,6 @@ const NIGHT: f32 = 0.3;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Letter,
-    Crumb,
     Float,
 }
 
@@ -188,10 +187,6 @@ fn roll(state: &mut u32, below: u32) -> u32 {
     *state % below.max(1)
 }
 
-fn to_spread(low: f32, high: f32, roll: u32) -> f32 {
-    low + (high - low) * roll as f32 / 1000.0
-}
-
 fn to_f32(value: i32) -> f32 {
     f32::from(i16::try_from(value).unwrap_or(0))
 }
@@ -331,7 +326,7 @@ impl Saver {
     }
 
     fn between(&mut self, low: f32, high: f32) -> f32 {
-        to_spread(low, high, self.random(1000))
+        low + (high - low) * self.random(1000) as f32 / 1000.0
     }
 
     fn roll_screen(&mut self, below: u32) -> u32 {
@@ -428,14 +423,7 @@ impl Saver {
         });
     }
 
-    fn fall(
-        &mut self,
-        (x, y): (i32, i32),
-        symbol: String,
-        color: Color,
-        velocity: (f32, f32),
-        kind: Kind,
-    ) {
+    fn fall(&mut self, x: i32, y: i32, symbol: String, color: Color, velocity: (f32, f32)) {
         self.particles.push(Particle {
             x: x as f32,
             y: y as f32,
@@ -445,7 +433,7 @@ impl Saver {
             symbol,
             color,
             ttl: u16::MAX,
-            kind,
+            kind: Kind::Letter,
         });
     }
 
@@ -456,7 +444,7 @@ impl Saver {
             .drain(..)
             .map(Particle::advanced)
             .map(|particle| {
-                if particle.kind != Kind::Float && !(0.0..=width - 1.0).contains(&particle.x) {
+                if particle.kind == Kind::Letter && !(0.0..=width - 1.0).contains(&particle.x) {
                     Particle {
                         x: particle.x.clamp(0.0, width - 1.0),
                         vx: -particle.vx * 0.5,
@@ -478,10 +466,9 @@ impl Saver {
             });
         self.particles = flying
             .into_iter()
-            .filter(|particle| match particle.kind {
-                Kind::Letter => true,
-                Kind::Crumb => particle.y < height,
-                Kind::Float => particle.ttl > 0 && particle.y > -1.0 && particle.y < height,
+            .filter(|particle| {
+                particle.kind == Kind::Letter
+                    || (particle.ttl > 0 && particle.y > -1.0 && particle.y < height)
             })
             .collect();
         let limit = usize::from(self.height).saturating_sub(2);
@@ -558,13 +545,7 @@ impl Saver {
                 && let Some((symbol, color)) = self.pile[index].pop()
             {
                 let velocity = (self.between(-1.0, 1.0), self.between(-2.0, -1.2));
-                self.fall(
-                    (column, height - stack),
-                    symbol,
-                    color,
-                    velocity,
-                    Kind::Letter,
-                );
+                self.fall(column, height - stack, symbol, color, velocity);
             }
         });
         let loose: Vec<(i32, i32)> = covered
@@ -584,14 +565,13 @@ impl Saver {
             } else {
                 cell.fg
             };
-            let symbol = cell.symbol().to_owned();
-            let drift = to_spread(-0.25, 0.25, self.roll_screen(1000));
-            let kind = if self.linked {
-                Kind::Crumb
+            if self.linked {
+                self.float(to_f32(x), to_f32(y), "·", color, 12);
             } else {
-                Kind::Letter
-            };
-            self.fall((x, y), symbol, color, (drift, 0.0), kind);
+                let symbol = cell.symbol().to_owned();
+                let drift = self.between(-0.25, 0.25);
+                self.fall(x, y, symbol, color, (drift, 0.0));
+            }
         });
         if left == 0 {
             Phase::Tired
