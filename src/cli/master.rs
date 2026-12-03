@@ -548,8 +548,6 @@ impl MasterCli {
         }
     }
 
-    /// Saves the request and opens a pane stacked with the anchor, running
-    /// `_run-agent <role> <file>`.
     fn agent_pane(
         ctx: &Ctx<'_>,
         role: Role,
@@ -563,6 +561,20 @@ impl MasterCli {
             .rex_block
             .clone()
             .ok_or_else(|| Failure::new(1, format!("{} runs in a Rex pane", role.name())))?;
+        Self::open_agent_pane(ctx, &block, role, label, text, model, env)
+    }
+
+    /// Saves the request and opens a pane stacked with the anchor, running
+    /// `_run-agent <role> <file>`.
+    pub(super) fn open_agent_pane(
+        ctx: &Ctx<'_>,
+        block: &str,
+        role: Role,
+        label: &str,
+        text: &str,
+        model: Option<&str>,
+        env: &[&str],
+    ) -> Result<(), Failure> {
         let id = OpId::next(ctx.now(), fastrand::u128(..), None).to_string();
         let dir = ctx.dir.path().join("asks");
         std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
@@ -585,7 +597,7 @@ impl MasterCli {
             );
         Self::open_pane(
             ctx,
-            &block,
+            block,
             "ask",
             role.name(),
             &format!("{}-{id}", role.name()),

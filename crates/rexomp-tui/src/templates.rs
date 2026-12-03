@@ -39,11 +39,11 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
     },
     PanelTemplate {
         name: "actions",
-        description: "A buttons bar for the top of the master dashboard: Ask (/rx-ask), Customize (/rx-dashboard) and Settings (/rx-config)",
+        description: "A buttons bar for the top of the master dashboard: Ask (/rx-ask) and Settings (the onboarding's settings step)",
         toml: include_str!("templates/actions.toml"),
         panels: &["actions"],
         since: "1.0.0-rc.2",
-        revision: 1,
+        revision: 2,
         sample: include_str!("templates/actions.json"),
     },
     PanelTemplate {
@@ -322,25 +322,30 @@ mod tests {
     }
 
     #[test]
-    fn the_actions_bar_sends_ask_and_settings_to_the_master_and_opens_the_dashboard_agent() {
+    fn the_actions_bar_sends_ask_to_the_master_and_opens_the_settings_step() {
         let text = plain(
             &get_template("actions")
                 .unwrap()
                 .render_preview(100, 20, NOW)
                 .unwrap(),
         );
-        ["Ask a", "Customize e", "Settings s"]
+        ["Ask a", "Settings s"]
             .iter()
             .for_each(|label| assert!(text.contains(label), "{label}\n{text}"));
         let mut dash = build_preview("actions");
         render_screen(&mut dash);
-        let send = |text: &str| Request::SendToAgent {
-            block: "b-1".to_owned(),
-            text: text.to_owned(),
-        };
-        assert_eq!(dash.key("a"), Some(send("/rx-ask")));
-        assert_eq!(dash.key("e"), Some(Request::EditDashboard));
-        assert_eq!(dash.key("s"), Some(send("/rx-config")));
+        assert_eq!(
+            dash.key("a"),
+            Some(Request::SendToAgent {
+                block: "b-1".to_owned(),
+                text: "/rx-ask".to_owned(),
+            })
+        );
+        assert!(matches!(
+            dash.key("s"),
+            Some(Request::Run { argv, pane: false, .. })
+                if argv == ["rexomp", "onboard", "--pane", "--step", "settings"]
+        ));
     }
 
     #[test]

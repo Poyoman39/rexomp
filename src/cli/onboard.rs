@@ -9,6 +9,7 @@ use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::Detected;
 use rexomp_config::edit::{ConfigEdit, Scope};
 use rexomp_config::{Choice, SetupProgress, Sources, Value};
+use rexomp_omp::prompt::Role;
 use rexomp_plugin::builtin;
 use rexomp_plugin::manifest::SettingKind;
 use rexomp_tui::button::Look;
@@ -32,16 +33,22 @@ impl OnboardCli {
         new: bool,
         dismiss: bool,
         pane: bool,
+        step: Option<String>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         match (dismiss, pane) {
             (true, _) => Self::dismiss(session, console),
-            (false, true) => Self::open_pane(ctx, new, console),
-            (false, false) => Self::show(session, ctx, new).map(|_| ExitCode::SUCCESS),
+            (false, true) => Self::open_pane(ctx, new, step, console),
+            (false, false) => Self::show(session, ctx, new, step).map(|_| ExitCode::SUCCESS),
         }
     }
 
-    pub(super) fn show(session: &Session, ctx: &Ctx<'_>, new: bool) -> Result<Outcome, Failure> {
+    pub(super) fn show(
+        session: &Session,
+        ctx: &Ctx<'_>,
+        new: bool,
+        step: Option<String>,
+    ) -> Result<Outcome, Failure> {
         let sources = MasterCli::get_sources(ctx)?;
         let progress = SetupProgress::load(&session.config_home);
         let found = MasterCli::get_detected(session, ctx, &sources)
@@ -70,6 +77,7 @@ impl OnboardCli {
             seen: progress.seen,
             current: VERSION.to_owned(),
             look: get_look(session),
+            step,
         };
         let mut host = Host {
             session,
@@ -88,12 +96,13 @@ impl OnboardCli {
         Ok(ExitCode::SUCCESS)
     }
 
-    fn open_pane(ctx: &Ctx<'_>, new: bool, console: &mut dyn Console) -> Result<ExitCode, Failure> {
-        let block = std::env::var("REXOMP_ANCHOR_BLOCK")
-            .ok()
-            .filter(|block| !block.is_empty())
-            .or_else(|| ctx.env.rex_block.clone())
-            .ok_or_else(|| Failure::new(1, "run this inside a Rex pane (no REX_BLOCK)"))?;
+    fn open_pane(
+        ctx: &Ctx<'_>,
+        new: bool,
+        step: Option<String>,
+        console: &mut dyn Console,
+    ) -> Result<ExitCode, Failure> {
+        let block = get_anchor_block(ctx)?;
         let label = if new {
             "Onboarding: what's new"
         } else {
@@ -105,7 +114,11 @@ impl OnboardCli {
             "onboard".to_owned(),
         ]
         .into_iter()
-        .chain(new.then(|| "--new".to_owned()));
+        .chain(new.then(|| "--new".to_owned()))
+        .chain(
+            step.into_iter()
+                .flat_map(|step| ["--step".to_owned(), step]),
+        );
         MasterCli::open_pane(
             ctx,
             &block,
@@ -118,6 +131,14 @@ impl OnboardCli {
         console.out(&format!("{label} opened beside the master"));
         Ok(ExitCode::SUCCESS)
     }
+}
+
+fn get_anchor_block(ctx: &Ctx<'_>) -> Result<String, Failure> {
+    std::env::var("REXOMP_ANCHOR_BLOCK")
+        .ok()
+        .filter(|block| !block.is_empty())
+        .or_else(|| ctx.env.rex_block.clone())
+        .ok_or_else(|| Failure::new(1, "run this inside a Rex pane (no REX_BLOCK)"))
 }
 
 pub(super) fn get_key_pairs() -> Vec<(String, String, String)> {
@@ -281,6 +302,13 @@ impl OnboardingHost for Host<'_, '_> {
         write_read_only(&file, &rexomp_config::render_defaults())
             .map_err(|e| format!("{}: {e}", file.display()))?;
         self.open_in_editor(&file)
+    }
+
+    fn open_setup(&mut self) -> Result<String, String> {
+        let block = get_anchor_block(self.ctx).map_err(|e| e.message)?;
+        MasterCli::open_agent_pane(self.ctx, &block, Role::Setup, "Config", "", None, &[])
+            .map(|()| "the setup agent opened beside the master".to_owned())
+            .map_err(|e| e.message)
     }
 
     fn mark_done(&mut self, step: &str) {
