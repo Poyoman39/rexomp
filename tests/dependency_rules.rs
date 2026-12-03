@@ -66,6 +66,8 @@ const PURE_EXTERNAL: &[(&str, &[&str])] = &[
 const UI_CRATES: &[&str] = &["ratatui", "crossterm", "ratatui-crossterm"];
 const UI_ALLOWED: &[&str] = &[TUI, BIN];
 
+const FORBIDDEN: &[&str] = &["dinoculus", "gpui"];
+
 struct Package {
     name: String,
     /// Normal and build dependencies; dev-dependencies are free for tests and fakes.
@@ -132,6 +134,9 @@ fn violations(packages: &[Package]) -> Vec<String> {
                 && !external.contains(&dep)
             {
                 found.push(format!("{name} must stay pure, not depend on {dep}"));
+            }
+            if FORBIDDEN.contains(&dep) || dep.starts_with("dinoculus-") {
+                found.push(format!("{name} must not depend on {dep}"));
             }
             if UI_CRATES.contains(&dep) && !UI_ALLOWED.contains(&name) {
                 found.push(format!("{name} must not depend on the UI crate {dep}"));

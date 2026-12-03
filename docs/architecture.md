@@ -919,6 +919,7 @@ crates/
 omp-extension/            rexomp.ts, lib.ts, commands/rx-*.md, skills/rx-*/SKILL.md, prompts/*.md (embedded)
 src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor
 tests/                    dependency_rules.rs
+dinoculus/                the review app (GPUI), its own Cargo workspace: a viewer that runs the load and submit commands `rexomp review` gives it (`_review-load`, `_review-submit`)
 ```
 
 **Dependency rules**, enforced by a test that reads `cargo metadata`:
@@ -933,6 +934,7 @@ tests/                    dependency_rules.rs
 - `tui` depends on `client`, `config`, `domain` and `proto`.
 - The `rexomp` bin depends on everything.
 - No tracker crate exists in the workspace (P6).
+- No workspace crate depends on `dinoculus`, a `dinoculus-*` crate or `gpui`.
 
 **Async**:
 
