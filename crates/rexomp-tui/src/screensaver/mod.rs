@@ -92,11 +92,11 @@ impl Idle {
         self.tab.as_ref().is_none_or(Tab::is_leading)
     }
 
-    fn get_rect(&self) -> Option<Rect> {
+    fn get_place(&self) -> Option<(Rect, Rect)> {
         self.tab
             .as_ref()
             .filter(|tab| tab.is_linked())
-            .and_then(Tab::get_rect)
+            .and_then(Tab::get_place)
     }
 
     fn get_scene(&self) -> Option<Scene> {
@@ -107,12 +107,12 @@ impl Idle {
     }
 
     fn is_linked(&self) -> bool {
-        self.get_rect().is_some()
+        self.get_place().is_some()
     }
 
     pub fn sync(&mut self) -> bool {
         let wake = self.tab.as_ref().map_or(0, Tab::get_wake_ms);
-        let moved = self.get_scene().zip(self.get_rect()).filter(|(scene, _)| {
+        let moved = self.get_scene().zip(self.get_place()).filter(|(scene, _)| {
             self.linked
                 .as_ref()
                 .is_some_and(|linked| linked.scene != *scene)
@@ -123,7 +123,7 @@ impl Idle {
             self.screen = None;
             self.linked = None;
             self.saver.take().is_some()
-        } else if let Some((scene, rect)) = moved {
+        } else if let Some((scene, (rect, _))) = moved {
             self.link(scene, rect);
             false
         } else if self.running() && self.linked.is_none() && !self.is_leading() {
@@ -166,11 +166,11 @@ impl Idle {
     pub fn start(&mut self, screen: Buffer) {
         let seed =
             u32::try_from(self.last_input.elapsed().as_nanos() % u128::from(u32::MAX)).unwrap_or(1);
-        match self.get_rect() {
-            Some(rect) => {
+        match self.get_place() {
+            Some((rect, area)) => {
                 let scene = self
                     .get_scene()
-                    .unwrap_or_else(|| self.propose(&screen, rect, seed));
+                    .unwrap_or_else(|| self.propose(&screen, (rect, area), seed));
                 self.link(scene, rect);
             }
             None => self.saver = Some(Saver::new(screen.area.width, screen.area.height, seed)),
@@ -179,12 +179,13 @@ impl Idle {
         self.next_frame = Instant::now();
     }
 
-    fn propose(&self, screen: &Buffer, rect: Rect, seed: u32) -> Scene {
+    fn propose(&self, screen: &Buffer, (rect, area): (Rect, Rect), seed: u32) -> Scene {
         let scene = Scene {
             start_ms: tab::now_ms(),
             seed,
-            width: to_world_size(screen.area.width, rect.w),
-            height: to_world_size(screen.area.height, rect.h),
+            width: to_world_size(screen.area.width, rect.w / area.w),
+            height: to_world_size(screen.area.height, rect.h / area.h),
+            area,
         };
         if let Some(tab) = &self.tab {
             tab.propose(scene);
@@ -197,8 +198,8 @@ impl Idle {
         self.linked = Some(Linked {
             scene,
             offset: (
-                to_offset(rect.x, scene.width),
-                to_offset(rect.y, scene.height),
+                to_offset((rect.x - scene.area.x) / scene.area.w, scene.width),
+                to_offset((rect.y - scene.area.y) / scene.area.h, scene.height),
             ),
             world: Buffer::empty(ratatui::layout::Rect::new(0, 0, scene.width, scene.height)),
         });
