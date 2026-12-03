@@ -209,22 +209,21 @@ impl World {
     fn check(&self) {
         let anchor = self.rect(ANCHOR);
         let l = self.column(Column::L);
+        let command = self.column(Column::Command);
         let r = self.column(Column::R);
         let band = self
             .panes
             .iter()
             .find(|p| p.kind == PaneKind::Band)
             .map(|p| self.rect(&p.block));
-        let area = if l.is_empty() {
-            1.0
+        let agents = if l.is_empty() {
+            0.0
         } else {
-            1.0 - f64::from(PERCENT) / 100.0
+            f64::from(PERCENT) / 100.0
         };
-        let width = if r.is_empty() && band.is_none() {
-            area
-        } else {
-            area / 2.0
-        };
+        let shares =
+            1 + usize::from(!command.is_empty()) + usize::from(!r.is_empty() || band.is_some());
+        let width = (1.0 - agents) / shares as f64;
         let anchor_right = anchor.x + anchor.w;
         assert!(anchor.x.abs() < EPS, "anchor at the left edge");
         assert!((anchor.w - width).abs() < 0.01, "anchor width {}", anchor.w);
@@ -244,11 +243,17 @@ impl World {
         let column: f64 = stack.iter().map(|rect| rect.h).sum::<f64>() + anchor.h;
         assert!((column - 1.0).abs() < EPS, "anchor column fills {column}");
         assert!(l.iter().all(|agent| {
-            (agent.x - anchor_right).abs() < EPS && (agent.w - (1.0 - area)).abs() < 0.01
+            (agent.x - anchor_right).abs() < EPS && (agent.w - agents).abs() < 0.01
         }));
         let agents_right = l.first().map_or(anchor_right, |agent| agent.x + agent.w);
+        assert!(
+            command.iter().all(|rect| {
+                (rect.x - agents_right).abs() < EPS && (rect.w - width).abs() < 0.01
+            })
+        );
+        let command_right = command.first().map_or(agents_right, |rect| rect.x + rect.w);
         let below_band = band.map_or(1.0, |band| 1.0 - band.h);
-        [(&l, 1.0), (&r, below_band)]
+        [(&l, 1.0), (&command, 1.0), (&r, below_band)]
             .iter()
             .filter_map(|(col, total)| col.first().map(|first| (col, first, total)))
             .for_each(|(col, first, total)| {
@@ -261,10 +266,10 @@ impl World {
                 assert!((sum - total).abs() < EPS, "column fills {sum}");
             });
         assert!(r.iter().all(|rect| {
-            (rect.x - agents_right).abs() < EPS && (rect.x + rect.w - 1.0).abs() < EPS
+            (rect.x - command_right).abs() < EPS && (rect.x + rect.w - 1.0).abs() < EPS
         }));
         if let Some(band) = band {
-            assert!(band.y.abs() < EPS && (band.x - agents_right).abs() < EPS);
+            assert!(band.y.abs() < EPS && (band.x - command_right).abs() < EPS);
             assert!((band.x + band.w - 1.0).abs() < EPS);
             let share = 1.0 / (1 + r.len()) as f64;
             assert!((band.h - share).abs() < 0.01, "band height {}", band.h);
@@ -344,7 +349,7 @@ fn children_stack_below_the_band_which_counts_as_one_pane() {
     world.band();
     let band = world.panes[0].block.clone();
     assert_eq!(
-        world.open(PaneKind::Service, None),
+        world.open(PaneKind::Init, None),
         LayoutOp::Split {
             target: band,
             side: Side::Below,
@@ -375,10 +380,10 @@ fn odd_counts_split_by_leaves_so_rounding_favors_the_first_pane() {
 fn a_kind_goes_below_the_last_pane_of_its_column() {
     let mut world = World::new();
     world.open(PaneKind::Service, None);
-    world.open(PaneKind::Service, None);
-    let last = world.panes[1].block.clone();
+    world.open(PaneKind::Init, None);
+    let last = world.panes[0].block.clone();
     assert_eq!(
-        world.open(PaneKind::Init, None),
+        world.open(PaneKind::Service, None),
         LayoutOp::Split {
             target: last,
             side: Side::Below,
@@ -388,9 +393,9 @@ fn a_kind_goes_below_the_last_pane_of_its_column() {
     world.check();
     assert!(
         world
-            .column(Column::R)
+            .column(Column::Command)
             .iter()
-            .all(|rect| (rect.h - 1.0 / 3.0).abs() < EPS)
+            .all(|rect| (rect.h - 0.5).abs() < EPS)
     );
 }
 
@@ -416,13 +421,14 @@ fn with_a_band_or_r_panes_the_agent_column_opens_right_of_the_anchor() {
         }
     );
     world.check();
-    assert!((world.rect(ANCHOR).w - 0.41).abs() < EPS);
+    let share = 0.82 / 3.0;
+    assert!((world.rect(ANCHOR).w - share).abs() < EPS);
     let agent = world.rect(&world.panes[3].block);
-    assert!((agent.x - 0.41).abs() < EPS && (agent.w - 0.18).abs() < EPS);
+    assert!((agent.x - share).abs() < EPS && (agent.w - 0.18).abs() < EPS);
 }
 
 #[test]
-fn an_r_pane_opened_after_agents_goes_right_of_the_agent_column() {
+fn a_command_pane_opened_after_agents_goes_right_of_the_agent_column() {
     let mut world = World::new();
     world.open(PaneKind::Agent, None);
     world.open(PaneKind::Agent, None);
@@ -437,6 +443,66 @@ fn an_r_pane_opened_after_agents_goes_right_of_the_agent_column() {
     let service = world.rect(&world.panes[2].block);
     assert!((service.x - 0.59).abs() < EPS && (service.w - 0.41).abs() < EPS);
     assert!((service.h - 1.0).abs() < EPS);
+}
+
+#[test]
+fn with_a_band_services_open_a_command_column_before_it_and_stack_in_it() {
+    let mut world = World::new();
+    world.band();
+    world.open(PaneKind::Agent, None);
+    let LayoutOp::NewSplit {
+        dir, side, ratio, ..
+    } = world.open(PaneKind::Service, None)
+    else {
+        panic!("expected a new split");
+    };
+    assert_eq!((dir, side, ratio), (Dir::Horizontal, Place::After, None));
+    assert_eq!(world.panes[2].col, Some(Column::Command));
+    let first = world.panes[2].block.clone();
+    assert_eq!(
+        world.open(PaneKind::Service, None),
+        LayoutOp::Split {
+            target: first,
+            side: Side::Below,
+            ratio: 50,
+        }
+    );
+    world.check();
+    let share = 0.82 / 3.0;
+    assert!(
+        world
+            .column(Column::Command)
+            .iter()
+            .zip([0.0, 0.5])
+            .all(|(rect, y)| {
+                (rect.x - share - 0.18).abs() < EPS
+                    && (rect.w - share).abs() < EPS
+                    && (rect.y - y).abs() < EPS
+                    && (rect.h - 0.5).abs() < EPS
+            })
+    );
+    let band = world.rect(&world.panes[0].block);
+    assert!((band.x - 2.0 * share - 0.18).abs() < EPS && (band.h - 1.0).abs() < EPS);
+}
+
+#[test]
+fn the_anchor_the_command_column_and_the_band_share_the_width_equally() {
+    let mut world = World::new();
+    world.band();
+    world.open(PaneKind::Service, None);
+    world.check();
+    let band = world.panes[0].block.clone();
+    let command = world.panes[1].block.clone();
+    let share_equally = |world: &World, blocks: &[&str], w: f64| {
+        blocks.iter().enumerate().all(|(n, block)| {
+            let rect = world.rect(block);
+            (rect.x - n as f64 * w).abs() < EPS && (rect.w - w).abs() < EPS
+        })
+    };
+    assert!(share_equally(&world, &[ANCHOR, &command, &band], 1.0 / 3.0));
+    world.close("band");
+    world.check();
+    assert!(share_equally(&world, &[ANCHOR, &command], 0.5));
 }
 
 #[test]
@@ -456,7 +522,7 @@ fn onboarding_alone_opens_the_narrow_column_next_to_the_agent() {
 }
 
 #[test]
-fn onboarding_and_subagents_share_the_column_and_services_stay_under_the_band() {
+fn onboarding_and_subagents_share_the_column_and_init_stays_under_the_band() {
     let mut world = World::new();
     world.band();
     world.open(PaneKind::Agent, None);
@@ -465,14 +531,18 @@ fn onboarding_and_subagents_share_the_column_and_services_stay_under_the_band() 
     world.open(PaneKind::Service, None);
     world.open(PaneKind::Init, None);
     world.check();
+    let share = 0.82 / 3.0;
     let l = world.column(Column::L);
     assert_eq!(l.len(), 3);
-    assert!(l.iter().all(|rect| (rect.x - 0.41).abs() < EPS
+    assert!(l.iter().all(|rect| (rect.x - share).abs() < EPS
         && (rect.w - 0.18).abs() < EPS
         && (rect.h - 1.0 / 3.0).abs() < 0.01));
+    let command = world.column(Column::Command);
+    assert_eq!(command.len(), 1);
+    assert!((command[0].x - share - 0.18).abs() < EPS);
     let r = world.column(Column::R);
-    assert_eq!(r.len(), 2);
-    assert!(r.iter().all(|rect| (rect.x - 0.59).abs() < EPS));
+    assert_eq!(r.len(), 1);
+    assert!((r[0].x - 2.0 * share - 0.18).abs() < EPS);
 }
 
 #[test]
@@ -527,7 +597,7 @@ fn in_column_mode_ask_panes_stack_above_the_anchor_sharing_half_its_height() {
     );
     let band = world.panes[0].block.clone();
     assert_eq!(
-        world.open(PaneKind::Service, None),
+        world.open(PaneKind::Init, None),
         LayoutOp::Split {
             target: band,
             side: Side::Below,
@@ -567,7 +637,7 @@ fn in_column_mode_later_panes_open_beside_the_whole_anchor_column() {
     world.open(PaneKind::Ask, None);
     world.check();
     let agent = world.rect(&world.panes[1].block);
-    assert!((agent.x - 0.41).abs() < EPS && (agent.w - 0.18).abs() < EPS);
+    assert!((agent.x - 0.82 / 3.0).abs() < EPS && (agent.w - 0.18).abs() < EPS);
     assert!((agent.h - 1.0).abs() < EPS);
 }
 
@@ -744,7 +814,7 @@ fn in_top_mode_the_strip_and_the_right_area_span_the_anchor_and_its_stack() {
     );
     assert_eq!(world.panes[1].col, Some(Column::L));
     world.band();
-    world.open(PaneKind::Service, None);
+    world.open(PaneKind::Init, None);
     let strip = world.rect(&world.panes[1].block);
     assert!(strip.y.abs() < EPS && (strip.h - 0.1).abs() < EPS && (strip.w - 0.5).abs() < EPS);
     let anchor = world.rect(ANCHOR);
@@ -753,8 +823,17 @@ fn in_top_mode_the_strip_and_the_right_area_span_the_anchor_and_its_stack() {
     assert!((ask.y - 0.55).abs() < EPS && (ask.h - 0.45).abs() < EPS && (ask.w - 0.5).abs() < EPS);
     let band = world.rect(&world.panes[2].block);
     assert!((band.x - 0.5).abs() < EPS && band.y.abs() < EPS && (band.h - 0.5).abs() < EPS);
-    let service = world.rect(&world.panes[3].block);
-    assert!((service.x - 0.5).abs() < EPS && (service.y - 0.5).abs() < EPS);
+    let init = world.rect(&world.panes[3].block);
+    assert!((init.x - 0.5).abs() < EPS && (init.y - 0.5).abs() < EPS);
+    world.open(PaneKind::Service, None);
+    let third = 1.0 / 3.0;
+    let strip = world.rect(&world.panes[1].block);
+    assert!(strip.y.abs() < EPS && (strip.w - third).abs() < EPS);
+    let command = world.rect(&world.panes[4].block);
+    assert!((command.x - third).abs() < EPS && (command.w - third).abs() < EPS);
+    assert!(command.y.abs() < EPS && (command.h - 1.0).abs() < EPS);
+    let band = world.rect(&world.panes[2].block);
+    assert!((band.x - 2.0 * third).abs() < EPS && (band.w - third).abs() < EPS);
 }
 
 #[test]
@@ -878,7 +957,7 @@ fn the_band_goes_above_one_r_pane_or_around_several() {
             ..
         }]
     ));
-    world.open(PaneKind::Service, None);
+    world.open(PaneKind::Init, None);
     let child = world.panes[1].block.clone();
     assert_eq!(
         Layout::plan_band(&world.sim.view(), &world.panes, ANCHOR).unwrap(),
@@ -959,10 +1038,11 @@ fn step() -> impl Strategy<Value = Step> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
-    /// §13.6: the anchor leftmost and full height, the agent column right next to it, 25 % wide
-    /// and full height, the right area after it sharing the rest equally with the anchor, equal
-    /// heights per column with the band as one more pane on top of R, reuse only within 12 s
-    /// (asserted in `World::open`), and no label read.
+    /// §13.6: the anchor leftmost and full height, the agent column right next to it, 18 % wide
+    /// and full height, the command column after it, then the right area, the anchor's column,
+    /// the command column and the right area sharing the rest equally, equal heights per column
+    /// with the band as one more pane on top of R, reuse only within 12 s (asserted in
+    /// `World::open`), and no label read.
     #[test]
     fn random_open_done_close_sequences_keep_the_layout_invariants(
         steps in proptest::collection::vec(step(), 1..40)
