@@ -2078,6 +2078,7 @@ shape = "records"                             # records | meters | text | lines 
 | `copy` | OSC 52 clipboard |
 | `plugin:<name>/<action>` | invoke a plugin action (§16.3) |
 | `edit_dashboard` | open the `/rx-dashboard` agent pane (§18.6) |
+| `dropdown` | opens a filterable list over the button's `source` (only `plugin:zed/tasks` for now); Enter or a click runs the selected item's `run` line in a service pane |
 
 ### 18.4 Sources
 

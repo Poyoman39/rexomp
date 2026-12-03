@@ -16,6 +16,7 @@ use crate::data::{Record, SourceData, lookup};
 use crate::def::{
     ActionSpec, Button, Column, Definition, Definitions, Node, Panel, Segments, Size, StyleRule,
 };
+use crate::dropdown::{Dropdown, Step};
 use crate::format::{Format, Template, Vars};
 use crate::text::{self, Line, fit};
 use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
@@ -81,11 +82,17 @@ struct Row {
 }
 
 #[derive(Clone, Debug)]
+enum Press {
+    Fire(Bound),
+    Open(String),
+}
+
+#[derive(Clone, Debug)]
 struct BuiltButton {
     key: String,
     label: String,
     kind: ButtonKind,
-    bound: Bound,
+    press: Press,
     enabled: bool,
     row: Option<Button>,
 }
@@ -194,6 +201,8 @@ pub struct Dashboard {
     bindings: HashMap<String, Bound>,
     hits: Vec<Hit>,
     choices: [Rect; 2],
+    dropdown: Option<Dropdown>,
+    menus: Vec<(String, Dropdown)>,
 }
 
 impl Dashboard {
@@ -225,6 +234,8 @@ impl Dashboard {
             bindings: HashMap::new(),
             hits: Vec::new(),
             choices: [Rect::default(); 2],
+            dropdown: None,
+            menus: Vec::new(),
         }
     }
 
@@ -266,6 +277,11 @@ impl Dashboard {
                         }
                     }
                     panel.source.iter().cloned().for_each(&mut add);
+                    panel
+                        .buttons
+                        .iter()
+                        .filter_map(|button| button.source.clone())
+                        .for_each(&mut add);
                     if let Some(items) = &panel.button_items {
                         add(items.source.clone());
                     }
@@ -317,6 +333,7 @@ impl Dashboard {
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
         self.bindings.clear();
         self.hits.clear();
+        self.menus.clear();
         self.focusable.clear();
         self.inert.clear();
         if area.width == 0 || area.height == 0 {
@@ -378,6 +395,9 @@ impl Dashboard {
         }
         if let Some(confirm) = &self.confirm {
             self.choices = Self::draw_confirm(&confirm.question, self.hover, area, buf);
+        } else if let Some(dropdown) = self.dropdown.as_mut() {
+            let data = self.data.get(dropdown.source());
+            dropdown.draw(data, area, self.look.icons, buf);
         } else if self.help {
             let keys: Vec<String> = {
                 let mut keys: Vec<&String> = self.bindings.keys().collect();
@@ -805,15 +825,18 @@ impl Dashboard {
                     when: None,
                     ..button.spec()
                 };
-                self.bind(&spec, None, source, now)
-                    .map(|bound| BuiltButton {
-                        key: Template::render(&button.key, &vars),
-                        label: Template::render(&button.label, &vars),
-                        kind: kind(button.kind.as_ref().map(|k| Template::render(k, &vars))),
-                        bound,
-                        enabled,
-                        row: button.row.then(|| button.clone()),
-                    })
+                let press = match &button.source {
+                    Some(id) => Some(Press::Open(id.clone())),
+                    None => self.bind(&spec, None, source, now).map(Press::Fire),
+                };
+                press.map(|press| BuiltButton {
+                    key: Template::render(&button.key, &vars),
+                    label: Template::render(&button.label, &vars),
+                    kind: kind(button.kind.as_ref().map(|k| Template::render(k, &vars))),
+                    press,
+                    enabled,
+                    row: button.row.then(|| button.clone()),
+                })
             })
             .collect::<Vec<_>>();
         if let Some(items) = &panel.button_items {
@@ -833,7 +856,7 @@ impl Dashboard {
                         key: Template::render(&items.key, &vars),
                         label: Template::render(&items.label, &vars),
                         kind: kind(items.kind.as_ref().map(|k| Template::render(k, &vars))),
-                        bound,
+                        press: Press::Fire(bound),
                         enabled: true,
                         row: None,
                     });
@@ -932,7 +955,7 @@ impl Dashboard {
             "edit_dashboard" => Request::EditDashboard,
             "open_editor" => Request::OpenEditor(fill(&spec.target)),
             "quit" => Request::Quit,
-            "none" => return None,
+            "dropdown" | "none" => return None,
             other => Request::Plugin {
                 action: other.to_owned(),
                 item: row.cloned(),
@@ -1680,9 +1703,13 @@ impl Dashboard {
             for (b, rect) in buttons.iter().zip(button::place(area, &widths)) {
                 let Some(rect) = rect else { continue };
                 let index = self.focusable.len();
+                let firing = matches!(b.press, Press::Fire(_));
                 let state = State {
                     hover: b.enabled && inside(rect, self.hover),
-                    selected: b.enabled && !self.in_rows && self.focus.unwrap_or(0) == index,
+                    selected: b.enabled
+                        && firing
+                        && !self.in_rows
+                        && self.focus.unwrap_or(0) == index,
                     pressed: b.enabled && inside(rect, self.pressed),
                     disabled: !b.enabled,
                 };
@@ -1695,14 +1722,20 @@ impl Dashboard {
                 if !b.enabled {
                     self.inert.push(b.key.clone());
                 }
-                if b.enabled {
-                    self.focusable.push(b.bound.clone());
-                    self.hits.push(Hit {
-                        area: rect,
-                        bound: b.bound.clone(),
-                        row: None,
-                    });
-                    self.bindings.insert(b.key.clone(), b.bound.clone());
+                match (&b.press, b.enabled) {
+                    (Press::Fire(bound), true) => {
+                        self.focusable.push(bound.clone());
+                        self.hits.push(Hit {
+                            area: rect,
+                            bound: bound.clone(),
+                            row: None,
+                        });
+                        self.bindings.insert(b.key.clone(), bound.clone());
+                    }
+                    (Press::Open(source), true) => self
+                        .menus
+                        .push((b.key.clone(), Dropdown::new(source, &b.label, rect))),
+                    (_, false) => {}
                 }
             }
         }
@@ -1751,7 +1784,7 @@ impl Dashboard {
             row.and_then(|row| self.bind(&spec, Some(row), data, now))
                 .map_or(inactive, |bound| BuiltButton {
                     label: Template::render(&button.label, &vars),
-                    bound,
+                    press: Press::Fire(bound),
                     enabled: holds(button.enabled.as_deref()),
                     ..built.clone()
                 })
@@ -1886,6 +1919,10 @@ impl Dashboard {
     /// A key press; returns what to run (after a confirmation when the action asks for one).
     pub fn key(&mut self, key: &str) -> Option<Request> {
         self.toast = None;
+        if let Some(dropdown) = self.dropdown.as_mut() {
+            let step = dropdown.key(key, self.data.get(dropdown.source()));
+            return self.follow(step);
+        }
         if let Some(confirm) = self.confirm.take() {
             return match key {
                 "y" | "Y" => Some(confirm.bound.request),
@@ -1986,6 +2023,10 @@ impl Dashboard {
         } else {
             key.to_owned()
         };
+        if let Some((_, dropdown)) = self.menus.iter().find(|(k, _)| *k == key) {
+            self.dropdown = Some(dropdown.clone());
+            return None;
+        }
         let bound = self.bindings.get(&key)?.clone();
         self.fire(bound)
     }
@@ -2019,10 +2060,13 @@ impl Dashboard {
     pub fn release(&mut self, x: u16, y: u16, now: u64) -> Option<Request> {
         let down = self.pressed.take()?;
         let is_held_on = |area: Rect| covers(area, Some(down)) && covers(area, Some((x, y)));
-        let same = if self.confirm.is_some() {
+        let same = if let Some(dropdown) = &self.dropdown {
+            dropdown.is_click(down, (x, y))
+        } else if self.confirm.is_some() {
             self.choices.iter().copied().any(is_held_on)
         } else {
             self.hits.iter().any(|hit| is_held_on(hit.area))
+                || self.menus.iter().any(|(_, menu)| is_held_on(menu.anchor()))
         };
         if same { self.click(x, y, now) } else { None }
     }
@@ -2030,6 +2074,10 @@ impl Dashboard {
     /// A left click at a cell.
     pub fn click(&mut self, x: u16, y: u16, now: u64) -> Option<Request> {
         self.toast = None;
+        if let Some(dropdown) = &self.dropdown {
+            let step = dropdown.click((x, y), self.data.get(dropdown.source()));
+            return self.follow(step);
+        }
         if self.confirm.is_some() {
             let [yes, no] = self.choices;
             if covers(yes, Some((x, y))) {
@@ -2038,6 +2086,14 @@ impl Dashboard {
             if covers(no, Some((x, y))) {
                 self.confirm = None;
             }
+            return None;
+        }
+        if let Some((_, dropdown)) = self
+            .menus
+            .iter()
+            .find(|(_, menu)| covers(menu.anchor(), Some((x, y))))
+        {
+            self.dropdown = Some(dropdown.clone());
             return None;
         }
         let zone = self
@@ -2067,14 +2123,22 @@ impl Dashboard {
     }
 
     fn covered(&self) -> bool {
-        self.confirm.is_some() || self.help
+        self.confirm.is_some() || self.help || self.dropdown.is_some()
     }
 
     pub fn has_pointer_target(&self) -> bool {
         if self.confirm.is_some() {
             return self.choices.iter().any(|area| covers(*area, self.hover));
         }
-        !self.covered() && self.hits.iter().any(|zone| covers(zone.area, self.hover))
+        if let Some(dropdown) = &self.dropdown {
+            return dropdown.has_row_at(self.hover);
+        }
+        !self.covered()
+            && (self.hits.iter().any(|zone| covers(zone.area, self.hover))
+                || self
+                    .menus
+                    .iter()
+                    .any(|(_, menu)| covers(menu.anchor(), self.hover)))
     }
 
     pub fn track_pointer(&mut self) -> Option<bool> {
@@ -2095,9 +2159,19 @@ impl Dashboard {
             None => Some(bound.request),
         }
     }
+
+    fn follow(&mut self, step: Step) -> Option<Request> {
+        match step {
+            Step::Stay => None,
+            Step::Close(request) => {
+                self.dropdown = None;
+                request
+            }
+        }
+    }
 }
 
-fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
+pub(crate) fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
     at.is_some_and(|(x, y)| x >= area.x && x < area.right() && y >= area.y && y < area.bottom())
 }
 

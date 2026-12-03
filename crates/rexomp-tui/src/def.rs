@@ -55,7 +55,7 @@ pub const WIDGETS: [&str; 10] = [
     "sections",
 ];
 
-pub const ACTIONS: [&str; 12] = [
+pub const ACTIONS: [&str; 13] = [
     "refresh",
     "jump",
     "open_url",
@@ -67,6 +67,7 @@ pub const ACTIONS: [&str; 12] = [
     "open_editor",
     "quit",
     "plugin",
+    "dropdown",
     "none",
 ];
 
@@ -514,6 +515,8 @@ pub struct Button {
     pub enabled: Option<String>,
     #[serde(default)]
     pub row: bool,
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 /// Buttons made from a source's rows: every field is a template over the row.
@@ -1024,6 +1027,9 @@ impl Definitions {
                 {
                     bad(enabled, format!("enabled: {e}"));
                 }
+                if let Err(message) = Self::dropdown_ok(button) {
+                    bad(&button.action, message);
+                }
             }
             let buttons: Vec<ActionSpec> = panel.buttons.iter().map(Button::spec).collect();
             let actions = panel
@@ -1226,6 +1232,21 @@ impl Definitions {
                     Theme::TOKENS.join(", ")
                 )
             })
+    }
+
+    fn dropdown_ok(button: &Button) -> Result<(), String> {
+        match (button.action.as_str(), button.source.as_deref()) {
+            ("dropdown", Some("plugin:zed/tasks")) => Ok(()),
+            ("dropdown", Some(source)) => Err(format!(
+                "dropdown source \"{source}\": only plugin:zed/tasks"
+            )),
+            ("dropdown", None) => Err("action dropdown needs a source".to_owned()),
+            (_, Some(_)) => Err(format!(
+                "source is only for action dropdown, not \"{}\"",
+                button.action
+            )),
+            (_, None) => Ok(()),
+        }
     }
 
     fn action_ok(action: &ActionSpec) -> Result<(), String> {
@@ -1440,6 +1461,26 @@ root = { col = ["active", "mine"] }
         assert!(
             text.iter()
                 .any(|e| e.contains("layout names panel \"nope\"")),
+            "{text:#?}"
+        );
+    }
+
+    #[test]
+    fn a_dropdown_button_takes_only_the_zed_tasks_source() {
+        let buttons = layer(
+            "dashboard.toml",
+            "[panels.b]\nwidget = \"buttons\"\nbuttons = [\n  { key = \"t\", label = \"T\", action = \"dropdown\", source = \"plugin:zed/x\" },\n  { key = \"u\", label = \"U\", action = \"quit\", source = \"plugin:zed/tasks\" },\n]\n",
+        );
+        let errors = Definitions::load(&[default(), buttons]).unwrap_err();
+        let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert!(
+            text.iter()
+                .any(|e| e.contains("dropdown source \"plugin:zed/x\": only plugin:zed/tasks")),
+            "{text:#?}"
+        );
+        assert!(
+            text.iter()
+                .any(|e| e.contains("source is only for action dropdown, not \"quit\"")),
             "{text:#?}"
         );
     }

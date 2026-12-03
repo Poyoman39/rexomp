@@ -6,6 +6,7 @@ pub mod button;
 pub mod dashboard;
 pub mod data;
 pub mod def;
+pub mod dropdown;
 pub mod format;
 pub mod migrate;
 pub mod onboarding;
