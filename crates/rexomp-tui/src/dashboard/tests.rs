@@ -350,17 +350,9 @@ fn the_work_pane_reproduces_rexomp_0x() {
             "{label}\n{screen}"
         );
     }
-    let work = lines.iter().position(|l| l.starts_with("╭─Work ")).unwrap();
-    let body: Vec<String> = lines[work + 1..]
-        .iter()
-        .take_while(|l| !l.starts_with('╰'))
-        .map(|l| {
-            l.trim_start_matches('│')
-                .trim_end_matches('│')
-                .trim_end()
-                .to_owned()
-        })
-        .collect();
+    let work = lines.iter().position(|l| l.starts_with("Work ─")).unwrap();
+    assert_eq!(text::width(lines[work]), 80, "{screen}");
+    let body: Vec<&str> = lines[work + 1..29].iter().map(|l| l.trim_end()).collect();
     assert_eq!(
         body[..17],
         [
@@ -386,11 +378,6 @@ fn the_work_pane_reproduces_rexomp_0x() {
     );
     assert_eq!(
         lines[29], "←→ choose · ⏎ press · Tab next · / filter tasks · q quit",
-        "{screen}"
-    );
-    // The box runs to the footer, every line at the pane's width.
-    assert!(
-        lines[28].starts_with('╰') && text::width(lines[28]) == 80,
         "{screen}"
     );
 }

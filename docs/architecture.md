@@ -1963,9 +1963,9 @@ Kept from rexomp (Study §5). It is the `views.rexomp_tab` part of the same defi
 - It reproduces rexomp 0.x's Work pane:
   - header `<branch> → <upstream> ↑a ↓b · ↓<behind base> · <PR summary with CI checks>`;
   - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Reinit (`/rx-reinit`, when the worktree's init failed), Wrap, Delete, then the pinned tasks 1–9;
-  - one `Work` box of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
+  - one `Work` panel of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
-- Every part is a built-in source (`rexomp_tab.task`, `rexomp_tab.upstream`, `agent.todo`, `git.commits`, `git.status`, `rexomp_tab.tasks`, `rexomp_tab.pr`, `rexomp_tab.screenshots`) and a panel of the default definition; the box is the generic `sections` widget.
+- Every part is a built-in source (`rexomp_tab.task`, `rexomp_tab.upstream`, `agent.todo`, `git.commits`, `git.status`, `rexomp_tab.tasks`, `rexomp_tab.pr`, `rexomp_tab.screenshots`) and a panel of the default definition; the `Work` panel is the generic `sections` widget.
 - Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it gets an equal share of the height (§13.2).
 - **Refresh**: git sources every 10 s, the todo every 2 s, the PR every 60 s, and the state sources also on `state.changed` (§18.4); transcripts are read incrementally.
   - `git.status` and `rexomp_tab.upstream` share one `git status --porcelain=v2 --branch` per worktree, kept 8 s.

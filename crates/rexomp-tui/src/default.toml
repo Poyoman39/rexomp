@@ -144,7 +144,7 @@ left = [
 when = "true"
 root = { col = ["work_buttons", "work"] }
 
-# Buttons above the box: the editor, the PR, Rebase when the base moved on, then the pinned tasks.
+# Buttons above the sections: the editor, the PR, Rebase when the base moved on, then the pinned tasks.
 [panels.work_buttons]
 widget = "buttons"
 frame = "none"
@@ -167,8 +167,7 @@ button_items = { source = "builtin:rexomp_tab.tasks", filter = "pin != null", ke
 [panels.work]
 title = "Work"
 widget = "sections"
-border = "cyan"
-title_style = "bold light-magenta"
+frame = "rule"
 sections = ["work_task", "work_progress", "work_screenshots", "work_done", "work_changes", "work_tasks"]
 height = { min = 4, fill = true, priority = 1 }
 
