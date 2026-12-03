@@ -15,6 +15,7 @@ pub struct PanelTemplate {
     pub panels: &'static [&'static str],
     pub since: &'static str,
     pub revision: u32,
+    pub overview: bool,
     sample: &'static str,
 }
 
@@ -26,6 +27,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["issues"],
         since: "1.0.0",
         revision: 2,
+        overview: false,
         sample: include_str!("templates/issues.json"),
     },
     PanelTemplate {
@@ -35,6 +37,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
         revision: 1,
+        overview: false,
         sample: include_str!("templates/worktrees.json"),
     },
     PanelTemplate {
@@ -44,6 +47,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["actions"],
         since: "1.0.0-rc.2",
         revision: 2,
+        overview: true,
         sample: include_str!("templates/actions.json"),
     },
     PanelTemplate {
@@ -53,6 +57,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["triggers"],
         since: "1.6.0",
         revision: 3,
+        overview: true,
         sample: include_str!("templates/triggers.json"),
     },
 ];
