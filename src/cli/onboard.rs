@@ -3,6 +3,8 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 
 use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
@@ -56,6 +58,7 @@ impl OnboardCli {
             .unwrap_or_default();
         let settings = get_entries()
             .into_iter()
+            .filter(|(path, ..)| path != "ui.panel_colors")
             .map(|(path, choice, since, simple, description)| Setting {
                 choice,
                 simple,
@@ -79,13 +82,17 @@ impl OnboardCli {
             look: get_look(session),
             step,
         };
-        let mut host = Host {
-            session,
-            ctx,
-            sources,
-            record: !new,
-        };
-        onboarding::run(input, &mut host).map_err(|e| Failure::new(1, format!("onboarding: {e}")))
+        thread::scope(|scope| {
+            let mut host = Host {
+                session,
+                ctx,
+                sources,
+                record: !new,
+                scope,
+            };
+            onboarding::run(input, &mut host)
+        })
+        .map_err(|e| Failure::new(1, format!("onboarding: {e}")))
     }
 
     fn dismiss(session: &Session, console: &mut dyn Console) -> Result<ExitCode, Failure> {
@@ -251,14 +258,15 @@ fn write_read_only(file: &Path, text: &str) -> io::Result<()> {
     fs::set_permissions(file, Permissions::from_mode(0o444))
 }
 
-struct Host<'s, 'c> {
+struct Host<'s, 'c, 't> {
     session: &'s Session,
     ctx: &'s Ctx<'c>,
     sources: Sources,
     record: bool,
+    scope: &'t thread::Scope<'t, 's>,
 }
 
-impl Host<'_, '_> {
+impl Host<'_, '_, '_> {
     fn open_in_editor(&self, file: &Path) -> Result<String, String> {
         Editor::from_config(&self.session.config)?.open(
             file,
@@ -268,7 +276,7 @@ impl Host<'_, '_> {
     }
 }
 
-impl OnboardingHost for Host<'_, '_> {
+impl OnboardingHost for Host<'_, '_, '_> {
     fn set(&mut self, path: &str, raw: &str) -> Result<String, String> {
         let edit = ConfigEdit::new(&self.sources, Scope::Global)
             .ok_or_else(|| "no global config file".to_owned())?;
@@ -277,13 +285,23 @@ impl OnboardingHost for Host<'_, '_> {
             .map_err(|e| e.to_string())
     }
 
-    fn apply_templates(&mut self, names: &[&str]) -> Result<String, String> {
+    fn apply_templates(&mut self, names: &[&str]) -> Receiver<Result<String, String>> {
         let picked = names
             .iter()
             .filter_map(|name| templates::get_template(name))
             .collect::<Vec<_>>();
-        super::dashboard::apply_templates(self.session, self.ctx, &picked, &mut Silent)
-            .map_err(|e| e.message)
+        let session = self.session;
+        let (sender, receiver) = mpsc::channel();
+        self.scope.spawn(move || {
+            let result = session
+                .ctx()
+                .and_then(|ctx| {
+                    super::dashboard::apply_templates(session, &ctx, &picked, &mut Silent)
+                })
+                .map_err(|e| e.message);
+            let _ = sender.send(result);
+        });
+        receiver
     }
 
     fn open_config(&mut self) -> Result<String, String> {

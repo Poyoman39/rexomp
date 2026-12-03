@@ -1,5 +1,7 @@
 use std::io;
 use std::iter;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
 
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -22,7 +24,7 @@ use crate::shell::{drain_events, now_ms, show_pointer};
 use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::{Line, clean, fit, width};
 use crate::theme::{BUTTON_KINDS, Theme, get_preset_index};
-use rexomp_config::{COLOR_THEMES, PANEL_COLORS};
+use rexomp_config::COLOR_THEMES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting {
@@ -52,7 +54,7 @@ pub struct Feature {
 
 pub trait OnboardingHost {
     fn set(&mut self, path: &str, raw: &str) -> Result<String, String>;
-    fn apply_templates(&mut self, names: &[&str]) -> Result<String, String>;
+    fn apply_templates(&mut self, names: &[&str]) -> Receiver<Result<String, String>>;
     fn open_config(&mut self) -> Result<String, String>;
     fn open_defaults(&mut self) -> Result<String, String>;
     fn open_setup(&mut self) -> Result<String, String>;
@@ -124,7 +126,7 @@ pub fn run(input: OnboardingInput, host: &mut dyn OnboardingHost) -> io::Result<
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     terminal.hide_cursor()?;
     let result = wizard.run(&mut terminal, host);
-    wizard.saved_palette.apply();
+    Theme::set_preset(wizard.saved_preset);
     let _ = show_pointer(false);
     let _ = execute!(
         terminal.backend_mut(),
@@ -144,7 +146,7 @@ struct Step {
     rows: fn(&Wizard) -> usize,
     press: fn(&mut Wizard, KeyCode, &mut dyn OnboardingHost) -> Option<Outcome>,
     next: fn(&mut Wizard, &mut dyn OnboardingHost) -> Option<Outcome>,
-    moved: fn(&mut Wizard),
+    continue_row: fn(&Wizard) -> Option<usize>,
     start: fn(&Wizard) -> usize,
     draw: fn(&mut Wizard, Rect, &mut Buffer, u64),
 }
@@ -163,7 +165,7 @@ const STEPS: [Step; 3] = [
         rows: |wizard| wizard.get_shown_settings().len() + usize::from(!wizard.settings.is_empty()),
         press: Wizard::press_settings,
         next: Wizard::advance,
-        moved: |_| {},
+        continue_row: |wizard| Some(wizard.get_shown_settings().len()),
         start: |_| 0,
         draw: Wizard::draw_settings,
     },
@@ -174,25 +176,25 @@ const STEPS: [Step; 3] = [
         rows: |wizard| wizard.templates.len(),
         press: Wizard::press_templates,
         next: Wizard::apply_templates,
-        moved: |_| {},
+        continue_row: |_| None,
         start: |_| 0,
         draw: Wizard::draw_templates,
     },
     Step {
         name: "theme",
         title: "Color theme",
-        footer: |_| "↑↓ move · ␣ toggle · ⏎ save · ←→ step · s skip all · q later",
+        footer: |_| "↑↓ move · ␣ ⏎ select · ←→ step · s skip all · q later",
         rows: |wizard| {
             if wizard.theme_settings.is_empty() {
                 0
             } else {
-                STYLE_ROW + 2
+                CONTINUE_ROW + 1
             }
         },
         press: Wizard::press_theme,
         next: Wizard::save_theme,
-        moved: Wizard::follow_theme_cursor,
-        start: |wizard| wizard.saved_palette.preset,
+        continue_row: |_| Some(CONTINUE_ROW),
+        start: |wizard| wizard.saved_preset,
         draw: Wizard::draw_theme,
     },
 ];
@@ -205,6 +207,18 @@ const ADVANCED_FOOTER: &str = "↑↓ move · ⏎ change · a simple · c config
 
 const CONTINUE: &str = "Continue";
 
+const FINISH: &str = "Save and finish";
+
+const TRACK_TITLE: &str = " rexomp setup";
+
+const TRACK_SEPARATOR: &str = " › ";
+
+const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+const SPINNER_TICK_MS: u64 = 80;
+
+const APPLYING: &str = "Pistache is applying templates: checking dashboard sources…";
+
 const SETTINGS_BUTTONS: [(&str, &str, Action); 2] = [
     ("c", "Open config", Action::OpenConfig),
     ("d", "Open defaults", Action::OpenDefaults),
@@ -216,34 +230,15 @@ enum Action {
     OpenConfig,
     OpenDefaults,
     OpenSetup,
+    Show(usize),
+    Row(usize),
 }
 
-const THEME_KEYS: [&str; 3] = ["ui.color_theme", "ui.panel_colors", "ui.button_style"];
+const THEME_KEYS: [&str; 2] = ["ui.color_theme", "ui.button_style"];
 
-const RAINBOW_ROW: usize = COLOR_THEMES.len();
+const STYLE_ROW: usize = COLOR_THEMES.len();
 
-const STYLE_ROW: usize = RAINBOW_ROW + 1;
-
-fn get_next_style(style: ButtonStyle) -> ButtonStyle {
-    let index = ButtonStyle::ALL
-        .iter()
-        .position(|each| *each == style)
-        .unwrap_or(0);
-    ButtonStyle::ALL[(index + 1) % ButtonStyle::ALL.len()]
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Palette {
-    preset: usize,
-    rainbow: bool,
-}
-
-impl Palette {
-    fn apply(self) {
-        Theme::set_preset(self.preset);
-        Theme::set_rainbow(self.rainbow);
-    }
-}
+const CONTINUE_ROW: usize = STYLE_ROW + ButtonStyle::ALL.len();
 
 fn build_setup_labels(year: i16) -> [String; 3] {
     let last = year - 1;
@@ -254,24 +249,65 @@ fn build_setup_labels(year: i16) -> [String; 3] {
     ]
 }
 
-fn get_palette(settings: &[Setting]) -> Palette {
-    let get_value = |path: &str| {
+fn get_preset(settings: &[Setting]) -> usize {
+    get_preset_index(
         settings
             .iter()
-            .find(|setting| setting.path == path)
-            .and_then(|setting| setting.current.as_deref())
-    };
-    Palette {
-        preset: get_preset_index(get_value(THEME_KEYS[0])),
-        rainbow: get_value(THEME_KEYS[1]) == Some(PANEL_COLORS[1]),
-    }
+            .find(|setting| setting.path == THEME_KEYS[0])
+            .and_then(|setting| setting.current.as_deref()),
+    )
 }
 
-fn get_left_width(lines: &[Line], area: Rect) -> u16 {
-    u16::try_from(lines.iter().map(Line::width).max().unwrap_or(0))
-        .unwrap_or(u16::MAX)
-        .clamp(24, 40)
-        .min(area.width)
+fn get_left_width(lines: &[(Option<usize>, Line)], area: Rect) -> u16 {
+    u16::try_from(
+        lines
+            .iter()
+            .map(|(_, line)| line.width())
+            .max()
+            .unwrap_or(0),
+    )
+    .unwrap_or(u16::MAX)
+    .clamp(24, 40)
+    .min(area.width)
+}
+
+fn split_bar(area: Rect) -> (Rect, Rect) {
+    let height = button::HEIGHT.min(area.height);
+    (
+        Rect {
+            height: area.height.saturating_sub(button::HEIGHT + 1),
+            ..area
+        },
+        Rect {
+            y: area.bottom() - height,
+            height,
+            ..area
+        },
+    )
+}
+
+fn to_radio(row: usize, cursor: usize, chosen: bool, name: &str) -> (Option<usize>, Line) {
+    (
+        Some(row),
+        Line {
+            spans: vec![
+                to_marker(row == cursor),
+                (
+                    format!("{} {name}", if chosen { "●" } else { "○" }),
+                    Style::default(),
+                ),
+            ],
+        },
+    )
+}
+
+fn to_heading(text: &str) -> (Option<usize>, Line) {
+    (
+        None,
+        Line {
+            spans: vec![(text.to_owned(), Theme::dim())],
+        },
+    )
 }
 
 struct Preview {
@@ -301,9 +337,10 @@ struct Wizard {
     current: String,
     mode: Mode,
     theme_settings: Vec<Setting>,
-    palette: Palette,
-    saved_palette: Palette,
+    preset: usize,
+    saved_preset: usize,
     setup_labels: [String; 3],
+    applying: Option<Receiver<Result<String, String>>>,
 }
 
 enum Mode {
@@ -395,12 +432,8 @@ fn get_offset(cursor: usize, height: u16) -> usize {
     (cursor + 1).saturating_sub(usize::from(height))
 }
 
-fn draw_rows(lines: impl Iterator<Item = Line>, offset: usize, area: Rect, buf: &mut Buffer) {
-    lines
-        .skip(offset)
-        .take(usize::from(area.height))
-        .zip(area.y..)
-        .for_each(|(line, y)| line.draw(buf, area.x, y, area.width, Style::default()));
+fn to_columns(text: &str) -> u16 {
+    u16::try_from(width(text)).unwrap_or(u16::MAX)
 }
 
 fn to_marker(selected: bool) -> (String, Style) {
@@ -433,7 +466,7 @@ impl Wizard {
         let (new_settings, other_settings): (Vec<Setting>, Vec<Setting>) = plain_settings
             .into_iter()
             .partition(|setting| is_fresh(&setting.since));
-        let palette = get_palette(&theme_settings);
+        let preset = get_preset(&theme_settings);
         let (new_templates, other_templates): (Vec<_>, Vec<_>) = input
             .templates
             .into_iter()
@@ -463,9 +496,10 @@ impl Wizard {
             mode: get_mode(input.seen, &input.current),
             current: input.current,
             theme_settings,
-            palette,
-            saved_palette: palette,
+            preset,
+            saved_preset: preset,
             setup_labels: build_setup_labels(jiff::ZonedDateTime::now().date().year()),
+            applying: None,
         };
         let step = input
             .step
@@ -513,15 +547,15 @@ impl Wizard {
             KeyCode::Char('q') | KeyCode::Esc => Some(Outcome::Later),
             KeyCode::Up => {
                 self.cursor = self.cursor.saturating_sub(1);
-                (step.moved)(self);
                 None
             }
             KeyCode::Down => {
                 self.cursor = (self.cursor + 1).min((step.rows)(self).saturating_sub(1));
-                (step.moved)(self);
                 None
             }
-            KeyCode::Right | KeyCode::Tab => (step.next)(self, host),
+            KeyCode::Right | KeyCode::Tab => {
+                self.has_next().then(|| (step.next)(self, host)).flatten()
+            }
             KeyCode::Left | KeyCode::BackTab => {
                 self.show_previous();
                 None
@@ -536,10 +570,21 @@ impl Wizard {
             .take(self.step)
             .rposition(|step| (step.rows)(self) > 0)
         {
-            self.step = previous;
-            self.cursor = self.get_start_cursor();
-            self.preview = None;
+            self.show_step(previous);
         }
+    }
+
+    fn has_next(&self) -> bool {
+        STEPS
+            .iter()
+            .skip(self.step + 1)
+            .any(|step| (step.rows)(self) > 0)
+    }
+
+    fn show_step(&mut self, index: usize) {
+        self.step = index;
+        self.cursor = self.get_start_cursor();
+        self.preview = None;
     }
 
     fn press_input(&mut self, key: KeyCode, host: &mut dyn OnboardingHost) {
@@ -624,6 +669,16 @@ impl Wizard {
                 self.status = Some(host.open_setup());
                 None
             }
+            Action::Show(index) => {
+                self.show_step(index);
+                None
+            }
+            Action::Row(row) => {
+                self.cursor = row;
+                STEPS
+                    .get(self.step)
+                    .and_then(|step| (step.press)(self, KeyCode::Char(' '), host))
+            }
         }
     }
 
@@ -665,35 +720,43 @@ impl Wizard {
         if names.is_empty() {
             return self.advance(host);
         }
-        let result = host.apply_templates(&names);
-        let applied = result.is_ok();
-        self.status = Some(result);
-        if applied { self.advance(host) } else { None }
+        if self.applying.is_none() {
+            self.applying = Some(host.apply_templates(&names));
+            self.status = None;
+        }
+        self.leave(host)
     }
 
-    fn follow_theme_cursor(&mut self) {
-        if self.cursor < RAINBOW_ROW {
-            self.palette = Palette {
-                preset: self.cursor,
-                ..self.palette
-            };
-            self.palette.apply();
+    fn receive_apply(&mut self, host: &mut dyn OnboardingHost, closing: Option<Outcome>) {
+        let received = self
+            .applying
+            .as_ref()
+            .and_then(|receiver| match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(
+                    "the templates apply stopped without a result".to_owned(),
+                )),
+            });
+        if let Some(result) = received {
+            self.applying = None;
+            if result.is_ok() && !matches!(closing, Some(Outcome::Finished | Outcome::Skipped)) {
+                self.mark_done("templates", host);
+            }
+            self.status = Some(result);
         }
     }
 
     fn press_theme(&mut self, key: KeyCode, host: &mut dyn OnboardingHost) -> Option<Outcome> {
         match key {
-            KeyCode::Char(' ') if self.cursor == RAINBOW_ROW => {
-                self.palette = Palette {
-                    rainbow: !self.palette.rainbow,
-                    ..self.palette
-                };
-                self.palette.apply();
+            KeyCode::Char(' ') | KeyCode::Enter if self.cursor < STYLE_ROW => {
+                self.preset = self.cursor;
+                Theme::set_preset(self.preset);
                 None
             }
-            KeyCode::Char(' ') if self.cursor == STYLE_ROW => {
+            KeyCode::Char(' ') | KeyCode::Enter if self.cursor < CONTINUE_ROW => {
                 self.look = Look {
-                    style: get_next_style(self.look.style),
+                    style: ButtonStyle::ALL[self.cursor - STYLE_ROW],
                     ..self.look
                 };
                 None
@@ -704,11 +767,7 @@ impl Wizard {
     }
 
     fn save_theme(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
-        let values = [
-            COLOR_THEMES[self.palette.preset],
-            PANEL_COLORS[usize::from(self.palette.rainbow)],
-            self.look.style.name(),
-        ];
+        let values = [COLOR_THEMES[self.preset], self.look.style.name()];
         let results: Vec<Result<String, String>> = THEME_KEYS
             .iter()
             .zip(values)
@@ -717,12 +776,12 @@ impl Wizard {
         let saved = results.iter().all(Result::is_ok);
         self.status = results.into_iter().find(Result::is_err).or_else(|| {
             Some(Ok(format!(
-                "color theme {} · panel colors {} · button style {}",
-                values[0], values[1], values[2]
+                "color theme {} · button style {}",
+                values[0], values[1]
             )))
         });
         if saved {
-            self.saved_palette = self.palette;
+            self.saved_preset = self.preset;
             self.advance(host)
         } else {
             None
@@ -740,10 +799,18 @@ impl Wizard {
 
     fn advance(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
         let name = STEPS.get(self.step)?.name;
+        self.mark_done(name, host);
+        self.leave(host)
+    }
+
+    fn mark_done(&mut self, name: &str, host: &mut dyn OnboardingHost) {
         host.mark_done(name);
         if !self.has_done(name) {
             self.done.push(name.to_owned());
         }
+    }
+
+    fn leave(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
         self.step = self.get_next_step(self.step + 1);
         self.cursor = self.get_start_cursor();
         self.preview = None;
@@ -758,32 +825,44 @@ impl Wizard {
         terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
         host: &mut dyn OnboardingHost,
     ) -> io::Result<Outcome> {
+        let mut closing = None;
         loop {
+            self.receive_apply(host, closing);
+            if let Some(outcome) = closing.filter(|_| self.applying.is_none()) {
+                return Ok(outcome);
+            }
             terminal.draw(|frame| self.render(frame.area(), frame.buffer_mut(), now_ms()))?;
             if let Some(over) = self.track_pointer() {
                 let _ = show_pointer(over);
             }
-            match event::read()? {
-                Event::Key(key) if key.kind == KeyEventKind::Press => {
-                    if key.modifiers.contains(KeyModifiers::CONTROL)
-                        && key.code == KeyCode::Char('c')
-                    {
-                        return Ok(Outcome::Later);
-                    }
-                    if let Some(outcome) = self.press(key.code, host) {
-                        return Ok(outcome);
-                    }
-                }
-                Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved => {
-                    self.move_pointer(mouse.column, mouse.row);
-                }
-                Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                    if let Some(outcome) = self.click(mouse.column, mouse.row, host) {
-                        return Ok(outcome);
-                    }
-                }
-                _ => {}
+            if self.applying.is_some() && !event::poll(Duration::from_millis(SPINNER_TICK_MS))? {
+                continue;
             }
+            let received = event::read()?;
+            if closing.is_none() {
+                closing = self.handle(received, host);
+            }
+        }
+    }
+
+    fn handle(&mut self, received: Event, host: &mut dyn OnboardingHost) -> Option<Outcome> {
+        match received {
+            Event::Key(key)
+                if key.kind == KeyEventKind::Press
+                    && key.modifiers.contains(KeyModifiers::CONTROL)
+                    && key.code == KeyCode::Char('c') =>
+            {
+                Some(Outcome::Later)
+            }
+            Event::Key(key) if key.kind == KeyEventKind::Press => self.press(key.code, host),
+            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved => {
+                self.move_pointer(mouse.column, mouse.row);
+                None
+            }
+            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+                self.click(mouse.column, mouse.row, host)
+            }
+            _ => None,
         }
     }
 
@@ -876,7 +955,10 @@ impl Wizard {
     }
 
     fn render(&mut self, screen: Rect, buf: &mut Buffer, now: u64) {
-        let Some(step) = STEPS.get(self.step) else {
+        let Some(step) = STEPS
+            .get(self.step)
+            .or_else(|| self.applying.as_ref().and(STEPS.last()))
+        else {
             return;
         };
         let offset = self.draw_title(screen, buf) + 1;
@@ -887,15 +969,16 @@ impl Wizard {
         };
         let bottom = area.y + area.height;
         let track = Line {
-            spans: iter::once((" rexomp setup".to_owned(), Theme::title()))
+            spans: iter::once((TRACK_TITLE.to_owned(), Theme::title()))
                 .chain(STEPS.iter().enumerate().flat_map(|(index, each)| {
                     [
-                        (" › ".to_owned(), Theme::dim()),
+                        (TRACK_SEPARATOR.to_owned(), Theme::dim()),
                         (each.name.to_owned(), self.get_track_style(index, each)),
                     ]
                 }))
                 .collect(),
         };
+        let crumbs = self.get_track_areas(area, track.width() <= usize::from(area.width));
         let heading = Line {
             spans: vec![(format!(" {}", step.title), Theme::title())],
         };
@@ -909,17 +992,7 @@ impl Wizard {
                 })
                 .collect(),
         };
-        let footer = Line {
-            spans: vec![(
-                format!(
-                    " {}",
-                    self.input
-                        .as_ref()
-                        .map_or((step.footer)(self), |_| INPUT_FOOTER)
-                ),
-                Theme::dim(),
-            )],
-        };
+        let footer = self.get_footer(step, now);
         [(track, area.y), (heading, area.y + 2)]
             .into_iter()
             .chain([
@@ -934,17 +1007,71 @@ impl Wizard {
             area.width.saturating_sub(2),
             area.height.saturating_sub(7),
         );
-        self.button_areas.clear();
+        self.button_areas = crumbs;
         (step.draw)(self, body, buf, now);
+        self.draw_continue(body, step, buf);
     }
 
-    fn draw_continue(&mut self, area: Rect, y: u16, selected: bool, buf: &mut Buffer) -> u16 {
+    fn get_track_areas(&self, area: Rect, fits: bool) -> Vec<(Rect, Action)> {
+        STEPS
+            .iter()
+            .enumerate()
+            .scan(
+                area.x.saturating_add(to_columns(TRACK_TITLE)),
+                |x, (index, each)| {
+                    let start = x.saturating_add(to_columns(TRACK_SEPARATOR));
+                    *x = start.saturating_add(to_columns(each.name));
+                    Some((index, each, Rect::new(start, area.y, *x - start, 1)))
+                },
+            )
+            .filter(|(index, each, rect)| {
+                *index != self.step
+                    && (each.rows)(self) > 0
+                    && area.height > 0
+                    && (fits || rect.right() < area.right())
+            })
+            .map(|(index, _, rect)| (rect, Action::Show(index)))
+            .collect()
+    }
+
+    fn get_footer(&self, step: &Step, now: u64) -> Line {
+        let frame = usize::try_from(now / SPINNER_TICK_MS).unwrap_or(0) % SPINNER.len();
+        Line {
+            spans: if self.applying.is_some() {
+                vec![
+                    (format!(" {} ", SPINNER[frame]), Theme::key()),
+                    (APPLYING.to_owned(), Theme::dim()),
+                ]
+            } else {
+                vec![(
+                    format!(
+                        " {}",
+                        self.input
+                            .as_ref()
+                            .map_or((step.footer)(self), |_| INPUT_FOOTER)
+                    ),
+                    Theme::dim(),
+                )]
+            },
+        }
+    }
+
+    fn get_continue_label(&self) -> &'static str {
+        if self.has_next() { CONTINUE } else { FINISH }
+    }
+
+    fn draw_continue(&mut self, body: Rect, step: &Step, buf: &mut Buffer) {
+        let (_, bar) = split_bar(body);
+        let label = self.get_continue_label();
         let face = Face {
             key: "Enter",
-            label: CONTINUE,
-            kind: Theme::button_kind("start").unwrap_or(BUTTON_KINDS[0].1),
+            label,
+            kind: Theme::button_kind(if label == FINISH { "finish" } else { "start" })
+                .unwrap_or(BUTTON_KINDS[0].1),
         };
-        self.draw_button(area, (area.x, y), face, selected, Action::Continue, buf)
+        let selected = (step.continue_row)(self) == Some(self.cursor);
+        let x = bar.right().saturating_sub(button::width(label));
+        self.draw_button(bar, (x, bar.y), face, selected, Action::Continue, buf);
     }
 
     fn draw_button(
@@ -957,7 +1084,7 @@ impl Wizard {
         buf: &mut Buffer,
     ) -> u16 {
         let rect = Rect::new(x, y, button::width(face.label), button::HEIGHT);
-        if rect.right() > area.right() || rect.bottom() > area.bottom() {
+        if area.intersection(rect) != rect {
             return x;
         }
         let state = State {
@@ -968,6 +1095,32 @@ impl Wizard {
         button::draw(buf, rect, &face, self.look, state);
         self.button_areas.push((rect, action));
         rect.right() + 1
+    }
+
+    fn draw_list(
+        &mut self,
+        lines: Vec<(Option<usize>, Line)>,
+        area: Rect,
+        buf: &mut Buffer,
+    ) -> u16 {
+        let at = lines
+            .iter()
+            .position(|(row, _)| *row == Some(self.cursor))
+            .unwrap_or(lines.len().saturating_sub(1));
+        let shown = lines.len().min(usize::from(area.height));
+        lines
+            .into_iter()
+            .skip(get_offset(at, area.height))
+            .take(usize::from(area.height))
+            .zip(area.y..)
+            .for_each(|((row, line), y)| {
+                line.draw(buf, area.x, y, area.width, Style::default());
+                if let Some(row) = row {
+                    self.button_areas
+                        .push((Rect::new(area.x, y, area.width, 1), Action::Row(row)));
+                }
+            });
+        u16::try_from(shown).unwrap_or(area.height)
     }
 
     fn get_setting_line(&self, row: usize, index: usize, setting: &Setting, column: usize) -> Line {
@@ -1003,7 +1156,8 @@ impl Wizard {
         }
     }
 
-    fn draw_settings(&mut self, area: Rect, buf: &mut Buffer, _now: u64) {
+    fn draw_settings(&mut self, body: Rect, buf: &mut Buffer, _now: u64) {
+        let (area, bar) = split_bar(body);
         let shown = self.get_shown_settings();
         let column = shown
             .iter()
@@ -1011,43 +1165,42 @@ impl Wizard {
             .max()
             .unwrap_or(0)
             .min(usize::from(area.width) / 2);
-        let next = shown.len();
-        let lines: Vec<Line> = shown
+        let lines: Vec<(Option<usize>, Line)> = shown
             .iter()
             .enumerate()
-            .map(|(row, (index, setting))| self.get_setting_line(row, *index, setting, column))
+            .map(|(row, (index, setting))| {
+                (
+                    Some(row),
+                    self.get_setting_line(row, *index, setting, column),
+                )
+            })
             .collect();
         let selected = shown.get(self.cursor).map(|(index, _)| *index);
         let list = Rect {
-            height: area
-                .height
-                .saturating_sub(HELP_ROWS)
-                .saturating_sub(button::HEIGHT * 2),
+            height: area.height.saturating_sub(HELP_ROWS),
             ..area
         };
-        draw_rows(
-            lines.into_iter(),
-            get_offset(self.cursor.min(next.saturating_sub(1)), list.height),
-            list,
-            buf,
-        );
-        let rows = u16::try_from(next).map_or(list.height, |rows| rows.min(list.height));
-        let button_y = list.y + rows + HELP_ROWS;
-        let after_continue = self.draw_continue(area, button_y, self.cursor == next, buf);
-        SETTINGS_BUTTONS
+        let rows = self.draw_list(lines, list, buf);
+        let buttons = Rect {
+            width: bar
+                .width
+                .saturating_sub(button::width(self.get_continue_label()) + 1),
+            ..bar
+        };
+        let after = SETTINGS_BUTTONS
             .iter()
-            .fold(after_continue, |x, (key, label, action)| {
+            .fold(buttons.x, |x, (key, label, action)| {
                 let face = Face {
                     key,
                     label,
                     kind: Theme::button_kind("editor").unwrap_or(BUTTON_KINDS[0].1),
                 };
-                self.draw_button(area, (x, button_y), face, false, *action, buf)
+                self.draw_button(buttons, (x, buttons.y), face, false, *action, buf)
             });
         let label = self
             .setup_labels
             .iter()
-            .find(|label| button::width(label) <= area.width)
+            .find(|label| button::width(label) <= buttons.right().saturating_sub(after))
             .or(self.setup_labels.last())
             .cloned()
             .unwrap_or_default();
@@ -1057,8 +1210,8 @@ impl Wizard {
             kind: Theme::button_kind("start").unwrap_or(BUTTON_KINDS[0].1),
         };
         self.draw_button(
-            area,
-            (area.x, button_y + button::HEIGHT),
+            buttons,
+            (after, buttons.y),
             face,
             false,
             Action::OpenSetup,
@@ -1073,7 +1226,7 @@ impl Wizard {
         };
         iter::once(setting.description.as_str())
             .chain(values.as_deref())
-            .zip(list.y + rows + 1..button_y)
+            .zip(list.y + rows + 1..list.y + rows + HELP_ROWS)
             .for_each(|(text, y)| {
                 Line {
                     spans: vec![(format!("  {text}"), Theme::dim())],
@@ -1082,103 +1235,76 @@ impl Wizard {
             });
     }
 
-    fn draw_templates(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
-        let lines: Vec<Line> = self
+    fn draw_templates(&mut self, body: Rect, buf: &mut Buffer, now: u64) {
+        let (area, _) = split_bar(body);
+        let lines: Vec<(Option<usize>, Line)> = self
             .templates
             .iter()
             .zip(&self.picked)
             .enumerate()
-            .map(|(index, (template, picked))| Line {
-                spans: iter::once(to_marker(index == self.cursor))
-                    .chain(to_tag(index, self.new_template_count))
-                    .chain(iter::once((
-                        format!("[{}] {}", if *picked { "x" } else { " " }, template.name),
-                        Style::default(),
-                    )))
-                    .chain(
-                        self.installed
-                            .iter()
-                            .any(|name| name == template.name)
-                            .then(|| ("  installed".to_owned(), Theme::dim())),
-                    )
-                    .collect(),
+            .map(|(index, (template, picked))| {
+                (
+                    Some(index),
+                    Line {
+                        spans: iter::once(to_marker(index == self.cursor))
+                            .chain(to_tag(index, self.new_template_count))
+                            .chain(iter::once((
+                                format!("[{}] {}", if *picked { "x" } else { " " }, template.name),
+                                Style::default(),
+                            )))
+                            .chain(
+                                self.installed
+                                    .iter()
+                                    .any(|name| name == template.name)
+                                    .then(|| ("  installed".to_owned(), Theme::dim())),
+                            )
+                            .collect(),
+                    },
+                )
             })
             .collect();
         let left = get_left_width(&lines, area);
-        let list = Rect {
-            width: left,
-            height: area.height.saturating_sub(button::HEIGHT + 1),
-            ..area
-        };
-        let shown = u16::try_from(lines.len()).map_or(list.height, |rows| rows.min(list.height));
-        draw_rows(
-            lines.into_iter(),
-            get_offset(self.cursor, list.height),
-            list,
+        self.draw_list(
+            lines,
+            Rect {
+                width: left,
+                ..area
+            },
             buf,
         );
-        self.draw_continue(area, list.y + shown + 1, false, buf);
         let template = self.templates.get(self.cursor).copied();
         let caption = template.map_or("", |template| template.description);
         self.draw_side(area, left, template, caption, buf, now);
     }
 
-    fn draw_theme(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
-        let lines: Vec<Line> = COLOR_THEMES
-            .iter()
-            .enumerate()
-            .map(|(index, name)| Line {
-                spans: vec![
-                    to_marker(index == self.cursor),
-                    (
-                        format!(
-                            "{} {name}",
-                            if index == self.palette.preset {
-                                "●"
-                            } else {
-                                "○"
-                            }
-                        ),
-                        Style::default(),
-                    ),
-                ],
-            })
-            .chain(iter::once(Line {
-                spans: vec![
-                    to_marker(self.cursor == RAINBOW_ROW),
-                    (
-                        format!(
-                            "panel colors  {}",
-                            PANEL_COLORS[usize::from(self.palette.rainbow)]
-                        ),
-                        Style::default(),
-                    ),
-                ],
-            }))
-            .chain(iter::once(Line {
-                spans: vec![
-                    to_marker(self.cursor == STYLE_ROW),
-                    (
-                        format!("button style  {}", self.look.style.name()),
-                        Style::default(),
-                    ),
-                ],
+    fn draw_theme(&mut self, body: Rect, buf: &mut Buffer, now: u64) {
+        let (area, _) = split_bar(body);
+        let lines: Vec<(Option<usize>, Line)> = iter::once(to_heading("Colors"))
+            .chain(
+                COLOR_THEMES
+                    .iter()
+                    .enumerate()
+                    .map(|(row, name)| to_radio(row, self.cursor, row == self.preset, name)),
+            )
+            .chain(iter::once(to_heading("Buttons")))
+            .chain(ButtonStyle::ALL.iter().enumerate().map(|(index, style)| {
+                to_radio(
+                    STYLE_ROW + index,
+                    self.cursor,
+                    *style == self.look.style,
+                    style.name(),
+                )
             }))
             .collect();
         let left = get_left_width(&lines, area);
-        let list = Rect {
-            width: left,
-            height: area.height.saturating_sub(button::HEIGHT + 1),
-            ..area
-        };
-        let shown = u16::try_from(lines.len()).map_or(list.height, |rows| rows.min(list.height));
-        draw_rows(
-            lines.into_iter(),
-            get_offset(self.cursor.min(STYLE_ROW), list.height),
-            list,
+        self.draw_list(
+            lines,
+            Rect {
+                width: left,
+                ..area
+            },
             buf,
         );
-        self.draw_continue(area, list.y + shown + 1, self.cursor == STYLE_ROW + 1, buf);
         let template = self.get_theme_template();
         self.draw_side(area, left, template, "Preview on sample data", buf, now);
     }
