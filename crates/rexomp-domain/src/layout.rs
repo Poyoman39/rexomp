@@ -314,7 +314,7 @@ impl Layout {
     pub const DEFAULT_AGENT_COLUMN_PERCENT: u8 = 18;
     const MAX_AGENT_COLUMN_PERCENT: u8 = 50;
     const MIN_AGENT_COLUMNS: u16 = 30;
-    const TOP_BELOW_COLUMNS: u16 = 200;
+    const TOP_BELOW_COLUMNS: u16 = 240;
     const STRIP_ROWS: u16 = 6;
     const MAX_STRIP_PERCENT: u8 = 50;
     const REX_DEFAULT_ROWS: u16 = 24;

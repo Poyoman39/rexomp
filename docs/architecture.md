@@ -1052,7 +1052,7 @@ icons = true
 screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
 subagent_pane_percent = 18      # agent column width, % of the tab (10–50); never under 30 columns
-subagent_layout = "auto"        # column | top (a strip above the agent pane) | auto: top under 200 columns
+subagent_layout = "auto"        # column | top (a strip above the agent pane) | auto: top under 240 columns
 
 [editor]
 # command = "/Applications/Zed.app/Contents/MacOS/cli"   # run directly (no shell, so no aliases);
@@ -1239,7 +1239,7 @@ impl Layout {                                  // times are Unix ms from the `Cl
     pub fn plan_equalize(v: &RexView, panes: &[Pane], anchor: &str, fit: Fit) -> Vec<LayoutOp>;
     pub fn fit_agent_column_percent(configured: u8, tab_columns: Option<u16>) -> u8; // ≥ 30 columns, ≤ 50%
     pub fn fit_strip_percent(tab_rows: Option<u16>) -> u8; // ≈ 6 rows, ≤ 50%; unknown rows count as Rex's 24
-    pub fn fit_arrangement(configured: SubagentLayout, tab_columns: Option<u16>) -> Arrangement; // auto: top under 200 columns, else or unknown column
+    pub fn fit_arrangement(configured: SubagentLayout, tab_columns: Option<u16>) -> Arrangement; // auto: top under 240 columns, else or unknown column
     pub fn arrangement(v: &RexView, panes: &[Pane], anchor: &str, wanted: Arrangement) -> Arrangement; // the anchor's L panes keep theirs, else its Stack panes
     pub fn column(kind: PaneKind, arrangement: Arrangement) -> Option<Column>;
     pub fn plan_band(v: &RexView, panes: &[Pane], anchor: &str) -> Result<Vec<LayoutOp>, PlanError>;
@@ -1252,7 +1252,7 @@ impl Layout {                                  // times are Unix ms from the `Cl
 
 A tab is laid out as `[ stack / anchor | agent column | command column | right area (band on top, column R below) ]`. The band keeps the full height; subagent views and the onboarding pane (column L) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. Service panes (column Command: Work pane Tasks, the dashboard's tasks, an agent's named bash calls through `rexomp term`) stack top to bottom in their own full-height column, right of the agent column (of the anchor without one) and left of the right area. The omp extension blocks an agent's own `rex split` bash calls and points it to a named bash call, which becomes a service pane in that column, so a command never stacks under the agent. Ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`) stack in the anchor's own column, above it (Stack): the anchor keeps half of that column's height and they share the other half equally; without them the anchor keeps the full height. The executor measures the tab once per open, equalize or plan: the anchor's columns and rows (`rex block call size`) over its width and height fractions in `session.view`; when that fails, the configured percent applies.
 
-`ui.subagent_layout` picks that arrangement: `column` (the layout just described), `top`, or `auto` (default): `top` when the tab is under 200 columns, `column` when it is wider or its width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor; that size counts as unknown for the arrangement, the column width and the strip height. In `top`, subagent views (column L) sit side by side in a strip about 6 rows high (`ceil(600 / tab rows)` percent, at most 50%; 24 rows when unknown) directly above the anchor, spanning its width: `[ strip / anchor / stack | command column | right area ]`. Ask panes then stack below the anchor, in its column under the strip: the anchor keeps half of the height under the strip and they share the other half. The onboarding pane joins column R with the init, under the band, which keeps the full height on the right. The choice is made for an anchor without L or Stack panes only: once it has some, their place (L panes above the anchor or right of it, else Stack panes above or below it) wins, so a resize or a config change never moves panes; it applies when they are all closed. Equalize measures again, so the column and the strip get their real size once the tab is shown.
+`ui.subagent_layout` picks that arrangement: `column` (the layout just described), `top`, or `auto` (default): `top` when the tab is under 240 columns, `column` when it is wider or its width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor; that size counts as unknown for the arrangement, the column width and the strip height. In `top`, subagent views (column L) sit side by side in a strip about 6 rows high (`ceil(600 / tab rows)` percent, at most 50%; 24 rows when unknown) directly above the anchor, spanning its width: `[ strip / anchor / stack | command column | right area ]`. Ask panes then stack below the anchor, in its column under the strip: the anchor keeps half of the height under the strip and they share the other half. The onboa…
 
 1. **Agent reuse**, only for `kind=agent`:
    - Same key, block alive and running → `Noop`.

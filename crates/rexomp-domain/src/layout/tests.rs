@@ -653,10 +653,10 @@ fn the_agent_column_widens_to_30_columns_up_to_half_the_tab() {
 }
 
 #[test]
-fn auto_puts_subagents_above_the_anchor_in_tabs_under_200_columns() {
+fn auto_puts_subagents_above_the_anchor_in_tabs_under_240_columns() {
     let auto = |columns| Layout::fit_arrangement(SubagentLayout::Auto, columns);
-    assert_eq!(auto(Some(199)), Arrangement::Top);
-    assert_eq!(auto(Some(200)), Arrangement::Column);
+    assert_eq!(auto(Some(239)), Arrangement::Top);
+    assert_eq!(auto(Some(240)), Arrangement::Column);
     assert_eq!(auto(None), Arrangement::Column);
     assert_eq!(
         Layout::fit_arrangement(SubagentLayout::Column, Some(80)),

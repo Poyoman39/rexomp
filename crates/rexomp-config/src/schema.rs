@@ -399,7 +399,7 @@ pub(crate) const ROOT: Fields = &[
                 Kind::Enum(&["auto", "column", "top"]),
                 V1_5_0,
                 true,
-                "Where subagent panes open: a column beside the agent pane, a strip above it, or auto (the strip in tabs under 200 columns); defaults to auto.",
+                "Where subagent panes open: a column beside the agent pane, a strip above it, or auto (the strip in tabs under 240 columns); defaults to auto.",
             ),
         ]),
         RC1,
