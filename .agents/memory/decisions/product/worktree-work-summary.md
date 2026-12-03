@@ -1,6 +1,6 @@
 # Work summary in worktree tabs
 
-Decided for rexomp 1.0: each rexompTab has a Work pane (`ui.work_band`) with the Task, Progress (the agent's todo), Screenshots, Done (commits), In progress (uncommitted files) and Tasks sections, and the buttons Open in <editor> (`e`, `editor.command`), Open PR or Create PR (`p`), Address review (`r`), Rebase (`b`), Reinit (`i`), Wrap (`w`) and Delete (`d`). Selecting a changed file opens it in the editor.
+Decided for rexomp 1.0: each rexompTab has a Work pane (`ui.work_band`) with the Task, Progress (the agent's todo), Screenshots, Done (commits), In progress (uncommitted files) and Tasks sections, and the buttons Open in <editor> (`e`, `editor.command`), Open PR or Create PR (`p`), Address review (`r`), Rebase (`b`), Reinit (`i`), Wrap (`w`) and Delete (`d`). Selecting a changed file opens it in the editor. Its git data refreshes every 10 s, the todo every 2 s and the PR every 60 s; the parts read from the state also refresh when the state changes.
 
 ## Superseded: rexomp 0.x
 

@@ -250,7 +250,9 @@ This section is normative. Each other section names its degraded mode against it
    - **Writes are queue-only** (OQ-4, decided). Clients never commit state themselves, whether the core is up or down.
      - A client appends each state change as an **intent**: an op file in `intents/`, written tmp + `fsync` + `link()`. Files are append-only and never overwritten.
      - The command returns as soon as the intent is on disk.
-     - If the core is reachable, the client also sends `intents.kick` (50 ms connect timeout, no reply awaited), so the core applies the intent within milliseconds. Otherwise the core's watch on `intents/` picks it up when it is back.
+     - If the core is reachable, the client also sends `intents.kick`, so the core applies the intent within milliseconds. Otherwise the core's watch on `intents/` picks it up when it is back.
+       - The kick connects, writes the notification with a 50 ms write timeout and returns. It sends no `hello` and waits for no reply.
+       - So a kick never replaces an older core. The calls that wait for the core do (§12.7).
      - The core is the **only** committer (§12.5).
    - **Reads use a read-your-writes overlay**: on-disk state plus every pending intent, folded through the same pure reducer (`domain::reduce`) the core uses.
      - So `rexomp ls`, the dashboards and a `wrap` right after a `spawn` all see the pending change, with or without the core.
@@ -283,7 +285,7 @@ This section is normative. Each other section names its degraded mode against it
    - Input, update and draw is a pure loop over the app state. Every IO goes through background tasks and messages.
    - The first frame comes from the on-disk caches.
 7. **The extension never awaits the core in a handler.**
-   - Core-bound messages are fire-and-forget, with a bounded in-memory queue and a fallback to a detached `rexomp` CLI call.
+   - Core-bound messages are fire-and-forget, with a bounded in-memory queue (100 messages, oldest dropped) and a fallback to a detached `rexomp` CLI call (§14.3).
    - Everything that must happen in the handler is local: the `tool_call` rewrite, the ask guard, and ping claiming.
 
 ### 5.2 Latency budgets (p95, macOS arm64; omp startup and git or network time excluded unless stated)
@@ -293,7 +295,7 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 | Path | Budget | How it is met |
 |---|---|---|
 | `rexomp` when a session for the project exists → app shows it | 100 ms | Read `masters.json` from disk, `rex session inspect`, then `rex -C <app> do session.select`. No core. |
-| `rexomp` → omp as a child in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written. Renames and the dashboard band are effects done by the core, or by a detached helper when the core is down. |
+| `rexomp` → omp as a child in the current pane | 150 ms | Local git, overlay read, `MasterStarted` intent, launch package already written, model roles from `cache/omp-roles.json` (§7.6). The session, tab and pane renames run on a thread of the master process, alongside omp's start. The dashboard band is an effect done by the core, or by a detached helper when the core is down. |
 | Dashboard band visible after master launch | 500 ms | Core layout step. Core down: a detached helper runs the split and queues the pane row. |
 | `rexomp spawn` returns | 500 ms + `git worktree add` + fetch (capped at 3 s) | Effects (worktree, tab) in the client, state as intents; init runs in its own pane |
 | Append an intent | 5 ms | tmp + `fsync` + `link()`; `intents.kick` is fire-and-forget. **Measured in phase 4: about 8 ms** (15 ms for the whole CLI, minus about 7 ms of process start), over budget because of the file and directory `fsync`s; accepted for now |
@@ -396,7 +398,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
 **Delivery rule: claim by atomic rename, with staggered notification.**
 
 1. The writer (wrap, the assistant, a plugin, a trigger, §16.9) creates the message: tmp file, then rename into `new/`.
-2. The core notifies the **preferred master** first (the most recently active live one), then the other live masters 2 s later. The notification is `inbox.available`.
+2. The core notifies the **preferred master** first (the most recently active live one), then the other live masters 2 s later. The notification is `inbox.available`. The delayed one carries the pending count at send time, and is not sent when nothing is pending any more.
 3. Each master's extension that sees a message tries `rename(new/X, claimed/<master-id>/X)`. Exactly one rename succeeds. Losers do nothing.
    - The same claim runs from `fs.watch(new/)` and from a 15 s `ctx.setInterval` sweep, so delivery works with the core down (Spec §5.2).
 4. The winner calls `pi.sendUserMessage("REXOMP-PING <id> <text>", …)`. Options follow eclips: if `ctx.isIdle()` the first message starts a turn with `attribution: "agent"`; the rest use `deliverAs: "followUp"`.
@@ -404,6 +406,8 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
    - On a send error: rename back into `new/`.
 5. **Recovery**: if a claim sits in `claimed/<m>/` and master `m` is dead (pid gone or block closed), the core or any live master's sweep searches that master's transcript (`omp_session_file`) for `REXOMP-PING <id>`.
    - Found → `done/`. Not found → back to `new/`.
+   - The core runs it on its sweep thread, one sweep at a time. It lists the claims first and reads nothing when there are none. It searches the last 4 MB of the transcript first, and reads the whole file only for an id it did not find there. Then it removes `claimed/<m>/`.
+   - A master's extension recovers its own block's claimed and held messages at open the same way: no read when it has none, then the last 1 MiB, then the whole file only when an id is missing.
    - This closes eclips' gap, where a crash between claim and send lost the ping. The result is effectively exactly-once **[INFERENCE: the user message text is persisted verbatim in the jsonl; verify in phase 4]**.
 6. With no master alive, messages wait in `new/` until the next master opens.
 7. **Opening starts no turn** (`inbox.on_open = "hold"`, the default): the messages waiting at open are claimed into `held/<m>/` and appended to the context with `sendMessage(…, { deliverAs: "nextTurn" })`, which adds them without a turn; a one-line notice (excluded from the context) says how many. They move to `done/` when the next turn starts. The dashboard header shows `N pending · i deliver`; `i` (`dashboard deliver-inbox`) drops `held/<m>/.deliver`, and the master starts a turn for them. Recovery keeps a held message held when the resumed transcript has it, else returns it to `new/`. Messages arriving after open are delivered live as above. `"deliver"` restores live delivery at open.
@@ -435,6 +439,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
     - Nothing is ever lost.
   - So two masters never overwrite each other's edits. Every overwrite first snapshots into `.history/`.
   - While the core is down, the markdown files on disk lag behind pending puts. `rexomp memory get` and the index the master gets read the overlay, so agents see the current content.
+  - `rexomp memory get` and `memory ls` read the generated files (the index, in flight) from disk. They compute them only when a pending intent changes memory or the rexompTabs, or when the file is missing.
 - **Create-only files are written by their producer, not queued**: briefs, wrap summaries, asks, inbox messages, intents and logs.
   - They are never read-modify-written, so they need no serialization.
   - The memory guard allows a rexompTab to write exactly `memory/summaries/<its slug>.md`, and nothing else in the memory dir.
@@ -531,7 +536,9 @@ All of these are local and finish in under 50 ms.
 
 ### 7.6 Model role and prompts
 
-- Model: `--model` override, else `@rexomp-tab`, but only if that role exists in `omp config get modelRoles --json` (cached by the core, refreshed in the background).
+- Model: `--model` override, else `@rexomp-tab`, but only if that role exists in `omp config get modelRoles --json`.
+  - The launcher caches the role list in `$STATE/cache/omp-roles.json`. It asks omp again when the working directory, `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR`, `PI_CONFIG_FILES`, or the size or mtime of the global or project omp config files changed, or after 10 min. A role added through another omp layer can take up to 10 min to be seen.
+  - A failed or non-JSON answer is not cached.
   - Config `models.rexomp_tab` can map it to another name, for example `@eclips-tab`.
 - rexompTab first message: the brief itself, read from the overlay, with how to re-read it (`rexomp memory get briefs/<slug>.md`); if the brief is missing, a pointer to that command (Spec §2.2).
 - The prompt is the embedded `rexomp_tab.md`, rendered with `{{user_name}}`, `{{language}}`, persona and paths into `$STATE/prompts/rexomp_tab.md`, then passed to `--append-system-prompt`.
@@ -664,9 +671,10 @@ sequenceDiagram
     CLI--)Core: intents.kick + ensure_band (fire and forget)
   end
   CLI->>FS: ensure launch package (version-hashed dir exists?)
+  CLI--)Rex: rename session, tab and pane (thread, alongside omp's start)
   CLI->>Omp: run omp -e <pkg> --append-system-prompt <master.md> [--resume f] as a child
   Note over Omp: silent start, ext session_start → master.attach, sweep inbox
-  Core->>Rex: rename session/window, split dashboard band (async)
+  Core->>Rex: split dashboard band (async)
   Omp-->>CLI: exit
   CLI->>Rex: close the panes anchored to the master pane, print the `rexomp resume` hint
 ```
@@ -968,6 +976,7 @@ tests/                    dependency_rules.rs
 - Every RPC, Rex call and plugin call is a span with its duration. Budget overruns (§5.2) log at `warn` with the path name, so fluidity regressions are visible.
 - Secrets are never logged: plugin env values and tokens are redacted by key name (`*TOKEN*`, `*KEY*`, `*SECRET*`).
 - `rexomp doctor` prints the last 20 `warn`/`error` lines.
+- Detached helpers log to their own file: `logs/band.log`, `logs/pr-refresh.log`, `logs/layout.log`, `logs/sync-main.log` and `$XDG_STATE_HOME/rexomp/updates/update.log`. A helper log is emptied once it passes 256 KB, before the next run appends to it.
 
 ### 12.3 Config (layered merge)
 
@@ -1105,7 +1114,7 @@ env = ["DEPLOY_TOKEN"]          # env allowlist passed to the process
 - Ids order the apply, but a late-linked intent with an older id is still applied, never skipped. Causality holds because a client only derives a larger id from intents it has seen linked (rule above).
 - The reducer also dedups by **semantic key**. For example, a second `MasterStarted{block}` for the same block, or `StepDone{slug, step}` already recorded, is a no-op.
 - An op that conflicts with the state at apply time is **rejected, never half-applied**. Example: `RexompTabSpawned` for a slug that became active in between, which git's own refusals make unlikely.
-  - It moves to `intents/rejected/` with the reason and is logged.
+  - It moves to `intents/rejected/` with the reason and is logged. The core keeps the newest 100 rejected intents.
   - `rexomp core status` and `rexomp doctor` list it.
   - Its effect is already done, so the rejection message says how to reconcile it (for example `rexomp wrap --slug S --result cancelled`).
 
@@ -1116,6 +1125,8 @@ env = ["DEPLOY_TOKEN"]          # env allowlist passed to the process
 3. If a file's `seq` changed during the read, read again, at most 3 times. This gives a consistent snapshot without a lock.
 
 A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
+
+A reader that needs no memory, such as the dashboard's state sources, reads the state files without the memory tree. Pending memory writes are then left out.
 
 **Backlog**: pending intents never expire. `rexomp core status` shows `N pending, oldest <age>`, the last core crash and the log tail. Dashboards show `core offline · N pending` (§5.1 rule 2).
 
@@ -1131,18 +1142,29 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
 | `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
 | `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
 | `asks/<ts>-<pid>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
-| `cache/` | `pr.json`, `usage.json`, `rex-view.json`, `model-roles.json`, `panels/<plugin>/<panel>.json` | core | TUIs (first frame), CLI |
+| `cache/` | `pr.json`, `usage.json`, `rex-view.json`, `omp-roles.json` (§7.6), `panels/<plugin>/<panel>.json` | core; `omp-roles.json` by the launcher | TUIs (first frame), CLI |
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
 | `triggers/<id>.json` | `{schema, seen?: [≤500 event ids], last_run_ms?, last_error?, fired, fired_since}` (§16.9) | core | core, `rexomp trigger list` |
 | `sync-main.json` | `{at,result,reason,old,new}` | sync-main | dashboard |
 | `memory/…` | §6 | §6 | §6 |
 | `memory.json` | `{schema,seq,done:{<week>:{<slug>:line}}}`: commit point of every memory op; the markdown under `memory/` is written just before it | core | core, overlay |
-| `core.lock` (leader election only), `layout-<session>.lock` (advisory, effects only), `core.spawn`, `core.sock`, `applied.idx`, `logs/` | — | — | — |
+| `core.lock` (leader election only), `layout-<session>.lock` (advisory, effects only), `locks/pr-refresh.lock` (one `_pr-refresh` at a time), `core.spawn`, `core.sock`, `applied.idx`, `names-migrated` (below), `logs/` | — | — | — |
+
+**Retention**: rexomp removes what nobody reads any more.
+
+- At start, then every 24 h, the core:
+  - queues `RexompTabsPruned{wrapped_before}`, which removes the wrapped rexompTabs whose `wrapped_at` is more than 30 days old. `rexomp ls` and `rexomp-tabs.json` no longer show them, and `rexomp wrap --slug` can no longer retry them. The done log keeps their history;
+  - deletes the `inbox/done/` messages last modified more than 30 days ago (the time they were posted). A message posted again after that is delivered again.
+- `intents/rejected/` keeps the newest 100.
+- `terms/<id>/` is deleted 7 days after its `exit` file was written, the next time a term is created. A term with no `exit` file is kept.
+- Helper logs are emptied past 256 KB (§12.2).
+- `masters.json` and the done log are kept on purpose: `rexomp resume` reads `masters.json`, and the done log is the history.
 
 **Migrations**: `store::migrate` upgrades each file N→N+1 in order at load, keeping a `.bak` of the previous version. A newer schema than the binary knows makes it read-only, with one warning; it never crashes.
 - Before loading or replaying anything, the core renames `workers.json` to `rexomp-tabs.json` when the new file does not exist yet.
 - Schema 1 → 2 renames the `workers` key of `rexomp-tabs.json` to `rexomp_tabs`; other files are unchanged.
 - `journal.jsonl` (and its rotated files), `intents/*.json` and `intents/rejected/*` are rewritten atomically and idempotently: op `type` strings `Worker*` become `RexompTab*` (`WorkerTab` → `RexompTabRexTab`, `WorkerTabClosed` → `RexompTabRexTabClosed`), the `worker` field of `RexompTabSpawned` becomes `rexomp_tab`, an intent `client.role` `"worker"` becomes `"rexomp_tab"`. Existing entries show up as rexompTabs, with no alias in the serde types.
+- The core then writes a `names-migrated` marker in the state dir, and never renames the journal or the rejected intents again. Pending intents are still renamed at every open, since older clients may still write them.
 - Agents launched before the upgrade still report `REXOMP_ROLE=worker`; every role read from a process env or an extension report goes through `rexomp_domain::naming::role_from_env`, which maps `worker` to `rexomp_tab`. It is the only alias.
 
 ### 12.6 Imports
@@ -1161,6 +1183,7 @@ A typical read parses 0–3 small files and takes well under 10 ms (§5.2).
   - The core checks the peer uid with `getpeereid` (macOS) or `SO_PEERCRED` (Linux) and drops other uids.
 - Handshake: `hello {protocol: {major:1, minor}, client: {kind: cli|tui|ext|pane|plugin, version, pid, role?, block?}}` → `{protocol, core_version, project}`.
   - With a different `major`, the client stops using RPC: it keeps appending intents and reading the overlay, which do not depend on the protocol. A core of an older `major`, or of the same `major` and an older build version (`core_version`), is stopped by the newer client at the handshake: it sends SIGTERM, waits up to 3 s, starts a core from its own binary, which migrates the state at open, waits up to 2 s for it to answer and goes on with it; if the old core does not stop, the client keeps using it when its `major` matches (self-update skew, §20.3). A newer core is never touched.
+  - The check runs only in calls that do the handshake: `rexomp core status`, `rexomp doctor`, the dashboard (its core link and agent status) and the master's inbox link. `intents.kick` sends no `hello` (§5.1), so a write command never replaces an older core. After an update, the new core runs from the next master launch, or from the next `core status` or `doctor`. Until then the old core keeps applying kicked intents.
   - `minor` versions are additive: unknown methods return `-32601` and the client falls back.
 
 | Method (client → core) | Params → result | When the core is unreachable |
@@ -1272,7 +1295,7 @@ Where bands go:
 
 - Runs ops one at a time per session.
 - Each `Split` returns `.block_ids[0]` (`rex split … --json`) **[verified]**. `NewSplit` returns the created block ids.
-- Refetches the view right after a placement (once more after 300 ms if the new block is not in it yet) and plans the equalize on it. Plans are always made against a fresh view. A placement Rex refuses (a block or split that just went away) is planned once more on a fresh view.
+- Refetches the view right after a placement and plans the equalize on it. If the new block is not in that view, it reads the view once more at once; if the block is still missing, it skips that equalize, and the next one catches up. Plans are always made against a fresh view. A placement Rex refuses (a block or split that just went away) is planned once more on a fresh view.
 - Each pane's command waits in `handoff/<pane_id>.json` (written tmp + rename) before the split, so the host's first start and a handoff are the same read.
 - Panes start as `rexomp _pane <pane_id>`. The real argv lives in the pane's spec file and is handed over through the host. This makes every pane reusable and handoff uniform.
 - Rex calls go through `rex split`, `rex api call -s S session.new_split|session.resize_pane` and `rex block close` (all used by eclips, Spec §4.1).
@@ -1284,6 +1307,7 @@ Where bands go:
   - With the core down, the client takes an advisory `flock(layout-<session>.lock)` around plan + execute.
     - The lock covers Rex calls only, never state. The wait is bounded at 1 s, after which the step goes ahead anyway: equalize is idempotent, and the core's next view snapshot reconciles everything.
     - The client plans against a fresh `session.view` plus the overlay `panes.json`, then queues `PaneOpened`.
+- **Rex sweep**: every 15 s, the core lists the blocks of each Rex session of the project (`rex block ls`) on a thread, one sweep at a time. A pane row or a rexompTab's tab is marked closed only when its block is missing from every session's list. If any session's list fails, that sweep marks nothing.
 
 ### 13.6 Tests
 
@@ -1341,8 +1365,11 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 | `agent_end`, `session_shutdown` | sub, viewed | `pane.done{key}` |
 | `tool_call` | `bash` with non-empty `input.name` and no existing `'<bin>' term ` | Rewrite to `env <FORWARD K='v'…> '<bin>' term --label '<name>' -- '<cmd>'`, escaping single quotes as `'\''` (Spec §5.2). FORWARD = `PATH` + the `REXOMP_*` variables + `REX_BLOCK`. |
 | `tool_call` | master or ask role (main checkout, P10), or the memory dir for any role | Write guard (§14.4) |
-| `session_start` / `agent_end` | ask | Git snapshot baseline and diff warning (Spec §5.2) |
+| `session_start` / `agent_end` | ask | Git snapshot baseline and diff warning (Spec §5.2), both asynchronous (§14.4) |
 
+- **Core link**: the queue holds at most 100 messages, oldest dropped. `hello` is written directly on connect, so the cap never drops it.
+  - When the connect fails (no core, or the stale socket of a dead core), the queue is cleared, the queued messages that have a CLI fallback (`master.register`, the rexompTab's transcript report) go to `rexomp _ext`, and the next try waits 1 s.
+  - A link that drops after it was up reconnects on the next event.
 - **Fallback status**: omp already reports `idle`, `working`, `blocked` and so on with OSC 7501, and Rex exposes it through `com.superlogical.terminal.program_status` **[verified: an omp pane returns `{"state":"blocked","kind":"question","app":"omp",…}`]**.
   - The core reads it for blocks with no connected extension.
   - It is refreshed on block events from `rex events -s S`: `block_event` with `name: "program_status_changed"` (payload `record.state`), and `program_status_removed` when the child exits **[verified, preview.25]**.
@@ -1353,6 +1380,8 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 ### 14.4 Write guards
 
 - The ask guard is kept exactly (Spec §5.2): `writeTargets` per tool, `insideRoot` with realpath and scheme rules, block messages, and the git snapshot diff with a follow-up message.
+  - The snapshot runs asynchronously: `git status -z` (async, 30 s deadline, no `-uall`) at session start, then again after each turn. Entries are compared by status, size and mtime, with no file reads or hashes.
+  - So the warning comes a little after the turn ends. Saving a file without changing it can trigger it. A new file inside an untracked dir is seen only if it changes that dir's mtime. A write made before the starting snapshot finishes can land in it and not be reported.
 - **It now also applies to the master role** (P10). eclips relied on the master's prompt alone ("never edits code"); now a repo write by the master is blocked with `master: no changes in the main checkout; code changes go to a rexompTab (/rx-spawn)`.
 - A memory guard for all roles reuses `writeTargets`. Targets inside the memory dir are blocked with the message `memory is written with rexomp memory put (keeps concurrent masters consistent)`.
 - A dashboard guard works the same way: only the dashboard agent role may write `$XDG_CONFIG_HOME/rexomp/dashboard/` and `…/sources/`, and it may write nothing else (§18.6).
@@ -1369,6 +1398,7 @@ The host is the program of every child pane.
 2. Run the child (view, runner, TUI) as a subprocess in the same pty.
 3. When the child exits, mark the pane `idle` with `done_at`, keep the screen and show the status line.
 4. Wait for a handoff: core `pane.handoff`, or a watch on `handoff/<pane_id>` written tmp + rename.
+   - While it waits, the host reads stdin only when any key closes the pane (service panes). Other panes do not read it, and keys typed meanwhile are flushed, so the next program in the pane does not get them.
    - Agent panes wait up to 15 s. A handoff arriving within 12 s clears the screen (`\e[2J\e[3J\e[H`) and runs the new argv.
    - Init panes after a failure wait without limit (Spec §2.6 `init_idle`).
 5. On close: `pane.closed` (or a commit), then exit, and Rex closes the block.
@@ -1404,9 +1434,9 @@ The host never lists processes and never prints from background loops (Spec less
 
 ### 15.3 `rexomp term` (the omp job side)
 
-1. Create `terms/<sanitized-label>-<ts>-<pid>/` with `meta.json`, owner = own pid, and an empty `log`.
+1. Delete the `terms/` dirs whose `exit` file is more than 7 days old. Then create `terms/<sanitized-label>-<ts>-<pid>/` with `meta.json`, owner = own pid, and an empty `log`.
 2. `term.start` (core), or the client's own layout when the core is down → service pane (command column) → host → runner.
-3. Follow `log` to stdout from offset 0 (a 100 ms poll) until `exit` exists or the dir is gone; flush the remaining output.
+3. Follow `log` to stdout from offset 0 (a 250 ms poll; the file stays open and is read only when it grew) until `exit` exists or the dir is gone; flush the remaining output.
 4. On SIGTERM, INT or HUP: `term.stop` (or SIGUSR2 to `runner_pid`; a pane not started yet is closed), wait at most 5 s for `exit`, exit 143. Without a pane (no Rex block, Rex down) the command runs inline instead (P1).
 5. Exit with the child's code.
 
@@ -1415,7 +1445,7 @@ After the child exits, the service pane shows `── exited (N) ──` and clo
 ### 15.4 `rexomp view`
 
 - A plain streaming renderer, not ratatui, so scrollback works.
-- Follows the transcript (waiting for it to exist) and prints:
+- Follows the transcript (waiting for it to exist; a 500 ms poll) and prints:
   - user messages: `▶ user` in blue plus the first 12 lines;
   - assistant text;
   - `⚙ tool  intent`, dimmed and truncated to 140 characters;
@@ -1448,7 +1478,7 @@ flowchart LR
 - Plugins come only from `$XDG_CONFIG_HOME/rexomp/plugins/<name>/`: there is no repo config (§12.3), so no repo search path either.
 - The built-ins `issues`, `personas`, `scripts`, `usage` and `zed` are on by default (`plugins.enabled` default); `rexomp plugin enable|disable` rewrites the list through the config history.
 - The core hosts the external plugins, one process per plugin per project, for every dashboard and CLI; it caches each `data/fetch` 5 s and fans `data/invalidate` out to subscribed dashboards (`plugin.invalidate`). A client whose core is unreachable runs the plugin itself, and stops it once the core answers again. Built-ins run in-process where they are used.
-- `/rx-<plugin>-<name>`: the omp extension registers them at load from `$STATE/plugins/omp-commands.json`, then refreshes that cache with `rexomp plugin omp-commands` in the background.
+- `/rx-<plugin>-<name>`: the omp extension registers them at load from `$STATE/plugins/omp-commands.json`. It then refreshes that cache with `rexomp plugin omp-commands` in the background, only when the cache is missing or older (by ctime) than one of its inputs: `$REXOMP_BIN` (the built-in manifests), the global, project and repo `config.toml`, the `plugins/` dir and each `plugins/*/plugin.toml`. Plugins enabled only through `REXOMP_*` variables do not trigger a refresh. `rexomp plugin omp-commands` rewrites the cache only when the JSON changed; otherwise it only updates its mtime.
 - `hook/deploy` fires when the deploy source sees `prod.sha` change; `hook/masterStart` when a master registers with the core.
 - `WorkSource` has its RPC mapping but no consumer yet: the assistant policy is deferred with the Notion and Slack plugins (§16.8).
 - Built-ins keep their own deadlines (`deploy.sh` 60 s as in eclips, `omp usage` 20 s) on background threads; external plugins are capped at 30 s.
@@ -1805,6 +1835,8 @@ End to end:
 
 These are out of scope for the migration phases. They do not block parity, and nothing in the core assumes them. They are opt-in; many users, Jonas included, will not enable them.
 
+The built-in `issues` plugin gets the GitHub repo from the `origin` remote, and runs `gh repo view` only when that remote is not on github.com. The answer is kept per plugin instance; a failed lookup is tried again next time. For a fork whose `gh` default repo is the upstream, `meta.repo` can show the fork's name; the issue and PR lists are unchanged, since `gh` resolves them itself.
+
 **Notion**: the tickets list is the built-in `issues` plugin. Its sources (`plugin:issues/notion.<id>`, `plugin:issues/github`, `plugin:issues/reviews`) feed the `issues` template (§18.6); its settings live under `[plugins.issues]` (`github`, `notion_token`, `notion.<id>.database` and `.filter`), and the Notion token comes from env `NOTION_TOKEN`, then `REXOMP_NOTION_TOKEN`, then `plugins.issues.notion_token`. The ticket workflow will be added to that plugin later:
 
 - `LifecycleHooks` (`pre_spawn` to set the status on start, `pre_wrap` for `require` and `guide`, `post_wrap` for `set`, `set_by` and `comment_unless` on finish, replacing `on_start` and `on_finish`);
@@ -1878,7 +1910,7 @@ pub struct Shell { panels: Vec<Box<dyn Panel>>, overlays: Vec<Box<dyn Overlay>>,
 - **Loop**: a single task waits on its event sources:
   - a crossterm input thread;
   - client notifications;
-  - a timer that runs only when something animates (spinner, screensaver, the age column at 1 s).
+  - a 1 s timer. It redraws only when the view shows clock-dependent text (`ago`, `in`, `reset`, `{now…}`, a meter, a `now` in a filter), when a toast expires or when data turns stale. The `age` format is not clock-dependent: it changes when its data refreshes. So the master view redraws every second (its usage panel shows "updated … ago"), and the Work pane does not.
 - **Draw only on change** (a dirty flag). rexomp redrew 4–10 times per second (Study §5); the shell does not.
 - All IO is in background tasks through `rexomp-client`, with results as `Msg`.
 - **Panels**: dashboard and Work pane panels are all instances of one generic `DefinitionPanel`, built from the dashboard definition (§18). Each renders a generic widget (table, list, kv, …) over source data. **The renderer has no built-in or plugin special case**: "active rexompTabs" is a default definition entry like any other. The `Panel` trait exists for the generic widgets and for modals and overlays only. Plugins never draw directly.
@@ -1930,7 +1962,9 @@ Kept from rexomp (Study §5). It is the `views.rexomp_tab` part of the same defi
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
 - Every part is a built-in source (`rexomp_tab.task`, `rexomp_tab.upstream`, `agent.todo`, `git.commits`, `git.status`, `rexomp_tab.tasks`, `rexomp_tab.pr`, `rexomp_tab.screenshots`) and a panel of the default definition; the box is the generic `sections` widget.
 - Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it gets an equal share of the height (§13.2).
-- **Refresh**: git sources every 3 s, the todo every 2 s, the PR every 60 s; transcripts are read incrementally.
+- **Refresh**: git sources every 10 s, the todo every 2 s, the PR every 60 s, and the state sources also on `state.changed` (§18.4); transcripts are read incrementally.
+  - `git.status` and `rexomp_tab.upstream` share one `git status --porcelain=v2 --branch` per worktree, kept 8 s.
+  - `git.commits` runs one `rev-parse HEAD <base>` per refresh, and runs `log`, `diff --shortstat` and `rev-list` only when HEAD or the base moved.
 
 ### 17.4 Rendering rules
 
@@ -1948,7 +1982,8 @@ Theme: btop look, with rounded borders, dim chrome, two button designs with key 
 
 - An optional `Overlay`, built only with the cargo feature `screensaver` (on in release builds) and enabled with `ui.screensaver.enabled` (default on, `idle_minutes = 10`).
 - Self-contained, seeded RNG, 12 fps only while active. Behavior is unchanged from rexomp: Pistache snapshots the buffer and eats letters; the first input is swallowed and restores the view.
-- One scene per Rex tab: when several idle rexomp panes share a tab, only the largest plays it (ties: topmost, then leftmost, then block id); the others stay untouched. Each pane's background thread writes a heartbeat `$STATE/screensaver/<window>/<block>.peer` (normalized rect and time) every 500 ms and reads its peers'; a heartbeat older than 2 s is ignored, so a closed leader hands over. Input in any pane writes `wake` there with the time, which every pane treats as its own input.
+- One scene per Rex tab: when several idle rexomp panes share a tab, only the largest plays it (ties: topmost, then leftmost, then block id); the others stay untouched. Each pane's background thread writes a heartbeat `$STATE/screensaver/<window>/<block>.peer` (normalized rect and time) every 1 s, and at once when the pane moves, and reads its peers'; it looks up its pane in Rex every 10 s. A heartbeat older than 2 s is ignored, so a closed leader hands over. Input in any pane writes `wake` there with the time, which every pane treats as its own input.
+- With the screensaver off, panes start no heartbeat thread and write no heartbeat or wake file.
 
 ---
 
@@ -1967,7 +2002,7 @@ The dashboard (master band) and the Work pane (rexompTab band) are **user-editab
    - The last valid effective definition stays in use.
    - The error appears as a corner badge `⚠ dashboard.toml:12: unknown widget "tabel"`, with the details in `rexomp dashboard check`.
 4. **Sources never block the render loop.**
-   - Every source is fetched in the background with a timeout and cached (`$STATE/cache/sources/`).
+   - Every source is fetched in the background with a timeout and cached (`$STATE/cache/sources/`). A cache file is rewritten only when its content changed, or 30 s after its last write, so at the next start a cached source can look stale until its first fetch returns.
    - Panels render the cache, with a `stale` marker after a failure or after 2 × `every`.
 5. **Rendering rules from eclips stay** (§17.4): exact widths, no flicker (the diff renderer, drawing only on change), `unicode-width`, control characters stripped from all source data, btop look.
 6. **P10 holds.** Definitions live in `$XDG_CONFIG_HOME/rexomp/`, never in the repo.
@@ -1993,6 +2028,7 @@ The dashboard (master band) and the Work pane (rexompTab band) are **user-editab
 
 - Dashboards watch these paths (fs notify) and receive `dashboard.changed` from the core.
 - They parse and validate in a background task, then swap the effective definition atomically on the UI thread.
+- A burst of file events leads to one reload, 200 ms after the first event. Events during a reload lead to one more reload after it, never two at once. Sources whose period and command did not change keep their schedule; the others are fetched again at once.
 
 **Versioning**: definition files carry `v` like config files (§12.3), replacing the old `version = 1` key. The 1.4 migration removes `version`, renames `[views.worker]`, the `workers.*` and `worker.*` source ids (in `source = …` and in templates) and the row field `worker` / `{worker}`, then stamps `v`. Non-embedded layers are migrated in memory at load; each interactive launch writes `dashboard.toml` and `projects/*.toml` back (old text kept as `.bak`), and `rexomp dashboard apply` migrates the text it writes.
 
@@ -2091,7 +2127,7 @@ shape = "records"                             # records | meters | text | lines 
 - `masters`, `inbox.pending`, `sync_main`;
 - `master` (meta `block`: the master agent's block, set in the master view only; buttons send slash commands to it with `send_to_agent`);
 - `usage.claude` (meters, from `omp usage --json -p anthropic` every 10 min, Spec §7.3);
-- `prs` (cached gh by branch);
+- `prs` (cached gh by branch; refreshed by a detached `rexomp _pr-refresh`, one at a time through `locks/pr-refresh.lock`);
 - `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
 - `rex.panes`;
 - rexompTab view: `rexomp_tab.task` (meta `init_failed`: the worktree's init script exited non-zero), `agent.todo`, `git.status`, `git.commits`, `rexomp_tab.links`, `tasks.zed`;
@@ -2110,6 +2146,11 @@ shape = "records"                             # records | meters | text | lines 
 - Shortcuts: a bare JSON array means `records`. `{"text": "…"}` means `text`. For `shape = "lines"`, the command streams lines and the core keeps the last N.
 - Sources receive `REXOMP_PROJECT`, `REXOMP_ROOT_PATH` and `REXOMP_SOURCE_PARAMS` (JSON).
 - **Execution**: in the core scheduler, at most 4 concurrent, with `timeout` and `every`. Without the core, each dashboard runs its visible sources itself in background tasks with the same limits (P1).
+- **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; every other built-in 10 s, including `git.status`, `git.commits`, `rexomp_tab.upstream` and `rexomp_tabs.worktrees`.
+  - The worktree diff stats of `rexomp_tabs.worktrees` are recomputed when HEAD or the base moves, or after 60 s, so uncommitted edits can take up to 60 s to show.
+  - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback.
+  - A refetch for a source the view does not show is ignored; the source is fetched when it appears. A burst leads to at most one more fetch after the running one.
+  - The state sources share one state-only overlay read (§12.5), kept 1 s and reused while the state files are unchanged. The core's agent status is kept 1 s and shared too.
 
 ### 18.5 Default definition (embedded, eclips parity)
 
@@ -2354,8 +2395,8 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 
 - Keep cargo-dist and the shell installer: same targets, `install-path = CARGO_HOME`. The installer writes its receipt to `$XDG_CONFIG_HOME/rexomp/rexomp-receipt.json`; self-update needs it. User guide: [`updates.md`](updates.md).
 - **Policy** (pure, `rexomp_domain::update`, behind the `Updater` port; only the bin wires axoupdater):
-  - **Never blocks (P1).** No network at launch. Every interactive `rexomp`, `rexomp master` or `rexomp resume` launch (TTY on stdin, no `REXOMP_ROLE`), like 0.x, reads the receipt (a local file), then starts a detached `rexomp update --background` and goes on. One runs at a time: it holds `$XDG_STATE_HOME/rexomp/updates/update.lock` (flock) for its whole run, a launch skips while it is held, and a second child that loses the race leaves at once. The child logs to `updates/update.log`, gives up after 5 min and always exits 0. Agent-invoked commands (`spawn`, `wrap`, `memory`, `term`, …) never check.
-  - **The new version runs from the next launch.** At the next handshake, a newer client stops a running core of an older protocol major or an older build version, starts the new core, which migrates the state, and goes on with it once it answers; an old core that does not stop keeps serving (§12.7). Launch packages are version-hashed dirs, so a live omp keeps its own copy.
+  - **Never blocks (P1).** No network at launch. An interactive `rexomp`, `rexomp master` or `rexomp resume` launch (TTY on stdin, no `REXOMP_ROLE`) reads the receipt (a local file), then starts a detached `rexomp update --background` and goes on, at most once every 24 h: the time of the last started check is in `$XDG_STATE_HOME/rexomp/updates/last-check`. A check that failed to start does not count, and a clock set backwards does not stop checks. One runs at a time: it holds `$XDG_STATE_HOME/rexomp/updates/update.lock` (flock) for its whole run, a launch skips while it is held, and a second child that loses the race leaves at once. The child logs to `updates/update.log`, gives up after 5 min and always exits 0. Agent-invoked commands (`spawn`, `wrap`, `memory`, `term`, …) never check.
+  - **The new version runs from the next launch.** At the next handshake (the next master launch, `rexomp core status` or `rexomp doctor`; never `intents.kick`), a newer client stops a running core of an older protocol major or an older build version, starts the new core, which migrates the state, and goes on with it once it answers; an old core that does not stop keeps serving (§12.7). Launch packages are version-hashed dirs, so a live omp keeps its own copy.
   - **Channel.** A pre-release (`-rc.N`) follows pre-releases (`LatestMaybePrerelease`: rc.2, rc.3, then 1.0.0); a release follows releases only (`Latest`). A candidate installs only when it is newer than the running version: never a downgrade or a reinstall.
   - **Receipt.** None (a cargo or dev install): no auto-update, and `rexomp update` explains and prints the installer line. A receipt for another copy: one warning (stderr, or the master's notice), never an update. A reinstall line names a pre-release's own tag (`/releases/download/v<version>/`), since GitHub's `latest` never points at a pre-release.
   - **Opt-out.** `update.auto = false` (config, `/rx-config`, since 1.0.0-rc.2) or `REXOMP_NO_UPDATE=1`. `REXOMP_UPDATED` (set by rexomp 0.x when it re-runs the binary it just installed) skips that launch's check.
