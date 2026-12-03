@@ -20,6 +20,7 @@ empty = "No open tickets"
 row_action = { action = "open_url", target = "{url}" }
 columns = [
   { field = "title", parts = [{ text = "  {ref|{ref} }{title}" }], flex = 1 },
+  { field = "days", format = "{}d", style = "dark-gray", width = 5, align = "right" },
 ]
 
 [panels.issues_feedback]
@@ -32,6 +33,7 @@ empty = "No open tickets"
 row_action = { action = "open_url", target = "{url}" }
 columns = [
   { field = "title", parts = [{ text = "  {ref|{ref} }{title}" }], flex = 1 },
+  { field = "days", format = "{}d", style = "dark-gray", width = 5, align = "right" },
 ]
 
 [panels.issues_github]
@@ -44,6 +46,7 @@ empty = "No open tickets"
 row_action = { action = "open_url", target = "{url}" }
 columns = [
   { field = "title", parts = [{ text = "  {ref|{ref} }{title}" }], flex = 1 },
+  { field = "days", format = "{}d", style = "dark-gray", width = 5, align = "right" },
 ]
 
 [panels.issues_reviews]
@@ -56,4 +59,5 @@ empty = "No review requests"
 row_action = { action = "open_url", target = "{url}" }
 columns = [
   { field = "title", parts = [{ text = "  #{pr} {title}" }, { text = "{author| · @{author}}", style = "dark-gray" }], flex = 1 },
+  { field = "days", format = "{}d", style = "dark-gray", width = 5, align = "right" },
 ]
