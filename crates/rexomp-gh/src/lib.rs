@@ -15,6 +15,56 @@ pub struct GhCli {
     deadline: Duration,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PrRef {
+    pub owner: String,
+    pub name: String,
+    pub number: u64,
+}
+
+impl PrRef {
+    pub fn parse(url: &str) -> Option<PrRef> {
+        let path = url
+            .strip_prefix("https://github.com/")?
+            .split(['?', '#'])
+            .next()?;
+        match path.split('/').collect::<Vec<_>>().as_slice() {
+            [owner, name, "pull", number, ..] if !owner.is_empty() && !name.is_empty() => {
+                Some(PrRef {
+                    owner: (*owner).to_owned(),
+                    name: (*name).to_owned(),
+                    number: number.parse().ok()?,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn url(&self) -> String {
+        format!(
+            "https://github.com/{}/{}/pull/{}",
+            self.owner, self.name, self.number
+        )
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DraftThread {
+    pub path: String,
+    pub line: u64,
+    pub side: String,
+    pub body: String,
+}
+
+const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+reviewThreads(first: 100) { nodes { id isResolved path line diffSide \
+comments(first: 100) { nodes { author { login } body createdAt } } } } } } }";
+
+const REPLY_MUTATION: &str = "mutation($thread: ID!, $body: String!) { \
+addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) \
+{ comment { id } } }";
+
 impl GhCli {
     /// §12.1.
     pub const DEADLINE: Duration = Duration::from_secs(5);
@@ -107,6 +157,140 @@ impl GhCli {
         })?;
         Ok(prs.into_iter().next())
     }
+
+    pub fn pr_view(&self, repo: &Path, url: &str) -> PortResult<Value> {
+        let cmd = self
+            .gh(repo)
+            .args(["pr", "view", url, "--json"])
+            .arg("id,number,title,url,author,headRefName,baseRefName,headRefOid,baseRefOid");
+        serde_json::from_str(&self.stdout(&cmd)?).map_err(|error| PortError::Parse {
+            cmd: cmd.to_string(),
+            reason: error.to_string(),
+        })
+    }
+
+    pub fn compare(&self, repo: &Path, pr: &PrRef, base: &str, head: &str) -> PortResult<Value> {
+        let cmd = self.gh(repo).args([
+            "api".to_owned(),
+            format!("repos/{}/{}/compare/{base}...{head}", pr.owner, pr.name),
+            "--jq".to_owned(),
+            "{merge_base: .merge_base_commit.sha, files: [.files[] | {filename, status, previous_filename}]}".to_owned(),
+        ]);
+        serde_json::from_str(&self.stdout(&cmd)?).map_err(|error| PortError::Parse {
+            cmd: cmd.to_string(),
+            reason: error.to_string(),
+        })
+    }
+
+    pub fn fetch_file(
+        &self,
+        repo: &Path,
+        pr: &PrRef,
+        path: &str,
+        sha: &str,
+        file: &Path,
+    ) -> PortResult<()> {
+        let cmd = self
+            .gh(repo)
+            .args(["api", "-H", "Accept: application/vnd.github.raw"])
+            .arg(format!(
+                "repos/{}/{}/contents/{}?ref={sha}",
+                pr.owner,
+                pr.name,
+                encode_path(path)
+            ))
+            .stdout_to(file);
+        self.stdout(&cmd).map(drop)
+    }
+
+    pub fn pr_diff(&self, repo: &Path, url: &str) -> PortResult<String> {
+        self.stdout(&self.gh(repo).args(["pr", "diff", url]))
+    }
+
+    pub fn review_threads(&self, repo: &Path, pr: &PrRef) -> PortResult<Vec<Value>> {
+        let cmd = self.graphql(repo, THREADS_QUERY).args([
+            "-f".to_owned(),
+            format!("owner={}", pr.owner),
+            "-f".to_owned(),
+            format!("name={}", pr.name),
+            "-F".to_owned(),
+            format!("number={}", pr.number),
+            "--jq".to_owned(),
+            ".data.repository.pullRequest.reviewThreads.nodes".to_owned(),
+        ]);
+        serde_json::from_str(&self.stdout(&cmd)?).map_err(|error| PortError::Parse {
+            cmd: cmd.to_string(),
+            reason: error.to_string(),
+        })
+    }
+
+    pub fn reply_to_thread(&self, repo: &Path, thread: &str, body: &str) -> PortResult<()> {
+        let cmd = self.graphql(repo, REPLY_MUTATION).args([
+            "-f".to_owned(),
+            format!("thread={thread}"),
+            "-f".to_owned(),
+            format!("body={body}"),
+        ]);
+        self.stdout(&cmd).map(drop)
+    }
+
+    pub fn add_review(
+        &self,
+        repo: &Path,
+        pr_id: &str,
+        event: &str,
+        threads: &[DraftThread],
+    ) -> PortResult<()> {
+        let cmd = self
+            .gh(repo)
+            .args(["api", "graphql"])
+            .args(Self::review_args(pr_id, event, threads));
+        self.stdout(&cmd).map(drop)
+    }
+
+    pub fn review_args(pr_id: &str, event: &str, threads: &[DraftThread]) -> Vec<String> {
+        let declared: String = (0..threads.len())
+            .map(|n| {
+                format!(
+                    ", $path{n}: String!, $line{n}: Int!, $side{n}: DiffSide!, $body{n}: String!"
+                )
+            })
+            .collect();
+        let inputs: Vec<String> = (0..threads.len())
+            .map(|n| {
+                format!("{{ path: $path{n}, line: $line{n}, side: $side{n}, body: $body{n} }}")
+            })
+            .collect();
+        let query = format!(
+            "query=mutation($pr: ID!, $event: PullRequestReviewEvent!{declared}) {{ \
+             addPullRequestReview(input: {{ pullRequestId: $pr, event: $event, threads: [{}] }}) \
+             {{ pullRequestReview {{ id }} }} }}",
+            inputs.join(", ")
+        );
+        let fields = threads.iter().enumerate().flat_map(|(n, thread)| {
+            [
+                ("-f", format!("path{n}={}", thread.path)),
+                ("-F", format!("line{n}={}", thread.line)),
+                ("-f", format!("side{n}={}", thread.side)),
+                ("-f", format!("body{n}={}", thread.body)),
+            ]
+        });
+        [
+            ("-f", query),
+            ("-f", format!("pr={pr_id}")),
+            ("-f", format!("event={event}")),
+        ]
+        .into_iter()
+        .chain(fields)
+        .flat_map(|(flag, field)| [flag.to_owned(), field])
+        .collect()
+    }
+
+    fn graphql(&self, repo: &Path, query: &str) -> Cmd {
+        self.gh(repo)
+            .args(["api", "graphql", "-f"])
+            .arg(format!("query={query}"))
+    }
 }
 
 impl Gh for GhCli {
@@ -114,6 +298,17 @@ impl Gh for GhCli {
         let cmd = self.pr_list_cmd(repo, branch)?;
         Self::parse(&cmd.to_string(), &self.stdout(&cmd)?)
     }
+}
+
+fn encode_path(path: &str) -> String {
+    path.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 fn text(value: &Value) -> String {

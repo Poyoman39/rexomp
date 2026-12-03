@@ -73,6 +73,9 @@ pub enum LifecycleCommand {
     },
     /// List rexompTabs: name, branch, status, pane, PR (cached), worktree.
     Ls,
+    /// Open dinoculus, the review app, on a rexompTab (slug or worktree path) or a GitHub PR URL;
+    /// default: this rexompTab, else the one holding the current directory.
+    Review { target: Option<String> },
     /// Rename this rexompTab's tab (rexompTab pane only).
     Rename {
         #[arg(long = "type")]
@@ -170,6 +173,10 @@ pub enum LifecycleCommand {
     InitRun { slug: String },
     #[command(name = "_pr-refresh", hide = true)]
     PrRefresh,
+    #[command(name = "_review-load", hide = true)]
+    ReviewLoad { target: String },
+    #[command(name = "_review-submit", hide = true)]
+    ReviewSubmit { target: String },
 }
 
 #[derive(Subcommand)]
@@ -205,8 +212,8 @@ pub(super) struct Session {
     /// Built-ins here, external plugins through the core while it is up (§16.6).
     pub(super) plugins: Arc<Plugins>,
     pub(super) plugin_services: Arc<LocalServices>,
-    git: GitCli,
-    gh: GhCli,
+    pub(super) git: GitCli,
+    pub(super) gh: GhCli,
     rex: RexCli,
 }
 
@@ -401,6 +408,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             })
         }
         LifecycleCommand::Ls => ls(&ctx, console),
+        LifecycleCommand::Review { target } => super::review::open(&ctx, target, console),
         LifecycleCommand::Rename { kind, title } => {
             RenameCommand::run(&ctx, kind.as_deref(), title.as_deref(), console)
                 .map(|()| ExitCode::SUCCESS)
@@ -459,6 +467,12 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         }
         LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),
+        LifecycleCommand::ReviewLoad { target } => {
+            super::review::load(&session.git, &session.gh, &ctx, &target, console)
+        }
+        LifecycleCommand::ReviewSubmit { target } => {
+            super::review::submit(&session.gh, &ctx, &target, console)
+        }
     };
     let code = match result {
         Ok(code) => code,

@@ -1,8 +1,9 @@
 //! One subprocess with a deadline (§12.1): its own process group, killed whole on expiry, stdin
-//! closed, stdout and stderr captured up to 4 MB each.
+//! closed, stdout (unless sent to a file) and stderr captured up to 4 MB each.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ pub struct Cmd {
     cwd: Option<PathBuf>,
     env: Vec<(OsString, OsString)>,
     deadline: Duration,
+    stdout_file: Option<PathBuf>,
 }
 
 impl Cmd {
@@ -32,6 +34,7 @@ impl Cmd {
             cwd: None,
             env: Vec::new(),
             deadline,
+            stdout_file: None,
         }
     }
 
@@ -66,6 +69,11 @@ impl Cmd {
     pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Cmd {
         self.env
             .push((key.as_ref().to_owned(), value.as_ref().to_owned()));
+        self
+    }
+
+    pub fn stdout_to(mut self, file: impl AsRef<Path>) -> Cmd {
+        self.stdout_file = Some(file.as_ref().to_owned());
         self
     }
 
@@ -129,11 +137,22 @@ pub struct System;
 impl Runner for System {
     fn run(&self, cmd: &Cmd) -> Result<Output, ExecError> {
         let start = Instant::now();
+        let stdout = match &cmd.stdout_file {
+            Some(file) => {
+                File::create(file)
+                    .map(Stdio::from)
+                    .map_err(|source| ExecError::Spawn {
+                        cmd: cmd.to_string(),
+                        source,
+                    })?
+            }
+            None => Stdio::piped(),
+        };
         let mut command = Command::new(&cmd.program);
         command
             .args(&cmd.args)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(stdout)
             .stderr(Stdio::piped())
             .process_group(0);
         if let Some(dir) = &cmd.cwd {
