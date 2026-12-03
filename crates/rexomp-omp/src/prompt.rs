@@ -100,7 +100,7 @@ mod tests {
         let rexomp_tab = Prompt::render(Role::RexompTab, &VARS, tmp.path());
         assert!(rexomp_tab.contains("slug `fix-x`"));
         assert!(rexomp_tab.contains("Talk to Jonas in French"));
-        assert!(rexomp_tab.contains("/s/memory/briefs/fix-x.md"));
+        assert!(rexomp_tab.contains("`rexomp memory get briefs/fix-x.md`"));
         assert!(!rexomp_tab.contains("{{"));
         let prompts = tmp.path().join("prompts");
         std::fs::create_dir_all(&prompts).unwrap();
