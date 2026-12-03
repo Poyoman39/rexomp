@@ -51,6 +51,11 @@ impl OnboardingHost for Recorder {
         Ok("opened defaults".to_owned())
     }
 
+    fn open_setup(&mut self) -> Result<String, String> {
+        self.calls.push("open setup".to_owned());
+        Ok("opened setup".to_owned())
+    }
+
     fn mark_done(&mut self, step: &str) {
         self.calls.push(format!("done {step}"));
     }
@@ -105,6 +110,7 @@ fn build_wizard(done: &[&str]) -> Wizard {
         installed: vec!["issues".to_owned()],
         seen: None,
         look: Look::default(),
+        step: None,
         current: "1.0.0-rc.1".to_owned(),
     })
 }
@@ -122,6 +128,7 @@ fn build_upgrade_wizard(done: &[&str]) -> Wizard {
         templates: UPGRADE_TEMPLATES.iter().collect(),
         done: done.iter().map(|step| (*step).to_owned()).collect(),
         look: Look::default(),
+        step: None,
         installed: vec!["issues".to_owned()],
         seen: Some("1.0.0-rc.1".to_owned()),
         current: "1.1.0".to_owned(),
@@ -293,8 +300,29 @@ fn finished_and_empty_steps_are_skipped_and_theme_is_never_reached() {
         seen: None,
         current: "1.0.0-rc.1".to_owned(),
         look: Look::default(),
+        step: None,
     });
     assert_eq!(super::STEPS[empty.step].name, "templates");
+}
+
+#[test]
+fn a_forced_step_opens_even_when_every_step_is_done_and_i_opens_the_setup_agent() {
+    let mut wizard = Wizard::new(OnboardingInput {
+        settings: build_settings("1.0.0-rc.1"),
+        templates: TEMPLATES.iter().collect(),
+        done: ["settings", "templates", "theme"]
+            .map(str::to_owned)
+            .to_vec(),
+        installed: Vec::new(),
+        seen: None,
+        current: "1.0.0-rc.1".to_owned(),
+        look: Look::default(),
+        step: Some("settings".to_owned()),
+    });
+    assert_eq!(super::STEPS[wizard.step].name, "settings");
+    let mut host = Recorder::default();
+    assert_eq!(wizard.press(KeyCode::Char('i'), &mut host), None);
+    assert_eq!(host.calls, ["open setup"]);
 }
 
 #[test]
@@ -387,7 +415,9 @@ fn the_settings_step_shows_current_values_and_detected_suggestions() {
     assert!(text.contains("ui.icons         true"), "{text}");
     assert!(text.contains("zed (detected)"), "{text}");
     assert!(
-        text.contains("↑↓ move · ⏎ change · a advanced · c config · d defaults · ←→ step"),
+        text.contains(
+            "↑↓ move · ⏎ change · a advanced · c config · d defaults · i agent · ←→ step"
+        ),
         "{text}"
     );
     assert!(text.contains("theme"), "{text}");
@@ -497,6 +527,7 @@ fn simple_mode_hides_advanced_settings_until_a_toggles_them() {
         installed: Vec::new(),
         seen: None,
         look: Look::default(),
+        step: None,
         current: "1.0.0-rc.1".to_owned(),
     });
     let mut host = Recorder::default();

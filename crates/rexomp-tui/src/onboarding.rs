@@ -55,6 +55,7 @@ pub trait OnboardingHost {
     fn apply_templates(&mut self, names: &[&str]) -> Result<String, String>;
     fn open_config(&mut self) -> Result<String, String>;
     fn open_defaults(&mut self) -> Result<String, String>;
+    fn open_setup(&mut self) -> Result<String, String>;
     fn mark_done(&mut self, step: &str);
     fn finish(&mut self);
 }
@@ -67,6 +68,7 @@ pub struct OnboardingInput {
     pub seen: Option<String>,
     pub current: String,
     pub look: Look,
+    pub step: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,11 +199,9 @@ const STEPS: [Step; 3] = [
 
 const INPUT_FOOTER: &str = "⏎ confirm · esc cancel";
 
-const SIMPLE_FOOTER: &str =
-    "↑↓ move · ⏎ change · a advanced · c config · d defaults · ←→ step · s skip all · q later";
+const SIMPLE_FOOTER: &str = "↑↓ move · ⏎ change · a advanced · c config · d defaults · i agent · ←→ step · s skip all · q later";
 
-const ADVANCED_FOOTER: &str =
-    "↑↓ move · ⏎ change · a simple · c config · d defaults · ←→ step · s skip all · q later";
+const ADVANCED_FOOTER: &str = "↑↓ move · ⏎ change · a simple · c config · d defaults · i agent · ←→ step · s skip all · q later";
 
 const CONTINUE: &str = "Continue";
 
@@ -215,6 +215,7 @@ enum Action {
     Continue,
     OpenConfig,
     OpenDefaults,
+    OpenSetup,
 }
 
 const THEME_KEYS: [&str; 2] = ["ui.color_theme", "ui.panel_colors"];
@@ -232,6 +233,15 @@ impl Palette {
         Theme::set_preset(self.preset);
         Theme::set_rainbow(self.rainbow);
     }
+}
+
+fn build_setup_labels(year: i16) -> [String; 3] {
+    let last = year - 1;
+    [
+        format!("Heeey, it's {year}, forms are so {last}: Configure with an Agent"),
+        format!("It's {year}, forms are so {last}: Configure with an Agent"),
+        "Configure with an Agent".to_owned(),
+    ]
 }
 
 fn get_palette(settings: &[Setting]) -> Palette {
@@ -283,6 +293,7 @@ struct Wizard {
     theme_settings: Vec<Setting>,
     palette: Palette,
     saved_palette: Palette,
+    setup_labels: [String; 3],
 }
 
 enum Mode {
@@ -444,8 +455,12 @@ impl Wizard {
             theme_settings,
             palette,
             saved_palette: palette,
+            setup_labels: build_setup_labels(jiff::ZonedDateTime::now().date().year()),
         };
-        let step = wizard.get_next_step(0);
+        let step = input
+            .step
+            .and_then(|name| STEPS.iter().position(|step| step.name == name))
+            .unwrap_or_else(|| wizard.get_next_step(0));
         let started = Wizard { step, ..wizard };
         Wizard {
             cursor: started.get_start_cursor(),
@@ -548,6 +563,7 @@ impl Wizard {
             }
             KeyCode::Char('c') => self.run_action(Action::OpenConfig, host),
             KeyCode::Char('d') => self.run_action(Action::OpenDefaults, host),
+            KeyCode::Char('i') => self.run_action(Action::OpenSetup, host),
             KeyCode::Enter | KeyCode::Char(' ') => self.change_setting(host),
             _ => None,
         }
@@ -592,6 +608,10 @@ impl Wizard {
             }
             Action::OpenDefaults => {
                 self.status = Some(host.open_defaults());
+                None
+            }
+            Action::OpenSetup => {
+                self.status = Some(host.open_setup());
                 None
             }
         }
@@ -984,7 +1004,7 @@ impl Wizard {
             height: area
                 .height
                 .saturating_sub(HELP_ROWS)
-                .saturating_sub(button::HEIGHT),
+                .saturating_sub(button::HEIGHT * 2),
             ..area
         };
         draw_rows(
@@ -1006,6 +1026,26 @@ impl Wizard {
                 };
                 self.draw_button(area, (x, button_y), face, false, *action, buf)
             });
+        let label = self
+            .setup_labels
+            .iter()
+            .find(|label| button::width(label) <= area.width)
+            .or(self.setup_labels.last())
+            .cloned()
+            .unwrap_or_default();
+        let face = Face {
+            key: "i",
+            label: &label,
+            kind: Theme::button_kind("start").unwrap_or(BUTTON_KINDS[0].1),
+        };
+        self.draw_button(
+            area,
+            (area.x, button_y + button::HEIGHT),
+            face,
+            false,
+            Action::OpenSetup,
+            buf,
+        );
         let Some(setting) = selected.and_then(|index| self.settings.get(index)) else {
             return;
         };
