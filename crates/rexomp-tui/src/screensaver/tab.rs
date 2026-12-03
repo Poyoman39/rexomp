@@ -36,13 +36,14 @@ pub struct Scene {
     pub seed: u32,
     pub width: u16,
     pub height: u16,
+    pub area: Rect,
 }
 
 #[derive(Default)]
 struct Status {
     leading: AtomicBool,
     linked: AtomicBool,
-    rect: Mutex<Option<Rect>>,
+    place: Mutex<Option<(Rect, Rect)>>,
     scene: Mutex<Option<Scene>>,
     proposal: Mutex<Option<Scene>>,
     wake_ms: AtomicU64,
@@ -63,10 +64,14 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn is_fresh(peer: &Peer, now_ms: u64) -> bool {
+    now_ms.saturating_sub(peer.at_ms) < FRESH_MS
+}
+
 pub fn get_leader(peers: &[Peer], now_ms: u64) -> Option<&str> {
     peers
         .iter()
-        .filter(|peer| now_ms.saturating_sub(peer.at_ms) < FRESH_MS)
+        .filter(|peer| is_fresh(peer, now_ms))
         .min_by(|a, b| {
             (b.rect.w * b.rect.h)
                 .total_cmp(&(a.rect.w * a.rect.h))
@@ -82,6 +87,35 @@ fn check_leading(own: &Peer, peers: &[Peer], now_ms: u64) -> bool {
         .chain(peers.iter().filter(|peer| peer.block != own.block).cloned())
         .collect();
     get_leader(&all, now_ms).is_none_or(|leader| leader == own.block)
+}
+
+fn get_area(own: &Peer, peers: &[Peer], now_ms: u64) -> Rect {
+    let (left, top, right, bottom) = peers
+        .iter()
+        .filter(|peer| peer.block != own.block && is_fresh(peer, now_ms))
+        .map(|peer| peer.rect)
+        .fold(
+            (
+                own.rect.x,
+                own.rect.y,
+                own.rect.x + own.rect.w,
+                own.rect.y + own.rect.h,
+            ),
+            |(left, top, right, bottom), rect| {
+                (
+                    left.min(rect.x),
+                    top.min(rect.y),
+                    right.max(rect.x + rect.w),
+                    bottom.max(rect.y + rect.h),
+                )
+            },
+        );
+    Rect {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+    }
 }
 
 fn sanitize(id: &str) -> String {
@@ -129,11 +163,17 @@ fn read_peers(dir: &Path) -> Vec<Peer> {
 fn parse_scene(text: &str) -> Option<Scene> {
     let fields: Vec<&str> = text.split_whitespace().collect();
     match fields.as_slice() {
-        [start, seed, width, height] => Some(Scene {
+        [start, seed, width, height, x, y, w, h] => Some(Scene {
             start_ms: start.parse().ok()?,
             seed: seed.parse().ok()?,
             width: width.parse().ok()?,
             height: height.parse().ok()?,
+            area: Rect {
+                x: x.parse().ok()?,
+                y: y.parse().ok()?,
+                w: w.parse().ok()?,
+                h: h.parse().ok()?,
+            },
         }),
         _ => None,
     }
@@ -170,9 +210,6 @@ impl Tab {
                     moved = place
                         .as_ref()
                         .is_none_or(|p| p.window != found.window || p.rect != found.rect);
-                    if let Ok(mut rect) = shared.rect.lock() {
-                        *rect = Some(found.rect);
-                    }
                     place = Some(found);
                 }
                 match &place {
@@ -226,8 +263,15 @@ impl Tab {
                     &path,
                     own,
                     &format!(
-                        "{} {} {} {}",
-                        proposal.start_ms, proposal.seed, proposal.width, proposal.height
+                        "{} {} {} {} {} {} {} {}",
+                        proposal.start_ms,
+                        proposal.seed,
+                        proposal.width,
+                        proposal.height,
+                        proposal.area.x,
+                        proposal.area.y,
+                        proposal.area.w,
+                        proposal.area.h
                     ),
                 );
                 Some(proposal)
@@ -257,7 +301,11 @@ impl Tab {
             rect,
             at_ms: now,
         };
-        check_leading(&own_peer, &read_peers(dir), now)
+        let peers = read_peers(dir);
+        if let Ok(mut current) = status.place.lock() {
+            *current = Some((rect, get_area(&own_peer, &peers, now)));
+        }
+        check_leading(&own_peer, &peers, now)
     }
 
     pub fn is_leading(&self) -> bool {
@@ -268,8 +316,8 @@ impl Tab {
         self.status.linked.load(Ordering::Relaxed)
     }
 
-    pub fn get_rect(&self) -> Option<Rect> {
-        self.status.rect.lock().ok().and_then(|rect| *rect)
+    pub fn get_place(&self) -> Option<(Rect, Rect)> {
+        self.status.place.lock().ok().and_then(|place| *place)
     }
 
     pub fn get_scene(&self) -> Option<Scene> {
