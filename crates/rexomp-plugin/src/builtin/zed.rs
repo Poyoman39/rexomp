@@ -48,11 +48,33 @@ impl Zed {
             (None, Some(worktree)) => Path::new(worktree).join(".zed").join("tasks.json"),
             (None, None) => self.ctx.root.join(".zed").join("tasks.json"),
         };
+        let worktree = params["worktree"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.ctx.root.display().to_string());
+        let exports = self.build_exports(&worktree);
         let items: Vec<Value> = Self::read(&file)?
             .into_iter()
             .filter(|t| !Self::is_init(t) && t["command"].is_string())
+            .map(|mut t| {
+                t["run"] = json!(format!("{exports}{}", Self::shell(&t)));
+                t
+            })
             .collect();
-        Ok(json!({ "shape": "records", "items": items }))
+        let shown = file.strip_prefix(&self.ctx.root).unwrap_or(&file);
+        Ok(json!({
+            "shape": "records",
+            "items": items,
+            "meta": { "file": shown.display().to_string() },
+        }))
+    }
+
+    fn build_exports(&self, worktree: &str) -> String {
+        let main = Self::single(&self.ctx.root.display().to_string());
+        let root = Self::single(worktree);
+        format!(
+            "export ZED_MAIN_GIT_WORKTREE={main} ZED_WORKTREE_ROOT={root} REXOMP_MAIN_WORKTREE={main} REXOMP_WORKTREE_ROOT={root} && "
+        )
     }
 
     fn single(text: &str) -> String {
@@ -101,9 +123,7 @@ impl Zed {
         if tasks.is_empty() {
             return Ok(Vec::new());
         }
-        let worktree = rexomp_tab["worktree"].as_str().unwrap_or_default();
-        let main = Self::single(&self.ctx.root.display().to_string());
-        let root = Self::single(worktree);
+        let exports = self.build_exports(rexomp_tab["worktree"].as_str().unwrap_or_default());
         let steps = tasks
             .iter()
             .map(|t| {
@@ -119,9 +139,7 @@ impl Zed {
             })
             .collect::<Vec<_>>()
             .join(" && ");
-        let script = format!(
-            "export ZED_MAIN_GIT_WORKTREE={main} ZED_WORKTREE_ROOT={root} REXOMP_MAIN_WORKTREE={main} REXOMP_WORKTREE_ROOT={root} && {steps}"
-        );
+        let script = format!("{exports}{steps}");
         Ok(vec![InitCommand {
             label: "Zed create_worktree tasks".to_owned(),
             argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), script],
@@ -201,6 +219,14 @@ mod tests {
             .unwrap();
         assert_eq!(tasks["items"].as_array().unwrap().len(), 1);
         assert_eq!(tasks["items"][0]["label"], "dev");
+        assert_eq!(tasks["meta"]["file"], ".zed/tasks.json");
+        let main = ctx.root.display();
+        assert_eq!(
+            tasks["items"][0]["run"],
+            format!(
+                "export ZED_MAIN_GIT_WORKTREE='{main}' ZED_WORKTREE_ROOT='{main}' REXOMP_MAIN_WORKTREE='{main}' REXOMP_WORKTREE_ROOT='{main}' && (cd \"$ZED_WORKTREE_ROOT\" && pnpm dev)"
+            )
+        );
         std::fs::create_dir_all(ctx.project_config()).unwrap();
         std::fs::write(ctx.project_config().join(INIT), "true").unwrap();
         assert_eq!(

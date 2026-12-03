@@ -835,3 +835,105 @@ fn the_work_pane_buttons_wrap_justified_to_the_pane_width_and_hit_where_they_are
         "Wrap this rexompTab? (/rx-wrap)"
     );
 }
+
+fn build_tasks() -> Dashboard {
+    let tasks = LayerText {
+        file: None,
+        text: r#"
+[panels.actions]
+title = "Actions"
+widget = "buttons"
+buttons = [{ key = "t", label = "Tasks", kind = "task", action = "dropdown", source = "plugin:zed/tasks" }]
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["actions"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        tasks,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data(
+        "plugin:zed/tasks",
+        serde_json::from_value(json!({
+            "items": [
+                {"label": "cargo build", "run": "cd a && cargo build"},
+                {"command": "Build docs", "run": "make docs"},
+                {"label": "test", "run": "cargo test"},
+            ],
+            "meta": {"file": ".zed/tasks.json"},
+        }))
+        .unwrap(),
+    );
+    dash
+}
+
+#[test]
+fn a_dropdown_button_filters_its_tasks_and_runs_the_selected_one_in_a_pane() {
+    let mut dash = build_tasks();
+    assert!(
+        dash.sources(60, 20)
+            .contains(&"plugin:zed/tasks".to_owned())
+    );
+    render(&mut dash, 60, 20);
+    assert_eq!(dash.key("t"), None);
+    assert_eq!(
+        ["b", "U", "Down"].map(|key| dash.key(key)),
+        [None, None, None]
+    );
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::Run {
+            argv: vec!["sh".to_owned(), "-c".to_owned(), "make docs".to_owned()],
+            pane: true,
+            label: Some("Build docs".to_owned()),
+        })
+    );
+    assert_eq!(dash.key("t"), None, "closed: t opens it again");
+    assert_eq!(dash.key("x"), None);
+    assert_eq!(dash.key("Enter"), None, "no match runs nothing");
+}
+
+#[test]
+fn the_open_dropdown_draws_under_its_button_and_a_click_outside_closes_it() {
+    use ratatui::style::Color;
+    let mut dash = build_tasks();
+    dash.look.icons = false;
+    render(&mut dash, 44, 16);
+    dash.key("t");
+    dash.key("b");
+    let screen = render(&mut dash, 44, 16);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert_eq!(
+        lines[5..=13],
+        [
+            "╰╭─────────────────────────────────╮───────╯",
+            " │ Tasks     zed · .zed/tasks.json │",
+            " │ › b▏                        2/3 │",
+            " ├─────────────────────────────────┤",
+            " │▏▶ cargo build                  ▕│",
+            " │ * Build docs                    │",
+            " ├─────────────────────────────────┤",
+            " │ ↑↓ move · Enter run · Esc close │",
+            " ╰─────────────────────────────────╯",
+        ],
+        "{screen}"
+    );
+    let area = Rect::new(0, 0, 44, 16);
+    let mut buf = Buffer::empty(area);
+    dash.render(area, &mut buf, NOW);
+    assert!(
+        (5..=13).all(|y| (1..36).all(|x| buf[(x, y)].bg == Color::Reset)),
+        "the box paints no background"
+    );
+    dash.press(40, 14);
+    assert_eq!(dash.release(40, 14, NOW), None);
+    assert!(!render(&mut dash, 44, 16).contains("Enter run"));
+}

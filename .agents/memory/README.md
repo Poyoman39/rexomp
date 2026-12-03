@@ -57,6 +57,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`onboarding-first-run.md`](decisions/product/onboarding-first-run.md)
   - [`onboarding-updates.md`](decisions/product/onboarding-updates.md)
   - [`dashboard-command-buttons.md`](decisions/product/dashboard-command-buttons.md)
+  - [`dashboard-dropdown.md`](decisions/product/dashboard-dropdown.md)
   - [`ask-optional.md`](decisions/product/ask-optional.md)
   - [`wrap-delivery-agnostic.md`](decisions/product/wrap-delivery-agnostic.md)
   - [`master-role.md`](decisions/product/master-role.md)
