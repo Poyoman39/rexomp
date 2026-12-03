@@ -104,6 +104,10 @@ pub enum Op {
         result: WrapResult,
         at: u64,
     },
+    /// Forgets wrapped rexompTabs wrapped before `wrapped_before`; the done log keeps their history.
+    RexompTabsPruned {
+        wrapped_before: u64,
+    },
     PaneOpened {
         pane: Pane,
     },
@@ -164,7 +168,8 @@ impl Op {
             | Op::WrapStarted { .. }
             | Op::WrapCommitted { .. }
             | Op::WrapStepDone { .. }
-            | Op::RexompTabWrapped { .. } => Doc::RexompTabs,
+            | Op::RexompTabWrapped { .. }
+            | Op::RexompTabsPruned { .. } => Doc::RexompTabs,
             Op::PaneOpened { .. } | Op::PaneStateSet { .. } | Op::PaneClosed { .. } => Doc::Panes,
             Op::DebugNoteSet { .. } | Op::DebugNoteRemoved { .. } => Doc::DebugNotes,
             Op::MemoryPut { .. }
@@ -189,6 +194,7 @@ impl Op {
             Op::WrapCommitted { .. } => "WrapCommitted",
             Op::WrapStepDone { .. } => "WrapStepDone",
             Op::RexompTabWrapped { .. } => "RexompTabWrapped",
+            Op::RexompTabsPruned { .. } => "RexompTabsPruned",
             Op::PaneOpened { .. } => "PaneOpened",
             Op::PaneStateSet { .. } => "PaneStateSet",
             Op::PaneClosed { .. } => "PaneClosed",
@@ -198,6 +204,16 @@ impl Op {
             Op::MemoryRemoved { .. } => "MemoryRemoved",
             Op::MemoryMoved { .. } => "MemoryMoved",
             Op::DoneLogged { .. } => "DoneLogged",
+        }
+    }
+
+    /// The memory files this op may change.
+    pub fn memory_paths(&self) -> Vec<&str> {
+        match self {
+            Op::MemoryPut { path, .. } | Op::MemoryRemoved { path, .. } => vec![path],
+            Op::MemoryMoved { from, to } if from != to => vec![from, to],
+            Op::MemoryMoved { from, .. } => vec![from],
+            _ => Vec::new(),
         }
     }
 }
@@ -431,6 +447,12 @@ impl Reducer {
                 let effect = Self::set(&mut current, next);
                 (rexomp_tab.status, rexomp_tab.wrapped_at, rexomp_tab.result) = current;
                 Ok(effect)
+            }
+            Op::RexompTabsPruned { wrapped_before } => {
+                Ok(Self::remove(&mut state.rexomp_tabs, |tab| {
+                    tab.status == RexompTabStatus::Wrapped
+                        && tab.wrapped_at.is_some_and(|at| at < *wrapped_before)
+                }))
             }
             Op::PaneOpened { pane } => {
                 match state.panes.iter_mut().find(|p| p.pane_id == pane.pane_id) {

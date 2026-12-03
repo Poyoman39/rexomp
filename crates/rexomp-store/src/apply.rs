@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use rexomp_domain::clock::Clock;
 use rexomp_domain::memory::MemoryKit;
-use rexomp_domain::ops::{Effect, Reducer};
-use rexomp_domain::state::{Doc, State};
+use rexomp_domain::ops::{Effect, Op, Reducer};
+use rexomp_domain::state::{Doc, RexompTab, RexompTabStatus, State};
 
 use crate::atomic::Atomic;
 use crate::clock::Millis;
@@ -22,12 +22,14 @@ use crate::error::{At, Result};
 use crate::files::{DOCS, StateFiles};
 use crate::intents::{IntentFile, Intents, PendingFile, RejectedIntent};
 use crate::journal::{AppliedIndex, Entry, Journal};
-use crate::memory::MemoryFiles;
+use crate::memory::{MemoryFiles, Stale};
 use crate::migrate::Migrate;
 use crate::paths::StateDir;
 
 const ROTATE_AT: u64 = 1024 * 1024;
 const STALE_TMP: Duration = Duration::from_secs(3600);
+/// Rejected intents kept for `core status`.
+const REJECTED_KEPT: usize = if cfg!(test) { 3 } else { 100 };
 
 /// Points between the durable steps of one apply, where a crash is simulated in tests.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,8 +51,46 @@ pub struct Drained {
     pub duplicates: usize,
     /// State files that changed, for `state.changed` notifications.
     pub docs: Vec<Doc>,
+    /// Memory files that changed, for `memory.changed` notifications.
+    pub memory: Vec<String>,
     /// Set when draining stopped at an intent this binary cannot read (written by a newer rexomp).
     pub blocked: Option<String>,
+}
+
+/// What the writes of one op need from the state before it is reduced in place.
+enum Before {
+    /// The previous contents of the memory files the op names.
+    Memory(Vec<(String, Option<String>)>),
+    RexompTabs {
+        active: usize,
+        in_flight: String,
+    },
+    Other,
+}
+
+impl Before {
+    fn of(state: &State, op: &Op, kit: &dyn MemoryKit) -> Before {
+        match op.doc() {
+            Doc::Memory => Before::Memory(
+                op.memory_paths()
+                    .into_iter()
+                    .map(|path| (path.to_owned(), state.memory.get(path).cloned()))
+                    .collect(),
+            ),
+            Doc::RexompTabs => Before::RexompTabs {
+                active: Self::active(&state.rexomp_tabs),
+                in_flight: kit.in_flight(&state.rexomp_tabs),
+            },
+            _ => Before::Other,
+        }
+    }
+
+    fn active(rexomp_tabs: &[RexompTab]) -> usize {
+        rexomp_tabs
+            .iter()
+            .filter(|tab| tab.status != RexompTabStatus::Wrapped)
+            .count()
+    }
 }
 
 pub struct Applier<'c> {
@@ -195,8 +235,9 @@ impl<'c> Applier<'c> {
             drained.duplicates += 1;
             return Ok(None);
         }
-        let mut next = self.state.clone();
-        let effect = match Reducer::reduce(&mut next, &intent, self.kit) {
+        let before = Before::of(&self.state, &intent.op, self.kit);
+        // A rejection leaves the state untouched; after any later error the applier is dropped.
+        let effect = match Reducer::reduce(&mut self.state, &intent, self.kit) {
             Ok(effect) => effect,
             Err(rejection) => {
                 tracing::warn!(id = %intent.id, op = intent.op.name(), "rejected: {rejection}");
@@ -220,15 +261,19 @@ impl<'c> Applier<'c> {
         self.applied.insert(intent.id);
         self.checkpoint(Step::AfterJournal)?;
         if effect == Effect::Changed {
-            self.write(intent.op.doc(), &next, seq)?;
+            self.write(&intent.op, &before, seq)?;
             drained.changed += 1;
             if !drained.docs.contains(&intent.op.doc()) {
                 drained.docs.push(intent.op.doc());
             }
+            for path in intent.op.memory_paths() {
+                if !drained.memory.iter().any(|known| known == path) {
+                    drained.memory.push(path.to_owned());
+                }
+            }
         } else {
             drained.unchanged += 1;
         }
-        self.state = next;
         self.checkpoint(Step::BeforeUnlink)?;
         Self::unlink(file)?;
         tracing::debug!(id = %intent.id, op = intent.op.name(), seq, "applied");
@@ -245,12 +290,10 @@ impl<'c> Applier<'c> {
             return Ok(());
         }
         tracing::info!(id = %entry.intent.id, seq = entry.seq, "replaying from the journal");
-        let mut next = self.state.clone();
+        let before = Before::of(&self.state, &entry.intent.op, self.kit);
         // Unchanged here means its markdown was already written before the crash.
-        let _ = Reducer::reduce(&mut next, &entry.intent, self.kit);
-        self.write(doc, &next, entry.seq)?;
-        self.state = next;
-        Ok(())
+        let _ = Reducer::reduce(&mut self.state, &entry.intent, self.kit);
+        self.write(&entry.intent.op, &before, entry.seq)
     }
 
     fn append(&mut self, entry: &Entry) -> Result<()> {
@@ -262,29 +305,43 @@ impl<'c> Applier<'c> {
         Ok(())
     }
 
-    fn write(&mut self, doc: Doc, state: &State, seq: u64) -> Result<()> {
-        if doc == Doc::Memory {
+    fn write(&mut self, op: &Op, before: &Before, seq: u64) -> Result<()> {
+        let doc = op.doc();
+        if let Before::Memory(old) = before {
             let crash_at = &mut self.crash_at;
             let mut checkpoint = || Self::tick(crash_at, Step::AfterMemoryFile);
             MemoryFiles::project(
                 &self.dir,
+                old,
                 &self.state,
-                state,
                 self.kit,
                 self.clock,
                 &mut checkpoint,
             )?;
         }
         let path = self.dir.doc(doc);
-        let bytes = StateFiles::encode(doc, state, seq).at(&path)?;
+        let bytes = StateFiles::encode(doc, &self.state, seq).at(&path)?;
         let tmp = Atomic::stage(&self.dir.tmp(), &bytes).at(&path)?;
         self.checkpoint(Step::BeforeFileRename)?;
         Atomic::commit(&tmp, &path).at(&path)?;
         self.seqs[doc.index()] = seq;
-        if matches!(doc, Doc::Memory | Doc::RexompTabs) {
-            MemoryFiles::derive(&self.dir, state, self.kit)?;
-        }
-        Ok(())
+        let stale = match before {
+            Before::Memory(_) => Stale {
+                index: true,
+                in_flight: false,
+                weeks: match op {
+                    Op::DoneLogged { week, .. } => vec![week.as_str()],
+                    _ => Vec::new(),
+                },
+            },
+            Before::RexompTabs { active, in_flight } => Stale {
+                index: *active != Before::active(&self.state.rexomp_tabs),
+                in_flight: *in_flight != self.kit.in_flight(&self.state.rexomp_tabs),
+                weeks: Vec::new(),
+            },
+            Before::Other => return Ok(()),
+        };
+        MemoryFiles::refresh(&self.dir, &self.state, self.kit, &stale)
     }
 
     fn reject(
@@ -303,6 +360,9 @@ impl<'c> Applier<'c> {
         match Atomic::create_new(&self.dir.tmp(), &path, &bytes) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             other => other.at(&path)?,
+        }
+        if let Err(error) = Intents::prune_rejected(&self.dir, REJECTED_KEPT) {
+            tracing::warn!("pruning rejected intents: {error}");
         }
         self.checkpoint(Step::BeforeRejectUnlink)?;
         Self::unlink(file)

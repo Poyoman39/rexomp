@@ -5,6 +5,7 @@ use std::path::Path;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::ops::{ClientInfo, ClientKind, Intent, Op};
 use rexomp_domain::state::{Doc, Master, RexompTab, RexompTabStatus};
+use rexomp_domain::wrap::{WrapResult, WrapStep};
 use tempfile::TempDir;
 
 use super::{Applier, Drained};
@@ -517,6 +518,16 @@ fn file<'a>(disk: &'a Disk, name: &str) -> Option<&'a str> {
 fn concurrent_memory_writes_merge_and_a_losing_one_is_kept_aside() {
     let (drained, disk) = run(&memory_script());
     assert_eq!((drained.changed, drained.rejected), (7, 1));
+    let mut changed = drained.memory.clone();
+    changed.sort();
+    assert_eq!(
+        changed,
+        [
+            "decisions/tech/a.md",
+            "decisions/tech/b.md",
+            "knowledge/k.md"
+        ]
+    );
     assert_eq!(file(&disk, "memory/decisions/tech/b.md"), Some(MERGED));
     assert_eq!(file(&disk, "memory/decisions/tech/a.md"), None);
     assert_eq!(file(&disk, "memory/knowledge/k.md"), None);
@@ -661,4 +672,116 @@ fn a_1_4_state_dir_opens_with_its_rexomp_tabs() {
     assert_eq!(record.intent["op"]["type"], "RexompTabSpawned");
     assert_eq!(record.intent["op"]["rexomp_tab"], spawned);
     assert_eq!(record.intent["client"]["role"], "rexomp_tab");
+}
+
+#[test]
+fn a_rejected_op_leaves_the_state_and_the_state_files_untouched() {
+    let (_tmp, dir) = state_dir();
+    let a = "decisions/tech/a.md";
+    let setup = [
+        put(a, None, A1),
+        put(a, Some(A1), A2),
+        Op::RexompTabSpawned {
+            rexomp_tab: rexomp_tab(),
+        },
+        note("a", "1"),
+    ];
+    let rejected = [
+        put(a, Some(A1), A4),
+        Op::MemoryRemoved {
+            path: a.to_owned(),
+            base: A1.to_owned(),
+        },
+        Op::MemoryMoved {
+            from: "knowledge/missing.md".to_owned(),
+            to: "knowledge/x.md".to_owned(),
+        },
+        Op::RexompTabRexTab {
+            slug: "nope".to_owned(),
+            rex_session: "r".to_owned(),
+            block: "b".to_owned(),
+            window: "w".to_owned(),
+            tab: "t".to_owned(),
+        },
+        Op::WrapStepDone {
+            slug: "s".to_owned(),
+            step: WrapStep::Branch,
+        },
+        Op::DebugNoteRemoved {
+            key: "missing".to_owned(),
+        },
+    ];
+    let mut intents = setup
+        .into_iter()
+        .chain(rejected)
+        .enumerate()
+        .map(|(n, op)| intent(n as u64 + 1, op));
+    intents
+        .by_ref()
+        .take(4)
+        .for_each(|intent| link(&dir, &intent));
+    let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
+    applier.drain().unwrap();
+    let state = applier.state().clone();
+    let before = disk(&dir);
+
+    intents.for_each(|intent| link(&dir, &intent));
+    let drained = applier.drain().unwrap();
+    assert_eq!((drained.changed, drained.rejected), (0, 6));
+    assert_eq!(applier.state(), &state);
+    let after = disk(&dir);
+    assert_eq!(after.files, before.files);
+    assert_eq!(after.journal, before.journal);
+    assert_eq!(Overlay::read(&dir, &Kit).unwrap().committed, state);
+}
+
+#[test]
+fn pruning_wrapped_tabs_survives_a_crash_at_any_step() {
+    let spawn = |slug: &str| Op::RexompTabSpawned {
+        rexomp_tab: Box::new(RexompTab {
+            slug: slug.to_owned(),
+            branch: slug.to_owned(),
+            ..*rexomp_tab()
+        }),
+    };
+    let script: Vec<Intent> = [
+        spawn("old"),
+        Op::RexompTabWrapped {
+            slug: "old".to_owned(),
+            result: WrapResult::Success,
+            at: 5,
+        },
+        spawn("live"),
+        Op::RexompTabsPruned { wrapped_before: 10 },
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, op)| intent(n as u64 + 1, op))
+    .collect();
+    let (drained, expected) = run(&script);
+    assert_eq!(drained.changed, 4);
+    let tabs = expected.files[Doc::RexompTabs.index()].as_deref().unwrap();
+    assert!(tabs.contains("\"live\"") && !tabs.contains("\"old\""));
+    let in_flight = file(&expected, "memory/work/in-flight.md").unwrap();
+    assert!(in_flight.contains("live") && !in_flight.contains("old"));
+    assert!(crash_everywhere(&script, &expected) >= 8);
+}
+
+#[test]
+fn only_the_newest_rejected_intents_are_kept() {
+    let (_tmp, dir) = state_dir();
+    let kept = super::REJECTED_KEPT;
+    for n in 1..=kept as u64 + 2 {
+        let missing = Op::DebugNoteRemoved { key: n.to_string() };
+        link(&dir, &intent(n, missing));
+    }
+    let drained = Applier::open(&dir, &CLOCK, &Kit).unwrap().drain().unwrap();
+    assert_eq!(drained.rejected, kept + 2);
+    let ids: Vec<OpId> = Intents::rejected(&dir)
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids.len(), kept);
+    assert_eq!(ids[0], OpId::next(3, 0, None));
 }

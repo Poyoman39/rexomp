@@ -1,7 +1,7 @@
 //! The memory tree on disk (§6): markdown files under `memory/`, their history, the files the core
 //! generates, and the conflict copies. Only the core writes here, through the apply loop.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -32,6 +32,13 @@ pub struct Version {
     pub stamp: String,
     pub rev: String,
     pub file: PathBuf,
+}
+
+/// Generated files one apply may have made stale.
+pub(crate) struct Stale<'a> {
+    pub index: bool,
+    pub in_flight: bool,
+    pub weeks: Vec<&'a str>,
 }
 
 pub struct MemoryFiles;
@@ -75,26 +82,23 @@ impl MemoryFiles {
         Ok(())
     }
 
-    /// Writes what changed between `old` and `new`: new contents first, removals last, so a crash
-    /// never loses a moved file. Each overwritten or removed version is saved to `.history/`.
+    /// Writes the files `old` names (path, content before) whose content differs in `new`: new
+    /// contents first, removals last, so a crash never loses a moved file. Each overwritten or
+    /// removed version is saved to `.history/`.
     pub(crate) fn project(
         dir: &StateDir,
-        old: &State,
+        old: &[(String, Option<String>)],
         new: &State,
         kit: &dyn MemoryKit,
         clock: &dyn Clock,
         checkpoint: &mut dyn FnMut() -> Result<()>,
     ) -> Result<()> {
-        let paths: BTreeSet<&String> = old.memory.keys().chain(new.memory.keys()).collect();
-        let changed: Vec<&String> = paths
-            .into_iter()
-            .filter(|path| old.memory.get(*path) != new.memory.get(*path))
-            .collect();
-        let (writes, removals): (Vec<&String>, Vec<&String>) = changed
-            .into_iter()
-            .partition(|path| new.memory.contains_key(*path));
-        for path in writes.into_iter().chain(removals) {
-            if let Some(previous) = old.memory.get(path) {
+        let (writes, removals): (Vec<_>, Vec<_>) = old
+            .iter()
+            .filter(|(path, previous)| previous.as_ref() != new.memory.get(path))
+            .partition(|(path, _)| new.memory.contains_key(path));
+        for (path, previous) in writes.into_iter().chain(removals) {
+            if let Some(previous) = previous {
                 Self::save_version(dir, path, previous, kit, clock)?;
             }
             let file = dir.memory().join(path);
@@ -114,22 +118,42 @@ impl MemoryFiles {
 
     /// Writes the generated files that differ from `state`: index, in-flight list and done log.
     pub fn derive(dir: &StateDir, state: &State, kit: &dyn MemoryKit) -> Result<()> {
+        let stale = Stale {
+            index: true,
+            in_flight: true,
+            weeks: state.done.keys().map(String::as_str).collect(),
+        };
+        Self::refresh(dir, state, kit, &stale)
+    }
+
+    /// Writes the generated files `stale` names that differ from `state`.
+    pub(crate) fn refresh(
+        dir: &StateDir,
+        state: &State,
+        kit: &dyn MemoryKit,
+        stale: &Stale,
+    ) -> Result<()> {
         let memory = dir.memory();
-        let mut files = vec![
-            (memory.join(INDEX), kit.index(state)),
-            (
+        let mut files = Vec::new();
+        if stale.index {
+            files.push((memory.join(INDEX), kit.index(state)));
+        }
+        if stale.in_flight {
+            files.push((
                 memory.join(GENERATED_DIR).join("in-flight.md"),
                 kit.in_flight(&state.rexomp_tabs),
-            ),
-        ];
-        for (week, lines) in &state.done {
-            files.push((
-                memory
-                    .join(GENERATED_DIR)
-                    .join("done")
-                    .join(format!("{week}.md")),
-                kit.done_week(week, lines),
             ));
+        }
+        for week in &stale.weeks {
+            if let Some(lines) = state.done.get(*week) {
+                files.push((
+                    memory
+                        .join(GENERATED_DIR)
+                        .join("done")
+                        .join(format!("{week}.md")),
+                    kit.done_week(week, lines),
+                ));
+            }
         }
         for (file, content) in files {
             if fs::read_to_string(&file).ok().as_deref() != Some(content.as_str()) {

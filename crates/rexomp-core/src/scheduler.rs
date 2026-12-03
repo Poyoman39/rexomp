@@ -60,6 +60,9 @@ impl Scheduler {
 
     pub fn reload(&mut self) {
         self.triggers = Self::load(&self.poller.setup.files, &self.triggers);
+        let triggers = &self.triggers;
+        self.due
+            .retain(|id, _| triggers.iter().any(|trigger| &trigger.id == id));
     }
 
     fn load(files: &TriggerFiles, previous: &[Trigger]) -> Vec<Trigger> {
@@ -82,47 +85,37 @@ impl Scheduler {
             .collect()
     }
 
+    /// Starts the due triggers not still running; returns the time to the next one.
     pub fn tick(&mut self, now: Instant, session: u64) -> Option<Duration> {
-        let is_due = |trigger: &Trigger| self.due.get(&trigger.id).is_none_or(|at| *at <= now);
-        let started: BTreeMap<String, JoinHandle<()>> = self
-            .triggers
-            .iter()
-            .filter(|trigger| is_due(trigger))
-            .filter(|trigger| {
-                self.running
-                    .get(&trigger.id)
-                    .is_none_or(JoinHandle::is_finished)
-            })
-            .map(|trigger| {
-                (
-                    trigger.id.clone(),
-                    self.poller.spawn(trigger.clone(), session),
-                )
-            })
-            .collect();
-        let due: BTreeMap<String, Instant> = self
-            .triggers
-            .iter()
-            .map(|trigger| {
-                let next = now + trigger.every;
-                let at = if is_due(trigger) {
-                    next
-                } else {
-                    self.due.get(&trigger.id).copied().unwrap_or(next)
-                };
-                (trigger.id.clone(), at)
-            })
-            .collect();
-        let busy: Vec<(String, JoinHandle<()>)> = std::mem::take(&mut self.running)
-            .into_iter()
-            .filter(|(id, handle)| !handle.is_finished() && !started.contains_key(id))
-            .collect();
-        self.running = busy.into_iter().chain(started).collect();
-        self.due = due;
-        self.due
-            .values()
-            .map(|at| at.saturating_duration_since(now))
-            .min()
+        if self.triggers.is_empty() {
+            return None;
+        }
+        self.running.retain(|_, handle| !handle.is_finished());
+        let mut next: Option<Duration> = None;
+        for trigger in &self.triggers {
+            let at = match self.due.get_mut(&trigger.id) {
+                Some(at) if *at > now => *at,
+                due => {
+                    let at = now + trigger.every;
+                    match due {
+                        Some(due) => *due = at,
+                        None => {
+                            self.due.insert(trigger.id.clone(), at);
+                        }
+                    }
+                    if !self.running.contains_key(&trigger.id) {
+                        self.running.insert(
+                            trigger.id.clone(),
+                            self.poller.spawn(trigger.clone(), session),
+                        );
+                    }
+                    at
+                }
+            };
+            let wait = at.saturating_duration_since(now);
+            next = Some(next.map_or(wait, |next| next.min(wait)));
+        }
+        next
     }
 }
 

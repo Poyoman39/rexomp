@@ -9,8 +9,8 @@ use std::path::Path;
 use std::process::Child;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use notify::{RecursiveMode, Watcher};
 use rexomp_domain::clock::Clock;
@@ -24,7 +24,8 @@ use rexomp_proto::rpc::{InboxAvailable, MemoryChanged, StateChanged, notificatio
 use rexomp_rex::RexCli;
 use rexomp_rex::events::{RexEvent, RexEvents};
 use rexomp_store::StoreError;
-use rexomp_store::apply::Applier;
+use rexomp_store::apply::{Applier, Drained};
+use rexomp_store::clock::Millis;
 use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
 use rexomp_store::status::SpawnStamp;
@@ -42,6 +43,9 @@ const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 const STAGGER: Duration = Duration::from_secs(2);
 const REX_BACKOFF_MAX: Duration = Duration::from_secs(30);
 const MAX_ERROR_BACKOFF: Duration = Duration::from_secs(60);
+/// How often the core forgets what nobody reads any more, and how old that is.
+const HOUSEKEEPING: Duration = Duration::from_secs(24 * 3600);
+const RETENTION: Duration = Duration::from_secs(30 * 24 * 3600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
@@ -108,12 +112,19 @@ pub enum Event {
     InboxChanged,
     TriggersChanged,
     Rex(RexEvent),
+    /// The sweep's look at Rex: every live block of the project's sessions, `None` when a
+    /// session could not be listed.
+    Swept(Option<BTreeSet<String>>),
     Stop,
 }
 
 pub struct Core;
 
-type MemoryFiles = BTreeMap<String, String>;
+/// `inbox.available` for the masters after the preferred one, due at `at`.
+struct Stagger {
+    at: Instant,
+    masters: Vec<String>,
+}
 
 /// One follower of `rex events` per Rex session the project uses.
 struct Follower {
@@ -191,10 +202,12 @@ impl Core {
             clock,
             hub: &hub,
             server: &server,
-            rex: rex.as_ref(),
+            rex: Arc::clone(&rex),
             events: &events,
             followers: BTreeMap::new(),
             scheduler,
+            sweeping: None,
+            stagger: None,
         };
         let exit = looped.serve(&inbox);
         signal_handle.close();
@@ -253,6 +266,23 @@ impl Core {
             }
         }
     }
+
+    /// Claims of the `dead` masters (id → transcript).
+    fn recover(dir: &StateDir, dead: &BTreeMap<String, Option<String>>, events: &Sender<Event>) {
+        for claimer in Inbox::claimers(dir).unwrap_or_default() {
+            let Some(transcript) = dead.get(&claimer) else {
+                continue;
+            };
+            match Inbox::recover(dir, &claimer, transcript.as_deref().map(Path::new)) {
+                Ok(recovered) if recovered.done + recovered.requeued > 0 => {
+                    tracing::info!(master = %claimer, done = recovered.done, requeued = recovered.requeued, "recovered claims");
+                    let _ = events.send(Event::InboxChanged);
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!("recovering {claimer}'s claims: {error}"),
+            }
+        }
+    }
 }
 
 struct Loop<'a> {
@@ -260,10 +290,13 @@ struct Loop<'a> {
     clock: &'a dyn Clock,
     hub: &'a Arc<Hub>,
     server: &'a Arc<Server>,
-    rex: &'a dyn Rex,
+    rex: Arc<dyn Rex + Send + Sync>,
     events: &'a Sender<Event>,
     followers: BTreeMap<String, Follower>,
     scheduler: Option<Scheduler>,
+    /// The sweep's thread, while it recovers claims and lists Rex blocks.
+    sweeping: Option<JoinHandle<()>>,
+    stagger: Option<Stagger>,
 }
 
 impl Loop<'_> {
@@ -276,19 +309,15 @@ impl Loop<'_> {
         let mut last_sweep = Instant::now()
             .checked_sub(SWEEP)
             .unwrap_or_else(Instant::now);
+        let mut last_housekeeping: Option<Instant> = None;
         let mut sessions_dirty = false;
         let mut blocked: Option<String> = None;
         let mut inbox_dirty = true;
         let mut triggers_dirty = false;
         let empty = State::default();
         loop {
-            match Self::drain(
-                self.dir,
-                self.clock,
-                &mut applier,
-                self.hub.listens(topic::MEMORY) || self.server.plugins.wants_memory(),
-            ) {
-                Ok((drained, before)) => {
+            match Self::drain(self.dir, self.clock, &mut applier) {
+                Ok(drained) => {
                     backoff = Duration::ZERO;
                     if drained.changed + drained.unchanged + drained.rejected + drained.duplicates
                         > 0
@@ -309,7 +338,7 @@ impl Loop<'_> {
                     if drained.changed > 0
                         && let Some(applier) = &applier
                     {
-                        self.notify_changes(before.as_ref(), applier.state(), applier.seq());
+                        self.notify_changes(&drained.memory, applier.state(), applier.seq());
                     }
                     if drained.blocked != blocked {
                         if let Some(reason) = &drained.blocked {
@@ -343,6 +372,10 @@ impl Loop<'_> {
             if last_sweep.elapsed() >= SWEEP {
                 last_sweep = Instant::now();
                 self.sweep(state);
+                if last_housekeeping.is_none_or(|at| at.elapsed() >= HOUSEKEEPING) {
+                    last_housekeeping = Some(Instant::now());
+                    self.housekeep(state);
+                }
                 self.notify_inbox(state);
                 if self.idle(state) && last_activity.elapsed() >= IDLE_EXIT {
                     return Exit::Idle;
@@ -357,6 +390,13 @@ impl Loop<'_> {
                 .scheduler
                 .as_mut()
                 .and_then(|scheduler| scheduler.tick(Instant::now(), state.session_started_at()));
+            if self
+                .stagger
+                .as_ref()
+                .is_some_and(|stagger| stagger.at <= Instant::now())
+            {
+                self.notify_staggered();
+            }
             let wait = if backoff.is_zero() {
                 SWEEP
                     .saturating_sub(last_sweep.elapsed())
@@ -365,6 +405,9 @@ impl Loop<'_> {
                 backoff
             };
             let wait = next_poll.map_or(wait, |next| wait.min(next.max(Duration::from_millis(10))));
+            let wait = self.stagger.as_ref().map_or(wait, |stagger| {
+                wait.min(stagger.at.saturating_duration_since(Instant::now()))
+            });
             let first = match inbox.recv_timeout(wait) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -377,6 +420,8 @@ impl Loop<'_> {
                     Event::InboxChanged => inbox_dirty = true,
                     Event::TriggersChanged => triggers_dirty = true,
                     Event::Rex(event) => self.on_rex(event, state),
+                    Event::Swept(Some(live)) => self.closed(state, |block| !live.contains(block)),
+                    Event::Swept(None) => {}
                 }
             }
         }
@@ -386,20 +431,16 @@ impl Loop<'_> {
         dir: &StateDir,
         clock: &'c dyn Clock,
         applier: &mut Option<Applier<'c>>,
-        watch_memory: bool,
-    ) -> Result<(rexomp_store::apply::Drained, Option<MemoryFiles>), StoreError> {
+    ) -> Result<Drained, StoreError> {
         let current = match applier {
             Some(current) => current,
             None => applier.insert(Applier::open(dir, clock, &Kit)?),
         };
-        // Only memory subscribers need the before picture, so only they pay for the copy.
-        let before = watch_memory.then(|| current.state().memory.clone());
-        let drained = current.drain()?;
-        Ok((drained, before))
+        current.drain()
     }
 
     /// `state.changed` per topic, and `memory.changed` per file.
-    fn notify_changes(&self, before: Option<&MemoryFiles>, after: &State, rev: u64) {
+    fn notify_changes(&self, memory: &[String], after: &State, rev: u64) {
         self.hub.broadcast(
             topic::STATE,
             notification::STATE_CHANGED,
@@ -408,24 +449,20 @@ impl Loop<'_> {
                 rev,
             }),
         );
-        let Some(before) = before else {
-            return;
-        };
-        let paths: BTreeSet<&String> = before.keys().chain(after.memory.keys()).collect();
-        for path in paths {
-            let now = after.memory.get(path);
-            if before.get(path) != now {
-                let rev = now.map_or_else(|| "none".to_owned(), |content| Kit.rev(content));
-                self.server.plugins.memory_changed(path, &rev);
-                self.hub.broadcast(
-                    topic::MEMORY,
-                    notification::MEMORY_CHANGED,
-                    json!(MemoryChanged {
-                        path: path.clone(),
-                        rev,
-                    }),
-                );
-            }
+        for path in memory {
+            let rev = after
+                .memory
+                .get(path)
+                .map_or_else(|| Kit::REV_NONE.to_owned(), |content| Kit.rev(content));
+            self.server.plugins.memory_changed(path, &rev);
+            self.hub.broadcast(
+                topic::MEMORY,
+                notification::MEMORY_CHANGED,
+                json!(MemoryChanged {
+                    path: path.clone(),
+                    rev,
+                }),
+            );
         }
     }
 
@@ -444,7 +481,7 @@ impl Loop<'_> {
     }
 
     /// `inbox.available` to the preferred master now, to the others after the stagger.
-    fn notify_inbox(&self, state: &State) {
+    fn notify_inbox(&mut self, state: &State) {
         let count = Inbox::pending(self.dir).map_or(0, |ids| ids.len());
         if count == 0 {
             return;
@@ -453,50 +490,95 @@ impl Loop<'_> {
         let Some((first, rest)) = masters.split_first() else {
             return;
         };
-        let params = json!(InboxAvailable { count });
-        self.hub
-            .send_to_master(first, notification::INBOX_AVAILABLE, params.clone());
+        self.hub.send_to_master(
+            first,
+            notification::INBOX_AVAILABLE,
+            json!(InboxAvailable { count }),
+        );
         if rest.is_empty() {
             return;
         }
-        let (hub, dir, rest) = (Arc::clone(self.hub), self.dir.clone(), rest.to_vec());
-        thread::spawn(move || {
-            thread::sleep(STAGGER);
-            if Inbox::pending(&dir).is_ok_and(|ids| !ids.is_empty()) {
-                for master in rest {
-                    hub.send_to_master(&master, notification::INBOX_AVAILABLE, params.clone());
-                }
-            }
+        let at = self
+            .stagger
+            .as_ref()
+            .map_or_else(|| Instant::now() + STAGGER, |stagger| stagger.at);
+        self.stagger = Some(Stagger {
+            at,
+            masters: rest.to_vec(),
         });
     }
 
-    /// Claims of dead masters (§6.4 step 5), Rex followers, and panes Rex no longer has.
-    fn sweep(&mut self, state: &State) {
-        for claimer in Inbox::claimers(self.dir).unwrap_or_default() {
-            let Some(master) = state.masters.iter().find(|m| m.id == claimer) else {
-                continue;
-            };
-            if master.pid.is_some_and(Process::alive) {
-                continue;
-            }
-            let transcript = master.omp_session_file.as_deref().map(Path::new);
-            match Inbox::recover(self.dir, &claimer, transcript) {
-                Ok(recovered) if recovered.done + recovered.requeued > 0 => {
-                    tracing::info!(master = %claimer, done = recovered.done, requeued = recovered.requeued, "recovered claims");
-                    let _ = self.events.send(Event::InboxChanged);
-                }
-                Ok(_) => {}
-                Err(error) => tracing::warn!("recovering {claimer}'s claims: {error}"),
-            }
+    /// The staggered `inbox.available`, unless the preferred master took everything meanwhile.
+    fn notify_staggered(&mut self) {
+        let Some(stagger) = self.stagger.take() else {
+            return;
+        };
+        let count = Inbox::pending(self.dir).map_or(0, |ids| ids.len());
+        if count == 0 {
+            return;
         }
+        let params = json!(InboxAvailable { count });
+        for master in &stagger.masters {
+            self.hub
+                .send_to_master(master, notification::INBOX_AVAILABLE, params.clone());
+        }
+    }
+
+    /// Rex followers here; claims of dead masters (§6.4 step 5) and panes Rex no longer has on a
+    /// thread, which reports the live blocks back as [`Event::Swept`].
+    fn sweep(&mut self, state: &State) {
         let sessions = Self::sessions(state);
         self.follow(&sessions);
-        for session in &sessions {
-            let Ok(blocks) = self.rex.block_ls(session) else {
-                continue;
-            };
-            let live: BTreeSet<String> = blocks.into_iter().map(|b| b.block_id).collect();
-            self.closed(state, |block| !live.contains(block));
+        if self
+            .sweeping
+            .as_ref()
+            .is_some_and(|sweeping| !sweeping.is_finished())
+        {
+            return;
+        }
+        let dead: BTreeMap<String, Option<String>> = state
+            .masters
+            .iter()
+            .filter(|master| !master.pid.is_some_and(Process::alive))
+            .map(|master| (master.id.clone(), master.omp_session_file.clone()))
+            .collect();
+        let (dir, rex, events) = (self.dir.clone(), Arc::clone(&self.rex), self.events.clone());
+        self.sweeping = Some(thread::spawn(move || {
+            Core::recover(&dir, &dead, &events);
+            if sessions.is_empty() {
+                return;
+            }
+            let live = sessions
+                .iter()
+                .try_fold(BTreeSet::new(), |mut live, session| {
+                    live.extend(rex.block_ls(session).ok()?.into_iter().map(|b| b.block_id));
+                    Some(live)
+                });
+            let _ = events.send(Event::Swept(live));
+        }));
+    }
+
+    /// Forgets what nobody reads any more: old wrapped rexompTabs and delivered messages.
+    fn housekeep(&self, state: &State) {
+        let cutoff = self
+            .clock
+            .now()
+            .checked_sub(RETENTION)
+            .unwrap_or(UNIX_EPOCH);
+        let wrapped_before = self
+            .clock
+            .millis()
+            .saturating_sub(u64::try_from(RETENTION.as_millis()).unwrap_or(u64::MAX));
+        if state.rexomp_tabs.iter().any(|tab| {
+            tab.status == RexompTabStatus::Wrapped
+                && tab.wrapped_at.is_some_and(|at| at < wrapped_before)
+        }) {
+            self.server.queue(Op::RexompTabsPruned { wrapped_before });
+        }
+        match Inbox::prune_done(self.dir, cutoff) {
+            Ok(0) => {}
+            Ok(pruned) => tracing::info!(pruned, "pruned delivered inbox messages"),
+            Err(error) => tracing::warn!("pruning delivered inbox messages: {error}"),
         }
     }
 

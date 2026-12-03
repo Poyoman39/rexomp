@@ -1,15 +1,19 @@
 //! The inbox (§6.4): `inbox/new/<id>.json` messages, delivered exactly once across masters by
 //! atomic rename: `new/X` → `claimed/<master>/X` → `done/X`, or back to `new/` on failure.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use rexomp_domain::inbox::InboxMessage;
 
 use crate::atomic::Atomic;
 use crate::error::{At, Result};
 use crate::paths::StateDir;
+
+/// Recovery searches this much of a transcript's end first: a ping lands near where it died.
+const TRANSCRIPT_TAIL: u64 = 4 * 1024 * 1024;
 
 /// The text a master's agent receives; its transcript then holds this exact marker, which
 /// recovery searches for.
@@ -141,22 +145,79 @@ impl Inbox {
     }
 
     /// A dead master's claims (§6.4 step 5): delivered if its transcript holds the marker, else
-    /// back in `new/` for another master.
+    /// back in `new/` for another master. Its claim dir is then removed.
     pub fn recover(dir: &StateDir, master: &str, transcript: Option<&Path>) -> Result<Recovered> {
-        let text = transcript
-            .and_then(|path| fs::read_to_string(path).ok())
-            .unwrap_or_default();
+        let ids = Self::claimed_by(dir, master)?;
         let mut recovered = Recovered::default();
-        for id in Self::claimed_by(dir, master)? {
-            if text.contains(&marker(&id)) {
-                Self::done(dir, master, &id)?;
-                recovered.done += 1;
-            } else {
-                Self::release(dir, master, &id)?;
-                recovered.requeued += 1;
+        if !ids.is_empty() {
+            let markers: Vec<String> = ids.iter().map(|id| marker(id)).collect();
+            let found = transcript.map_or_else(
+                || vec![false; ids.len()],
+                |path| Self::search(path, &markers, TRANSCRIPT_TAIL),
+            );
+            for (id, found) in ids.iter().zip(found) {
+                if found {
+                    Self::done(dir, master, id)?;
+                    recovered.done += 1;
+                } else {
+                    Self::release(dir, master, id)?;
+                    recovered.requeued += 1;
+                }
             }
         }
+        // Fails harmlessly when a claim arrived meanwhile: the next sweep recovers it.
+        let _ = fs::remove_dir(Self::claimed(dir, master));
         Ok(recovered)
+    }
+
+    /// Which `markers` the transcript holds: its last `tail` bytes first, the whole file only when
+    /// one is missing there.
+    fn search(transcript: &Path, markers: &[String], tail: u64) -> Vec<bool> {
+        let mut found = vec![false; markers.len()];
+        let Ok(mut file) = File::open(transcript) else {
+            return found;
+        };
+        let len = file.metadata().map_or(0, |meta| meta.len());
+        let start = len.saturating_sub(tail);
+        let starts: &[u64] = if start == 0 { &[0] } else { &[start, 0] };
+        for &start in starts {
+            let mut bytes = Vec::new();
+            if file
+                .seek(SeekFrom::Start(start))
+                .and_then(|_| file.read_to_end(&mut bytes))
+                .is_err()
+            {
+                break;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            for (found, marker) in found.iter_mut().zip(markers) {
+                *found |= text.contains(marker.as_str());
+            }
+            if found.iter().all(|found| *found) {
+                break;
+            }
+        }
+        found
+    }
+
+    /// Deletes delivered messages last modified before `cutoff`; returns how many.
+    pub fn prune_done(dir: &StateDir, cutoff: SystemTime) -> Result<usize> {
+        let done = Self::root(dir).join("done");
+        let entries = match fs::read_dir(&done) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            other => other.at(&done)?,
+        };
+        let mut pruned = 0;
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|modified| modified < cutoff);
+            if old && fs::remove_file(entry.path()).is_ok() {
+                pruned += 1;
+            }
+        }
+        Ok(pruned)
     }
 
     /// Delivers every pending message with `send`, as a master's extension does: claim, send,
@@ -185,11 +246,12 @@ impl Inbox {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
 
     use rexomp_domain::inbox::{InboxMessage, MessageKind};
 
-    use super::{Inbox, marker};
+    use super::{Inbox, Recovered, marker};
     use crate::paths::StateDir;
 
     fn message(id: &str) -> InboxMessage {
@@ -260,5 +322,50 @@ mod tests {
         assert_eq!((recovered.done, recovered.requeued), (1, 1));
         assert_eq!(Inbox::pending(&dir).unwrap(), ["b"]);
         assert!(Inbox::claimed_by(&dir, "dead").unwrap().is_empty());
+        assert_eq!(Inbox::claimers(&dir).unwrap(), ["other"]);
+
+        // Nothing claimed: no transcript read, and the empty dir goes.
+        let recovered = Inbox::recover(&dir, "other", Some(&tmp.path().join("missing"))).unwrap();
+        assert_eq!(recovered, Recovered::default());
+        assert!(Inbox::claimers(&dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_transcript_search_falls_back_to_the_whole_file_for_markers_not_in_its_tail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let transcript = tmp.path().join("t.jsonl");
+        let head = marker("head");
+        let tail = marker("tail");
+        fs::write(&transcript, format!("{head}\n{}\n{tail}\n", "x".repeat(64))).unwrap();
+        let markers = [head, tail, marker("absent")];
+        assert_eq!(
+            Inbox::search(&transcript, &markers, 32),
+            [true, true, false]
+        );
+        assert_eq!(Inbox::search(&transcript, &markers[..2], 32), [true, true]);
+    }
+
+    #[test]
+    fn pruning_deletes_only_delivered_messages_older_than_the_cutoff() {
+        let (_tmp, dir) = dir();
+        for id in ["old", "new"] {
+            Inbox::post(&dir, &message(id)).unwrap();
+        }
+        Inbox::deliver(&dir, "m", |_| Ok(())).unwrap();
+        let epoch = SystemTime::UNIX_EPOCH;
+        let done = dir.path().join("inbox/done");
+        File::options()
+            .write(true)
+            .open(done.join("old.json"))
+            .unwrap()
+            .set_modified(epoch + Duration::from_secs(1_000))
+            .unwrap();
+        Inbox::post(&dir, &message("pending")).unwrap();
+
+        let pruned = Inbox::prune_done(&dir, epoch + Duration::from_secs(2_000)).unwrap();
+        assert_eq!(pruned, 1);
+        assert!(!done.join("old.json").exists());
+        assert!(done.join("new.json").exists());
+        assert_eq!(Inbox::pending(&dir).unwrap(), ["pending"]);
     }
 }

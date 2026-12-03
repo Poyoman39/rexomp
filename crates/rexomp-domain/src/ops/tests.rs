@@ -354,6 +354,7 @@ fn wrap_op() -> impl Strategy<Value = Op> {
             result,
             at
         }),
+        (0..5u64).prop_map(|wrapped_before| Op::RexompTabsPruned { wrapped_before }),
     ]
 }
 
@@ -468,6 +469,17 @@ proptest! {
         for doc in Doc::ALL.into_iter().filter(|doc| *doc != last.op.doc()) {
             prop_assert_eq!(doc_of(&state, doc), doc_of(&before, doc));
         }
+        // The store writes only the memory files an op names.
+        let named = last.op.memory_paths();
+        let others = |state: &State| -> Vec<(String, String)> {
+            state
+                .memory
+                .iter()
+                .filter(|(path, _)| !named.contains(&path.as_str()))
+                .map(|(path, content)| (path.clone(), content.clone()))
+                .collect()
+        };
+        prop_assert_eq!(others(&state), others(&before));
     }
 
     #[test]
@@ -562,4 +574,34 @@ fn a_wrap_records_its_steps_and_keeps_its_committed_result() {
         },
     );
     assert!(Reducer::reduce(&mut state, &early, &KIT).is_err());
+}
+
+#[test]
+fn pruning_forgets_only_tabs_wrapped_before_the_cutoff() {
+    let mut state = State::default();
+    let wrapped = |slug: &str, at: Option<u64>| RexompTab {
+        wrapped_at: at,
+        ..*rexomp_tab(slug, RexompTabStatus::Wrapped)
+    };
+    state.rexomp_tabs = vec![
+        wrapped("old", Some(10)),
+        wrapped("recent", Some(20)),
+        wrapped("undated", None),
+        RexompTab {
+            wrapped_at: Some(1),
+            ..*rexomp_tab("wrapping", RexompTabStatus::Wrapping)
+        },
+        *rexomp_tab("active", RexompTabStatus::Active),
+    ];
+    let prune = intent(1, Op::RexompTabsPruned { wrapped_before: 20 });
+    assert_eq!(
+        Reducer::reduce(&mut state, &prune, &KIT),
+        Ok(Effect::Changed)
+    );
+    let slugs: Vec<&str> = state.rexomp_tabs.iter().map(|t| t.slug.as_str()).collect();
+    assert_eq!(slugs, ["recent", "undated", "wrapping", "active"]);
+    assert_eq!(
+        Reducer::reduce(&mut state, &prune, &KIT),
+        Ok(Effect::Unchanged)
+    );
 }

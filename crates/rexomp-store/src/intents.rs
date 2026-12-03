@@ -154,12 +154,37 @@ impl Intents {
 
     /// Rejected intents in id order.
     pub fn rejected(dir: &StateDir) -> Result<Vec<(OpId, RejectedIntent)>> {
+        Self::rejected_files(dir)?
+            .into_iter()
+            .map(|(id, path)| {
+                let record = serde_json::from_slice(&fs::read(&path).at(&path)?).at(&path)?;
+                Ok((id, record))
+            })
+            .collect()
+    }
+
+    /// Deletes all but the `kept` newest rejected intents.
+    pub(crate) fn prune_rejected(dir: &StateDir, kept: usize) -> Result<()> {
+        let files = Self::rejected_files(dir)?;
+        let excess = files.len().saturating_sub(kept);
+        for (_, path) in files.into_iter().take(excess) {
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(error).at(&path);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn rejected_files(dir: &StateDir) -> Result<Vec<(OpId, PathBuf)>> {
         let rejected_dir = dir.rejected();
         let entries = match fs::read_dir(&rejected_dir) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             other => other.at(&rejected_dir)?,
         };
-        let mut rejected = Vec::new();
+        let mut files = Vec::new();
         for entry in entries {
             let entry = entry.at(&rejected_dir)?;
             let Some(id) = entry
@@ -170,11 +195,9 @@ impl Intents {
             else {
                 continue;
             };
-            let path = entry.path();
-            let record = serde_json::from_slice(&fs::read(&path).at(&path)?).at(&path)?;
-            rejected.push((id, record));
+            files.push((id, entry.path()));
         }
-        rejected.sort_by_key(|(id, _)| *id);
-        Ok(rejected)
+        files.sort_by_key(|(id, _)| *id);
+        Ok(files)
     }
 }

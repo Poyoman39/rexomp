@@ -5,6 +5,7 @@ use rexomp_domain::clock::Clock;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{ClientInfo, Op};
+use rexomp_domain::state::Doc;
 use rexomp_memory::Kit;
 use rexomp_memory::format::Format;
 use rexomp_memory::tree::MemoryPath;
@@ -81,7 +82,7 @@ impl MemoryClient {
     ) -> Result<(String, String), MemoryError> {
         let snapshot = Overlay::read(dir, &Kit)?;
         let content = match rev {
-            None => Self::generated(&snapshot, path)
+            None => Self::generated(dir, &snapshot, path)
                 .or_else(|| snapshot.state.memory.get(path).cloned())
                 .ok_or_else(|| MemoryError::Missing(path.to_owned()))?,
             Some(rev) => Self::version(dir, &snapshot, path, rev)?
@@ -229,7 +230,7 @@ impl MemoryClient {
                 .map(|week| MemoryPath::done(week)),
         );
         for path in generated {
-            if let Some(content) = Self::generated(&snapshot, &path) {
+            if let Some(content) = Self::generated(dir, &snapshot, &path) {
                 listed.push(Listed {
                     rev: Kit.rev(&content),
                     chars: content.chars().count(),
@@ -284,22 +285,29 @@ impl MemoryClient {
         content.map_or_else(|| Self::NONE.to_owned(), |content| Kit.rev(content))
     }
 
-    fn generated(snapshot: &Snapshot, path: &str) -> Option<String> {
-        if path == MemoryPath::INDEX {
-            return Some(Kit.index(&snapshot.state));
-        }
-        if path == MemoryPath::IN_FLIGHT {
-            return Some(Kit.in_flight(&snapshot.state.rexomp_tabs));
-        }
+    /// A generated file as the core wrote it, or rendered from the overlay while an intent that
+    /// changes it is pending or the core has not written it yet.
+    fn generated(dir: &StateDir, snapshot: &Snapshot, path: &str) -> Option<String> {
         let week = path
-            .strip_prefix(MemoryPath::DONE_DIR)?
-            .strip_prefix('/')?
-            .strip_suffix(".md")?;
-        snapshot
-            .state
-            .done
-            .get(week)
-            .map(|lines| Kit.done_week(week, lines))
+            .strip_prefix(MemoryPath::DONE_DIR)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .and_then(|rest| rest.strip_suffix(".md"));
+        let lines = week.and_then(|week| snapshot.state.done.get(week));
+        if path != MemoryPath::INDEX && path != MemoryPath::IN_FLIGHT && lines.is_none() {
+            return None;
+        }
+        let settled = snapshot
+            .pending
+            .iter()
+            .all(|intent| !matches!(intent.op.doc(), Doc::Memory | Doc::RexompTabs));
+        if settled && let Ok(content) = std::fs::read_to_string(dir.memory().join(path)) {
+            return Some(content);
+        }
+        Some(match (week, lines) {
+            (Some(week), Some(lines)) => Kit.done_week(week, lines),
+            _ if path == MemoryPath::INDEX => Kit.index(&snapshot.state),
+            _ => Kit.in_flight(&snapshot.state.rexomp_tabs),
+        })
     }
 
     /// The content `path` had at `rev`: `Some(None)` for `none` (absent), `None` if unknown.

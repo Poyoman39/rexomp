@@ -11,6 +11,10 @@ use crate::atomic::Atomic;
 use crate::error::{At, Result};
 use crate::paths::StateDir;
 
+/// Written once the journal and the rejected intents use the current op names; only a core
+/// writes either, so they never need the rename again.
+const RENAMED: &str = "names-migrated";
+
 const OP_TYPES: &[(&str, &str)] = &[
     ("WorkerSpawned", "RexompTabSpawned"),
     ("WorkerTab", "RexompTabRexTab"),
@@ -65,15 +69,21 @@ impl Migrate {
                 other => other.at(&legacy)?,
             }
         }
-        [dir.journal(), dir.journal_rotated()]
-            .iter()
-            .try_for_each(|path| Self::rewrite(dir, path, Self::journal))?;
+        // Clients of an older rexomp may still link intents with the old names.
         Self::json_files(&dir.intents())?
             .iter()
             .try_for_each(|path| Self::rewrite(dir, path, Self::intent))?;
+        let renamed = dir.path().join(RENAMED);
+        if renamed.exists() {
+            return Ok(());
+        }
+        [dir.journal(), dir.journal_rotated()]
+            .iter()
+            .try_for_each(|path| Self::rewrite(dir, path, Self::journal))?;
         Self::json_files(&dir.rejected())?
             .iter()
-            .try_for_each(|path| Self::rewrite(dir, path, Self::rejected))
+            .try_for_each(|path| Self::rewrite(dir, path, Self::rejected))?;
+        Atomic::write(&dir.tmp(), &renamed, b"").at(&renamed)
     }
 
     fn json_files(dir: &Path) -> Result<Vec<PathBuf>> {
