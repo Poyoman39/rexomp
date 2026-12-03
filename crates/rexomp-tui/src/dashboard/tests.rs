@@ -297,7 +297,7 @@ fn work_pane() -> Dashboard {
             {"mark": "✔", "content": "Reproduce", "status": "completed"},
             {"mark": "▶", "content": "Fix the redirect", "status": "in_progress"},
             {"mark": "○", "content": "Report", "status": "pending"}],
-            "meta": {"usage": "5.4M tokens · $4.58"}})),
+            "meta": {"progress": "1/3"}})),
     );
     dash.set_data(
         "builtin:git.commits",
@@ -367,7 +367,7 @@ fn the_work_pane_reproduces_rexomp_0x() {
             "\u{f0a38} Task",
             " Fix the login redirect loop on expired sessions.",
             "",
-            "\u{f0756} Progress · 5.4M tokens · $4.58",
+            "\u{f0756} Progress 1/3",
             " ✔ Reproduce",
             " ▶ Fix the redirect",
             " ○ Report",

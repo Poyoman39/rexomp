@@ -1,6 +1,6 @@
 # Worktree token cost
 
-Decided for rexomp 1.0: the Work pane's Progress heading shows the rexompTab's usage (`Progress · …`); dashboard rows show the model, not the cost.
+Decided for rexomp 1.0: the Work pane's Progress heading shows the todo count, `Progress x/total` (no count without todo items), no longer the usage (omp already shows it). Tokens and cost remain only in the worktrees list usage column. Dashboard rows show the model, not the cost.
 
 ## Superseded: rexomp 0.x
 
