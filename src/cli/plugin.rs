@@ -349,7 +349,15 @@ fn omp_commands(session: &Session) -> Result<(), String> {
     if let Some(parent) = cache.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(&cache, &text);
+    // Unchanged: only the mtime moves, so the extension sees the cache as fresh again.
+    if std::fs::read_to_string(&cache).is_ok_and(|old| old == text) {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&cache)
+            .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    } else {
+        let _ = std::fs::write(&cache, &text);
+    }
     println!("{text}");
     Ok(())
 }

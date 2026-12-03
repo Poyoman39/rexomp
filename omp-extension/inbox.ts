@@ -101,10 +101,17 @@ export class MasterInbox {
 	/**
 	 * What a previous master in this block left (it died): a claimed ping is done when the
 	 * transcript has it, else new again; a held one stays held when the resumed context has it.
+	 * `transcript(false)` is its tail, read first; the whole of it is read only when an id is missing.
 	 */
-	recover(transcript: string) {
-		const has = (name: string) => transcript.includes(`REXOMP-PING ${name.slice(0, -".json".length)}`);
-		for (const name of this.names("claimed")) this.move("claimed", has(name) ? "done" : "new", name);
-		for (const name of this.names("held")) if (!has(name)) this.move("held", "new", name);
+	recover(transcript: (full: boolean) => string) {
+		const claimed = this.names("claimed");
+		const held = this.names("held");
+		if (!claimed.length && !held.length) return;
+		const ping = (name: string) => `REXOMP-PING ${name.slice(0, -".json".length)}`;
+		let text = transcript(false);
+		if (![...claimed, ...held].every(name => text.includes(ping(name)))) text = transcript(true);
+		const has = (name: string) => text.includes(ping(name));
+		for (const name of claimed) this.move("claimed", has(name) ? "done" : "new", name);
+		for (const name of held) if (!has(name)) this.move("held", "new", name);
 	}
 }

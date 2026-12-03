@@ -240,6 +240,34 @@ export function capIndex(index: string, max = 2048): string {
 	return `${index.slice(0, cut > 0 ? cut : max)}\n… (index truncated; read README.md in the memory dir)`;
 }
 
+/** File metadata the end-of-turn diff compares: a change of either marks the file changed. */
+export interface FileStamp {
+	size: number;
+	mtimeMs: number;
+}
+
+/** `git status --porcelain=v1 -z` as `path -> status:size:mtime`; `stat` is undefined for a gone path. */
+export function statusSnapshot(porcelain: string, stat: (file: string) => FileStamp | undefined): Map<string, string> {
+	const snap = new Map<string, string>();
+	const entries = porcelain.split("\0");
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i];
+		if (entry.length < 4) continue;
+		const status = entry.slice(0, 2);
+		const file = entry.slice(3);
+		// A rename or copy is followed by its source path.
+		if (status[0] === "R" || status[0] === "C") i++;
+		const stamp = stat(file);
+		snap.set(file, stamp ? `${status}:${stamp.size}:${stamp.mtimeMs}` : `${status}:-`);
+	}
+	return snap;
+}
+
+/** The files whose entry differs between two snapshots, sorted. */
+export function changedFiles(base: Map<string, string>, now: Map<string, string>): string[] {
+	return [...new Set([...base.keys(), ...now.keys()])].filter(f => base.get(f) !== now.get(f)).sort();
+}
+
 /** A display-only notice (§20.3): word-wrapped to `width` columns, each row dim. */
 export function dimRows(text: string, width: number): string[] {
 	const max = Math.max(width, 1);

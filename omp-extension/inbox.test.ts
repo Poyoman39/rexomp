@@ -99,10 +99,32 @@ describe("master inbox", () => {
 		]) {
 			writeFileSync(join(root, dir, "block:m", `${id}.json`), "{}");
 		}
-		inbox.recover("… REXOMP-PING 01G wrap … REXOMP-PING 01I wrap …");
+		const reads: boolean[] = [];
+		inbox.recover(full => {
+			reads.push(full);
+			return full ? "… REXOMP-PING 01G wrap … REXOMP-PING 01I wrap …" : "… REXOMP-PING 01I wrap …";
+		});
+		// 01G is not in the tail: the whole transcript is read.
+		expect(reads).toEqual([false, true]);
 		expect(files(root, "done")).toEqual(["01G.json"]);
 		expect(files(root, "held", "block:m")).toEqual(["01I.json"]);
 		expect(files(root, "new")).toEqual(["01H.json", "01J.json"]);
 		expect(files(root, "claimed", "block:m")).toEqual([]);
+	});
+
+	test("recovery reads only the tail when it has every id, and nothing when nothing is left", () => {
+		const { root, inbox } = setup();
+		const reads: boolean[] = [];
+		const transcript = (full: boolean) => {
+			reads.push(full);
+			return "REXOMP-PING 01K wrap";
+		};
+		inbox.recover(transcript);
+		expect(reads).toEqual([]);
+		mkdirSync(join(root, "claimed", "block:m"), { recursive: true });
+		writeFileSync(join(root, "claimed", "block:m", "01K.json"), "{}");
+		inbox.recover(transcript);
+		expect(reads).toEqual([false]);
+		expect(files(root, "done")).toEqual(["01K.json"]);
 	});
 });

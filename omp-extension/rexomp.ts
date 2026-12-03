@@ -1,21 +1,35 @@
 // The rexomp extension (architecture §14): master pings and session record, rexompTab transcript,
 // subagent view panes, service panes, write guards and status pushed to the core. Everything here
 // is fire and forget: the core may be down, and nothing waits on it (§5.1).
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import {
+	closeSync,
 	existsSync,
 	type FSWatcher,
+	fstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	statSync,
 	watch,
 } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { DELIVER, MasterInbox, type PingSink } from "./inbox.ts";
-import { capIndex, commandPrompt, dimRows, guard, pluginCommands, sentenceCase, termRewrite } from "./lib.ts";
+import {
+	capIndex,
+	changedFiles,
+	commandPrompt,
+	dimRows,
+	guard,
+	pluginCommands,
+	sentenceCase,
+	statusSnapshot,
+	termRewrite,
+} from "./lib.ts";
 
 interface AgentInfo {
 	kind: "main" | "sub";
@@ -73,19 +87,30 @@ const NOTICE = "rexomp-update";
 
 // --- core link ------------------------------------------------------------------------------
 
+const QUEUE_MAX = 100;
+const RETRY_MS = 1000;
+
+interface Queued {
+	text: string;
+	/** Records the notification through the CLI when the core turns out to be down. */
+	fallback?: () => void;
+}
+
 let socket: Socket | undefined;
 let connected = false;
-const queue: string[] = [];
+let retryAt = 0;
+const queue: Queued[] = [];
 let lineHandler: ((message: { method?: string }) => void) | undefined;
 
 function line(method: string, params: unknown, id?: number): string {
 	return `${JSON.stringify({ jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, params })}\n`;
 }
 
-/** Opens the one connection of this process to the core; `false` when there is no socket. */
+/** Opens the one connection of this process to the core; `false` when there is no socket, or a
+ * connect failed less than `RETRY_MS` ago (a stale socket of a dead core). */
 function link(): boolean {
 	if (socket) return true;
-	if (!env.REXOMP_SOCKET || !existsSync(env.REXOMP_SOCKET)) return false;
+	if (!env.REXOMP_SOCKET || Date.now() < retryAt || !existsSync(env.REXOMP_SOCKET)) return false;
 	try {
 		const s = connect(env.REXOMP_SOCKET);
 		socket = s;
@@ -93,7 +118,9 @@ function link(): boolean {
 		s.setEncoding("utf8");
 		s.on("connect", () => {
 			connected = true;
-			for (const queued of queue.splice(0)) s.write(queued);
+			const hello = { protocol: { major: 2, minor: 0 }, client: { kind: "ext", version: "1", pid: process.pid, role: ROLE, block: BLOCK } };
+			s.write(line("hello", hello, 1));
+			for (const queued of queue.splice(0)) s.write(queued.text);
 		});
 		s.on("data", chunk => {
 			buffer += chunk;
@@ -109,36 +136,45 @@ function link(): boolean {
 			}
 		});
 		const drop = () => {
+			if (socket !== s) return;
 			socket = undefined;
-			connected = false;
+			if (connected) {
+				connected = false;
+				return;
+			}
+			// The connect itself failed: the core is down until the next try.
+			retryAt = Date.now() + RETRY_MS;
+			for (const queued of queue.splice(0)) queued.fallback?.();
 		};
 		s.on("error", drop);
 		s.on("close", drop);
-		const hello = { protocol: { major: 2, minor: 0 }, client: { kind: "ext", version: "1", pid: process.pid, role: ROLE, block: BLOCK } };
-		queue.unshift(line("hello", hello, 1));
 		return true;
 	} catch {
 		return false;
 	}
 }
 
-function send(text: string) {
-	if (connected && socket) socket.write(text);
-	else queue.push(text);
-}
-
-/** A notification to the core; with `fallback`, the CLI records it when no core answers. */
-function notify(method: string, params: unknown, fallback = false) {
-	if (link()) {
-		send(line(method, params));
+function send(text: string, fallback?: () => void) {
+	if (connected && socket) {
+		socket.write(text);
 		return;
 	}
-	if (!fallback) return;
+	queue.push({ text, fallback });
+	if (queue.length > QUEUE_MAX) queue.shift();
+}
+
+function ext(method: string, params: unknown) {
 	try {
 		const child: ChildProcess = spawn(BIN, ["_ext", method, JSON.stringify(params)], { detached: true, stdio: "ignore" });
 		child.on("error", () => {});
 		child.unref();
 	} catch {}
+}
+
+/** A notification to the core; with `fallback`, the CLI records it when no core answers. */
+function notify(method: string, params: unknown, fallback = false) {
+	if (link()) send(line(method, params), fallback ? () => ext(method, params) : undefined);
+	else if (fallback) ext(method, params);
 }
 
 function report(fields: Record<string, unknown>, fallback = false) {
@@ -210,11 +246,7 @@ function startMaster(pi: Api, ctx: Ctx) {
 	masterCtx = ctx;
 	const file = ctx.sessionManager?.getSessionFile?.();
 	notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, omp_session_file: file }, true);
-	let transcript = "";
-	try {
-		if (file) transcript = readFileSync(file, "utf8");
-	} catch {}
-	inbox.recover(transcript);
+	inbox.recover(full => transcriptText(file, full));
 	// Opening never starts a turn (inbox.on_open = "hold"): what was waiting joins the context.
 	if (env.REXOMP_INBOX_ON_OPEN !== "deliver") {
 		const held = inbox.hold(sink(pi));
@@ -264,73 +296,107 @@ function startMaster(pi: Api, ctx: Ctx) {
 	}, SWEEP_MS);
 }
 
-// --- ask: end-of-turn diff of the main checkout ---------------------------------------------
+const TAIL_BYTES = 1 << 20;
 
-function repoSnapshot(root: string): Map<string, string> {
-	const snap = new Map<string, string>();
-	const out = execFileSync("git", ["-C", root, "status", "--porcelain=v1", "-z", "-uall"], { encoding: "utf8", timeout: 5000 });
-	const entries = out.split("\0");
-	for (let i = 0; i < entries.length; i++) {
-		const entry = entries[i];
-		if (entry.length < 4) continue;
-		const status = entry.slice(0, 2);
-		const file = entry.slice(3);
-		// A rename or copy is followed by its source path.
-		if (status[0] === "R" || status[0] === "C") i++;
-		let hash = "-";
+/** The master's transcript: its last `TAIL_BYTES`, or all of it when `full`. */
+function transcriptText(file: string | undefined, full: boolean): string {
+	if (!file) return "";
+	try {
+		if (full) return readFileSync(file, "utf8");
+		const fd = openSync(file, "r");
 		try {
-			const abs = join(root, file);
-			if (statSync(abs).isFile()) hash = createHash("sha1").update(readFileSync(abs)).digest("hex");
-		} catch {}
-		snap.set(file, `${status}:${hash}`);
+			const size = fstatSync(fd).size;
+			const tail = Buffer.alloc(Math.min(size, TAIL_BYTES));
+			readSync(fd, tail, 0, tail.length, size - tail.length);
+			return tail.toString("utf8");
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return "";
 	}
-	return snap;
 }
 
+// --- ask: end-of-turn diff of the main checkout ---------------------------------------------
+
+const execFileAsync = promisify(execFile);
+
+/** Status, size and mtime of each changed entry: no content is read. */
+async function repoSnapshot(root: string): Promise<Map<string, string>> {
+	const { stdout } = await execFileAsync("git", ["-C", root, "status", "--porcelain=v1", "-z"], { encoding: "utf8", timeout: 30_000 });
+	return statusSnapshot(stdout, file => statSync(join(root, file), { throwIfNoEntry: false }));
+}
+
+/** Off omp's event loop: git runs in the background and the warning follows when it is done. */
 function diffWarning(pi: Api, root: string) {
-	let baseline: Map<string, string> | undefined;
+	let baseline: Promise<Map<string, string> | undefined> | undefined;
+	let checks = Promise.resolve();
+	let pending = false;
 	let lastWarned = "";
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.agent?.kind !== "main") return;
-		try {
-			baseline = repoSnapshot(root);
-		} catch {}
+		baseline = repoSnapshot(root).catch(() => undefined);
 	});
 	pi.on("agent_end", (_event, ctx) => {
-		if (ctx.agent?.kind !== "main" || !baseline) return;
-		let now: Map<string, string>;
-		try {
-			now = repoSnapshot(root);
-		} catch {
-			return;
-		}
-		const base = baseline;
-		const files = [...new Set([...base.keys(), ...now.keys()])].filter(f => base.get(f) !== now.get(f)).sort();
-		const key = files.map(f => `${f}=${now.get(f) ?? ""}`).join("\n");
-		if (key === lastWarned) return;
-		lastWarned = key;
-		if (!files.length) return;
-		const lines = files.map(f => `- ${f}${base.has(f) ? " (already modified before this session started)" : ""}`);
-		pi.sendMessage(
-			{
-				customType: "rexomp-ask-guard",
-				display: true,
-				attribution: "agent",
-				content: [
-					`rexomp: this ${ROLE} session changed files of the main checkout, which it must not do:`,
-					...lines,
-					"Undo only your own changes to these files now. For a file already modified before this session, undo only your edit and keep the rest. Never touch other files, and never use git checkout, reset, stash or clean here.",
-				].join("\n"),
-			},
-			{ deliverAs: "followUp", triggerTurn: true },
-		);
+		if (ctx.agent?.kind !== "main" || !baseline || pending) return;
+		const started = baseline;
+		pending = true;
+		checks = checks
+			.then(async () => {
+				pending = false;
+				const base = await started;
+				if (!base) return;
+				const now = await repoSnapshot(root);
+				const files = changedFiles(base, now);
+				const key = files.map(f => `${f}=${now.get(f) ?? ""}`).join("\n");
+				if (key === lastWarned) return;
+				lastWarned = key;
+				if (!files.length) return;
+				const lines = files.map(f => `- ${f}${base.has(f) ? " (already modified before this session started)" : ""}`);
+				pi.sendMessage(
+					{
+						customType: "rexomp-ask-guard",
+						display: true,
+						attribution: "agent",
+						content: [
+							`rexomp: this ${ROLE} session changed files of the main checkout, which it must not do:`,
+							...lines,
+							"Undo only your own changes to these files now. For a file already modified before this session, undo only your edit and keep the rest. Never touch other files, and never use git checkout, reset, stash or clean here.",
+						].join("\n"),
+					},
+					{ deliverAs: "followUp", triggerTurn: true },
+				);
+			})
+			.catch(() => {});
 	});
 }
 
 // --- plugin commands ------------------------------------------------------------------------
 
-/** `/rx-<plugin>-<name>` (§16.3): from the cache at once, so omp never waits; the cache is then
- * refreshed in the background, and new commands register live. */
+/** Whether the cache predates a file `rexomp plugin omp-commands` reads: the binary (built-in
+ * manifests), the config layers and the user plugins' manifests. ctime, so a file moved into
+ * place with an old mtime still counts. */
+function commandsStale(cache: string): boolean {
+	const config = env.REXOMP_CONFIG_DIR;
+	if (!config) return true;
+	try {
+		const cached = statSync(cache).mtimeMs;
+		const plugins = join(config, "plugins");
+		const inputs = [join(config, "config.toml"), plugins];
+		if (env.REXOMP_PROJECT) inputs.push(join(config, "projects", env.REXOMP_PROJECT, "config.toml"));
+		if (env.REXOMP_ROOT_PATH) inputs.push(join(env.REXOMP_ROOT_PATH, ".rexomp", "config.toml"));
+		try {
+			for (const name of readdirSync(plugins)) inputs.push(join(plugins, name, "plugin.toml"));
+		} catch {}
+		if (statSync(BIN).ctimeMs > cached) return true;
+		return inputs.some(file => (statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) > cached);
+	} catch {
+		return true;
+	}
+}
+
+/** `/rx-<plugin>-<name>` (§16.3): from the cache at once, so omp never waits; a stale cache is
+ * then refreshed in the background, and new commands register live. */
 function pluginSlashCommands(pi: Api) {
 	const register = pi.registerCommand?.bind(pi);
 	if (!register) return;
@@ -351,6 +417,7 @@ function pluginSlashCommands(pi: Api) {
 	try {
 		add(readFileSync(cache, "utf8"));
 	} catch {}
+	if (!commandsStale(cache)) return;
 	try {
 		const child = spawn(BIN, ["plugin", "omp-commands"], { stdio: ["ignore", "pipe", "ignore"] });
 		let out = "";

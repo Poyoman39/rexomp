@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	capIndex,
+	changedFiles,
 	commandPrompt,
 	dimRows,
 	guard,
@@ -12,6 +13,7 @@ import {
 	pluginCommands,
 	quote,
 	sentenceCase,
+	statusSnapshot,
 	termRewrite,
 	writeTargets,
 } from "./lib.ts";
@@ -168,5 +170,33 @@ describe("notices", () => {
 		expect(plain).toEqual(["rexomp updated", "1.0.0-rc.1 →", "1.0.0-rc.2", "second"]);
 		expect(rows.every(row => row.startsWith("\x1b[2m") && row.endsWith("\x1b[22m"))).toBe(true);
 		expect(dimRows("abcdefgh", 3).map(row => row.length - 9)).toEqual([3, 3, 2]);
+	});
+});
+
+describe("end-of-turn diff", () => {
+	const stamps: Record<string, { size: number; mtimeMs: number }> = {
+		"a.ts": { size: 10, mtimeMs: 1 },
+		"new.ts": { size: 3, mtimeMs: 1 },
+		"dir/": { size: 64, mtimeMs: 1 },
+	};
+	const porcelain = " M a.ts\0R  new.ts\0old.ts\0?? dir/\0 D gone.ts\0";
+
+	test("keys each entry by status, size and mtime; a rename's source path is skipped", () => {
+		const snap = statusSnapshot(porcelain, file => stamps[file]);
+		expect([...snap]).toEqual([
+			["a.ts", " M:10:1"],
+			["new.ts", "R :3:1"],
+			["dir/", "??:64:1"],
+			["gone.ts", " D:-"],
+		]);
+	});
+
+	test("a file edited again, or newly changed, differs; an untouched one does not", () => {
+		const base = statusSnapshot(porcelain, file => stamps[file]);
+		const now = statusSnapshot(`${porcelain}?? b.ts\0`, file =>
+			file === "a.ts" ? { size: 10, mtimeMs: 2 } : file === "b.ts" ? { size: 1, mtimeMs: 2 } : stamps[file],
+		);
+		expect(changedFiles(base, now)).toEqual(["a.ts", "b.ts"]);
+		expect(changedFiles(base, statusSnapshot(" M a.ts\0", file => stamps[file]))).toEqual(["dir/", "gone.ts", "new.ts"]);
 	});
 });
