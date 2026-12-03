@@ -1996,8 +1996,8 @@ impl DashHost {
         Ok(data)
     }
 
-    /// The agent's `todo` list (its report, else the transcript's last `todo` result), with the
-    /// tokens and cost of its session and subagents (rexomp 0.x).
+    /// The agent's `todo` list (its report, else the transcript's last `todo` result), with its
+    /// completed/total count.
     fn todo(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let block = rexomp_tab.block.clone().unwrap_or_default();
@@ -2015,13 +2015,16 @@ impl DashHost {
         }
         let mut items = Vec::new();
         Self::tasks(&todo, None, &mut items);
+        let total = items.len();
+        let done = items
+            .iter()
+            .filter(|item| item["status"] == "completed")
+            .count();
         let mut data = Self::records(items);
-        if let Some(path) = &transcript
-            && let Some((tokens, cost)) = self.usage_of(Path::new(path))
-        {
+        if total > 0 {
             data.meta.insert(
-                "usage".to_owned(),
-                Value::String(Self::usage_text(tokens, cost)),
+                "progress".to_owned(),
+                Value::String(format!("{done}/{total}")),
             );
         }
         Ok(data)

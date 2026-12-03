@@ -181,7 +181,7 @@ line = " {line}"
 empty = " No task recorded"
 
 [panels.work_progress]
-title = "Progress{meta.usage| · {meta.usage}}"
+title = "Progress{meta.progress| {meta.progress}}"
 icon = "\U000F0756"
 widget = "list"
 source = "builtin:agent.todo"
