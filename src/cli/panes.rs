@@ -176,7 +176,7 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
             let anchor = anchor()?;
             let block = match kind {
                 Kind::Service => {
-                    let term = new_term(ctx, &label, &cmd.join(" "), None)?;
+                    let term = new_term(ctx, &label, &Shared::quote_line(&cmd), None)?;
                     Term::open(ctx, &term, &anchor)?
                 }
                 _ => {
