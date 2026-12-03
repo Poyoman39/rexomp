@@ -421,7 +421,7 @@ fn to_tag(index: usize, count: usize) -> Option<(String, Style)> {
     })
 }
 
-const HELP_ROWS: u16 = 3;
+const HELP_ROWS: u16 = 4;
 
 impl Wizard {
     fn new(input: OnboardingInput) -> Wizard {

@@ -696,13 +696,14 @@ root = { col = ["tickets"] }
     let screen = render(&mut dash, 60, 14);
     let lines: Vec<&str> = screen.lines().collect();
     assert!(!screen.contains("Open the selected"), "{screen}");
-    assert!(lines[6].starts_with("│▗"), "{screen}");
+    assert!(lines[7].starts_with("│ ▗"), "{screen}");
     assert!(
-        lines[7].contains("New ticket from scratch here"),
+        lines[8].contains("New ticket from scratch here"),
         "{screen}"
     );
-    assert!(lines[8].starts_with("│▝"), "{screen}");
-    assert!(lines[9].starts_with('╰'), "{screen}");
+    assert!(lines[9].starts_with("│ ▝"), "{screen}");
+    assert!(lines[10].trim_matches('│').trim().is_empty(), "{screen}");
+    assert!(lines[11].starts_with('╰'), "{screen}");
 }
 
 fn build_colored_worktrees() -> Dashboard {
@@ -835,15 +836,15 @@ fn the_work_pane_buttons_wrap_justified_to_the_pane_width_and_hit_where_they_are
     let screen = render(&mut dash, 80, 30);
     let lines: Vec<&str> = screen.lines().collect();
     assert!(
-        lines[1].starts_with('▗') && lines[1].ends_with('▖') && text::width(lines[1]) == 80,
+        lines[2].starts_with(" ▗") && lines[2].ends_with('▖') && text::width(lines[2]) == 78,
         "{screen}"
     );
     assert!(
-        lines[4].starts_with('▗') && text::width(lines[4]) < 80,
+        lines[5].starts_with(" ▗") && text::width(lines[5]) < 78,
         "{screen}"
     );
-    dash.press(79, 2);
-    assert_eq!(dash.release(79, 2, NOW), None);
+    dash.press(57, 3);
+    assert_eq!(dash.release(57, 3, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
         "Wrap this rexompTab? (/rx-wrap)"
@@ -926,17 +927,17 @@ fn the_open_dropdown_draws_under_its_button_and_a_click_outside_closes_it() {
     let screen = render(&mut dash, 44, 16);
     let lines: Vec<&str> = screen.lines().collect();
     assert_eq!(
-        lines[5..=13],
+        lines[6..=14],
         [
-            "╰╭─────────────────────────────────╮───────╯",
-            " │ Tasks     zed · .zed/tasks.json │",
-            " │ › b▏                        2/3 │",
-            " ├─────────────────────────────────┤",
-            " │▏▶ cargo build                  ▕│",
-            " │ * Build docs                    │",
-            " ├─────────────────────────────────┤",
-            " │ ↑↓ move · Enter run · Esc close │",
-            " ╰─────────────────────────────────╯",
+            "│ ╭─────────────────────────────────╮      │",
+            "╰─│ Tasks     zed · .zed/tasks.json │──────╯",
+            "  │ › b▏                        2/3 │",
+            "  ├─────────────────────────────────┤",
+            "  │▏▶ cargo build                  ▕│",
+            "  │ * Build docs                    │",
+            "  ├─────────────────────────────────┤",
+            "  │ ↑↓ move · Enter run · Esc close │",
+            "  ╰─────────────────────────────────╯",
         ],
         "{screen}"
     );
@@ -944,7 +945,7 @@ fn the_open_dropdown_draws_under_its_button_and_a_click_outside_closes_it() {
     let mut buf = Buffer::empty(area);
     dash.render(area, &mut buf, NOW);
     assert!(
-        (5..=13).all(|y| (1..36).all(|x| buf[(x, y)].bg == Color::Reset)),
+        (6..=14).all(|y| (2..37).all(|x| buf[(x, y)].bg == Color::Reset)),
         "the box paints no background"
     );
     dash.press(40, 14);
