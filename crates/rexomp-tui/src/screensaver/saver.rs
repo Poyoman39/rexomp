@@ -21,6 +21,7 @@ struct Particle {
     symbol: String,
     color: Color,
     ttl: u16,
+    fade: Option<u16>,
     kind: Kind,
 }
 
@@ -44,6 +45,8 @@ enum Phase {
     Tired,
     Asleep(u16),
     Nibble(u8),
+    Throw(u8),
+    Center,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -93,6 +96,7 @@ pub struct Saver {
     particles: Vec<Particle>,
     pile: Vec<Vec<(String, Color)>>,
     seed: u32,
+    screen_seed: u32,
     x: i32,
     y: i32,
     dx: i32,
@@ -110,6 +114,7 @@ pub struct Saver {
     loot: Option<(String, Color)>,
     pistache_line: usize,
     eclips_line: usize,
+    stomach: Vec<(String, Color)>,
 }
 
 const CREAM: Color = Color::Rgb(255, 246, 220);
@@ -178,6 +183,13 @@ fn put(buffer: &mut Buffer, x: i32, y: i32, symbol: &str, color: Color) {
     }
 }
 
+fn roll(state: &mut u32, below: u32) -> u32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state % below.max(1)
+}
+
 fn to_f32(value: i32) -> f32 {
     f32::from(i16::try_from(value).unwrap_or(0))
 }
@@ -194,24 +206,28 @@ fn eclips_pose(x: i32, y: i32, right: bool, frame: usize) -> Pose {
     }
 }
 
+const MOUND_LETTERS: &str = "pistachejavamooncat";
+
+const MOUND_COLORS: [Color; 3] = [
+    Color::Rgb(TEXT.0, TEXT.1, TEXT.2),
+    Color::Rgb(240, 198, 116),
+    Color::Rgb(138, 190, 183),
+];
+
+fn to_mound_letter(index: usize) -> (String, Color) {
+    let letters = MOUND_LETTERS.as_bytes();
+    (
+        char::from(letters[index % letters.len()]).to_string(),
+        MOUND_COLORS[index % MOUND_COLORS.len()],
+    )
+}
+
 fn mound(width: u16) -> Vec<Vec<(String, Color)>> {
     let center = i32::from(width) / 2;
-    let letters = "pistachejavamooncat".chars().collect::<Vec<_>>();
-    let colors = [
-        Color::Rgb(TEXT.0, TEXT.1, TEXT.2),
-        Color::Rgb(240, 198, 116),
-        Color::Rgb(138, 190, 183),
-    ];
     (0..i32::from(width))
         .map(|column| {
             (0..4 - (column - center).abs() / 3)
-                .map(|level| {
-                    let index = usize::try_from(column * 7 + level * 3).unwrap_or(0);
-                    (
-                        letters[index % letters.len()].to_string(),
-                        colors[index % colors.len()],
-                    )
-                })
+                .map(|level| to_mound_letter(usize::try_from(column * 7 + level * 3).unwrap_or(0)))
                 .collect()
         })
         .collect()
@@ -227,6 +243,7 @@ impl Saver {
             particles: Vec::new(),
             pile: vec![Vec::new(); usize::from(width)],
             seed: seed | 1,
+            screen_seed: seed.rotate_left(16) | 1,
             x: -WIDTH,
             y: 2,
             dx: 1,
@@ -244,11 +261,12 @@ impl Saver {
             loot: None,
             pistache_line: 0,
             eclips_line: 0,
+            stomach: Vec::new(),
         }
     }
 
-    pub fn fits(&self, buffer: &Buffer) -> bool {
-        (buffer.area.width, buffer.area.height) == (self.width, self.height)
+    pub fn get_tick(&self) -> u32 {
+        self.tick
     }
 
     fn frame(&self) -> usize {
@@ -300,14 +318,19 @@ impl Saver {
     }
 
     fn random(&mut self, below: u32) -> u32 {
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 17;
-        self.seed ^= self.seed << 5;
-        self.seed % below.max(1)
+        roll(&mut self.seed, below)
     }
 
     fn between(&mut self, low: f32, high: f32) -> f32 {
         low + (high - low) * self.random(1000) as f32 / 1000.0
+    }
+
+    fn roll_screen(&mut self, below: u32) -> u32 {
+        roll(&mut self.screen_seed, below)
+    }
+
+    fn between_screen(&mut self, low: f32, high: f32) -> f32 {
+        low + (high - low) * self.roll_screen(1000) as f32 / 1000.0
     }
 
     fn index(&self, x: i32, y: i32) -> Option<usize> {
@@ -378,6 +401,7 @@ impl Saver {
             symbol: symbol.to_owned(),
             color,
             ttl: u16::MAX,
+            fade: None,
             kind: Kind::Float,
         });
     }
@@ -392,6 +416,7 @@ impl Saver {
             symbol: symbol.to_owned(),
             color,
             ttl,
+            fade: None,
             kind: Kind::Float,
         });
     }
@@ -406,6 +431,7 @@ impl Saver {
             symbol,
             color,
             ttl: u16::MAX,
+            fade: None,
             kind: Kind::Letter,
         });
     }
@@ -471,6 +497,8 @@ impl Saver {
                 Phase::Tired => self.tired(),
                 Phase::Asleep(left) => self.asleep(left),
                 Phase::Nibble(left) => self.nibble(left),
+                Phase::Throw(left) => self.throw(left),
+                Phase::Center => self.center(),
             };
         }
         self.rival = self.lullaby.map(|start| self.serenade(start));
@@ -525,7 +553,7 @@ impl Saver {
             .into_iter()
             .filter(|&(x, y)| self.solid(screen, x, y))
             .collect();
-        if !loose.is_empty() && self.speech.is_none() && self.random(30) == 0 {
+        if !loose.is_empty() && self.speech.is_none() && self.roll_screen(30) == 0 {
             self.speech = Some(("Croc-croc!", 20));
         }
         loose.into_iter().for_each(|(x, y)| {
@@ -539,11 +567,11 @@ impl Saver {
                 cell.fg
             };
             let symbol = cell.symbol().to_owned();
-            let drift = self.between(-0.25, 0.25);
-            self.fall(x, y, symbol, color, (drift, 0.0));
+            self.stomach.push((symbol.clone(), color));
+            self.burst(x, y, symbol, color);
         });
         if left == 0 {
-            Phase::Tired
+            Phase::Center
         } else {
             Phase::Feast(left - 1)
         }
@@ -576,13 +604,27 @@ impl Saver {
             self.right = true;
             return Phase::Asleep(90);
         }
+        self.walk_to((x, y));
+        Phase::Tired
+    }
+
+    fn walk_to(&mut self, (x, y): (i32, i32)) {
         self.look = Look::Walk;
         if x != self.x {
             self.right = x > self.x;
             self.x += (x - self.x).signum();
         }
         self.y += (y - self.y).clamp(-2, 2);
-        Phase::Tired
+    }
+
+    fn center(&mut self) -> Phase {
+        let target = (i32::from(self.width) / 2 - WIDTH / 2, self.bottom());
+        if (self.x, self.y) == target {
+            Phase::Throw(49)
+        } else {
+            self.walk_to(target);
+            Phase::Center
+        }
     }
 
     fn asleep(&mut self, left: u16) -> Phase {
@@ -606,6 +648,44 @@ impl Saver {
             let (x, y) = ((self.x + 15) as f32, (self.y / 2 + 4) as f32);
             self.float(x, y, symbol, Color::Rgb(170, 160, 235), 26);
         }
+    }
+
+    fn throw(&mut self, left: u8) -> Phase {
+        self.look = if left % 4 < 2 {
+            Look::Chomp
+        } else {
+            Look::Walk
+        };
+        let mouth = self.x + WIDTH / 2;
+        (0..2).for_each(|turn| {
+            let velocity = (self.between(-1.0, 1.0), self.between(-2.0, -1.2));
+            let index = usize::from(left) * 2 + turn;
+            let (symbol, color) = self
+                .stomach
+                .get(index % self.stomach.len().max(1))
+                .cloned()
+                .unwrap_or_else(|| to_mound_letter(index));
+            self.fall(mouth, self.y / 2 + 2, symbol, color, velocity);
+        });
+        left.checked_sub(1).map_or(Phase::Tired, Phase::Throw)
+    }
+
+    fn burst(&mut self, x: i32, y: i32, symbol: String, color: Color) {
+        let angle = self.between_screen(0.0, std::f32::consts::TAU);
+        let speed = self.between_screen(0.4, 1.2);
+        let ttl = 12 + u16::try_from(self.roll_screen(7)).unwrap_or(0);
+        self.particles.push(Particle {
+            x: to_f32(x),
+            y: to_f32(y),
+            vx: 2.0 * speed * angle.cos(),
+            vy: speed * angle.sin() - 0.4,
+            gravity: 0.08,
+            symbol,
+            color,
+            ttl,
+            fade: Some(ttl),
+            kind: Kind::Float,
+        });
     }
 
     fn nibble(&mut self, left: u8) -> Phase {
@@ -746,6 +826,7 @@ impl Saver {
             symbol: symbol.to_owned(),
             color: Color::Rgb(170, 160, 235),
             ttl: 40,
+            fade: None,
             kind: Kind::Float,
         });
     }
@@ -789,7 +870,10 @@ impl Saver {
             {
                 let cell = &mut buffer[(x, y)];
                 cell.reset();
-                cell.set_symbol(&particle.symbol).set_fg(particle.color);
+                let color = particle.fade.map_or(particle.color, |life| {
+                    scaled(particle.color, f32::from(particle.ttl) / f32::from(life))
+                });
+                cell.set_symbol(&particle.symbol).set_fg(color);
             }
         });
         if self.lullaby.is_some() || !matches!(self.phase, Phase::Dusk(_)) {

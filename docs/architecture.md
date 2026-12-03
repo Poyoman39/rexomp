@@ -1982,8 +1982,9 @@ Theme: btop look, with rounded borders, dim chrome, two button designs with key 
 ### 17.5 Screensaver
 
 - An optional `Overlay`, built only with the cargo feature `screensaver` (on in release builds) and enabled with `ui.screensaver.enabled` (default on, `idle_minutes = 10`).
-- Self-contained, seeded RNG, 12 fps only while active. Behavior is unchanged from rexomp: Pistache snapshots the buffer and eats letters; the first input is swallowed and restores the view.
-- One scene per Rex tab: when several idle rexomp panes share a tab, only the largest plays it (ties: topmost, then leftmost, then block id); the others stay untouched. Each pane's background thread writes a heartbeat `$STATE/screensaver/<window>/<block>.peer` (normalized rect and time) every 1 s, and at once when the pane moves, and reads its peers'; it looks up its pane in Rex every 10 s. A heartbeat older than 2 s is ignored, so a closed leader hands over. Input in any pane writes `wake` there with the time, which every pane treats as its own input.
+- Self-contained, seeded RNG, 12 fps only while active. Pistache snapshots the buffer and eats letters; the first input is swallowed and restores the view.
+- One scene per Rex tab: every idle rexomp pane of a tab plays the same scene and draws its own part of it. The scene is a pure function of `$STATE/screensaver/<window>/scene` (start time, seed, world size, and the box of the tab's rexomp panes), written by the first pane to go idle; there is no other state sync. Ticks follow the wall clock, so a pane that goes idle later replays from the start. Rex's chrome counts as 4 blind rows per pane, so a sprite crossing a border vanishes there. Letters eaten from a pane's screen burst as fireworks in that pane only; at the end of the feast Pistache walks to the middle and throws up about 100 letters into the pile he sleeps on.
+- Each pane's background thread writes a heartbeat `$STATE/screensaver/<window>/<block>.peer` (normalized rect and time) every 1 s, and at once when the pane moves, and reads its peers'; it looks up its pane in Rex every 10 s. A heartbeat older than 2 s is ignored. Input in any pane writes `wake` there with the time, which every pane treats as its own input.
 - With the screensaver off, panes start no heartbeat thread and write no heartbeat or wake file.
 
 ---
