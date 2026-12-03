@@ -1,6 +1,8 @@
 //! What a source delivers (§18.4): records, free `meta` values for templates, or text or lines,
 //! with when it was fetched and whether it is stale.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -98,22 +100,71 @@ impl SourceData {
             })
             .collect()
     }
+
+    /// [`lookup`] in the data as it serializes, without serializing it.
+    pub fn value_at(&self, path: &str) -> Value {
+        let path = path.trim_start_matches('.');
+        let (first, rest) = path.split_once('.').unwrap_or((path, ""));
+        let leaf = |value: Option<Value>| {
+            value
+                .filter(|_| rest.split('.').all(str::is_empty))
+                .unwrap_or(Value::Null)
+        };
+        match first {
+            "" => serde_json::to_value(self).unwrap_or(Value::Null),
+            "items" => {
+                let rest = rest.trim_start_matches('.');
+                let (index, tail) = rest.split_once('.').unwrap_or((rest, ""));
+                if index.is_empty() {
+                    return Value::Array(self.items.iter().cloned().map(Value::Object).collect());
+                }
+                index
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.items.get(i))
+                    .and_then(|record| lookup_record(record, tail))
+                    .map_or(Value::Null, Cow::into_owned)
+            }
+            "meta" => lookup_record(&self.meta, rest).map_or(Value::Null, Cow::into_owned),
+            "text" => leaf(self.text.clone().map(Value::String)),
+            "fetched_at" => leaf(self.fetched_at.map(Value::from)),
+            "stale" => leaf(Some(Value::Bool(self.stale))),
+            "refreshing" => leaf(Some(Value::Bool(self.refreshing))),
+            "error" => leaf(self.error.clone().map(Value::String)),
+            _ => Value::Null,
+        }
+    }
 }
 
 /// A dotted path into a JSON value: `meta.prod.sha`, `items.0.title`.
 pub fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.')
         .filter(|p| !p.is_empty())
-        .try_fold(value, |current, segment| match current {
-            Value::Object(map) => map.get(segment),
-            Value::Array(items) => segment.parse::<usize>().ok().and_then(|i| items.get(i)),
-            _ => None,
-        })
+        .try_fold(value, step)
+}
+
+/// [`lookup`] in a record, without copying it into a [`Value`] first.
+pub fn lookup_record<'a>(record: &'a Record, path: &str) -> Option<Cow<'a, Value>> {
+    let mut segments = path.split('.').filter(|p| !p.is_empty());
+    let Some(first) = segments.next() else {
+        return Some(Cow::Owned(Value::Object(record.clone())));
+    };
+    segments
+        .try_fold(record.get(first)?, step)
+        .map(Cow::Borrowed)
+}
+
+fn step<'a>(current: &'a Value, segment: &str) -> Option<&'a Value> {
+    match current {
+        Value::Object(map) => map.get(segment),
+        Value::Array(items) => segment.parse::<usize>().ok().and_then(|i| items.get(i)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SourceData;
+    use super::{SourceData, lookup};
 
     #[test]
     fn parses_every_protocol_shape() {
@@ -137,5 +188,43 @@ mod tests {
         assert_eq!(SourceData::parse("a\nb\n", true).unwrap().items.len(), 2);
         assert!(SourceData::parse("nope", false).is_err());
         assert!(SourceData::parse(r#"{"items": 3}"#, false).is_err());
+    }
+
+    #[test]
+    fn value_at_matches_a_lookup_in_the_serialized_data() {
+        let mut data = SourceData::parse(
+            r#"{"items": [{"a": {"b": [1, 2]}}, {"c": "x"}], "meta": {"behind": 3, "n": {"m": true}}}"#,
+            false,
+        )
+        .unwrap();
+        data.fetched_at = Some(42);
+        data.error = Some("boom".to_owned());
+        let whole = serde_json::to_value(&data).unwrap();
+        for path in [
+            "items",
+            "items.0",
+            "items.0.a.b.1",
+            "items.1.c",
+            "items.2",
+            "items.x",
+            "items..1.c",
+            "meta",
+            "meta.behind",
+            "meta.n.m",
+            "meta.nope",
+            ".meta.behind",
+            "text",
+            "fetched_at",
+            "fetched_at.x",
+            "stale",
+            "refreshing",
+            "error",
+            "error.x",
+            "nope",
+            ".",
+        ] {
+            let expected = lookup(&whole, path).cloned().unwrap_or_default();
+            assert_eq!(data.value_at(path), expected, "{path}");
+        }
     }
 }

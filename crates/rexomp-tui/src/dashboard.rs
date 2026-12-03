@@ -2,7 +2,10 @@
 //! knows widgets, sources, layouts and actions, and nothing about rexompTabs or deploys: those are
 //! entries of the default definition.
 
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -12,9 +15,10 @@ use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
 use serde_json::{Map, Value};
 
 use crate::button::{self, Face, Look, State};
-use crate::data::{Record, SourceData, lookup};
+use crate::data::{Record, SourceData, lookup_record};
 use crate::def::{
-    ActionSpec, Button, Column, Definition, Definitions, Node, Panel, Segments, Size, StyleRule,
+    ActionSpec, Button, Column, Definition, Definitions, Header, Node, Panel, Segments, Size,
+    StyleRule,
 };
 use crate::dropdown::{Dropdown, Step};
 use crate::format::{Format, Template, Vars};
@@ -23,6 +27,8 @@ use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
 
 pub const DOUBLE_CLICK_MS: u64 = 400;
 pub const TOAST_MS: u64 = 5_000;
+/// Parsed expressions kept at most; templated ones vary with the data.
+const EXPRS_KEPT: usize = 1024;
 
 /// What an action asks the host to do (§18.3), resolved from the row it was taken on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +84,14 @@ struct Row {
     /// Takes a number (digits) or a `dN` key.
     keyed: bool,
     heading: bool,
-    record: Option<Record>,
+    record: Option<RowRef>,
+}
+
+/// A row's record: the index of the item in its source.
+#[derive(Clone, Debug)]
+struct RowRef {
+    source: Arc<str>,
+    index: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +216,8 @@ pub struct Dashboard {
     choices: [Rect; 2],
     dropdown: Option<Dropdown>,
     menus: Vec<(String, Dropdown)>,
+    /// Expression texts parsed once: layout rules, filters, `when` and `enabled`.
+    exprs: RefCell<HashMap<String, Option<Arc<Expr>>>>,
 }
 
 impl Dashboard {
@@ -236,6 +251,7 @@ impl Dashboard {
             choices: [Rect::default(); 2],
             dropdown: None,
             menus: Vec::new(),
+            exprs: RefCell::default(),
         }
     }
 
@@ -247,6 +263,7 @@ impl Dashboard {
     pub fn set_definition(&mut self, def: Definition) {
         self.def = def;
         self.badge = None;
+        self.exprs.get_mut().clear();
     }
 
     pub fn set_data(&mut self, id: &str, data: SourceData) {
@@ -257,6 +274,19 @@ impl Dashboard {
         self.data.get(id)
     }
 
+    pub fn data_mut(&mut self, id: &str) -> Option<&mut SourceData> {
+        self.data.get_mut(id)
+    }
+
+    /// Drops the toast once its time is up; `true` when one went.
+    pub fn expire_toast(&mut self, now: u64) -> bool {
+        let gone = self.toast.as_ref().is_some_and(|(_, until)| now >= *until);
+        if gone {
+            self.toast = None;
+        }
+        gone
+    }
+
     /// Source ids (`builtin:x`, `command:y`) the current view shows, for the scheduler.
     pub fn sources(&self, width: u16, height: u16) -> Vec<String> {
         let mut ids = Vec::new();
@@ -265,48 +295,95 @@ impl Dashboard {
                 ids.push(id);
             }
         };
-        if let Some(root) = self.root(width, height) {
-            let mut panels = Vec::new();
-            Definitions::panel_ids(&root, &mut panels);
-            let mut i = 0;
-            while i < panels.len() {
-                if let Some(panel) = self.def.panels.get(&panels[i]) {
-                    for section in &panel.sections {
-                        if !panels.contains(section) {
-                            panels.push(section.clone());
-                        }
-                    }
-                    panel.source.iter().cloned().for_each(&mut add);
-                    panel
-                        .buttons
-                        .iter()
-                        .filter_map(|button| button.source.clone())
-                        .for_each(&mut add);
-                    if let Some(items) = &panel.button_items {
-                        add(items.source.clone());
-                    }
-                    for text in panel_texts(panel) {
-                        source_refs(text)
-                            .into_iter()
-                            .for_each(|id| add(format!("builtin:{id}")));
-                    }
-                }
-                i += 1;
+        for panel in self.visible(width, height) {
+            panel.source.iter().cloned().for_each(&mut add);
+            panel
+                .buttons
+                .iter()
+                .filter_map(|button| button.source.clone())
+                .for_each(&mut add);
+            if let Some(items) = &panel.button_items {
+                add(items.source.clone());
+            }
+            for text in panel_texts(panel) {
+                source_refs(text)
+                    .into_iter()
+                    .for_each(|id| add(format!("builtin:{id}")));
             }
         }
-        if let Some(view) = self.def.views.get(&self.view) {
-            let footer = view.footer.clone().unwrap_or_default();
-            let texts: Vec<String> = [&view.header.left, &view.header.right, &footer]
-                .into_iter()
-                .flat_map(|s| s.parts().into_iter().map(|(t, _)| t.to_owned()))
-                .collect();
-            for text in &texts {
-                for id in source_refs(text) {
-                    add(format!("builtin:{id}"));
-                }
+        for text in self.view_texts() {
+            for id in source_refs(text) {
+                add(format!("builtin:{id}"));
             }
         }
         ids
+    }
+
+    /// Whether the view at this size shows text that changes with the clock alone (`ago`, `in`,
+    /// `reset`, `now`, meters), so it needs a frame each second.
+    pub fn ticks(&self, width: u16, height: u16) -> bool {
+        let moves = |format: &str| Format::TICKING.contains(&format);
+        self.view_texts().into_iter().any(Template::ticks)
+            || self.visible(width, height).into_iter().any(|panel| {
+                panel.widget == "meter"
+                    || panel_texts(panel).into_iter().any(Template::ticks)
+                    || panel
+                        .columns
+                        .iter()
+                        .any(|column| column.format.as_deref().is_some_and(moves))
+                    || panel.filter.as_deref().is_some_and(|f| f.contains("now"))
+                    || panel.button_items.as_ref().is_some_and(|items| {
+                        [&items.key, &items.label]
+                            .into_iter()
+                            .chain(items.kind.as_ref())
+                            .any(|text| Template::ticks(text))
+                            || items
+                                .filter
+                                .as_deref()
+                                .is_some_and(|f| f.contains("now") || Template::ticks(f))
+                    })
+                    || (panel.widget == "kv"
+                        && self.panel_data(panel).is_some_and(|data| {
+                            data.items.iter().any(|row| {
+                                row.get("format").and_then(Value::as_str).is_some_and(moves)
+                            })
+                        }))
+            })
+    }
+
+    /// The templates of the view's header and footer.
+    fn view_texts(&self) -> Vec<&str> {
+        let Some(view) = self.def.views.get(&self.view) else {
+            return Vec::new();
+        };
+        [&view.header.left, &view.header.right]
+            .into_iter()
+            .chain(view.footer.as_ref())
+            .flat_map(|s| s.parts().into_iter().map(|(t, _)| t))
+            .collect()
+    }
+
+    /// The panels the view shows at this size, sections included, in layout order.
+    fn visible(&self, width: u16, height: u16) -> Vec<&Panel> {
+        let Some(root) = self.root(width, height) else {
+            return Vec::new();
+        };
+        let mut ids = Vec::new();
+        Definitions::panel_ids(root, &mut ids);
+        let mut panels = Vec::new();
+        let mut i = 0;
+        while i < ids.len() {
+            if let Some(panel) = self.def.panels.get(&ids[i]) {
+                for section in &panel.sections {
+                    if !ids.contains(section) {
+                        ids.push(section.clone());
+                    }
+                }
+                panels.push(panel);
+            }
+            i += 1;
+        }
+        panels
     }
 
     fn framed(&self) -> bool {
@@ -316,7 +393,7 @@ impl Dashboard {
             .is_some_and(|v| v.frame.as_deref() == Some("rounded"))
     }
 
-    fn root(&self, width: u16, height: u16) -> Option<Node> {
+    fn root(&self, width: u16, height: u16) -> Option<&Node> {
         let view = self.def.views.get(&self.view)?;
         let vars = Screen {
             width,
@@ -325,8 +402,26 @@ impl Dashboard {
         };
         view.layouts
             .iter()
-            .find(|rule| Expr::parse(&rule.when).is_ok_and(|e| e.eval(&vars).truthy()))
-            .map(|rule| rule.root.clone())
+            .find(|rule| self.holds_expr(&rule.when, &vars))
+            .map(|rule| &rule.root)
+    }
+
+    /// `text` parsed, once per text; `None` when it does not parse.
+    fn expr(&self, text: &str) -> Option<Arc<Expr>> {
+        let mut exprs = self.exprs.borrow_mut();
+        if let Some(expr) = exprs.get(text) {
+            return expr.clone();
+        }
+        if exprs.len() >= EXPRS_KEPT {
+            exprs.clear();
+        }
+        let expr = Expr::parse(text).ok().map(Arc::new);
+        exprs.insert(text.to_owned(), expr.clone());
+        expr
+    }
+
+    fn holds_expr(&self, text: &str, scope: &dyn Scope) -> bool {
+        self.expr(text).is_some_and(|e| e.eval(scope).truthy())
     }
 
     /// Draws the whole view into `area` and remembers what each key and click does.
@@ -368,17 +463,25 @@ impl Dashboard {
                 Style::default(),
             );
         }
-        if let Some(view) = self.def.views.get(&self.view).cloned() {
-            let none = SourceData::default();
-            for (key, spec) in &view.keys {
-                if let Some(bound) = self.bind(spec, None, &none, now) {
-                    self.bindings.insert(key.clone(), bound);
-                }
-            }
-        }
+        let keys: Vec<(String, Bound)> = self
+            .def
+            .views
+            .get(&self.view)
+            .map(|view| {
+                let none = SourceData::default();
+                view.keys
+                    .iter()
+                    .filter_map(|(key, spec)| {
+                        self.bind(spec, None, &none, now)
+                            .map(|bound| (key.clone(), bound))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.bindings.extend(keys);
         let mut placed: Vec<(Built, Rect)> = Vec::new();
         if let Some(root) = self.root(area.width, area.height) {
-            self.place(&root, body, now, &mut placed);
+            self.place(root, body, now, &mut placed);
         }
         let mut number = 0usize;
         let mut d_number = 0usize;
@@ -424,16 +527,21 @@ impl Dashboard {
     /// The view's header line: left (title style by default) and right (dim), with the corner
     /// warning first on the right.
     fn header(&self, now: u64) -> (Line, Line) {
-        let view = self.def.views.get(&self.view).cloned().unwrap_or_default();
+        let none = Header::default();
+        let view = self
+            .def
+            .views
+            .get(&self.view)
+            .map_or(&none, |view| &view.header);
         let vars = self.vars(None, None, now, 0);
-        let left = Self::segments(&view.header.left, &vars, Theme::title());
+        let left = Self::segments(&view.left, &vars, Theme::title());
         let mut right = Line::new();
         if let Some(badge) = self.badge.as_ref().or(self.warning.as_ref()) {
             right.push(format!("⚠ {badge}  "), Theme::warn());
         }
         right
             .spans
-            .extend(Self::segments(&view.header.right, &vars, Theme::dim()).spans);
+            .extend(Self::segments(&view.right, &vars, Theme::dim()).spans);
         (left, right)
     }
 
@@ -568,24 +676,33 @@ impl Dashboard {
             children.len().saturating_sub(1) as u16
         };
         let avail = width.saturating_sub(gaps);
-        let need = children
+        // `need` only feeds `fit`: no throwaway build without one.
+        let fits = children
             .iter()
-            .filter(|child| matches!(Self::size(child), None | Some(Size::Fill(_))))
-            .map(|child| self.need(child, now))
-            .max()
-            .unwrap_or(0);
+            .any(|child| matches!(Self::size(child), Some(Size::Pct { fit: Some(_), .. })));
+        let need = if fits {
+            children
+                .iter()
+                .filter(|child| matches!(Self::size(child), None | Some(Size::Fill(_))))
+                .map(|child| self.need(child, now))
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let mut widths: Vec<Option<u16>> = children
             .iter()
             .map(|child| match Self::size(child) {
-                Some(Size::Columns(n)) => Some(n.min(avail)),
+                Some(Size::Columns(n)) => Some((*n).min(avail)),
                 Some(Size::Pct { pct, min, max, fit }) => {
-                    let mut w = u32::from(avail) * u32::from(pct) / 100;
+                    let mut w = u32::from(avail) * u32::from(*pct) / 100;
                     if let Some(fit) = fit
-                        && let Ok(expr) = Expr::parse(&fit)
-                        && let ExprValue::Num(cap) = expr.eval(&Screen {
-                            width,
-                            height: 0,
-                            need,
+                        && let Some(ExprValue::Num(cap)) = self.expr(fit).map(|expr| {
+                            expr.eval(&Screen {
+                                width,
+                                height: 0,
+                                need,
+                            })
                         })
                     {
                         w = w.min(cap.max(0.0) as u32);
@@ -614,9 +731,9 @@ impl Dashboard {
         widths.into_iter().map(Option::unwrap_or_default).collect()
     }
 
-    fn size(node: &Node) -> Option<Size> {
+    fn size(node: &Node) -> Option<&Size> {
         match node {
-            Node::Row { size, .. } | Node::Col { size, .. } => size.clone(),
+            Node::Row { size, .. } | Node::Col { size, .. } => size.as_ref(),
             Node::Panel(_) => None,
         }
     }
@@ -626,7 +743,7 @@ impl Dashboard {
         let mut ids = Vec::new();
         Definitions::panel_ids(node, &mut ids);
         ids.iter()
-            .filter_map(|id| self.build(id, u16::MAX / 2, now))
+            .filter_map(|id| self.build_at(id, u16::MAX / 2, now, false, true))
             .map(|built| {
                 let rows = if built.need > 0 {
                     built.need
@@ -677,11 +794,19 @@ impl Dashboard {
 
     /// One panel at `width`: its rows filtered, sorted, grouped and formatted.
     fn build(&self, id: &str, width: u16, now: u64) -> Option<Built> {
-        self.build_at(id, width, now, false)
+        self.build_at(id, width, now, false, false)
     }
 
-    /// `nested`: a section inside another panel, at that panel's inner width.
-    fn build_at(&self, id: &str, width: u16, now: u64, nested: bool) -> Option<Built> {
+    /// `nested`: a section inside another panel, at that panel's inner width. `measure`: only
+    /// the rows' text matters (for `need`), so rows get no action and the panel no buttons.
+    fn build_at(
+        &self,
+        id: &str,
+        width: u16,
+        now: u64,
+        nested: bool,
+        measure: bool,
+    ) -> Option<Built> {
         let panel = self.def.panels.get(id)?;
         let bare = nested || panel.frame.as_deref() == Some("none");
         let frame = match panel.frame.as_deref() {
@@ -701,13 +826,13 @@ impl Dashboard {
             });
         let empty_data = SourceData::default();
         let source = data.unwrap_or(&empty_data);
-        let mut records: Vec<&Record> = source.items.iter().collect();
-        if let Some(filter) = panel.filter.as_deref().and_then(|f| Expr::parse(f).ok()) {
-            records.retain(|row| filter.eval(&RowScope { row, now }).truthy());
+        let mut records: Vec<(usize, &Record)> = source.items.iter().enumerate().collect();
+        if let Some(filter) = panel.filter.as_deref().and_then(|f| self.expr(f)) {
+            records.retain(|(_, row)| filter.eval(&RowScope { row, now }).truthy());
         }
         for key in panel.sort.iter().rev() {
             let desc = key.order.as_deref() == Some("desc");
-            records.sort_by(|a, b| {
+            records.sort_by(|(_, a), (_, b)| {
                 let ordering = compare(a.get(&key.field), b.get(&key.field));
                 if desc { ordering.reverse() } else { ordering }
             });
@@ -716,9 +841,7 @@ impl Dashboard {
             Some("empty") => records.is_empty() && source.text.is_none(),
             Some("source_missing") => missing,
             Some("never") | None => false,
-            Some(expr) => {
-                Expr::parse(expr).is_ok_and(|e| e.eval(&PanelScope { data: source }).truthy())
-            }
+            Some(expr) => self.holds_expr(expr, &PanelScope { data: source }),
         };
         let vars = self.vars(Some(source), None, now, width);
         let title_text = Template::render(&panel.title, &vars);
@@ -768,7 +891,8 @@ impl Dashboard {
         let mut need = 0;
         let rows = match panel.widget.as_str() {
             "table" => {
-                let (rows, header, natural) = self.table(panel, &records, content_width, now);
+                let (rows, header, natural) =
+                    self.table(panel, &records, content_width, now, measure);
                 need = natural;
                 if panel.header_row {
                     let mut line = Line::new();
@@ -780,14 +904,14 @@ impl Dashboard {
                 }
                 rows
             }
-            "list" => self.list(panel, &records, source, now, content_width),
-            "kv" => self.kv(panel, &records, source, now),
-            "meter" => self.meters(&records, content_width, now),
-            "sparkline" => Self::sparkline(panel, &records, content_width),
+            "list" => self.list(panel, &records, source, now, content_width, measure),
+            "kv" => self.kv(panel, &unindexed(&records), source, now),
+            "meter" => self.meters(&unindexed(&records), content_width, now),
+            "sparkline" => Self::sparkline(panel, &unindexed(&records), content_width),
             "text" => Self::text(source, panel, content_width),
-            "log" => Self::log(panel, &records),
-            "badges" => Self::badges(panel, &records, content_width),
-            "sections" => self.sections(panel, content_width, now),
+            "log" => Self::log(panel, &unindexed(&records)),
+            "badges" => Self::badges(panel, &unindexed(&records), content_width),
+            "sections" => self.sections(panel, content_width, now, measure),
             _ => Vec::new(),
         };
         let rows = if panel.filterable && !self.filter.is_empty() {
@@ -797,17 +921,19 @@ impl Dashboard {
         } else {
             rows
         };
+        // A section's buttons and keys are not drawn: only its rows join the outer panel.
+        let chrome = !measure && !nested;
         let keys = panel
             .keys
             .iter()
+            .filter(|_| chrome)
             .filter_map(|(key, spec)| {
                 self.bind(spec, None, source, now)
                     .map(|bound| (key.clone(), bound))
             })
             .collect();
         let holds = |expr: &str, vars: &PanelVars<'_>| {
-            let expr = Template::render(expr, vars);
-            Expr::parse(&expr).is_ok_and(|e| e.eval(&PanelScope { data: source }).truthy())
+            self.holds_expr(&filled(expr, vars), &PanelScope { data: source })
         };
         let kind = |name: Option<String>| {
             name.as_deref()
@@ -817,17 +943,24 @@ impl Dashboard {
         let mut buttons = panel
             .buttons
             .iter()
+            .filter(|_| chrome)
             .filter(|button| button.row || button.when.as_deref().is_none_or(|w| holds(w, &vars)))
             .filter_map(|button| {
                 let enabled =
                     !button.row && button.enabled.as_deref().is_none_or(|e| holds(e, &vars));
-                let spec = ActionSpec {
-                    when: None,
-                    ..button.spec()
-                };
                 let press = match &button.source {
                     Some(id) => Some(Press::Open(id.clone())),
-                    None => self.bind(&spec, None, source, now).map(Press::Fire),
+                    None => self
+                        .bind(
+                            &ActionSpec {
+                                when: None,
+                                ..button.spec()
+                            },
+                            None,
+                            source,
+                            now,
+                        )
+                        .map(Press::Fire),
                 };
                 press.map(|press| BuiltButton {
                     key: Template::render(&button.key, &vars),
@@ -839,19 +972,18 @@ impl Dashboard {
                 })
             })
             .collect::<Vec<_>>();
-        if let Some(items) = &panel.button_items {
-            let data = self.data.get(&items.source).cloned().unwrap_or_default();
-            let filter = items.filter.as_deref();
+        if let Some(items) = panel.button_items.as_ref().filter(|_| chrome) {
+            let none = SourceData::default();
+            let data = self.data.get(&items.source).unwrap_or(&none);
+            let spec = items.spec();
             for row in &data.items {
-                let vars = self.vars(Some(&data), Some(row), now, width);
-                if let Some(filter) = filter {
-                    let filter = Template::render(filter, &vars);
-                    if !Expr::parse(&filter).is_ok_and(|e| e.eval(&RowScope { row, now }).truthy())
-                    {
-                        continue;
-                    }
+                let vars = self.vars(Some(data), Some(row), now, width);
+                if let Some(filter) = items.filter.as_deref()
+                    && !self.holds_expr(&filled(filter, &vars), &RowScope { row, now })
+                {
+                    continue;
                 }
-                if let Some(bound) = self.bind(&items.spec(), Some(row), &data, now) {
+                if let Some(bound) = self.bind(&spec, Some(row), data, now) {
                     buttons.push(BuiltButton {
                         key: Template::render(&items.key, &vars),
                         label: Template::render(&items.label, &vars),
@@ -911,8 +1043,8 @@ impl Dashboard {
 
     fn holds(&self, spec: &ActionSpec, row: Option<&Record>, data: &SourceData, now: u64) -> bool {
         spec.when.as_ref().is_none_or(|when| {
-            let when = Template::render(when, &self.vars(Some(data), row, now, 0));
-            Expr::parse(&when).is_ok_and(|e| e.eval(&Either { row, data }).truthy())
+            let when = filled(when, &self.vars(Some(data), row, now, 0));
+            self.holds_expr(&when, &Either { row, data })
         })
     }
 
@@ -1002,7 +1134,7 @@ impl Dashboard {
     /// their caps; under `protect`, columns are dropped by `drop` order.
     /// The panels of `sections`, one after the other: each one's title as a heading (icon,
     /// bold light magenta), its header, then its rows or its empty text; a blank line between.
-    fn sections(&self, panel: &Panel, width: u16, now: u64) -> Vec<Row> {
+    fn sections(&self, panel: &Panel, width: u16, now: u64, measure: bool) -> Vec<Row> {
         let text_row = |line: Line| Row {
             line,
             bound: None,
@@ -1012,7 +1144,10 @@ impl Dashboard {
         };
         let mut rows = Vec::new();
         for id in &panel.sections {
-            let Some(sub) = self.build_at(id, width, now, true).filter(|b| !b.hidden) else {
+            let Some(sub) = self
+                .build_at(id, width, now, true, measure)
+                .filter(|b| !b.hidden)
+            else {
                 continue;
             };
             if !rows.is_empty() {
@@ -1052,14 +1187,15 @@ impl Dashboard {
     fn table(
         &self,
         panel: &Panel,
-        records: &[&Record],
+        records: &[(usize, &Record)],
         width: u16,
         now: u64,
+        measure: bool,
     ) -> (Vec<Row>, Line, u16) {
         let data = self.panel_data(panel);
         let cells: Vec<Vec<Line>> = records
             .iter()
-            .map(|row| {
+            .map(|(_, row)| {
                 panel
                     .columns
                     .iter()
@@ -1125,10 +1261,13 @@ impl Dashboard {
                     .position(|g| *g == value)
                     .unwrap_or(panel.groups.len())
             };
-            order.sort_by_key(|i| rank(records[*i]));
+            order.sort_by_key(|i| rank(records[*i].1));
         }
+        let none = SourceData::default();
+        let data = data.unwrap_or(&none);
+        let source = Self::row_source(panel, measure);
         for i in order {
-            let row = records[i];
+            let (index, row) = records[i];
             if let Some(by) = &panel.group_by {
                 let value = Format::text(row.get(by).unwrap_or(&Value::Null));
                 if group.as_deref() != Some(value.as_str()) {
@@ -1168,20 +1307,39 @@ impl Dashboard {
                         .spans,
                 );
             }
-            let data = self.panel_data(panel).cloned().unwrap_or_default();
             rows.push(Row {
                 line,
-                bound: panel
-                    .row_action
-                    .iter()
-                    .find(|spec| self.holds(spec, Some(row), &data, now))
-                    .and_then(|spec| self.bind(spec, Some(row), &data, now)),
+                bound: self.row_bound(panel, row, data, now, measure),
                 keyed: true,
                 heading: false,
-                record: Some((*row).clone()),
+                record: source.clone().map(|source| RowRef { source, index }),
             });
         }
         (rows, labels, u16::try_from(need).unwrap_or(u16::MAX))
+    }
+
+    /// The first row action that holds, bound to the row; none while measuring.
+    fn row_bound(
+        &self,
+        panel: &Panel,
+        row: &Record,
+        data: &SourceData,
+        now: u64,
+        measure: bool,
+    ) -> Option<Bound> {
+        if measure {
+            return None;
+        }
+        panel
+            .row_action
+            .iter()
+            .find(|spec| self.holds(spec, Some(row), data, now))
+            .and_then(|spec| self.bind(spec, Some(row), data, now))
+    }
+
+    /// The source rows point into, unless measuring.
+    fn row_source(panel: &Panel, measure: bool) -> Option<Arc<str>> {
+        panel.source.as_deref().filter(|_| !measure).map(Arc::from)
     }
 
     fn cell_line(
@@ -1264,32 +1422,30 @@ impl Dashboard {
     fn list(
         &self,
         panel: &Panel,
-        records: &[&Record],
+        records: &[(usize, &Record)],
         data: &SourceData,
         now: u64,
         width: u16,
+        measure: bool,
     ) -> Vec<Row> {
-        let template = panel.line.clone().unwrap_or_else(|| "{value}".to_owned());
+        let template = panel.line.as_deref().unwrap_or("{value}");
+        let source = Self::row_source(panel, measure);
         records
             .iter()
-            .map(|row| {
+            .map(|&(index, row)| {
                 let vars = self.vars(Some(data), Some(row), now, width);
                 let mut line = Line::new();
                 line.push(
-                    Template::render(&template, &vars),
+                    Template::render(template, &vars),
                     Self::cell_style(panel.style.as_ref(), row),
                 );
-                let bound = panel
-                    .row_action
-                    .iter()
-                    .find(|spec| self.holds(spec, Some(row), data, now))
-                    .and_then(|spec| self.bind(spec, Some(row), data, now));
+                let bound = self.row_bound(panel, row, data, now, measure);
                 Row {
                     keyed: bound.is_some(),
                     line,
                     bound,
                     heading: false,
-                    record: Some((*row).clone()),
+                    record: source.clone().map(|source| RowRef { source, index }),
                 }
             })
             .collect()
@@ -1668,18 +1824,19 @@ impl Dashboard {
                 .push(text, Theme::dim())
                 .draw(buf, x, y, w, Style::default());
         }
+        let none = SourceData::default();
         let data = self
             .def
             .panels
             .get(&built.id)
             .and_then(|panel| self.panel_data(panel))
-            .cloned()
-            .unwrap_or_default();
+            .unwrap_or(&none);
+        let focused = focused.and_then(|at| self.data.get(&*at.source)?.items.get(at.index));
         let buttons: Vec<BuiltButton> = built
             .buttons
             .iter()
             .filter_map(|b| match &b.row {
-                Some(button) => self.bind_row_button(b, button, focused, &data, now),
+                Some(button) => self.bind_row_button(b, button, focused, data, now),
                 None => Some(b.clone()),
             })
             .collect();
@@ -1767,10 +1924,7 @@ impl Dashboard {
     ) -> Option<BuiltButton> {
         let vars = self.vars(Some(data), row, now, 0);
         let holds = |expr: Option<&str>| {
-            expr.is_none_or(|e| {
-                Expr::parse(&Template::render(e, &vars))
-                    .is_ok_and(|parsed| parsed.eval(&Either { row, data }).truthy())
-            })
+            expr.is_none_or(|e| self.holds_expr(&filled(e, &vars), &Either { row, data }))
         };
         let inactive = BuiltButton {
             enabled: false,
@@ -2048,22 +2202,9 @@ impl Dashboard {
 
     /// Whether the view shows a panel with a `/` filter.
     fn filterable(&self) -> bool {
-        let Some(root) = self.root(u16::MAX, u16::MAX) else {
-            return false;
-        };
-        let mut ids = Vec::new();
-        Definitions::panel_ids(&root, &mut ids);
-        let mut i = 0;
-        while i < ids.len() {
-            if let Some(panel) = self.def.panels.get(&ids[i]) {
-                if panel.filterable {
-                    return true;
-                }
-                ids.extend(panel.sections.iter().cloned());
-            }
-            i += 1;
-        }
-        false
+        self.visible(u16::MAX, u16::MAX)
+            .into_iter()
+            .any(|panel| panel.filterable)
     }
 
     /// The left button goes down: the button under it shows pressed until it comes up.
@@ -2213,6 +2354,19 @@ fn compare(a: Option<&Value>, b: Option<&Value>) -> std::cmp::Ordering {
     }
 }
 
+/// `text` with its templates filled; borrowed when it has none.
+fn filled<'t>(text: &'t str, vars: &PanelVars<'_>) -> Cow<'t, str> {
+    if text.contains('{') {
+        Cow::Owned(Template::render(text, vars))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn unindexed<'r>(records: &[(usize, &'r Record)]) -> Vec<&'r Record> {
+    records.iter().map(|(_, row)| *row).collect()
+}
+
 /// The ids named by `{source:<id>…}` in a template.
 /// Every template of a panel, for the sources they name.
 fn panel_texts(panel: &Panel) -> Vec<&str> {
@@ -2288,7 +2442,7 @@ impl Scope for RowScope<'_> {
             return ExprValue::Num(self.now as f64);
         }
         let path = path.strip_prefix("row.").unwrap_or(path);
-        to_expr(lookup(&Value::Object(self.row.clone()), path).unwrap_or(&Value::Null))
+        lookup_record(self.row, path).map_or(ExprValue::Null, |value| to_expr(&value))
     }
 }
 
@@ -2301,14 +2455,10 @@ impl Scope for PanelScope<'_> {
         match path {
             "count" | "items" => ExprValue::Num(self.data.items.len() as f64),
             "stale" => ExprValue::Bool(self.data.stale),
-            _ => {
-                let meta = Value::Object(self.data.meta.clone());
-                to_expr(
-                    path.strip_prefix("meta.")
-                        .and_then(|p| lookup(&meta, p))
-                        .unwrap_or(&Value::Null),
-                )
-            }
+            _ => path
+                .strip_prefix("meta.")
+                .and_then(|p| lookup_record(&self.data.meta, p))
+                .map_or(ExprValue::Null, |value| to_expr(&value)),
         }
     }
 }
@@ -2322,12 +2472,9 @@ struct Either<'a> {
 impl Scope for Either<'_> {
     fn get(&self, path: &str) -> ExprValue {
         if let Some(row) = self.row
-            && let Some(value) = lookup(
-                &Value::Object(row.clone()),
-                path.strip_prefix("row.").unwrap_or(path),
-            )
+            && let Some(value) = lookup_record(row, path.strip_prefix("row.").unwrap_or(path))
         {
-            return to_expr(value);
+            return to_expr(&value);
         }
         PanelScope { data: self.data }.get(path)
     }
@@ -2360,8 +2507,7 @@ impl Vars for PanelVars<'_> {
             if inner.is_empty() {
                 return Value::Array(data.items.iter().cloned().map(Value::Object).collect());
             }
-            let whole = serde_json::to_value(data).unwrap_or(Value::Null);
-            return lookup(&whole, inner).cloned().unwrap_or(Value::Null);
+            return data.value_at(inner);
         }
         match path {
             "project" => return Value::String(self.project.to_owned()),
@@ -2373,12 +2519,9 @@ impl Vars for PanelVars<'_> {
             _ => {}
         }
         if let Some(row) = self.row
-            && let Some(value) = lookup(
-                &Value::Object(row.clone()),
-                path.strip_prefix("row.").unwrap_or(path),
-            )
+            && let Some(value) = lookup_record(row, path.strip_prefix("row.").unwrap_or(path))
         {
-            return value.clone();
+            return value.into_owned();
         }
         let Some(data) = self.panel else {
             return Value::Null;
@@ -2391,8 +2534,8 @@ impl Vars for PanelVars<'_> {
             "error" => data.error.clone().map_or(Value::Null, Value::String),
             _ => path
                 .strip_prefix("meta.")
-                .and_then(|p| lookup(&Value::Object(data.meta.clone()), p).cloned())
-                .unwrap_or(Value::Null),
+                .and_then(|p| lookup_record(&data.meta, p))
+                .map_or(Value::Null, Cow::into_owned),
         }
     }
 
@@ -2403,9 +2546,7 @@ impl Vars for PanelVars<'_> {
 
 impl Vars for Map<String, Value> {
     fn value(&self, path: &str) -> Value {
-        lookup(&Value::Object(self.clone()), path)
-            .cloned()
-            .unwrap_or(Value::Null)
+        lookup_record(self, path).map_or(Value::Null, Cow::into_owned)
     }
 
     fn now(&self) -> u64 {

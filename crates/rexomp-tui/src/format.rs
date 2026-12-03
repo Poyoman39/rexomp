@@ -21,6 +21,8 @@ impl Format {
         "age", "ago", "in", "time", "hm", "date", "pct", "bytes", "upper", "lower", "icon",
         "pr_state", "model", "count", "json", "ci", "reset",
     ];
+    /// The formats whose text changes with the clock.
+    pub const TICKING: [&'static str; 3] = ["ago", "in", "reset"];
 
     /// Whether `spec` names a format: a known name, `trunc:N`, `join:SEP` or a `#{}` pattern.
     pub fn known(spec: &str) -> bool {
@@ -184,65 +186,86 @@ pub struct Template;
 
 impl Template {
     pub fn render(template: &str, vars: &dyn Vars) -> String {
-        let chars: Vec<char> = template.chars().collect();
-        let mut out = String::new();
-        let mut i = 0;
-        while i < chars.len() {
-            if chars[i] == '{'
-                && let Some(end) = Self::closing(&chars, i)
-            {
-                let inner: String = chars[i + 1..end].iter().collect();
-                out.push_str(&Self::hole(&inner, vars));
-                i = end + 1;
-                continue;
+        let mut out = String::with_capacity(template.len());
+        let (mut copied, mut from) = (0, 0);
+        while let Some(open) = Self::next_open(template, from) {
+            match Self::closing(template, open) {
+                Some(end) => {
+                    out.push_str(&template[copied..open]);
+                    out.push_str(&Self::hole(&template[open + 1..end], vars));
+                    (copied, from) = (end + 1, end + 1);
+                }
+                None => from = open + 1,
             }
-            out.push(chars[i]);
-            i += 1;
         }
+        out.push_str(&template[copied..]);
         out
     }
 
     /// Checks every hole's formats and nested templates; the first problem found.
     pub fn check(template: &str) -> Result<(), String> {
-        let chars: Vec<char> = template.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            if chars[i] == '{' {
-                let Some(end) = Self::closing(&chars, i) else {
-                    return Err(format!("unclosed `{{` in {template:?}"));
-                };
-                let inner: String = chars[i + 1..end].iter().collect();
-                let parts = Self::split(&inner);
-                if parts.len() == 2 && !Format::known(parts[1].trim()) {
-                    // `{flag|text}`: the text is a template.
-                    Self::check(&parts[1])?;
-                } else if parts.len() == 3 {
-                    Self::check(&parts[1])?;
-                    Self::check(&parts[2])?;
-                } else if parts.len() > 3 {
-                    for spec in &parts[1..] {
-                        if !Format::known(spec.trim()) {
-                            return Err(format!(
-                                "unknown format `{}` in {template:?}",
-                                spec.trim()
-                            ));
-                        }
+        let mut from = 0;
+        while let Some(open) = Self::next_open(template, from) {
+            let Some(end) = Self::closing(template, open) else {
+                return Err(format!("unclosed `{{` in {template:?}"));
+            };
+            let parts = Self::split(&template[open + 1..end]);
+            if parts.len() == 2 && !Format::known(parts[1].trim()) {
+                // `{flag|text}`: the text is a template.
+                Self::check(&parts[1])?;
+            } else if parts.len() == 3 {
+                Self::check(&parts[1])?;
+                Self::check(&parts[2])?;
+            } else if parts.len() > 3 {
+                for spec in &parts[1..] {
+                    if !Format::known(spec.trim()) {
+                        return Err(format!("unknown format `{}` in {template:?}", spec.trim()));
                     }
                 }
-                i = end + 1;
-                continue;
             }
-            i += 1;
+            from = end + 1;
         }
         Ok(())
     }
 
-    fn closing(chars: &[char], open: usize) -> Option<usize> {
+    /// Whether the rendered text moves with the clock: a `now` hole or a [`Format::TICKING`]
+    /// format, in this template or a nested one.
+    pub fn ticks(template: &str) -> bool {
+        let mut from = 0;
+        while let Some(open) = Self::next_open(template, from) {
+            let Some(end) = Self::closing(template, open) else {
+                from = open + 1;
+                continue;
+            };
+            let parts = Self::split(&template[open + 1..end]);
+            let texts = matches!(parts.len(), 2 | 3) && !Format::known(parts[1].trim());
+            let moves = parts[0].trim() == "now"
+                || if texts {
+                    parts[1..].iter().any(|text| Self::ticks(text))
+                } else {
+                    parts[1..]
+                        .iter()
+                        .any(|spec| Format::TICKING.contains(&spec.trim()))
+                };
+            if moves {
+                return true;
+            }
+            from = end + 1;
+        }
+        false
+    }
+
+    fn next_open(template: &str, from: usize) -> Option<usize> {
+        template[from..].find('{').map(|i| from + i)
+    }
+
+    /// `{` and `}` are ASCII, so byte offsets are char boundaries.
+    fn closing(template: &str, open: usize) -> Option<usize> {
         let mut depth = 0;
-        for (i, c) in chars.iter().enumerate().skip(open) {
-            match c {
-                '{' => depth += 1,
-                '}' => {
+        for (i, b) in template.bytes().enumerate().skip(open) {
+            match b {
+                b'{' => depth += 1,
+                b'}' => {
                     depth -= 1;
                     if depth == 0 {
                         return Some(i);
@@ -377,5 +400,18 @@ mod tests {
         assert!(Template::check("{a|b|c|bogus}").is_err());
         assert!(Template::check("{a|ago}{b| · {c|age}}").is_ok());
         assert!(Template::check("{a").is_err());
+        assert_eq!(Template::render("é{ {project}·", &vars), "é{ demo·");
+    }
+
+    #[test]
+    fn ticking_templates_are_the_clock_dependent_ones() {
+        assert!(Template::ticks("updated {fetched_at|ago} ago"));
+        assert!(Template::ticks(
+            "{refreshing|↻|updated {fetched_at| ago } ago}"
+        ));
+        assert!(Template::ticks("{resets_at|reset}"));
+        assert!(Template::ticks("{ {now|hm}"));
+        assert!(!Template::ticks("{age|age} {title|trunc:30} {done| done}"));
+        assert!(!Template::ticks("plain text"));
     }
 }

@@ -37,10 +37,10 @@ fn seconds_override() -> Option<Duration> {
 
 impl Idle {
     pub fn new(minutes: u64, link: Option<TabLink>) -> Idle {
-        Idle::build(
-            seconds_override().or_else(|| (minutes > 0).then(|| Duration::from_secs(minutes * 60))),
-            link.map(Tab::spawn),
-        )
+        let after =
+            seconds_override().or_else(|| (minutes > 0).then(|| Duration::from_secs(minutes * 60)));
+        // Without a screensaver, no pane needs to know which one leads.
+        Idle::build(after, link.filter(|_| after.is_some()).map(Tab::spawn))
     }
 
     fn build(after: Option<Duration>, tab: Option<Tab>) -> Idle {

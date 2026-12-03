@@ -6,7 +6,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const BEAT: Duration = Duration::from_millis(500);
-const LOCATE_EVERY: u64 = 4;
+/// The pane's place, asked of Rex every 10 s: it moves only with the layout.
+const LOCATE_EVERY: u64 = 20;
+/// The heartbeat, written every second: well within [`FRESH_MS`].
+const WRITE_EVERY: u64 = 2;
 const FRESH_MS: u64 = 2000;
 
 pub struct Place {
@@ -129,36 +132,54 @@ impl Tab {
         let shared = Arc::clone(&status);
         std::thread::spawn(move || {
             let own = sanitize(&link.block);
-            (0u64..)
-                .take_while(|_| !shared.stop.load(Ordering::Relaxed))
-                .fold(None, |place: Option<Place>, turn| {
-                    let place = if turn.is_multiple_of(LOCATE_EVERY) {
-                        (link.locate)().or(place)
-                    } else {
-                        place
-                    };
-                    let leading = place
+            let mut place: Option<Place> = None;
+            let mut dir = PathBuf::new();
+            for turn in (0u64..).take_while(|_| !shared.stop.load(Ordering::Relaxed)) {
+                let mut moved = false;
+                if turn.is_multiple_of(LOCATE_EVERY)
+                    && let Some(found) = (link.locate)()
+                {
+                    moved = place
                         .as_ref()
-                        .is_none_or(|place| Self::write_beat(&link.root, &own, place, &shared));
-                    shared.leading.store(leading, Ordering::Relaxed);
-                    std::thread::sleep(BEAT);
-                    place
-                });
+                        .is_none_or(|p| p.window != found.window || p.rect != found.rect);
+                    place = Some(found);
+                }
+                match &place {
+                    Some(place) => {
+                        if moved {
+                            dir = link.root.join(sanitize(&place.window));
+                            let _ = fs::create_dir_all(&dir);
+                        }
+                        Self::exchange_wake(&dir, &own, &shared);
+                        if moved || turn.is_multiple_of(WRITE_EVERY) {
+                            let leading = Self::write_beat(&dir, &own, place, &shared);
+                            shared.leading.store(leading, Ordering::Relaxed);
+                        }
+                    }
+                    None => shared.leading.store(true, Ordering::Relaxed),
+                }
+                std::thread::sleep(BEAT);
+            }
         });
         Tab { status }
     }
 
-    fn write_beat(root: &Path, own: &str, place: &Place, status: &Status) -> bool {
-        let dir = root.join(sanitize(&place.window));
-        let _ = fs::create_dir_all(&dir);
-        let heartbeat = status
-            .heartbeat
-            .get_or_init(|| dir.join(format!("{own}.peer")));
+    /// Hands this pane's last input to the window's other panes, and takes theirs.
+    fn exchange_wake(dir: &Path, own: &str, status: &Status) {
         let wake = dir.join("wake");
         let raised = status.raised_ms.swap(0, Ordering::Relaxed);
         if raised > 0 {
             write_atomic(&wake, own, &raised.to_string());
         }
+        if let Some(ms) = read_ms(&wake) {
+            status.wake_ms.fetch_max(ms, Ordering::Relaxed);
+        }
+    }
+
+    fn write_beat(dir: &Path, own: &str, place: &Place, status: &Status) -> bool {
+        let heartbeat = status
+            .heartbeat
+            .get_or_init(|| dir.join(format!("{own}.peer")));
         let now = now_ms();
         let rect = place.rect;
         if !status.stop.load(Ordering::Relaxed) {
@@ -168,15 +189,12 @@ impl Tab {
                 &format!("{} {} {} {} {now}", rect.x, rect.y, rect.w, rect.h),
             );
         }
-        if let Some(ms) = read_ms(&wake) {
-            status.wake_ms.fetch_max(ms, Ordering::Relaxed);
-        }
         let own_peer = Peer {
             block: own.to_string(),
             rect,
             at_ms: now,
         };
-        check_leading(&own_peer, &read_peers(&dir), now)
+        check_leading(&own_peer, &read_peers(dir), now)
     }
 
     pub fn is_leading(&self) -> bool {

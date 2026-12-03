@@ -275,6 +275,20 @@ fn work_pane() -> Dashboard {
 }
 
 #[test]
+fn only_a_view_with_clock_dependent_text_needs_a_frame_each_second() {
+    assert!(
+        master().ticks(140, 40),
+        "updated … ago and reset times move"
+    );
+    let mut work = work_pane();
+    assert!(!work.ticks(100, 40));
+    work.toast = Some(("done".to_owned(), NOW));
+    assert!(!work.expire_toast(NOW - 1));
+    assert!(work.expire_toast(NOW));
+    assert!(work.toast.is_none());
+}
+
+#[test]
 fn the_work_pane_reproduces_rexomp_0x() {
     let mut dash = work_pane();
     let screen = render(&mut dash, 80, 30);

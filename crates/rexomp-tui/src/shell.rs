@@ -3,11 +3,11 @@
 //! keys, so a key reaches the screen within a frame.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -84,6 +84,7 @@ enum Msg {
 
 struct Schedule {
     every: Duration,
+    command: Option<CommandSource>,
     last: Option<Instant>,
     running: bool,
 }
@@ -143,14 +144,10 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
         }
     }));
     let input = tx.clone();
-    let stopped = Arc::new(AtomicBool::new(false));
-    let reading = Arc::clone(&stopped);
-    let reader = thread::spawn(move || {
-        iter::repeat_with(|| event::poll(READ_POLL))
-            .take_while(|_| !reading.load(Ordering::Relaxed))
-            .map_while(Result::ok)
-            .filter(|ready| *ready)
-            .map_while(|_| event::read().ok())
+    // Blocks until the next event: no wakeups while idle. At exit it is left blocked; the
+    // process ends with it.
+    thread::spawn(move || {
+        iter::from_fn(|| event::read().ok())
             .map_while(|event| input.send(Msg::Input(event)).ok())
             .for_each(drop);
     });
@@ -165,6 +162,8 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
             let _ = watcher.watch(dir, RecursiveMode::Recursive);
         }
     }
+    let _ = std::fs::create_dir_all(&config.cache);
+    let cache = Arc::new(SourceCache::new(config.cache.clone()));
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
@@ -177,6 +176,10 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
         config,
         tx,
         schedules: HashMap::new(),
+        plan: Vec::new(),
+        size: (0, 0),
+        reload: Reload::default(),
+        cache,
     }
     .run(&mut terminal, &rx);
     let _ = show_pointer(false);
@@ -185,9 +188,6 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
         DisableMouseCapture,
         LeaveAlternateScreen
     );
-    stopped.store(true, Ordering::Relaxed);
-    let _ = reader.join();
-    drain_events();
     let _ = terminal.show_cursor();
     let _ = disable_raw_mode();
     drop(watcher);
@@ -200,6 +200,11 @@ struct Loop {
     config: ShellConfig,
     tx: Sender<Msg>,
     schedules: HashMap<String, Schedule>,
+    /// The sources the view shows at [`Loop::size`], in order.
+    plan: Vec<String>,
+    size: (u16, u16),
+    reload: Reload,
+    cache: Arc<SourceCache>,
 }
 
 impl Loop {
@@ -213,9 +218,14 @@ impl Loop {
             crate::screensaver::Idle::new(self.config.idle_minutes, self.config.tab.take());
         let mut dirty = true;
         let mut next_tick = Instant::now();
+        let size = terminal.size()?;
+        self.size = (size.width, size.height);
+        self.plan();
         loop {
-            let size = terminal.size()?;
-            self.schedule(size.width, size.height);
+            dirty |= self.schedule();
+            if self.reload.start(Instant::now()) {
+                self.load();
+            }
             #[cfg(feature = "screensaver")]
             {
                 dirty |= idle.sync();
@@ -249,17 +259,20 @@ impl Loop {
                     let _ = show_pointer(over);
                 }
             }
+            let deadline = self
+                .reload
+                .deadline()
+                .map_or(next_tick, |d| d.min(next_tick));
             #[cfg(feature = "screensaver")]
-            let wait = idle.wait(next_tick);
+            let wait = idle.wait(deadline);
             #[cfg(not(feature = "screensaver"))]
-            let wait = next_tick.saturating_duration_since(Instant::now());
+            let wait = deadline.saturating_duration_since(Instant::now());
             let msg = match pending.map_or_else(|| rx.recv_timeout(wait), Ok) {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => {
                     if Instant::now() >= next_tick {
-                        // Ages and clocks move each second; the diff renderer writes only changes.
                         next_tick = Instant::now() + Duration::from_secs(1);
-                        dirty = true;
+                        dirty |= self.tick();
                     }
                     continue;
                 }
@@ -289,41 +302,91 @@ impl Loop {
                     dirty |= self.dash.look != look || self.dash.warning != warning;
                     (self.dash.look, self.dash.warning) = (look, warning);
                 }
-                Msg::Reload => {
-                    let tx = self.tx.clone();
-                    let host = Arc::clone(&self.host);
-                    let files = self.config.files.clone();
-                    thread::spawn(move || {
-                        let (look, warning) = host.look();
-                        let _ = tx.send(Msg::Look(look, warning));
-                        let plugins = host.plugins();
-                        let result = Definitions::load(&Definitions::layers(&files))
-                            .map(|mut def| {
-                                def.retain_plugins(&plugins);
-                                def
-                            })
-                            .map_err(|errors| {
-                                errors.first().map(ToString::to_string).unwrap_or_default()
-                            });
-                        let _ = tx.send(Msg::Definition(result));
-                    });
-                }
-                Msg::Definition(Ok(def)) => {
-                    if def != *self.dash.definition() {
-                        self.dash.set_definition(def);
-                        self.schedules.clear();
+                Msg::Reload => self.reload.event(Instant::now()),
+                Msg::Definition(result) => {
+                    self.reload.done(Instant::now());
+                    match result {
+                        Ok(def) => {
+                            if def != *self.dash.definition() {
+                                self.dash.set_definition(def);
+                                self.plan();
+                            }
+                            self.dash.badge = None;
+                        }
+                        // Keep the last good definition, and say why the new one was not taken.
+                        Err(error) => self.dash.badge = Some(error),
                     }
-                    self.dash.badge = None;
                     dirty = true;
                 }
-                // Keep the last good definition, and say why the new one was not taken.
-                Msg::Definition(Err(error)) => {
-                    self.dash.badge = Some(error);
-                    dirty = true;
-                }
+                // A source the view does not show is fetched when it shows again.
                 Msg::Refetch(id) => {
-                    self.request(Request::Refresh(vec![id]));
-                    dirty = true;
+                    if self.plan.contains(&id) {
+                        self.request(Request::Refresh(vec![id]));
+                        dirty = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A frame is due each second only while something on screen moves with the clock.
+    fn tick(&mut self) -> bool {
+        let expired = self.dash.expire_toast(now_ms());
+        expired || self.dash.ticks(self.size.0, self.size.1)
+    }
+
+    /// Loads the definition and the config again, off the UI thread.
+    fn load(&self) {
+        let tx = self.tx.clone();
+        let host = Arc::clone(&self.host);
+        let files = self.config.files.clone();
+        thread::spawn(move || {
+            let (look, warning) = host.look();
+            let _ = tx.send(Msg::Look(look, warning));
+            let plugins = host.plugins();
+            let result = Definitions::load(&Definitions::layers(&files))
+                .map(|mut def| {
+                    def.retain_plugins(&plugins);
+                    def
+                })
+                .map_err(|errors| errors.first().map(ToString::to_string).unwrap_or_default());
+            let _ = tx.send(Msg::Definition(result));
+        });
+    }
+
+    /// The sources the view shows at this size. A schedule whose period or command changed is
+    /// due again; the others keep their pace.
+    fn plan(&mut self) {
+        self.plan = self.dash.sources(self.size.0, self.size.1);
+        for id in &self.plan {
+            let command = id
+                .strip_prefix("command:")
+                .and_then(|name| self.dash.definition().sources.get(name).cloned());
+            let every = match &command {
+                Some(source) => source
+                    .every
+                    .as_deref()
+                    .and_then(rexomp_domain::duration::parse)
+                    .unwrap_or(DEFAULT_EVERY),
+                None => self.host.every(id.strip_prefix("builtin:").unwrap_or(id)),
+            };
+            match self.schedules.get_mut(id) {
+                Some(schedule) if schedule.every == every && schedule.command == command => {}
+                Some(schedule) => {
+                    schedule.every = every;
+                    schedule.command = command;
+                    schedule.last = None;
+                }
+                None => {
+                    self.schedules.insert(
+                        id.clone(),
+                        Schedule {
+                            every,
+                            command,
+                            last: None,
+                            running: false,
+                        },
+                    );
                 }
             }
         }
@@ -365,6 +428,11 @@ impl Loop {
                 }
                 _ => None,
             },
+            Event::Resize(width, height) => {
+                self.size = (width, height);
+                self.plan();
+                None
+            }
             _ => None,
         };
         match request {
@@ -381,14 +449,8 @@ impl Loop {
                 if let Some(schedule) = self.schedules.get_mut(id) {
                     schedule.last = None;
                 }
-                if let Some(data) = self.dash.data(id).cloned() {
-                    self.dash.set_data(
-                        id,
-                        SourceData {
-                            refreshing: true,
-                            ..data
-                        },
-                    );
+                if let Some(data) = self.dash.data_mut(id) {
+                    data.refreshing = true;
                 }
             }
             return;
@@ -424,16 +486,7 @@ impl Loop {
             schedule.running = false;
         }
         match result {
-            Ok(mut data) => {
-                data.fetched_at = Some(now_ms());
-                data.stale = false;
-                data.refreshing = false;
-                if let Ok(text) = serde_json::to_string(&data) {
-                    let _ = std::fs::create_dir_all(&self.config.cache);
-                    let _ = std::fs::write(cache_file(&self.config.cache, id), text);
-                }
-                self.dash.set_data(id, data);
-            }
+            Ok(data) => self.dash.set_data(id, data),
             // The last data stays, marked stale with the reason.
             Err(error) => {
                 let mut data = self.dash.data(id).cloned().unwrap_or_default();
@@ -445,36 +498,24 @@ impl Loop {
         }
     }
 
-    /// Starts every visible source that is due, at most [`CONCURRENT`] at once.
-    fn schedule(&mut self, width: u16, height: u16) {
+    /// Starts every visible source that is due, at most [`CONCURRENT`] at once; `true` when
+    /// some data turned stale.
+    fn schedule(&mut self) -> bool {
         let mut running = self.schedules.values().filter(|s| s.running).count();
-        for id in self.dash.sources(width, height) {
-            let command = id
-                .strip_prefix("command:")
-                .and_then(|name| self.dash.definition().sources.get(name).cloned());
-            let every = match &command {
-                Some(source) => source
-                    .every
-                    .as_deref()
-                    .and_then(rexomp_domain::duration::parse)
-                    .unwrap_or(DEFAULT_EVERY),
-                None => self.host.every(id.strip_prefix("builtin:").unwrap_or(&id)),
+        let mut turned = false;
+        for id in &self.plan {
+            let Some(schedule) = self.schedules.get_mut(id) else {
+                continue;
             };
-            let schedule = self.schedules.entry(id.clone()).or_insert(Schedule {
-                every,
-                last: None,
-                running: false,
-            });
             // Data older than twice its period is stale even before a fetch fails.
-            if let Some(data) = self.dash.data(&id)
+            if let Some(data) = self.dash.data_mut(id)
+                && !data.stale
                 && data.fetched_at.is_some_and(|at| {
                     now_ms().saturating_sub(at) > 2 * schedule.every.as_millis() as u64
                 })
-                && !data.stale
             {
-                let mut data = data.clone();
                 data.stale = true;
-                self.dash.set_data(&id, data);
+                turned = true;
             }
             let due = schedule
                 .last
@@ -485,8 +526,11 @@ impl Loop {
             schedule.running = true;
             schedule.last = Some(Instant::now());
             running += 1;
+            let id = id.clone();
+            let command = schedule.command.clone();
             let tx = self.tx.clone();
             let host = Arc::clone(&self.host);
+            let cache = Arc::clone(&self.cache);
             thread::spawn(move || {
                 let result = match (&command, id.strip_prefix("builtin:")) {
                     (Some(source), _) => CommandRunner::run(source, host.as_ref()),
@@ -494,9 +538,108 @@ impl Loop {
                     (None, None) if id.starts_with("plugin:") => host.builtin(&id),
                     (None, None) => Err(format!("unknown source {id}")),
                 };
+                let result = result.map(|mut data| {
+                    data.fetched_at = Some(now_ms());
+                    data.stale = false;
+                    data.refreshing = false;
+                    cache.save(&id, &data, Instant::now());
+                    data
+                });
                 let _ = tx.send(Msg::Data(id, result));
             });
         }
+        turned
+    }
+}
+
+/// The last data of each source on disk, for the next start's first frame. Written from the
+/// fetch threads, when the data changed or the copy is [`SourceCache::REFRESH`] old.
+struct SourceCache {
+    dir: PathBuf,
+    /// A hash of each source's last written content (all but `fetched_at`), and when.
+    saved: Mutex<HashMap<String, (u64, Instant)>>,
+}
+
+impl SourceCache {
+    const REFRESH: Duration = Duration::from_secs(30);
+
+    fn new(dir: PathBuf) -> SourceCache {
+        SourceCache {
+            dir,
+            saved: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn save(&self, id: &str, data: &SourceData, now: Instant) {
+        let Ok(content) =
+            serde_json::to_string(&(&data.items, &data.meta, &data.text, &data.error))
+        else {
+            return;
+        };
+        let mut hasher = DefaultHasher::new();
+        content.hash(&mut hasher);
+        if !self.due(id, hasher.finish(), now) {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(data) {
+            let _ = std::fs::write(cache_file(&self.dir, id), text);
+        }
+    }
+
+    /// Whether content with this hash is worth writing now; records it when it is.
+    fn due(&self, id: &str, hash: u64, now: Instant) -> bool {
+        let Ok(mut saved) = self.saved.lock() else {
+            return true;
+        };
+        let fresh = saved.get(id).is_some_and(|(last, at)| {
+            *last == hash && now.saturating_duration_since(*at) < Self::REFRESH
+        });
+        if !fresh {
+            saved.insert(id.to_owned(), (hash, now));
+        }
+        !fresh
+    }
+}
+
+/// Coalesces a burst of watcher events into one definition load, and never runs two at once.
+#[derive(Default)]
+struct Reload {
+    due: Option<Instant>,
+    loading: bool,
+    /// An event came during the load: load once more after it.
+    again: bool,
+}
+
+impl Reload {
+    const QUIET: Duration = Duration::from_millis(200);
+
+    fn event(&mut self, now: Instant) {
+        if self.loading {
+            self.again = true;
+        } else {
+            self.due.get_or_insert(now + Self::QUIET);
+        }
+    }
+
+    /// `true` when a load starts now.
+    fn start(&mut self, now: Instant) -> bool {
+        if self.due.is_none_or(|due| now < due) {
+            return false;
+        }
+        self.due = None;
+        self.loading = true;
+        true
+    }
+
+    fn done(&mut self, now: Instant) {
+        self.loading = false;
+        if std::mem::take(&mut self.again) {
+            self.due = Some(now + Self::QUIET);
+        }
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.due
     }
 }
 
@@ -624,8 +767,6 @@ pub(crate) fn show_pointer(over: bool) -> io::Result<()> {
     out.flush()
 }
 
-const READ_POLL: Duration = Duration::from_millis(50);
-
 pub(crate) fn drain_events() {
     iter::from_fn(|| {
         event::poll(Duration::ZERO)
@@ -669,9 +810,9 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    use super::{CommandRunner, Host, base64};
+    use super::{CommandRunner, Host, Reload, SourceCache, base64};
     use crate::button::Look;
     use crate::dashboard::Request;
     use crate::data::SourceData;
@@ -737,5 +878,41 @@ mod tests {
         );
         assert_eq!(base64(b"hi!"), "aGkh");
         assert_eq!(base64(b"hi"), "aGk=");
+    }
+
+    #[test]
+    fn reload_coalesces_a_burst_and_never_overlaps_loads() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut reload = Reload::default();
+        assert!(!reload.start(ms(0)));
+        reload.event(ms(0));
+        reload.event(ms(50));
+        reload.event(ms(150));
+        assert_eq!(reload.deadline(), Some(ms(200)));
+        assert!(!reload.start(ms(199)));
+        assert!(reload.start(ms(200)));
+        assert!(!reload.start(ms(500)));
+        // Saves during the load: one more load after it, none during it.
+        reload.event(ms(300));
+        reload.event(ms(350));
+        assert_eq!(reload.deadline(), None);
+        reload.done(ms(400));
+        assert_eq!(reload.deadline(), Some(ms(600)));
+        assert!(reload.start(ms(600)));
+        reload.done(ms(700));
+        assert_eq!(reload.deadline(), None);
+    }
+
+    #[test]
+    fn the_source_cache_skips_unchanged_data_for_a_while() {
+        let cache = SourceCache::new(std::env::temp_dir());
+        let t0 = Instant::now();
+        assert!(cache.due("a", 1, t0));
+        assert!(!cache.due("a", 1, t0 + Duration::from_secs(29)));
+        assert!(cache.due("b", 1, t0));
+        assert!(cache.due("a", 2, t0 + Duration::from_secs(29)));
+        assert!(!cache.due("a", 2, t0 + Duration::from_secs(58)));
+        assert!(cache.due("a", 2, t0 + Duration::from_secs(59)));
     }
 }
