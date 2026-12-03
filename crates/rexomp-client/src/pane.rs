@@ -166,6 +166,9 @@ impl Host {
         let anchor = spec.anchor.clone();
         loop {
             let code = Self::child(&spec);
+            if let Some(key) = &spec.key {
+                PaneFiles::clear_done(ctx.dir, key);
+            }
             let hung_up = hangup.load(Ordering::Relaxed);
             let next = match Self::after_exit(spec.kind, code, hung_up) {
                 AfterExit::Close => None,

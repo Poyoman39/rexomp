@@ -50,6 +50,9 @@ impl LayoutExec {
 
     /// Opens `spec` beside its anchor (or reuses a pane), then equalizes the columns.
     pub fn open(ctx: &Ctx<'_>, spec: &PaneSpec) -> Result<Opened, Failure> {
+        if let Some(key) = &spec.key {
+            PaneFiles::clear_done(ctx.dir, key);
+        }
         let session = Self::session(ctx, &spec.anchor)?;
         let _lock = LayoutLock::acquire(ctx.dir, &session);
         // A refused split names a block or split that just went away: plan once more on a

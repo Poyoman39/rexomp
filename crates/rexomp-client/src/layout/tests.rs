@@ -133,6 +133,15 @@ fn a_done_agent_pane_is_handed_over_and_its_key_reclaimed() {
 }
 
 #[test]
+fn opening_a_pane_for_a_done_key_clears_its_mark() {
+    let scratch = Scratch::new();
+    let ctx = scratch.master();
+    PaneFiles::mark_done(&scratch.dir, "s1").unwrap();
+    open(&ctx, PaneKind::Agent, "Explore", Some("s1"));
+    assert!(!PaneFiles::done(&scratch.dir, "s1"));
+}
+
+#[test]
 fn a_closed_block_is_pruned_and_the_column_equalized() {
     let scratch = Scratch::new();
     let ctx = scratch.master();
