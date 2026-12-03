@@ -69,7 +69,11 @@ impl Zed {
     }
 
     pub fn run_line(task: &Value, main: &Path, worktree: &str) -> String {
-        format!("{}{}", Self::build_exports(main, worktree), Self::shell(task))
+        format!(
+            "{}{}",
+            Self::build_exports(main, worktree),
+            Self::shell(task)
+        )
     }
 
     fn build_exports(main: &Path, worktree: &str) -> String {
@@ -244,7 +248,8 @@ mod tests {
 
     #[test]
     fn run_line_keeps_each_arg_one_word() {
-        let task = json!({ "command": "sh", "args": ["-c", "npm i --no-save && npm run storybook"] });
+        let task =
+            json!({ "command": "sh", "args": ["-c", "npm i --no-save && npm run storybook"] });
         assert_eq!(
             Zed::run_line(&task, Path::new("/main"), "/wt"),
             "export ZED_MAIN_GIT_WORKTREE='/main' ZED_WORKTREE_ROOT='/wt' REXOMP_MAIN_WORKTREE='/main' REXOMP_WORKTREE_ROOT='/wt' && (cd \"$ZED_WORKTREE_ROOT\" && sh \"-c\" \"npm i --no-save && npm run storybook\")"
