@@ -4,7 +4,7 @@ Decided (`docs/architecture.md` §12.5): rexomp removes the state nobody reads a
 
 What it removes:
 
-- Wrapped rexompTabs whose `wrapped_at` is more than 30 days old, through the op `RexompTabsPruned`, queued by the core at start and then every 24 h. `rexomp ls` no longer shows them, and `rexomp wrap --slug` can no longer retry them.
+- Wrapped rexompTabs whose `wrapped_at` is more than 30 days old, through the op `RexompTabsPruned`, queued by the core at start and then every 24 h; a removed parent takes its wrapped children with it. `rexomp ls` no longer shows them, and `rexomp wrap --slug` can no longer retry them.
 - `inbox/done/` messages older than 30 days, by file mtime (the time they were posted), on the same schedule.
 - `intents/rejected/`: only the newest 100 are kept.
 - `terms/<id>/` dirs 7 days after their `exit` file was written, the next time a term is created. A term with no `exit` file is kept.

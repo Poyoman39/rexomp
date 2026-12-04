@@ -1,6 +1,6 @@
 # Reports to the director
 
-Decided for rexomp (`docs/architecture.md` §6.4): reports go through the project inbox instead of being typed into a pane. A writer (wrap, the assistant, a plugin) creates a message file; the omp extension of a master claims it with an atomic rename and delivers it as a user message. Exactly one master gets each report, even with several masters or the core down, and a report never mixes with what the user is typing.
+Decided for rexomp (`docs/architecture.md` §6.4): reports go through the project inbox instead of being typed into a pane. A writer (wrap, the assistant, a plugin) creates a message file; the omp extension of a master claims it with an atomic rename and delivers it as a user message. Exactly one master gets each report, even with several masters or the core down, and a report never mixes with what the user is typing. A child rexompTab's wrap and reports go to its parent's own inbox instead, with the same protocol ([`child-tabs.md`](../product/child-tabs.md)).
 
 ## Superseded: rexomp 0.x
 

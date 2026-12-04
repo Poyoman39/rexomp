@@ -226,6 +226,7 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 | `REXOMP_STATE` | Project state dir | `ECLIPS_STATE` |
 | `REXOMP_SLUG` | rexompTab slug | `ECLIPS_SLUG` |
 | `REXOMP_MASTER_BLOCK` | Master anchor for ask panes | `ECLIPS_MASTER_BLOCK` |
+| `REXOMP_PARENT` | The parent's slug, child rexompTabs only (§7.7); read by the memory guard | — |
 | `REXOMP_ANCHOR_BLOCK` | Layout anchor override | `ECLIPS_ANCHOR_BLOCK` |
 | `REXOMP_ROOT_PATH`, `REXOMP_WORKTREE_PATH` | Paths given to scripts and the ask guard | same |
 | `REXOMP_BIN` | Absolute path of the running binary | — (eclips used `import.meta.dir`) |
@@ -356,8 +357,8 @@ Memory is the product's centerpiece: the master learns from every rexompTab it s
 | Knowledge | `knowledge/<kebab>.md` | master | all agents | facts about tools or the codebase ("Observed with …") |
 | In flight | `work/in-flight.md` | **core** (generated from the registry) | master, dashboard | one line per active rexompTab |
 | Done log | `work/done/<YYYY>-W<ww>.md` | **core** (appends at wrap commit) | master | one line per wrap, one file per ISO week |
-| Wrap summaries | `summaries/<slug>.md` | rexompTab (before `wrap`) | master (on ping), respawn | kept; moved to `summaries/archive/` after 90 days |
-| Briefs | `briefs/<slug>.md` | master (`/rx-spawn`) | rexompTab | moved to `summaries/archive/<slug>.brief.md` at wrap |
+| Wrap summaries | `summaries/<slug>.md`; a child's `summaries/<parent>/<child>.md` (§7.7) | rexompTab (before `wrap`) | master (on ping), or the parent for a child; respawn | kept; moved to `summaries/archive/` after 90 days |
+| Briefs | `briefs/<slug>.md`; a child's `briefs/<parent>/<child>.md` | master (`/rx-spawn`), or the parent for its children | rexompTab | moved to `summaries/archive/<slug>.brief.md` at wrap |
 | History | `.history/<path>/<UTC-ts>-<sha8>.md` | core (on every overwrite or delete) | humans, merge | last 50 versions per file |
 
 File formats follow rexomp's `.agents/memory` conventions (verified in the repo):
@@ -365,7 +366,7 @@ File formats follow rexomp's `.agents/memory` conventions (verified in the repo)
 - One idea per file, kebab-case file name, no front matter.
 - First line `# Title`. For decisions, a paragraph starting `Decided:`. For knowledge, `Observed with <tool> <version>:` or plain facts.
 - Facts only: no session narratives and no work logs outside `work/`.
-- The README lists every file in sections that mirror the tree, one line each: a link plus the first sentence, truncated to 100 characters.
+- The README lists every file in sections that mirror the tree, one line each: a link plus the first sentence, truncated to 100 characters. It skips the children's subfolders `briefs/<parent>/` and `summaries/<parent>/`.
 
 The summary format comes from eclips `/wrap` (Spec §1.2):
 
@@ -387,13 +388,13 @@ The summary format comes from eclips `/wrap` (Spec §1.2):
 - **Master**: the prompt rendered at launch appends the memory index and the in-flight list (both small). Files are read on demand with normal read tools.
   - The master still starts silently, with no initial turn (Spec lesson 19).
   - The index is re-injected after each memory write: the extension sends a `nextTurn` custom message with `excludeFromContext: false` and `display: false`, so the prompt is not stale **[INFERENCE: check the token cost; limit the index to ~2 KB]**.
-- **rexompTab**: gets its brief. `/rx-spawn` copies the relevant memory lines into it, as in eclips, and the brief gives the memory path for on-demand reads. rexompTabs never write memory; their summary is their contribution.
+- **rexompTab**: gets its brief. `/rx-spawn` copies the relevant memory lines into it, as in eclips, and the brief gives the memory path for on-demand reads. rexompTabs never write memory, except a parent writing its children's briefs (§7.7); their summary is their contribution.
 - **Ask**: reads only. The ask guard (§14.4) blocks writes into the memory dir as it does for the repo.
 - **Plugins**: `memory/read` and `memory/propose` capabilities (§16.3). A proposal reaches the master as an inbox message. Plugins never write memory directly, so the master stays the only semantic writer.
 
 ### 6.4 Flow and pings (exactly-once with several masters)
 
-The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "wrap"|"item"|"proposal"|"plugin", from, text, ref}`. A wrap ping is `kind: "wrap"` with `ref = summaries/<slug>.md`.
+The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "wrap"|"item"|"proposal"|"plugin"|"report"|"tell", from, text, ref}`. A wrap ping is `kind: "wrap"` with `ref = summaries/<slug>.md`. This inbox is the masters'. A rexompTab with children, or with a parent, also has its own inbox `inbox/tabs/<slug>/` with the same layout and rules, its block in place of the master's (§7.7).
 
 **Delivery rule: claim by atomic rename, with staggered notification.**
 
@@ -442,7 +443,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
   - `rexomp memory get` and `memory ls` read the generated files (the index, in flight) from disk. They compute them only when a pending intent changes memory or the rexompTabs, or when the file is missing.
 - **Create-only files are written by their producer, not queued**: briefs, wrap summaries, asks, inbox messages, intents and logs.
   - They are never read-modify-written, so they need no serialization.
-  - The memory guard allows a rexompTab to write exactly `memory/summaries/<its slug>.md`, and nothing else in the memory dir.
+  - The memory guard allows a rexompTab to write exactly `memory/summaries/<its slug>.md` (a child, which the guard knows from `REXOMP_PARENT`: `memory/summaries/<parent>/<its slug>.md`), and nothing else in the memory dir. A parent writes its children's briefs through `rexomp spawn` or `rexomp memory put`.
 - **Size control**, enforced by `put` warnings and the prompt:
   - a decision or knowledge file ≤ 1,500 characters;
   - `open-questions.md` ≤ 30 items;
@@ -466,9 +467,11 @@ eclips support was removed after the cutover; Jonas was its only user.
 
 ### 7.1 Command
 
-`rexomp spawn <slug> <brief-file> [branch] [--type T] [--title X] [--model M] [--prepared] [--link <source>:<id>]…`
+`rexomp spawn <slug> <brief-file> [branch] [--type T] [--title X] [--model M] [--prepared] [--link <source>:<id>]… [--base B] [--parent --yes]`
 
-Role: master or ask (ask may suggest it but not run it; enforced by role check = master). Called by `/rx-spawn`, whose rules are kept: a handful of tool calls, no code reading, no research, no subagents and no questions (Spec §1.2). `/rx-spawn` no longer writes the in-flight line, because the core generates it.
+Role: master or ask (ask may suggest it but not run it; enforced by role check = master). A rexompTab may spawn only its own children, with `--parent` (§7.7); without `--parent` it is refused. Called by `/rx-spawn`, whose rules are kept: a handful of tool calls, no code reading, no research, no subagents and no questions (Spec §1.2). `/rx-spawn` no longer writes the in-flight line, because the core generates it.
+
+`--base B` takes a local branch as is, else `origin/<B>` (fetched when not cached), and refuses a branch that exists in neither place; this check runs before the `pre_spawn` hooks. The base is recorded and used as the worktree's start.
 
 ### 7.2 Preconditions and refusals (exit 1, nothing created)
 
@@ -483,7 +486,7 @@ All of these are local and finish in under 50 ms.
    - Else the canonical type of a branch prefix `x/…`, else `Chore` (Spec §1.1).
 5. Title gets its first character upper-cased. Default: slug with `-_.` turned into spaces.
 6. A master block exists: the caller's `REX_BLOCK`, or the preferred master.
-7. Refuse if: slug already `active`, the worktree path exists, or the branch is already checked out in another worktree.
+7. Refuse if: slug already `active`, the worktree path exists, or the branch is already checked out in another worktree. With `--parent`, also the parent refusals of §7.7.
    - An existing branch is **reused**, not refused (rexomp 0.15 `worktree-existing-branch.md`): a local branch is checked out as is; a branch only on origin (a colleague's) is fetched and checked out as a local branch tracking `origin/<branch>`. Only a branch that exists nowhere is created from the base.
 8. `pre_spawn` hooks (§16.4):
    - They may veto with a reason, or amend `title`, `type`, `links` or extra brief text.
@@ -544,6 +547,63 @@ All of these are local and finish in under 50 ms.
 - The prompt is the embedded `rexomp_tab.md`, rendered with `{{user_name}}`, `{{language}}`, persona and paths into `$STATE/prompts/rexomp_tab.md`, then passed to `--append-system-prompt`.
 - `--prepared` adds the rexomp rule: never commit, push, open a PR or write to external systems.
 
+### 7.7 Child tabs
+
+A rexompTab spawned by the master can split its work into child rexompTabs, typically one per PR, so the user sees which PR holds what. Tabs without a parent behave exactly as before.
+
+**Creation**
+
+- `/rx-spawn <goal>` run inside a rexompTab (`REXOMP_ROLE=rexomp_tab`) creates a child of that tab, whether the user or the agent starts it. A tab whose prompt names a parent stops there (the CLI's `ParentIsChild` refusal backs this up).
+- The agent writes the brief to a draft file, then asks the user's approval with omp's `ask` tool, showing the slug, type, title, branch, base and a brief summary.
+- Once approved it runs `rexomp spawn <slug> --brief <file> --type T --title "…" --parent --yes [--base B]`. `--parent` needs role `rexomp_tab`; the parent is `$REXOMP_SLUG`, stored as the child's `parent` field (§12.5). The brief is filed at `briefs/<parent>/<child>.md`.
+- The CLI requires `--yes` with `--parent` but cannot verify the consent: the approval is a prompt rule.
+- Spawn otherwise follows §7.4. The child's pane gets `REXOMP_PARENT` (§4.3), and its prompt the variables `{{parent}}`, `{{brief}}` and `{{summary}}` (§14.2).
+
+**Base**: `origin/main` by default. `--base <branch>` (the parent's or a sibling's branch) stacks the child on it. The base is recorded in the child's `base` field.
+
+**Limits** (refusals of §7.2, exit 1, nothing created):
+
+- the parent is unknown (`ParentUnknown`) or not active (`ParentNotActive`);
+- the parent is itself a child (`ParentIsChild`): depth is one level, and the child is told `only a tab spawned by the master can have children; ask your parent with rexomp report`;
+- the parent already has 6 active children (`TooManyChildren`);
+- `--parent` without `--yes` (`ParentNeedsYes`).
+
+**Inbox routing**
+
+- Each tab's inbox is `inbox/tabs/<slug>/` with `new/`, `claimed/<block>/`, `held/<block>/` and `done/`: the masters' layout and exactly-once protocol (§6.4).
+- The tab's extension starts its inbox at `session_start` (§14.3), like a master: recovery, hold at open (`inbox.on_open`, passed to the tab as for a master), watch and 15 s sweep. It acts only on `inbox.available` notifications whose `tab` is its slug. A turn starts when the agent is idle, else the ping is a follow-up. The held notice does not mention the dashboard's `i` key, which delivers only the masters' inbox.
+- Ping text in a tab's inbox names the sender: `REXOMP-PING <id> <kind> from your parent tab <p>: <text>` when `from` is `parent:<p>`, else `REXOMP-PING <id> <kind> from your child tab <from>: <text>`. It still starts with `REXOMP-PING <id>`, so recovery is unchanged.
+- A child posts to its parent's inbox, never to the masters':
+  - its wrap ping (`kind: "wrap"`, `ref = summaries/<parent>/<child>.md`);
+  - `rexomp report "<text>"` (`kind: "report"`, `from` = the child's slug): PR opened or merged, blocked or a question, plan change.
+- `rexomp tell <child> "<text>"` posts to the child's inbox (`kind: "tell"`, `from = "parent:<slug>"`), shown as coming from the parent. Only the child's parent may run it; it needs no approval.
+- Both run from an active rexompTab's pane. Refused with exit 1: a report from a tab without a parent; a tell from a tab that is not the child's parent, to an unknown or wrapped child; empty text.
+- The master sees the children (`rexomp ls`, dashboard) but receives nothing from them. Only the parent's wrap pings the master.
+
+**Cascade wrap** (§8): wrapping a parent wraps its active children in the same run.
+
+1. Every check of §8.2 runs first on the whole batch, the parent and each active child (a child whose wrap is already committed is resumed instead): summary, PR, uncommitted, unpushed, `pre_wrap` hooks. Every summary, the parent's included, must mention every child slug, wrapped children too.
+2. One refusal blocks the whole batch: the output lists one `<slug>: <reason>` line per problem, the exit code is the highest among them, and nothing is touched.
+3. Then each child wraps: with its own result when it has a summary; else `cancelled`, with a summary rexomp writes first: `Wrapped with its parent <p>; work not finished here.` Its ping goes to the parent's inbox, like any child's.
+4. Then the parent wraps. Its ping to the master covers the batch. Failed post-PONR steps of every tab add up to exit 3.
+
+**Memory** (§6.1): children's files are `briefs/<parent>/<child>.md` and `summaries/<parent>/<child>.md`. The generated index does not list these subfolders. The parent may write its children's briefs. At wrap a child's brief is archived flat, as `summaries/archive/<child>.brief.md`.
+
+**Display** (§17):
+
+- A child's tab is named `↳ [Type] Title`. Spawn and respawn move it right after its parent's tab with `rex window move -s S W --after P`; if that fails, the tab stays where Rex put it.
+- The parent's Work pane gets a children panel (`builtin:rexomp_tab.children`, §18.4): title, branch, PR number and state, status (working, waiting, wrapped), last report. Keys `c1`–`c9` jump to a child's open tab, since the digits are the pinned tasks.
+- A child's Work pane header shows `↑ parent <slug>`, and the `↑ <parent>` button (key `u`) jumps to the parent's open tab.
+- On the master dashboard, children's rows come right after their parent, indented with `↳ `, and take the parent's group so grouping keeps them together; the dot keeps the child's own status.
+- `rexomp ls` lists children right under their parent, the slug indented by two spaces; a child whose parent no longer exists stays at the top.
+
+**Edge cases**
+
+- Parent tab closed: reports and wraps wait in its inbox until `/rx-respawn`.
+- `rexomp wrap --slug <child>` from anywhere still pings the parent.
+- Respawning a child keeps its parent.
+- The 30-day prune (§12.5) removes a wrapped parent's wrapped children with it.
+
 ---
 
 ## 8. Wrap
@@ -553,6 +613,7 @@ All of these are local and finish in under 50 ms.
 `rexomp wrap --result success|cancelled|error [--slug S]`
 
 - Run by the rexompTab. `--slug` lets it run from the main checkout to finish an interrupted wrap.
+- A parent's wrap cascades to its active children: checks on the whole batch first, then the children, then the parent (§7.7). A refusal prints one `<slug>: <reason>` line per problem and exits with the highest code among them.
 - Exit codes:
   - 0: wrapped;
   - 1: error before the PONR; nothing changed, no ping;
@@ -569,7 +630,8 @@ Each step reports `wrap refused at <step>: <reason>; no ping sent` (Spec lesson 
 3. Summary `summaries/<slug>.md` exists and parses:
    - line 1 is `Result: <r>` and matches;
    - non-empty body of at most 5 paragraphs;
-   - a last line `omp session: <id>` is recommended, and its absence only warns.
+   - a last line `omp session: <id>` is recommended, and its absence only warns;
+   - a parent's summary mentions every child's slug (§7.7).
 4. PR check when the result is `success`: `gh pr list --head <branch> --state all --limit 1 --json number,state` in the root, 5 s deadline. It only acts when the branch has a PR; no PR passes.
    - `OPEN` → refuse, exit 2: `PR #N is still open: merge it, or wrap with --result cancelled`. Never close the PR.
    - `CLOSED` → refuse, exit 2: `closed without merge: use --result cancelled`.
@@ -594,13 +656,13 @@ It is reached once every check above passed, the result is stored and the child 
 - Queue `WrapCommitted{slug, result, at, steps: [...]}`.
 - From here every step is **best effort, idempotent, and recorded** in `wrap.steps_done`. A failed step prints `wrap step failed: X (continuing)`.
 - The core resumes pending steps after a crash, and so does any later `rexomp wrap --slug S` (P9). A wrap committed before the worktree step existed resumes it as a no-op, the worktree being already gone.
-- The ping never waits for filesystem cleanup: a worktree removal that is slow or fails cannot keep the master from hearing of the wrap.
+- The ping never waits for filesystem cleanup: a worktree removal that is slow or fails cannot keep the master (or a child's parent) from hearing of the wrap.
 
 | # | Step | Detail |
 |---|---|---|
 | 1 | Registry | `status=wrapped, wrapped_at, result` |
-| 2 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` (the `— PR #N` part only when the branch has a PR) to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
-| 3 | Ping | Inbox message `kind: "wrap"` (§6.4) |
+| 2 | Done log | Core appends `- <date> <slug> [Type] Title — <result> — PR #N — summaries/<slug>.md` (the `— PR #N` part only when the branch has a PR; a child cites `summaries/<parent>/<child>.md`) to `work/done/<week>.md` and regenerates `work/in-flight.md` and the README |
+| 3 | Ping | Inbox message `kind: "wrap"` (§6.4); a child's goes to its parent's inbox (§7.7), also with `--slug` and during a parent's cascade |
 | 4 | Worktree | When the recorded path exists, and passes the Leftovers guard: rename it to `<parent>/.rexomp-trash/<slug>-<millis>` (same filesystem, instant), `git worktree prune` in the root, then a detached `rm -rf` of the trash dir, logged to `logs/trash.log`. **Never `git worktree remove --force`.** A failed rename fails the step. |
 | 5 | Leftovers | `rm -rf` only of a directory git no longer knows as a worktree (no `<wt>/.git`), and only if the path equals exactly the recorded worktree path, is not the root by realpath, and is inside the location policy's parent dir. Then `git worktree prune`. (Spec lesson 16) |
 | 6 | Branch | `git branch -D <branch>` if it exists, **only for a branch rexomp created** (`branch_preexisting` false; a local branch made to track a remote-only branch counts as created). A reused local branch is the user's and is kept. The remote branch is always kept. After the worktree step: git refuses to delete a branch checked out in a worktree. |
@@ -632,7 +694,9 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp reinit [slug]` | Set `restarting` → signal the init runner (SIGUSR1 = graceful stop: INT 10 s, TERM 5 s, KILL 3 s on the child's process group) → after a KILL, run the `init-cleanup` hook → wait 3 s for the pane to go idle → `retries++`, rotate the log, relabel `Init (retry N)` → hand off to the idle pane, or open a new one | **No `pgrep`**: the runner knows its child's pgid (Spec lesson 2) |
 | `rexomp init-wait` | §7.5 | Event-driven |
 | `rexomp rename [--type] [--title]` | rexompTab only: `rex window rename` (effect), then queue the new type and title | — |
-| `rexomp ls` | `SLUG NAME BRANCH STATUS PANE PR WORKTREE` from the overlay registry (state + pending intents), Rex liveness from the core view (core down: one `block ls`) and cached PR | Never calls gh synchronously |
+| `rexomp ls` | `SLUG NAME BRANCH STATUS PANE PR WORKTREE` from the overlay registry (state + pending intents), Rex liveness from the core view (core down: one `block ls`) and cached PR. Children are listed under their parent, slug indented by two spaces (§7.7) | Never calls gh synchronously |
+| `rexomp report "<text>"` | Child rexompTab only: post `kind: "report"` to its parent's inbox (§7.7). Exit 1 from a tab without a parent or with empty text | new |
+| `rexomp tell <child> "<text>"` | The child's parent only: post `kind: "tell"` to the child's inbox (§7.7). Exit 1 when the caller is not its parent, the child is unknown or wrapped, or the text is empty | new |
 | `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<ts>-<pid>.md`; open a pane of kind `ask` anchored at the calling master with label `Ask: <first 39 characters>…`; it runs `rexomp _run ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root | Anchored at the calling master, not "the" master |
 | `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>` | Public, as in eclips | layout by the core, or in the client when the core is down; the pane row is queued |
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
@@ -1135,11 +1199,12 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 |---|---|---|---|
 | `project.json` | `{schema,id,name,root,created_at,imported_from?}` | first launch | all |
 | `masters.json` | `{schema,rev,masters:[{id,block,rex_session,window,pid,omp_session_file,started_at,last_active_at,dashboard_block?}]}` | core (from intents by the launcher and the extension) | launcher, core, inbox |
-| `rexomp-tabs.json` | `{schema,rev,rexomp_tabs:[{slug,type,title,branch,base,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],omp_session_file,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]}}]}` | core (from intents) | everyone, via the overlay |
+| `rexomp-tabs.json` | `{schema,rev,rexomp_tabs:[{slug,type,title,branch,base,parent?,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],omp_session_file,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]}}]}` (`parent`: the parent's slug, child tabs only, §7.7) | core (from intents) | everyone, via the overlay |
 | `panes.json` | `{schema,rev,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,rows?,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` (`rows`: the content rows a band asks for) | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
 | `intents/<op-id>.json`, `intents/rejected/` | §12.5 | clients (append-only) | core (apply), every reader (overlay) |
 | `journal.jsonl` | applied ops | core | core (replay) |
 | `inbox/{new,claimed/<m>,done}/<ulid>.json` | message (§6.4) | writers / ext | ext, core |
+| `inbox/tabs/<slug>/{new,claimed/<block>,held/<block>,done}/<ulid>.json` | a rexompTab's own inbox (§7.7) | children, parent / ext | ext, core |
 | `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
 | `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
 | `asks/<ts>-<pid>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
@@ -1154,7 +1219,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 **Retention**: rexomp removes what nobody reads any more.
 
 - At start, then every 24 h, the core:
-  - queues `RexompTabsPruned{wrapped_before}`, which removes the wrapped rexompTabs whose `wrapped_at` is more than 30 days old. `rexomp ls` and `rexomp-tabs.json` no longer show them, and `rexomp wrap --slug` can no longer retry them. The done log keeps their history;
+  - queues `RexompTabsPruned{wrapped_before}`, which removes the wrapped rexompTabs whose `wrapped_at` is more than 30 days old, and with a removed parent its wrapped children. `rexomp ls` and `rexomp-tabs.json` no longer show them, and `rexomp wrap --slug` can no longer retry them. The done log keeps their history;
   - deletes the `inbox/done/` messages last modified more than 30 days ago (the time they were posted). A message posted again after that is delivered again.
 - `intents/rejected/` keeps the newest 100.
 - `terms/<id>/` is deleted 7 days after its `exit` file was written, the next time a term is created. A term with no `exit` file is kept.
@@ -1349,6 +1414,7 @@ The extension finds the binary through `REXOMP_BIN` and the socket through `REXO
 
 - The extension returns without doing anything unless `REXOMP_ROLE`, `REXOMP_STATE` and `REX_BLOCK` are set (Spec §5.2).
 - Prompts: embedded `prompts/{master,rexomp_tab,ask,dashboard}.md` are rendered by the launcher and passed as `--append-system-prompt <file>`. The ask and dashboard roles also get `--config <pkg>/ask.yml` (`tools.approvalMode: yolo`).
+- `rexomp_tab.md` also gets `{{parent}}` (the parent's slug, `none` without one), `{{brief}}` and `{{summary}}` (the tab's brief and summary paths, nested under the parent for a child, §7.7).
 - Prompt overrides (P11): a file `$XDG_CONFIG_HOME/rexomp/prompts/<role>.md` replaces the embedded one, and `<role>.append.md` is appended to it. They are rendered with the same variables, need no rebuild, and are read at each launch.
 
 ### 14.3 Hooks and what they send
@@ -1358,7 +1424,7 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 | Event | Condition | Action |
 |---|---|---|
 | `session_start` | main, master | `master.register{block,pid,omp_session_file: ctx.sessionManager.getSessionFile()}`; start the inbox watch and the 15 s sweep with `ctx.setInterval`; deliver pending messages |
-| `session_start` | main, rexompTab | `agent.report{transcript}` → `rexomp_tabs[].omp_session_file` |
+| `session_start` | main, rexompTab | `agent.report{transcript}` → `rexomp_tabs[].omp_session_file`; start the tab's own inbox (§7.7) as a master does: recover, hold, subscribe with `{topics:["inbox"], tab: slug}`, watch and 15 s sweep |
 | `agent_start` / `agent_end` | main | `agent.report{state: working\|idle}` |
 | `tool_execution_start` / `_end` | main | `agent.report{activity: input.i ?? intent ?? name}` (Spec §7.2 activity rules) |
 | `tool_approval_requested` / `_resolved` | main | `agent.report{state: waiting}` |
@@ -1935,7 +2001,7 @@ The **default definition** (§18.5) reproduces Spec §7.2. Everything below is d
 - **Rows**:
   - key 1–9, numbered across active then done;
   - colored `●`;
-  - name bold;
+  - name bold; a child's row right after its parent's, indented with `↳ `, in the parent's group (§7.7);
   - PR (OPEN green, MERGED magenta, CLOSED red, else `-` dim, shown lowercased);
   - result (success green, cancelled yellow, error red);
   - tab open/closed;
@@ -1964,8 +2030,9 @@ Kept from rexomp (Study §5). It is the `views.rexomp_tab` part of the same defi
   - header `<branch> → <upstream> ↑a ↓b · ↓<behind base> · <PR summary with CI checks>`;
   - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Reinit (`/rx-reinit`, when the worktree's init failed), Wrap, Delete, then the pinned tasks 1–9;
   - one `Work` panel of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
+  - a parent also gets a `children` panel after the buttons (title, branch, PR number and state, status, last report; `c1`–`c9` jump to the child's tab), and a child's header shows its parent, with a `↑ <parent>` button on key `u` (§7.7);
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
-- Every part is a built-in source (`rexomp_tab.task`, `rexomp_tab.upstream`, `agent.todo`, `git.commits`, `git.status`, `rexomp_tab.tasks`, `rexomp_tab.pr`, `rexomp_tab.screenshots`) and a panel of the default definition; the `Work` panel is the generic `sections` widget.
+- Every part is a built-in source (`rexomp_tab.task`, `rexomp_tab.upstream`, `agent.todo`, `git.commits`, `git.status`, `rexomp_tab.tasks`, `rexomp_tab.pr`, `rexomp_tab.screenshots`, `rexomp_tab.children`) and a panel of the default definition; the `Work` panel is the generic `sections` widget.
 - Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it gets an equal share of the height (§13.2).
 - **Refresh**: git sources every 10 s, the todo every 2 s, the PR every 60 s, and the state sources also on `state.changed` (§18.4); transcripts are read incrementally.
   - `git.status` and `rexomp_tab.upstream` share one `git status --porcelain=v2 --branch` per worktree, kept 8 s.
@@ -2082,7 +2149,7 @@ columns = [                                   # table/list only
 keys = { c = { action = "refresh" } }         # panel-local keys
 row_action = { action = "jump", target = "{row.rexomp_tab}" } # Enter / double-click on a row / its number key
 # row_action may be a list of actions: a row gets the first one whose `when` holds, none when no `when` holds.
-row_keys = "digits"                           # digits | "d" (d1–d9) | none
+row_keys = "digits"                           # digits | <letter> (d: d1–d9, c: c1–c9) | none
 
 # Command source: any executable printing JSON (§18.4).
 [sources.<id>]
@@ -2130,14 +2197,14 @@ shape = "records"                             # records | meters | text | lines 
 
 **Built-in sources** (computed in-process from state, cached by the core):
 
-- `rexomp_tabs.active`, `rexomp_tabs.done_week` (fields: `slug name type title branch status dot pr pr_state result tab age model activity rexomp_tab created_at wrapped_at`);
+- `rexomp_tabs.active`, `rexomp_tabs.done_week` (fields: `slug name type title branch parent status dot pr pr_state result tab age model activity rexomp_tab created_at wrapped_at`). They order their rows themselves, by creation and last wrapped first, each child right after its parent with the parent's group (§7.7);
 - `masters`, `inbox.pending`, `sync_main`;
 - `master` (meta `block`: the master agent's block, set in the master view only; buttons send slash commands to it with `send_to_agent`);
 - `usage.claude` (meters, from `omp usage --json -p anthropic` every 10 min, Spec §7.3);
 - `prs` (cached gh by branch; refreshed by a detached `rexomp _pr-refresh`, one at a time through `locks/pr-refresh.lock`);
 - `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
 - `rex.panes`;
-- rexompTab view: `rexomp_tab.task` (meta `init_failed`: the worktree's init script exited non-zero), `agent.todo`, `git.status`, `git.commits`, `rexomp_tab.links`, `tasks.zed`;
+- rexompTab view: `rexomp_tab.task` (meta `init_failed`: the worktree's init script exited non-zero; `parent`, `parent_tab` (jump target) and `parent_open` for a child), `rexomp_tab.children` (fields: `slug name branch pr pr_state status dot report tab rexomp_tab created_at`; one row per child, active or wrapped this week; `report` is the newest report in the tab's inbox), `agent.todo`, `git.status`, `git.commits`, `rexomp_tab.links`, `tasks.zed`;
 - `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin);
 - `setup.new` (config keys and built-in templates new since the last version the user went through, §19; records `group` = `Settings`|`Templates`|`Upgraded templates`, `name`, `since`, `description` (the schema description for a setting; for an upgraded template, that it was merged into your panel and `rexomp dashboard undo` restores the previous one); meta `seen`, `settings`, `templates` (the two counts)).
 - `triggers` (the `rexomp trigger list` listing, §16.9: a record per trigger with `id`, `source`, `action`, `every`, `file`, `last_run` (ms, null if never run), `next_run` (ms, `last_run` + `every`, null if never run), `error` (the last error), `seen` (null if not seeded) and `fired` (events posted this session), then a record per file that does not load with `id`, `file` and `error`).
@@ -2155,7 +2222,7 @@ shape = "records"                             # records | meters | text | lines 
 - **Execution**: in the core scheduler, at most 4 concurrent, with `timeout` and `every`. Without the core, each dashboard runs its visible sources itself in background tasks with the same limits (P1).
 - **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; every other built-in 10 s, including `git.status`, `git.commits`, `rexomp_tab.upstream` and `rexomp_tabs.worktrees`.
   - The worktree diff stats of `rexomp_tabs.worktrees` are recomputed when HEAD or the base moves, or after 60 s, so uncommitted edits can take up to 60 s to show.
-  - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback.
+  - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `rexomp_tab.children`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback.
   - A refetch for a source the view does not show is ignored; the source is fetched when it appears. A burst leads to at most one more fetch after the running one.
   - The state sources share one state-only overlay read (§12.5), kept 1 s and reused while the state files are unchanged. The core's agent status is kept 1 s and shared too.
 
@@ -2178,7 +2245,6 @@ root = { col = ["status", "active", "whats_new", "done", "deploy", "usage"] }
 title = "¹ active"
 widget = "table"
 source = "builtin:rexomp_tabs.active"
-sort = [{ field = "created_at", order = "asc" }]
 number_rows = true
 row_keys = "digits"
 row_action = { action = "jump", target = "{row.rexomp_tab}" }
@@ -2197,7 +2263,6 @@ columns = [
 title = "² done · this week"
 widget = "table"
 source = "builtin:rexomp_tabs.done_week"
-sort = [{ field = "wrapped_at", order = "desc" }]
 number_rows = true
 row_keys = "digits"
 row_action = { action = "jump", target = "{row.rexomp_tab}" }
@@ -2237,6 +2302,7 @@ footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · 
 when = "true"
 root = { col = ["task", "todo", "commits", "status", "tasks"] }
 # panels.task / todo / commits / status / tasks: builtin:rexomp_tab.task, agent.todo, git.commits, git.status, tasks.zed
+# panels.children: builtin:rexomp_tab.children, row_keys = "c", hide_when = "empty", jump guarded by tab != 'closed' (§7.7)
 ```
 
 ### 18.6 `/rx-dashboard` flow
@@ -2274,7 +2340,7 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 7. `rexomp dashboard undo` restores the previous version of the most recently changed file, and re-seeds staging from it; `rexomp dashboard history` lists versions; `rexomp dashboard diff` shows the last change.
 8. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
 
-**Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts and to `panes` (`actions` and `triggers` join its first Overview group), then runs `check` and `apply`. Templates: `actions` (a buttons bar for the top of the master view: Ask sends `/rx-ask` to the master agent, Settings runs `rexomp onboard --pane --step settings`, the onboarding pane on its settings step), `issues` (a `sections` widget fed by the `issues` plugin: `issues_stories` and `issues_feedback` over `plugin:issues/notion.stories` and `notion.feedback`, one per Notion source, `issues_github` titled `GitHub · <repo>` over `plugin:issues/github`, and `issues_reviews` over `plugin:issues/reviews`; each sub-panel has `hide_when = "meta.off"`, so an unconfigured source is hidden; every row ends with how many days the item has been open (the record's `days`, from Notion's `created_time` or gh's `createdAt`), muted and right-aligned as `Nd`; a row opens its URL, and the generic Start work `w` asks the master to spawn a rexompTab on the ticket, branch `<type>/<id>-<slug>` with the link in the brief, or to review the pull request for a review row), `triggers` (over `builtin:triggers`: a row per trigger with `id → action`, its error in the error style, a live `next in` countdown, the events fired this session, and the files that do not load; without triggers, a line on what they do and how to add one), and `worktrees` (a row without a tab offers Respawn, `rexomp respawn <slug>`, instead of Open tab on the same key `t`).
+**Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts and to `panes` (`actions` and `triggers` join its first Overview group), then runs `check` and `apply`. Templates: `actions` (a buttons bar for the top of the master view: Ask sends `/rx-ask` to the master agent, Settings runs `rexomp onboard --pane --step settings`, the onboarding pane on its settings step), `issues` (a `sections` widget fed by the `issues` plugin: `issues_stories` and `issues_feedback` over `plugin:issues/notion.stories` and `notion.feedback`, one per Notion source, `issues_github` titled `GitHub · <repo>` over `plugin:issues/github`, and `issues_reviews` over `plugin:issues/reviews`; each sub-panel has `hide_when = "meta.off"`, so an unconfigured source is hidden; every row ends with how many days the item has been open (the record's `days`, from Notion's `created_time` or gh's `createdAt`), muted and right-aligned as `Nd`; a row opens its URL, and the generic Start work `w` asks the master to spawn a rexompTab on the ticket, branch `<type>/<id>-<slug>` with the link in the brief, or to review the pull request for a review row), `triggers` (over `builtin:triggers`: a row per trigger with `id → action`, its error in the error style, a live `next in` countdown, the events fired this session, and the files that do not load; without triggers, a line on what they do and how to add one), and `worktrees` (revision 2: no `sort`, since the source orders the rows; a child's branch is drawn as `  ↳ <branch>`; a row without a tab offers Respawn, `rexomp respawn <slug>`, instead of Open tab on the same key `t`).
 
 **Template upgrades:** each template has a `revision`, bumped whenever its TOML changes. Installing one records it in the global `dashboard.toml` root table `[templates]` (`issues = 1`), which has no effect on the effective definition. A template is installed when all its panel ids exist in the effective definition; it is outdated when its recorded revision (missing = 0) is below the built-in one. At master launch, any outdated template opens the dashboard agent beside the master (label `⬆️ rexomp <from> → <version> · dashboard update`, a master notice names the templates) with a generated request: for each one, print the new fragment, merge it into the staged `dashboard.toml` keeping the user's customizations, set `[templates] <name> = <revision>`, then `check` and `apply` (the previous file stays in `.history/`, `undo` restores it); the pane closes itself once `apply` succeeds with every template upgraded, and stays open otherwise. It never asks the user. A template it cannot upgrade is not applied: the agent runs the hidden `rexomp dashboard upgrade-failed <name> '<reason>'`, which posts one inbox item to the master; the old panel stays and the next launch retries. A failure to open the pane prints one warning and the launch continues.
 
