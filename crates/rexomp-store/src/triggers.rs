@@ -9,6 +9,14 @@ use crate::paths::StateDir;
 
 pub const SCHEMA: u32 = 1;
 
+pub const FIRED_EVENTS: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FiredEvent {
+    pub at_ms: u64,
+    pub title: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerRecord {
     pub schema: u32,
@@ -22,6 +30,8 @@ pub struct TriggerRecord {
     pub fired: u64,
     #[serde(default)]
     pub fired_since: u64,
+    #[serde(default)]
+    pub events: Vec<FiredEvent>,
 }
 
 impl Default for TriggerRecord {
@@ -33,6 +43,7 @@ impl Default for TriggerRecord {
             last_error: None,
             fired: 0,
             fired_since: 0,
+            events: Vec::new(),
         }
     }
 }

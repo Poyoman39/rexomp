@@ -8,7 +8,7 @@ use rexomp_memory::Kit;
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
-use rexomp_store::triggers::TriggerRecord;
+use rexomp_store::triggers::{FiredEvent, TriggerRecord};
 use serde::Serialize;
 
 use super::lifecycle::Session;
@@ -63,6 +63,7 @@ pub struct Listed {
     pub last_error: Option<String>,
     pub seen: Option<usize>,
     pub fired: u64,
+    pub events: Vec<FiredEvent>,
 }
 
 #[derive(Serialize)]
@@ -114,6 +115,7 @@ impl TriggerCli {
                         next_run_ms: record.last_run_ms.map(|last| last.saturating_add(every)),
                         last_error: record.last_error,
                         seen: record.seen.map(|seen| seen.len()),
+                        events: record.events,
                         id: defined.trigger.id,
                     }
                 })

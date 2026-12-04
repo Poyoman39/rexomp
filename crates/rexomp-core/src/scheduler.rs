@@ -12,7 +12,7 @@ use rexomp_gh::GhCli;
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
-use rexomp_store::triggers::TriggerRecord;
+use rexomp_store::triggers::{FIRED_EVENTS, FiredEvent, TriggerRecord};
 use serde_json::Value;
 
 use crate::plugins::Hosting;
@@ -148,6 +148,16 @@ impl Poller {
                         .map(|error| format!("inbox: {error}")),
                     fired: base + u64::try_from(posted).unwrap_or(u64::MAX),
                     fired_since: session,
+                    events: fresh
+                        .iter()
+                        .filter(|event| !failures.contains_key(&event.id))
+                        .map(|event| FiredEvent {
+                            at_ms: now,
+                            title: event.fields.get("title").cloned().unwrap_or_default(),
+                        })
+                        .chain(record.events)
+                        .take(FIRED_EVENTS)
+                        .collect(),
                     ..record
                 }
             }
