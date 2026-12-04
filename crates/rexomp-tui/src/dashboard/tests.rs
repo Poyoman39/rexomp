@@ -386,7 +386,9 @@ fn the_work_pane_reproduces_rexomp_0x() {
 fn the_work_pane_keys_buttons_rows_filter_and_quit() {
     let mut dash = work_pane();
     render(&mut dash, 80, 30);
-    // The first button has the focus; Enter presses it, ←→ choose.
+    // No button has the focus until a key moves it; ←→ choose, Enter presses.
+    assert_eq!(dash.key("Enter"), None);
+    assert_eq!(dash.key("Right"), None);
     assert_eq!(
         dash.key("Enter"),
         Some(Request::OpenEditor("/w/fix-login".to_owned()))
@@ -624,11 +626,47 @@ fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
     let screen = render(&mut dash, 80, 30);
     assert!(screen.contains("Set editor.command e"), "{screen}");
     assert_eq!(dash.key("e"), None);
-    // The focus starts on the first button that works.
+    // → focuses the first button that works.
+    assert_eq!(dash.key("Right"), None);
     assert_eq!(
         dash.key("Enter"),
         Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
     );
+}
+
+#[test]
+fn nothing_is_selected_until_a_key_or_click_and_esc_clears_the_selection() {
+    let draw = |dash: &mut Dashboard| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 30));
+        dash.render(buf.area, &mut buf, NOW);
+        buf
+    };
+    let mut dash = work_pane();
+    let fresh = draw(&mut dash);
+    assert_eq!(dash.key("Right"), None);
+    assert_ne!(draw(&mut dash), fresh, "→ selects the first button");
+    assert_eq!(dash.key("Esc"), None);
+    assert_eq!(draw(&mut dash), fresh, "Esc leaves nothing selected");
+    assert_eq!(dash.key("Enter"), None);
+    assert_eq!(dash.key("Left"), None);
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::Run {
+            argv: ["sh", "-c", "npm run dev"].map(String::from).to_vec(),
+            pane: true,
+            label: Some("dev".to_owned()),
+        }),
+        "← from nothing selects the last button"
+    );
+
+    let mut dash = master();
+    let fresh = draw(&mut dash);
+    dash.press(10, 6);
+    assert_eq!(dash.release(10, 6, NOW), None);
+    assert_ne!(draw(&mut dash), fresh, "the clicked row is highlighted");
+    assert_eq!(dash.key("Esc"), None);
+    assert_eq!(draw(&mut dash), fresh, "Esc leaves no row highlighted");
+    assert_eq!(dash.key("Enter"), None);
 }
 
 #[test]

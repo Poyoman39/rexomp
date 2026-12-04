@@ -2006,10 +2006,7 @@ impl Dashboard {
                 let firing = matches!(b.press, Press::Fire(_));
                 let state = State {
                     hover: b.enabled && inside(rect, self.hover),
-                    selected: b.enabled
-                        && firing
-                        && !self.in_rows
-                        && self.focus.unwrap_or(0) == index,
+                    selected: b.enabled && firing && !self.in_rows && self.focus == Some(index),
                     pressed: b.enabled && inside(rect, self.pressed),
                     disabled: !b.enabled,
                 };
@@ -2302,13 +2299,20 @@ impl Dashboard {
         }
         if key == "Esc" {
             self.filter.clear();
+            self.focus = None;
+            self.row_focus = None;
+            self.last_click = None;
+            self.in_rows = false;
             return None;
         }
         if matches!(key, "Tab" | "BackTab") && !self.selectable.is_empty() {
             self.in_rows = !self.in_rows || self.focusable.is_empty();
-            if self.in_rows && self.row_focus.is_none() {
-                self.row_focus = Some(0);
-            }
+            let at = if self.in_rows {
+                &mut self.row_focus
+            } else {
+                &mut self.focus
+            };
+            at.get_or_insert(0);
             return None;
         }
         let (zone, at) = if self.in_rows {
@@ -2316,29 +2320,29 @@ impl Dashboard {
         } else {
             (self.focusable.len(), &mut self.focus)
         };
-        let step = match (self.in_rows, key) {
-            (false, "Right") | (true, "Down") => Some(1),
-            (false, "Left") | (true, "Up") => Some(zone.saturating_sub(1)),
+        let forward = match (self.in_rows, key) {
+            (false, "Right") | (true, "Down") => Some(true),
+            (false, "Left") | (true, "Up") => Some(false),
             _ => None,
         };
-        if let Some(step) = step
+        if let Some(forward) = forward
             && zone > 0
         {
-            *at = Some((at.unwrap_or(0) + step) % zone);
+            *at = Some(match (*at, forward) {
+                (None, true) => 0,
+                (None, false) => zone - 1,
+                (Some(index), true) => (index + 1) % zone,
+                (Some(index), false) => (index + zone - 1) % zone,
+            });
             return None;
         }
         if key == "Enter" {
-            let index = if self.in_rows {
-                self.row_focus
+            let (index, pool) = if self.in_rows {
+                (self.row_focus, &self.selectable)
             } else {
-                self.focus
+                (self.focus, &self.focusable)
             };
-            let pool = if self.in_rows {
-                &self.selectable
-            } else {
-                &self.focusable
-            };
-            if let Some(bound) = pool.get(index.unwrap_or(0)).cloned() {
+            if let Some(bound) = index.and_then(|index| pool.get(index)).cloned() {
                 return self.fire(bound);
             }
         }
