@@ -280,27 +280,9 @@ pub(super) fn run(
                 def.panels.len(),
                 def.sources.len()
             ));
+            const MASTER: [(u16, u16); 3] = [(80, 24), (130, 24), (200, 24)];
+            const TAB: [(u16, u16); 2] = [(80, 30), (120, 30)];
             let host = host("master", None);
-            let mut failed = false;
-            for (id, source) in &def.sources {
-                match CommandRunner::run(source, &host) {
-                    Ok(data) => console.out(&format!(
-                        "  source {id}: ok, {} items{}",
-                        data.items.len(),
-                        Self_::sample(&data)
-                    )),
-                    Err(error) => {
-                        failed = true;
-                        console.out(&format!("  source {id}: FAILED: {error}"));
-                    }
-                }
-            }
-            for width in [80, 130, 200] {
-                console.out(&format!("\n--- master view at {width} columns ---"));
-                let text =
-                    shell::render_text(def.clone(), "master", &session.project, &host, width, 24);
-                console.out(text.trim_end());
-            }
             // The Work pane, on a live rexompTab: the asking one, else the newest.
             let slug = std::env::var("REXOMP_SLUG").ok().or_else(|| {
                 Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
@@ -312,17 +294,78 @@ pub(super) fn run(
                         .map(|w| w.slug.clone())
                 })
             });
-            if let Some(slug) = slug {
+            let tab = slug.map(|slug| {
                 let host = DashHost::new(session, ctx, "rexomp_tab", Some(slug.clone()));
-                for (width, height) in [(80, 30), (120, 30)] {
-                    console.out(&format!(
-                        "\n--- rexompTab view (the Work pane of {slug}) at {width} columns ---"
-                    ));
-                    let text = shell::render_text(
+                (slug, host)
+            });
+            let mut ids: Vec<String> = def
+                .sources
+                .keys()
+                .map(|id| format!("command:{id}"))
+                .collect();
+            for id in shell::text_sources(def.clone(), "master", &session.project, &host, &MASTER) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            let (fetched, tab_fetched) = std::thread::scope(|scope| {
+                let tab_fetched = tab.as_ref().map(|(_, tab_host)| {
+                    let ids = shell::text_sources(
                         def.clone(),
                         "rexomp_tab",
                         &session.project,
-                        &host,
+                        tab_host,
+                        &TAB,
+                    );
+                    let def = &def;
+                    scope.spawn(move || shell::fetch(def, &ids, tab_host))
+                });
+                let fetched = shell::fetch(&def, &ids, &host);
+                let tab_fetched = tab_fetched.map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                });
+                (fetched, tab_fetched)
+            });
+            let mut failed = false;
+            for id in def.sources.keys() {
+                match &fetched[&format!("command:{id}")] {
+                    Ok(data) => console.out(&format!(
+                        "  source {id}: ok, {} items{}",
+                        data.items.len(),
+                        Self_::sample(data)
+                    )),
+                    Err(error) => {
+                        failed = true;
+                        console.out(&format!("  source {id}: FAILED: {error}"));
+                    }
+                }
+            }
+            for (width, height) in MASTER {
+                console.out(&format!("\n--- master view at {width} columns ---"));
+                let text = shell::render_fetched(
+                    def.clone(),
+                    "master",
+                    &session.project,
+                    &host,
+                    &fetched,
+                    width,
+                    height,
+                );
+                console.out(text.trim_end());
+            }
+            if let (Some((slug, tab_host)), Some(tab_fetched)) = (&tab, &tab_fetched) {
+                for (width, height) in TAB {
+                    console.out(&format!(
+                        "\n--- rexompTab view (the Work pane of {slug}) at {width} columns ---"
+                    ));
+                    let text = shell::render_fetched(
+                        def.clone(),
+                        "rexomp_tab",
+                        &session.project,
+                        tab_host,
+                        tab_fetched,
                         width,
                         height,
                     );

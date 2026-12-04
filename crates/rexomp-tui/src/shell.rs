@@ -754,8 +754,87 @@ impl CommandRunner {
     }
 }
 
-/// Renders a view once to plain text, sources fetched synchronously: `dashboard render` and
-/// `dashboard check` use it.
+/// Source results by id, as `render_text` fetches them.
+pub type Fetched = HashMap<String, Result<SourceData, String>>;
+
+fn text_dashboard(mut def: Definition, view: &str, project: &str, host: &dyn Host) -> Dashboard {
+    def.retain_plugins(&host.plugins());
+    let mut dash = Dashboard::new(def, view, project);
+    (dash.look, dash.warning) = host.look();
+    dash
+}
+
+/// The source ids a view shows at any of these sizes.
+pub fn text_sources(
+    def: Definition,
+    view: &str,
+    project: &str,
+    host: &dyn Host,
+    sizes: &[(u16, u16)],
+) -> Vec<String> {
+    let dash = text_dashboard(def, view, project, host);
+    let mut ids = Vec::new();
+    for &(width, height) in sizes {
+        for id in dash.sources(width, height) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// Fetches sources synchronously, all at once.
+pub fn fetch(def: &Definition, ids: &[String], host: &dyn Host) -> Fetched {
+    let fetch_one = |id: &str| {
+        let result = match id.strip_prefix("command:") {
+            Some(name) => match def.sources.get(name) {
+                Some(source) => CommandRunner::run(source, host),
+                None => Err("no such source".to_owned()),
+            },
+            None => host.builtin(id.strip_prefix("builtin:").unwrap_or(id)),
+        };
+        result.map(|mut data| {
+            data.fetched_at = Some(now_ms());
+            data
+        })
+    };
+    thread::scope(|scope| {
+        let handles: Vec<_> = ids
+            .iter()
+            .map(|id| (id, scope.spawn(|| fetch_one(id))))
+            .collect();
+        handles
+            .into_iter()
+            .map(|(id, handle)| {
+                let result = handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                (id.clone(), result)
+            })
+            .collect()
+    })
+}
+
+/// Renders a view once to plain text from fetched sources.
+pub fn render_fetched(
+    def: Definition,
+    view: &str,
+    project: &str,
+    host: &dyn Host,
+    fetched: &Fetched,
+    width: u16,
+    height: u16,
+) -> String {
+    draw_text(
+        text_dashboard(def, view, project, host),
+        fetched,
+        width,
+        height,
+    )
+}
+
+/// Renders a view once to plain text, sources fetched synchronously: `dashboard render` uses it.
 pub fn render_text(
     def: Definition,
     view: &str,
@@ -764,29 +843,21 @@ pub fn render_text(
     width: u16,
     height: u16,
 ) -> String {
-    let mut def = def;
-    def.retain_plugins(&host.plugins());
-    let mut dash = Dashboard::new(def, view, project);
-    (dash.look, dash.warning) = host.look();
+    let dash = text_dashboard(def, view, project, host);
+    let fetched = fetch(dash.definition(), &dash.sources(width, height), host);
+    draw_text(dash, &fetched, width, height)
+}
+
+fn draw_text(mut dash: Dashboard, fetched: &Fetched, width: u16, height: u16) -> String {
     for id in dash.sources(width, height) {
-        let result = match id.strip_prefix("command:") {
-            Some(name) => match dash.definition().sources.get(name).cloned() {
-                Some(source) => CommandRunner::run(&source, host),
-                None => Err("no such source".to_owned()),
-            },
-            None => match id.strip_prefix("builtin:") {
-                Some(builtin) => host.builtin(builtin),
-                None => host.builtin(&id),
-            },
+        let Some(result) = fetched.get(&id) else {
+            continue;
         };
         let data = match result {
-            Ok(mut data) => {
-                data.fetched_at = Some(now_ms());
-                data
-            }
+            Ok(data) => data.clone(),
             Err(error) => SourceData {
                 stale: true,
-                error: Some(error),
+                error: Some(error.clone()),
                 ..SourceData::default()
             },
         };
@@ -847,14 +918,18 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use super::{CommandRunner, Host, Reload, SourceCache, base64};
+    use super::{
+        CommandRunner, Host, Reload, SourceCache, base64, fetch, render_fetched, text_sources,
+    };
     use crate::button::Look;
     use crate::dashboard::Request;
     use crate::data::SourceData;
-    use crate::def::CommandSource;
+    use crate::def::{CommandSource, Definitions};
 
     struct NoHost(PathBuf);
 
@@ -952,5 +1027,57 @@ mod tests {
         assert!(cache.due("a", 2, t0 + Duration::from_secs(29)));
         assert!(!cache.due("a", 2, t0 + Duration::from_secs(58)));
         assert!(cache.due("a", 2, t0 + Duration::from_secs(59)));
+    }
+
+    struct CountingHost(Mutex<HashMap<String, usize>>);
+
+    impl Host for CountingHost {
+        fn builtin(&self, id: &str) -> Result<SourceData, String> {
+            *self.0.lock().unwrap().entry(id.to_owned()).or_default() += 1;
+            Ok(SourceData::default())
+        }
+        fn every(&self, _: &str) -> Duration {
+            Duration::from_secs(60)
+        }
+        fn request(&self, _: &Request) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn source_env(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+        fn cwd(&self, _: &str) -> PathBuf {
+            std::env::temp_dir()
+        }
+        fn look(&self) -> (Look, Option<String>) {
+            (Look::default(), None)
+        }
+        fn plugins(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn watch(&self, _: Box<dyn Fn(String) + Send + Sync>) {}
+    }
+
+    #[test]
+    fn renders_share_one_fetch_per_source() {
+        let def = Definitions::load(&Definitions::layers(&[])).unwrap();
+        let host = CountingHost(Mutex::default());
+        let sizes = [(80, 24), (130, 24), (200, 24)];
+        let ids = text_sources(def.clone(), "master", "demo", &host, &sizes);
+        assert!(!ids.is_empty());
+        let fetched = fetch(&def, &ids, &host);
+        for (width, height) in sizes {
+            render_fetched(
+                def.clone(),
+                "master",
+                "demo",
+                &host,
+                &fetched,
+                width,
+                height,
+            );
+        }
+        let counts = host.0.lock().unwrap();
+        assert_eq!(counts.len(), ids.len());
+        assert!(counts.values().all(|&n| n == 1));
     }
 }
