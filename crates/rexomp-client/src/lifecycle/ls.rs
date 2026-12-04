@@ -6,12 +6,11 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
-use rexomp_domain::naming::Naming;
 use rexomp_domain::state::RexompTabStatus;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::paths::StateDir;
 
-use super::{Console, Ctx, Failure};
+use super::{Console, Ctx, Failure, TabFiles};
 
 /// `cache/pr.json`: branch → `#N STATE`, refreshed in the background so `ls` never waits on gh.
 pub struct PrCache;
@@ -95,7 +94,17 @@ impl LsCommand {
         }
         let mut rows =
             vec![["SLUG", "NAME", "BRANCH", "STATUS", "PANE", "PR", "WORKTREE"].map(str::to_owned)];
-        for rexomp_tab in &state.rexomp_tabs {
+        // Children right under their parent; a child whose parent is gone stays at the top.
+        let known = |slug: &str| state.rexomp_tabs.iter().any(|tab| tab.slug == slug);
+        let ordered = state
+            .rexomp_tabs
+            .iter()
+            .filter(|tab| !tab.parent.as_deref().is_some_and(known))
+            .flat_map(|top| {
+                std::iter::once((top, false))
+                    .chain(state.children(&top.slug).map(|child| (child, true)))
+            });
+        for (rexomp_tab, child) in ordered {
             let pane = match (
                 &rexomp_tab.block,
                 rexomp_tab.rex_session.as_ref().and_then(|s| live.get(s)),
@@ -111,8 +120,16 @@ impl LsCommand {
                 RexompTabStatus::Wrapped => "wrapped",
             };
             rows.push([
-                rexomp_tab.slug.clone(),
-                Naming::tab(&rexomp_tab.kind, &rexomp_tab.title),
+                if child {
+                    format!("  {}", rexomp_tab.slug)
+                } else {
+                    rexomp_tab.slug.clone()
+                },
+                TabFiles::label(
+                    &rexomp_tab.kind,
+                    &rexomp_tab.title,
+                    rexomp_tab.parent.is_some(),
+                ),
                 rexomp_tab.branch.clone(),
                 status.to_owned(),
                 pane,

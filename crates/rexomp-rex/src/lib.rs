@@ -154,6 +154,11 @@ impl Rex for RexCli {
             .map(drop)
     }
 
+    fn window_move_after(&self, session: &str, window: &str, after: &str) -> PortResult<()> {
+        self.run(&self.cmd(["window", "move", "-s", session, window, "--after", after]))
+            .map(drop)
+    }
+
     fn window_close(&self, session: &str, window: &str) -> PortResult<()> {
         self.run(&self.cmd(["window", "close", "-s", session, window]))
             .map(drop)

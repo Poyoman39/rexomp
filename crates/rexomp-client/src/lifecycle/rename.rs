@@ -4,7 +4,7 @@ use rexomp_domain::naming::Naming;
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::RexompTabStatus;
 
-use super::{Console, Ctx, Failure};
+use super::{Console, Ctx, Failure, TabFiles};
 
 pub struct RenameCommand;
 
@@ -40,7 +40,7 @@ impl RenameCommand {
             Some(title) => Naming::title(Some(title), slug),
             None => rexomp_tab.title.clone(),
         };
-        let label = Naming::tab(&kind, &title);
+        let label = TabFiles::label(&kind, &title, rexomp_tab.parent.is_some());
         if let (Some(block), Some(window)) =
             (ctx.env.rex_block.as_deref(), rexomp_tab.window.as_deref())
         {

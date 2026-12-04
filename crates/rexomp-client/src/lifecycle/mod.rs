@@ -1,4 +1,5 @@
-//! rexompTab lifecycle (§7–§9): spawn, wrap, respawn, rename, ls, init and sync-main.
+//! rexompTab lifecycle (§7–§9): spawn, wrap, respawn, rename, ls, report, tell, init and
+//! sync-main.
 //!
 //! The client performs the effects itself (git, Rex) and records each one as an intent, so the
 //! lifecycle works the same whether the core is up, down or racing another core (§5.1).
@@ -6,6 +7,7 @@
 pub mod init;
 pub mod ls;
 pub mod master;
+pub mod message;
 pub mod rename;
 pub mod respawn;
 pub mod spawn;
@@ -23,6 +25,7 @@ use rexomp_domain::calendar::Utc;
 use rexomp_domain::clock::Clock;
 use rexomp_domain::layout::SubagentLayout;
 use rexomp_domain::memory::MemoryKit;
+use rexomp_domain::naming::Naming;
 use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Gh, Git, PortError, Rex};
 use rexomp_domain::state::{RexompTab, State};
@@ -30,6 +33,7 @@ use rexomp_plugin::host::{HookReport, Plugins};
 use rexomp_plugin::manifest::Hook;
 use rexomp_store::StoreError;
 use rexomp_store::clock::Millis;
+use rexomp_store::inbox::InboxTarget;
 use rexomp_store::intents::Intents;
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
@@ -176,6 +180,41 @@ impl Ctx<'_> {
 /// A rexompTab as plugins see it.
 pub fn rexomp_tab_json(rexomp_tab: &RexompTab) -> serde_json::Value {
     serde_json::to_value(rexomp_tab).unwrap_or_default()
+}
+
+/// A rexompTab's memory files, tab name and ping inbox; a child's hang under its parent (§7.7).
+pub struct TabFiles;
+
+impl TabFiles {
+    pub fn brief(rexomp_tab: &RexompTab) -> String {
+        Self::nested("briefs", rexomp_tab.parent.as_deref(), &rexomp_tab.slug)
+    }
+
+    pub fn summary(rexomp_tab: &RexompTab) -> String {
+        Self::nested("summaries", rexomp_tab.parent.as_deref(), &rexomp_tab.slug)
+    }
+
+    /// `<folder>/<slug>.md`, or `<folder>/<parent>/<slug>.md` for a child.
+    pub fn nested(folder: &str, parent: Option<&str>, slug: &str) -> String {
+        match parent {
+            Some(parent) => format!("{folder}/{parent}/{slug}.md"),
+            None => format!("{folder}/{slug}.md"),
+        }
+    }
+
+    /// `[Type] Title`, or `↳ [Type] Title` for a child.
+    pub fn label(kind: &str, title: &str, child: bool) -> String {
+        let label = Naming::tab(kind, title);
+        if child { format!("↳ {label}") } else { label }
+    }
+
+    /// Where its wrap ping goes: its parent's inbox for a child, else the masters'.
+    pub fn ping_target(rexomp_tab: &RexompTab) -> InboxTarget {
+        match &rexomp_tab.parent {
+            Some(parent) => InboxTarget::Tab(parent.clone()),
+            None => InboxTarget::Masters,
+        }
+    }
 }
 
 /// Whether `path` exists; a path the OS cannot stat counts as present, so nothing overwrites it.

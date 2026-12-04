@@ -10,12 +10,13 @@ use clap::Subcommand;
 use rexomp_client::core::CoreProcess;
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
 use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
+use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::rename::RenameCommand;
 use rexomp_client::lifecycle::respawn::RespawnCommand;
 use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
 use rexomp_client::lifecycle::sync_main::SyncMainCommand;
 use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
-use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
+use rexomp_client::lifecycle::{Console, Ctx, Env, Failure, TabFiles};
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_config::{Config, Loader, Sources, Value};
 use rexomp_domain::layout::{Layout, SubagentLayout};
@@ -38,7 +39,7 @@ use super::shared::Shared;
 #[derive(Subcommand)]
 pub enum LifecycleCommand {
     /// Start a rexompTab: a worktree and branch, a Rex tab running its agent, and the project's
-    /// init beside it. Run it in the master's pane.
+    /// init beside it. Run it in the master's pane, or with --parent in a rexompTab's pane.
     Spawn {
         slug: String,
         /// The brief the rexompTab starts from.
@@ -54,9 +55,18 @@ pub enum LifecycleCommand {
         title: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        /// Start from this branch (local or on origin) instead of the default base.
+        #[arg(long)]
+        base: Option<String>,
+        /// Spawn a child of this rexompTab ($REXOMP_SLUG); needs --yes, given once the user approved.
+        #[arg(long)]
+        parent: bool,
+        #[arg(long)]
+        yes: bool,
     },
-    /// Finish a rexompTab: checks, then remove its worktree and branch, record it, ping the master and
-    /// close its tab. Exit 2: something to resolve with the user; 3: finished with failed steps.
+    /// Finish a rexompTab: checks, then remove its worktree and branch, record it, ping the master
+    /// (a child: its parent) and close its tab; a parent wraps its active children with it.
+    /// Exit 2: something to resolve with the user; 3: finished with failed steps.
     Wrap {
         #[arg(long)]
         result: Option<WrapResult>,
@@ -71,8 +81,20 @@ pub enum LifecycleCommand {
         #[arg(long)]
         model: Option<String>,
     },
-    /// List rexompTabs: name, branch, status, pane, PR (cached), worktree.
+    /// List rexompTabs: name, branch, status, pane, PR (cached), worktree; children under their parent.
     Ls,
+    /// From a child rexompTab: send a message to its parent's inbox (PR opened or merged, blocked,
+    /// question, plan change).
+    Report {
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
+    /// From a parent rexompTab: send a message to one of its children's inbox.
+    Tell {
+        child: String,
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
     /// Open dinoculus, the review app, on a rexompTab (slug or worktree path) or a GitHub PR URL;
     /// default: this rexompTab, else the one holding the current directory.
     /// Without dinoculus on PATH, opens the PR's files page in the browser or the worktree in the editor.
@@ -361,6 +383,8 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             | LifecycleCommand::Rename { .. }
             | LifecycleCommand::Reinit { .. }
             | LifecycleCommand::Ext { .. }
+            | LifecycleCommand::Report { .. }
+            | LifecycleCommand::Tell { .. }
     );
     let result = match command {
         LifecycleCommand::Spawn {
@@ -370,6 +394,9 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             kind,
             title,
             model,
+            base,
+            parent,
+            yes,
         } => {
             let placement = session
                 .config
@@ -389,6 +416,9 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                 branch_template: &template,
                 location_policy: &policy,
                 placement: &place,
+                base: base.as_deref(),
+                parent,
+                yes,
             };
             SpawnCommand::run(&ctx, &args, console).map(|()| ExitCode::SUCCESS)
         }
@@ -409,6 +439,12 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             })
         }
         LifecycleCommand::Ls => ls(&ctx, console),
+        LifecycleCommand::Report { text } => {
+            MessageCommand::report(&ctx, &text.join(" "), console).map(|()| ExitCode::SUCCESS)
+        }
+        LifecycleCommand::Tell { child, text } => {
+            MessageCommand::tell(&ctx, &child, &text.join(" "), console).map(|()| ExitCode::SUCCESS)
+        }
         LifecycleCommand::Review { target } => {
             super::review::open(&ctx, &session.config, target, console)
         }
@@ -558,8 +594,9 @@ fn run_rexomp_tab(
         .bin
         .file_name()
         .map_or_else(|| "rexomp".into(), |n| n.to_string_lossy().into_owned());
-    let get = format!("`{bin} memory get briefs/{slug}.md`");
-    let brief = match state.memory.get(&format!("briefs/{slug}.md")) {
+    let brief_path = TabFiles::brief(&rexomp_tab);
+    let get = format!("`{bin} memory get {brief_path}`");
+    let brief = match state.memory.get(&brief_path) {
         Some(text) => format!("Your brief (re-read it any time with {get}):\n\n{text}"),
         None => format!(
             "Read your brief with {get} first, then start. If it finds nothing, ask the user for your brief."
@@ -582,10 +619,20 @@ fn run_rexomp_tab(
     if let (true, Some(block)) = (work_band, ctx.env.rex_block.as_deref()) {
         Launch::band(ctx, block, &["--view", "rexomp_tab", "--slug", slug]);
     }
+    // A tab delivers its own inbox (§7.7) like a master: same `inbox.on_open`.
+    let on_open =
+        match rexomp_config::get(session.config.tree(), &["inbox", "on_open"]).map(|n| &n.value) {
+            Some(rexomp_config::Value::String(mode)) => mode.clone(),
+            _ => "hold".to_owned(),
+        };
     let mut vars = vec![
         ("REXOMP_SLUG", slug.to_owned()),
         ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
+        ("REXOMP_INBOX_ON_OPEN", on_open),
     ];
+    if let Some(parent) = &rexomp_tab.parent {
+        vars.push(("REXOMP_PARENT", parent.clone()));
+    }
     if let Some(note) = quiet_note {
         vars.push(("REXOMP_RESPAWN_NOTE", note));
     }

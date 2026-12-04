@@ -22,9 +22,6 @@ impl Legacy {
             (Some("worktree"), _) => {
                 "`rexomp worktree` is gone in rexomp 1.0: the master starts rexompTabs with `/rx-spawn` (`rexomp spawn`); `rexomp ls` lists them, `rexomp respawn` reopens them and `/rx-wrap` (`rexomp wrap`) finishes them."
             }
-            (Some("report"), _) => {
-                "`rexomp report` is gone in rexomp 1.0: rexompTabs report to the master's inbox themselves (`rexomp wrap` pings it)."
-            }
             (Some("status"), _) => {
                 "`rexomp status` is gone in rexomp 1.0: each rexompTab's Rex tab shows its Work pane (`ui.work_band`); `rexomp ls` lists the rexompTabs."
             }
@@ -109,8 +106,13 @@ mod tests {
     }
 
     #[test]
-    fn report_is_gone() {
-        assert!(gone("report").contains("inbox"));
+    fn report_and_tell_reach_the_child_tab_commands() {
+        for line in ["report PR #4 opened", "tell child rebase"] {
+            assert!(
+                matches!(parsed(line).command, Some(Command::Lifecycle(_))),
+                "{line}"
+            );
+        }
     }
 
     #[test]

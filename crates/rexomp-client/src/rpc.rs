@@ -142,6 +142,7 @@ impl CoreLink {
             Subscribe {
                 topics: topics.iter().map(|t| (*t).to_owned()).collect(),
                 master,
+                tab: None,
             },
         )?;
         self.stream.set_read_timeout(None).ok()?;

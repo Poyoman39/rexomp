@@ -89,6 +89,8 @@ pub struct FakeRex {
     pub blocks: Mutex<BTreeSet<String>>,
     pub opened: Mutex<Vec<Terminal>>,
     pub renamed: Mutex<Vec<(String, String)>>,
+    /// `(window, after)` of each `window_move_after`.
+    pub moved: Mutex<Vec<(String, String)>>,
     pub resized: Mutex<Vec<(String, String, f64)>>,
     windows: Mutex<Vec<Sim>>,
     next: Mutex<u32>,
@@ -241,6 +243,14 @@ impl Rex for FakeRex {
             .lock()
             .unwrap()
             .push((window.to_owned(), label.to_owned()));
+        Ok(())
+    }
+    fn window_move_after(&self, _: &str, window: &str, after: &str) -> PortResult<()> {
+        self.up()?;
+        self.moved
+            .lock()
+            .unwrap()
+            .push((window.to_owned(), after.to_owned()));
         Ok(())
     }
     fn window_close(&self, _: &str, _: &str) -> PortResult<()> {

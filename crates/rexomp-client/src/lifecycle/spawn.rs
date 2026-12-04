@@ -10,7 +10,8 @@ use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
 use rexomp_domain::state::{Project, RexompTab, RexompTabStatus};
 
 use super::init::{Init, InitFiles};
-use super::{Console, Ctx, Failure, exists, rexomp_tab_json};
+use super::{Console, Ctx, Failure, TabFiles, exists, rexomp_tab_json};
+use rexomp_memory::tree::MemoryPath;
 use rexomp_plugin::builtin::scripts::{CLEANUP, INIT, ScriptFiles, Trust};
 use rexomp_plugin::manifest::Hook;
 
@@ -26,11 +27,63 @@ pub struct SpawnArgs<'a> {
     pub location_policy: &'a str,
     /// Where the worktree of `(slug, branch)` goes (§7.3).
     pub placement: &'a dyn Fn(&str, &str) -> PathBuf,
+    /// `--base`: the branch to start from instead of the default base.
+    pub base: Option<&'a str>,
+    /// `--parent`: spawn a child of the calling rexompTab (`$REXOMP_SLUG`), which needs `yes`.
+    pub parent: bool,
+    pub yes: bool,
 }
 
 pub struct SpawnCommand;
 
 impl SpawnCommand {
+    /// The parent a `--parent` spawn names: the calling rexompTab. A rexompTab spawns only
+    /// its own children (§7.1).
+    fn parent<'a>(ctx: &'a Ctx<'_>, args: &SpawnArgs<'_>) -> Result<Option<&'a str>, Failure> {
+        let caller = match (ctx.env.role.as_deref(), ctx.env.slug.as_deref()) {
+            (Some("rexomp_tab"), Some(slug)) => Some(slug),
+            _ => None,
+        };
+        match (args.parent, caller) {
+            (false, None) => Ok(None),
+            (false, Some(_)) => Err(Failure::new(
+                1,
+                "a rexompTab spawns only its own children: pass --parent --yes once the user approved",
+            )),
+            (true, None) => Err(Failure::new(
+                1,
+                "--parent runs in a rexompTab's pane: the parent is $REXOMP_SLUG",
+            )),
+            (true, Some(_)) if !args.yes => {
+                Err(Failure::new(1, SpawnRefusal::ParentNeedsYes.to_string()))
+            }
+            (true, Some(slug)) => Ok(Some(slug)),
+        }
+    }
+
+    /// `--base`: a local branch as is, else origin's (fetched when not cached); without it the
+    /// default base.
+    fn base(ctx: &Ctx<'_>, given: Option<&str>) -> Result<String, Failure> {
+        let Some(given) = given else {
+            return Ok(ctx.git.default_base(&ctx.root)?);
+        };
+        if ctx.git.branch_exists(&ctx.root, given)? {
+            return Ok(given.to_owned());
+        }
+        let remote = given.strip_prefix("origin/").unwrap_or(given);
+        let tracking = format!("refs/remotes/origin/{remote}");
+        if ctx.git.rev(&ctx.root, &tracking)?.is_none() {
+            ctx.git.fetch(&ctx.root, remote, false);
+        }
+        if ctx.git.rev(&ctx.root, &tracking)?.is_some() {
+            return Ok(format!("origin/{remote}"));
+        }
+        Err(Failure::new(
+            1,
+            format!("base {given} exists neither locally nor on origin"),
+        ))
+    }
+
     /// A branch that is not local: track it when origin has it (a colleague's branch), else
     /// create it from the base. Each fetch is capped by the interactive fetch deadline.
     fn remote_start(
@@ -73,6 +126,7 @@ impl SpawnCommand {
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         let refuse = |refusal: SpawnRefusal| Failure::new(1, refusal.to_string());
+        let parent = Self::parent(ctx, args)?;
         let state = ctx.state()?;
         let plan = Spawn::plan(
             &SpawnInput {
@@ -81,10 +135,13 @@ impl SpawnCommand {
                 kind: args.kind,
                 title: args.title,
                 branch_template: args.branch_template,
+                parent,
             },
             &state,
         )
         .map_err(refuse)?;
+        let brief_path = TabFiles::nested("briefs", parent, &plan.slug);
+        MemoryPath::kind(&brief_path).map_err(|error| Failure::new(1, error))?;
         let brief = fs::read_to_string(args.brief).unwrap_or_default();
         if brief.trim().is_empty() {
             return Err(refuse(SpawnRefusal::Brief(
@@ -129,6 +186,7 @@ impl SpawnCommand {
             return Err(Failure::new(1, untrusted));
         }
         let session = ctx.session_of(&master)?;
+        let base = Self::base(ctx, args.base)?;
         let request = serde_json::json!({
             "slug": plan.slug,
             "branch": plan.branch,
@@ -145,8 +203,6 @@ impl SpawnCommand {
                 format!("spawn refused by {plugin}: {reason}{guide}"),
             ));
         }
-
-        let base = ctx.git.default_base(&ctx.root)?;
         let start = if preexisting {
             WorktreeStart::Existing
         } else {
@@ -186,14 +242,10 @@ impl SpawnCommand {
                 },
             })?;
         }
-        let brief_path = format!("briefs/{}.md", plan.slug);
         if state.memory.get(&brief_path) != Some(&brief) {
             ctx.queue(Op::MemoryPut {
+                base: state.memory.get(&brief_path).cloned(),
                 path: brief_path,
-                base: state
-                    .memory
-                    .get(&format!("briefs/{}.md", plan.slug))
-                    .cloned(),
                 content: brief,
             })?;
         }
@@ -220,6 +272,7 @@ impl SpawnCommand {
             spawned_by: None,
             wrap: None,
             branch_preexisting: preexisting,
+            parent: parent.map(str::to_owned),
         };
         ctx.queue(Op::RexompTabSpawned {
             rexomp_tab: Box::new(rexomp_tab.clone()),
@@ -280,7 +333,11 @@ impl SpawnCommand {
             ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
         ];
         let terminal = Terminal {
-            label: rexomp_domain::naming::Naming::tab(&rexomp_tab.kind, &rexomp_tab.title),
+            label: TabFiles::label(
+                &rexomp_tab.kind,
+                &rexomp_tab.title,
+                rexomp_tab.parent.is_some(),
+            ),
             cwd: PathBuf::from(&rexomp_tab.worktree),
             argv: ctx.pane_argv(&extra, &args),
             focus: false,
@@ -300,9 +357,29 @@ impl SpawnCommand {
             slug: rexomp_tab.slug.clone(),
             rex_session: session.to_owned(),
             block: block.clone(),
-            window,
+            window: window.clone(),
             tab: "open".to_owned(),
         })?;
+        // After the last active sibling spawned before it, else after the parent, so Rex shows
+        // children in spawn order. Cosmetic: a closed tab or another session leaves it in place.
+        if let Some(parent) = rexomp_tab.parent.as_deref()
+            && let Ok(state) = ctx.state()
+        {
+            let parent_window = state
+                .rexomp_tabs
+                .iter()
+                .find(|tab| tab.slug == parent)
+                .and_then(|tab| tab.window.as_ref());
+            let after = state
+                .active_children(parent)
+                .take_while(|tab| tab.slug != rexomp_tab.slug)
+                .filter_map(|tab| tab.window.as_ref())
+                .last()
+                .or(parent_window);
+            if let Some(after) = after {
+                let _ = ctx.rex.window_move_after(session, &window, after);
+            }
+        }
         Ok(block)
     }
 }

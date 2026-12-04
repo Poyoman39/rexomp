@@ -11,14 +11,14 @@ use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortResult, Pr};
-use rexomp_domain::state::{RexompTab, RexompTabStatus};
+use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 use rexomp_domain::wrap::{Wrap, WrapRefusal, WrapResult, WrapStep};
 use rexomp_exec::Detached;
 use rexomp_memory::format::Summary;
 use rexomp_store::inbox::Inbox;
 
 use super::init::InitFiles;
-use super::{Console, Ctx, Failure, exists, rexomp_tab_json};
+use super::{Console, Ctx, Failure, TabFiles, exists, rexomp_tab_json};
 use rexomp_plugin::manifest::Hook;
 
 pub struct WrapArgs<'a> {
@@ -81,33 +81,126 @@ impl WrapCommand {
             .wrap
             .as_ref()
             .filter(|wrap| wrap.committed_at.is_some());
-        let (result, pr) = match (rexomp_tab.status, committed) {
+        match (rexomp_tab.status, committed) {
             (_, Some(wrap)) if !Wrap::pending(&wrap.steps_done).is_empty() => {
                 console.out(&format!("resuming the wrap of {slug} ({})", wrap.result));
-                (wrap.result, None)
+                Self::after_ponr(ctx, &slug, wrap.result, None, console, proceed)
+            }
+            (RexompTabStatus::Active, None) if state.active_children(&slug).next().is_some() => {
+                Self::cascade(ctx, &state, &rexomp_tab, args.result, console, proceed)
             }
             (RexompTabStatus::Active, None) => {
-                Self::before_ponr(ctx, &rexomp_tab, args.result, console)?
+                let (result, pr) =
+                    Self::check(ctx, &state, &rexomp_tab, args.result, None, console)?;
+                Self::commit(ctx, &state, &rexomp_tab, result)?;
+                Self::after_ponr(ctx, &slug, result, pr, console, proceed)
             }
-            _ => {
+            _ => Err(Failure::new(
+                1,
+                format!("rexompTab {slug} is already wrapped"),
+            )),
+        }
+    }
+
+    /// §7.7: a parent wraps with its active children. Every check of the batch runs first and
+    /// one refusal lists every problem and changes nothing; then each child wraps (cancelled,
+    /// with a generated summary, when it has none), then the parent.
+    fn cascade(
+        ctx: &Ctx<'_>,
+        state: &State,
+        parent: &RexompTab,
+        result: Option<WrapResult>,
+        console: &mut dyn Console,
+        proceed: &mut dyn FnMut(WrapStep) -> bool,
+    ) -> Result<WrapOutcome, Failure> {
+        let generated = Wrap::cascade_summary(&parent.slug);
+        let mut problems = Vec::new();
+        let mut code = 1;
+        let mut batch = Vec::new();
+        for child in state.active_children(&parent.slug) {
+            let committed = child
+                .wrap
+                .as_ref()
+                .filter(|wrap| wrap.committed_at.is_some());
+            if let Some(wrap) = committed {
+                batch.push((child, wrap.result, None, false, true));
+                continue;
+            }
+            let own = state.memory.get(&TabFiles::summary(child));
+            let wanted = own
+                .and_then(|own| Summary::validate(own).ok())
+                .map_or(WrapResult::Cancelled, |own| own.result);
+            let stand_in = own.is_none().then_some(generated.as_str());
+            match Self::check(ctx, state, child, Some(wanted), stand_in, console) {
+                Ok((result, pr)) => batch.push((child, result, pr, own.is_none(), false)),
+                Err(failure) => {
+                    code = code.max(failure.code);
+                    problems.push(format!("{}: {}", child.slug, failure.message));
+                }
+            }
+        }
+        let checked = Self::check(ctx, state, parent, result, None, console);
+        let (result, pr) = match checked {
+            Ok(checked) if problems.is_empty() => checked,
+            outcome => {
+                if let Err(failure) = outcome {
+                    code = code.max(failure.code);
+                    problems.push(format!("{}: {}", parent.slug, failure.message));
+                }
                 return Err(Failure::new(
-                    1,
-                    format!("rexompTab {slug} is already wrapped"),
+                    code,
+                    format!(
+                        "wrap of {} and its children refused; nothing changed, no ping sent:\n{}",
+                        parent.slug,
+                        problems.join("\n")
+                    ),
                 ));
             }
         };
-        Self::after_ponr(ctx, &slug, result, pr, console, proceed)
+
+        let mut failed = Vec::new();
+        for (child, child_result, child_pr, without_summary, resumed) in batch {
+            if without_summary {
+                ctx.queue(Op::MemoryPut {
+                    path: TabFiles::summary(child),
+                    base: None,
+                    content: generated.clone(),
+                })?;
+            }
+            if !resumed {
+                Self::commit(ctx, state, child, child_result)?;
+            }
+            match Self::after_ponr(ctx, &child.slug, child_result, child_pr, console, proceed)? {
+                WrapOutcome::Wrapped => {}
+                WrapOutcome::Partial(steps) => failed.extend(steps),
+                interrupted @ WrapOutcome::Interrupted(_) => return Ok(interrupted),
+            }
+        }
+        Self::commit(ctx, state, parent, result)?;
+        Ok(
+            match Self::after_ponr(ctx, &parent.slug, result, pr, console, proceed)? {
+                WrapOutcome::Wrapped if failed.is_empty() => WrapOutcome::Wrapped,
+                WrapOutcome::Wrapped => WrapOutcome::Partial(failed),
+                WrapOutcome::Partial(steps) => {
+                    failed.extend(steps);
+                    WrapOutcome::Partial(failed)
+                }
+                interrupted @ WrapOutcome::Interrupted(_) => interrupted,
+            },
+        )
     }
 
-    /// §8.2: every check, then the point of no return. Returns the result and gh's PR, if known.
-    fn before_ponr(
+    /// §8.2: every check, changing nothing. `summary` stands in for the stored one (a cascade's
+    /// generated summary). Returns the result and gh's PR, if known.
+    fn check(
         ctx: &Ctx<'_>,
+        state: &State,
         rexomp_tab: &RexompTab,
         result: Option<WrapResult>,
+        summary: Option<&str>,
         console: &mut dyn Console,
     ) -> Result<(WrapResult, Option<Pr>), Failure> {
         let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
-        let slug = &rexomp_tab.slug;
         let stored = rexomp_tab.wrap.as_ref().map(|wrap| wrap.result);
         let result = result.or(stored).ok_or_else(|| {
             refuse(WrapRefusal::new(
@@ -117,9 +210,8 @@ impl WrapCommand {
             ))
         })?;
 
-        let summary_path = format!("summaries/{slug}.md");
-        let state = ctx.state()?;
-        let Some(text) = state.memory.get(&summary_path) else {
+        let summary_path = TabFiles::summary(rexomp_tab);
+        let Some(text) = summary.or(state.memory.get(&summary_path).map(String::as_str)) else {
             return Err(refuse(WrapRefusal::new(
                 "summary",
                 1,
@@ -128,28 +220,33 @@ impl WrapCommand {
                 ),
             )));
         };
-        let summary = Summary::validate(text).map_err(|errors| {
+        let parsed = Summary::validate(text).map_err(|errors| {
             refuse(WrapRefusal::new(
                 "summary",
                 1,
                 format!("{summary_path}: {}", errors.join("; ")),
             ))
         })?;
-        if summary.result != result {
+        if parsed.result != result {
             return Err(refuse(WrapRefusal::new(
                 "summary",
                 1,
                 format!(
                     "{summary_path} says Result: {}, not {result}",
-                    summary.result
+                    parsed.result
                 ),
             )));
         }
-        if summary.omp_session.is_none() {
+        if summary.is_none() && parsed.omp_session.is_none() {
             console.warn(&format!(
                 "rexomp: {summary_path} has no `omp session:` line"
             ));
         }
+        let children: Vec<&str> = state
+            .children(&rexomp_tab.slug)
+            .map(|child| child.slug.as_str())
+            .collect();
+        Wrap::check_children_cited(text, &children).map_err(refuse)?;
 
         let pr: PortResult<Option<Pr>> = if result == WrapResult::Success {
             ctx.gh.pr_for_branch(&ctx.root, &rexomp_tab.branch)
@@ -217,9 +314,18 @@ impl WrapCommand {
                 format!("wrap refused by {plugin}: {reason}{guide}; nothing changed, no ping sent"),
             ));
         }
+        Ok((result, pr.ok().flatten()))
+    }
 
+    /// The point of no return: the result stored, the child panes closed, the wrap committed.
+    fn commit(
+        ctx: &Ctx<'_>,
+        state: &State,
+        rexomp_tab: &RexompTab,
+        result: WrapResult,
+    ) -> Result<(), Failure> {
         ctx.queue(Op::WrapStarted {
-            slug: slug.clone(),
+            slug: rexomp_tab.slug.clone(),
             result,
             at: ctx.now(),
         })?;
@@ -231,11 +337,11 @@ impl WrapCommand {
             let _ = ctx.rex.block_close(&pane.block);
         }
         ctx.queue(Op::WrapCommitted {
-            slug: slug.clone(),
+            slug: rexomp_tab.slug.clone(),
             result,
             at: ctx.now(),
         })?;
-        Ok((result, pr.ok().flatten()))
+        Ok(())
     }
 
     fn after_ponr(
@@ -343,7 +449,7 @@ impl WrapCommand {
                         pane_id: pane.pane_id.clone(),
                     })?;
                 }
-                let brief = format!("briefs/{slug}.md");
+                let brief = TabFiles::brief(rexomp_tab);
                 let archived = format!("summaries/archive/{slug}.brief.md");
                 if state.memory.contains_key(&brief) && !state.memory.contains_key(&archived) {
                     ctx.queue(Op::MemoryMoved {
@@ -370,6 +476,7 @@ impl WrapCommand {
                         &rexomp_tab.title,
                         result,
                         pr.map(|pr| pr.number),
+                        &TabFiles::summary(rexomp_tab),
                     ),
                 })?;
             }
@@ -433,7 +540,8 @@ impl WrapCommand {
     }
 
     /// The wrap ping (§6.4): a create-only inbox message with an id fixed by the wrap, so a
-    /// resumed run never posts it twice, even after a master claimed it.
+    /// resumed run never posts it twice, even after its reader claimed it. A child's goes to its
+    /// parent's inbox (§7.7), also during its parent's cascade: one more message to a closing tab.
     fn ping(
         ctx: &Ctx<'_>,
         rexomp_tab: &RexompTab,
@@ -455,9 +563,9 @@ impl WrapCommand {
                 "{} wrapped ({result}): [{}] {}",
                 rexomp_tab.slug, rexomp_tab.kind, rexomp_tab.title
             ),
-            reference: Some(format!("summaries/{}.md", rexomp_tab.slug)),
+            reference: Some(TabFiles::summary(rexomp_tab)),
         };
-        Inbox::post(ctx.dir, &message)?;
+        Inbox::post_to(ctx.dir, &TabFiles::ping_target(rexomp_tab), &message)?;
         Ok(())
     }
 }
