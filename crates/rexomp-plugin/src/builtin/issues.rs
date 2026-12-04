@@ -31,6 +31,7 @@ const GH_DEADLINE: Duration = Duration::from_secs(15);
 struct NotionSource {
     database: String,
     filter: Value,
+    fields: Vec<String>,
 }
 
 pub struct Issues {
@@ -55,6 +56,12 @@ impl Issues {
                     NotionSource {
                         database: table["database"].as_str()?.to_owned(),
                         filter: table["filter"].clone(),
+                        fields: table["fields"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|name| name.as_str().map(str::to_owned))
+                            .collect(),
                     },
                 ))
             })
@@ -125,13 +132,26 @@ impl Issues {
                 response["message"].as_str().unwrap_or("request failed")
             ));
         }
-        let items: Vec<Value> = response["results"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|page| to_notion_record(page, now))
+        let pages: &[Value] = response["results"].as_array().map_or(&[], Vec::as_slice);
+        let items: Vec<Value> = pages
+            .iter()
+            .map(|page| to_notion_record(page, &source.fields, now))
             .collect();
-        Ok(json!({ "shape": "records", "items": items }))
+        let unknown: Vec<&String> = source
+            .fields
+            .iter()
+            .filter(|name| {
+                !pages.is_empty()
+                    && pages
+                        .iter()
+                        .all(|page| page["properties"].get(name.as_str()).is_none())
+            })
+            .collect();
+        Ok(if unknown.is_empty() {
+            json!({ "shape": "records", "items": items })
+        } else {
+            json!({ "shape": "records", "items": items, "meta": { "unknown_fields": unknown } })
+        })
     }
 
     fn fetch_github(&self, runner: &dyn Runner, now: Timestamp) -> Result<Value, String> {
@@ -277,7 +297,7 @@ fn to_off() -> Value {
     json!({ "shape": "records", "items": [], "meta": { "off": true } })
 }
 
-fn to_notion_record(page: &Value, now: Timestamp) -> Value {
+fn to_notion_record(page: &Value, fields: &[String], now: Timestamp) -> Value {
     let properties: Vec<&Value> = page["properties"]
         .as_object()
         .into_iter()
@@ -302,13 +322,35 @@ fn to_notion_record(page: &Value, now: Timestamp) -> Value {
                 _ => number.to_string(),
             })
         });
-    to_compact(json!({
+    let record = to_compact(json!({
         "title": if title.trim().is_empty() { "Untitled" } else { title.trim() },
         "url": page["url"],
         "id": reference.as_deref().map(str::to_lowercase),
         "ref": reference,
         "days": to_days(&page["created_time"], now),
-    }))
+    }));
+    match record {
+        Value::Object(base) => Value::Object(
+            base.into_iter()
+                .chain(fields.iter().map(|name| {
+                    (
+                        name.to_lowercase(),
+                        get_option_name(&page["properties"][name]),
+                    )
+                }))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn get_option_name(property: &Value) -> Value {
+    ["select", "status"]
+        .into_iter()
+        .find(|kind| property["type"] == *kind)
+        .and_then(|kind| property[kind]["name"].as_str())
+        .filter(|name| !name.is_empty())
+        .map_or(Value::Null, |name| json!(name))
 }
 
 fn to_days(created: &Value, now: Timestamp) -> Option<i64> {
@@ -444,6 +486,36 @@ mod tests {
             issues.fetch_notion(&runner, "stories", Some("t"), get_now()),
             Err("notion: API token is invalid.".to_owned())
         );
+    }
+
+    #[test]
+    fn configured_fields_become_row_fields_and_unknown_ones_are_listed() {
+        let issues = build_issues(json!({ "notion": {
+            "stories": { "database": "db1", "fields": ["Lifecycle", "Status", "Nope"] },
+        } }));
+        let runner = scripted(|_| {
+            json!({ "object": "list", "results": [
+                { "url": "https://notion.so/a", "properties": {
+                    "Lifecycle": { "type": "select", "select": { "name": "⏳ Fixed next deploy" } },
+                    "Status": { "type": "status", "status": { "name": "In progress" } },
+                } },
+                { "url": "https://notion.so/b", "properties": {
+                    "Lifecycle": { "type": "select", "select": null },
+                } },
+            ] })
+            .to_string()
+        });
+        let value = issues
+            .fetch_notion(&runner, "stories", Some("t"), get_now())
+            .unwrap();
+        assert_eq!(
+            value["items"],
+            json!([
+                { "title": "Untitled", "url": "https://notion.so/a", "lifecycle": "⏳ Fixed next deploy", "status": "In progress", "nope": null },
+                { "title": "Untitled", "url": "https://notion.so/b", "lifecycle": null, "status": null, "nope": null },
+            ])
+        );
+        assert_eq!(value["meta"]["unknown_fields"], json!(["Nope"]));
     }
 
     #[test]
