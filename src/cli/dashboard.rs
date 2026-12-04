@@ -15,7 +15,7 @@ use clap::Subcommand;
 use rexomp_client::health::CoreHealth;
 use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::init::InitFiles;
-use rexomp_client::lifecycle::{Console, Failure};
+use rexomp_client::lifecycle::{Console, Failure, TabFiles};
 use rexomp_client::pane::PaneSpec;
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
@@ -34,7 +34,7 @@ use rexomp_proto::rpc::{ClientHello, PluginInvalidate, notification, topic};
 use rexomp_rex::RexCli;
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::files::{DOCS, FileStamp, StateFiles};
-use rexomp_store::inbox::Inbox;
+use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
 use rexomp_tui::button::{self, Look};
@@ -1152,6 +1152,14 @@ pub(super) fn agent_context(session: &Session) -> String {
     Self_::agent_context(session)
 }
 
+/// What `rexomp_tabs.active` shows of a rexompTab's agent.
+struct TabActivity {
+    status: &'static str,
+    group: &'static str,
+    activity: String,
+    closed: bool,
+}
+
 /// Built-in sources and action effects for a band.
 struct DashHost {
     dir: StateDir,
@@ -1467,7 +1475,7 @@ impl DashHost {
     }
 
     /// Built-in sources derived from the state, fetched again on `state.changed`.
-    const STATE_SOURCES: [&str; 11] = [
+    const STATE_SOURCES: [&str; 12] = [
         "builtin:rexomp_tabs.active",
         "builtin:rexomp_tabs.worktrees",
         "builtin:rexomp_tabs.done_week",
@@ -1475,6 +1483,7 @@ impl DashHost {
         "builtin:triggers",
         "builtin:rexomp_tab.task",
         "builtin:rexomp_tab.tasks",
+        "builtin:rexomp_tab.children",
         "builtin:memory.index",
         "builtin:memory.open_questions",
         "builtin:memory.recent",
@@ -1727,59 +1736,23 @@ impl DashHost {
         Ok(Self::records(items))
     }
 
-    /// The active rexompTabs, each with its `rexomp_tabs.active` row.
+    /// The active rexompTabs by creation, each child right after its parent, each with its
+    /// `rexomp_tabs.active` row.
     fn active_rows<'s>(&self, state: &'s State) -> Vec<(&'s RexompTab, Value)> {
         let prs = self.prs();
-        let status = self.agent_status();
+        let agents = self.agent_status();
         let now = SystemClock.millis();
-        state
+        let mut rows: Vec<(&RexompTab, Value)> = state
             .rexomp_tabs
             .iter()
             .filter(|w| w.status != RexompTabStatus::Wrapped)
             .map(|w| {
                 let block = w.block.clone().unwrap_or_default();
-                let report = &status["reports"][&block];
-                let rex = status["statuses"][&block]["record"]["state"].as_str().unwrap_or_default().to_owned();
-                let init_state = self.read_init_state(&w.slug);
-                let agent = report["state"].as_str().unwrap_or_default();
-                let waiting = agent == "waiting" || rex == "blocked" || rex == "question";
-                let removing = w.wrap.is_some();
-                let closed = w.tab.as_deref() == Some("closed") || w.block.is_none();
-                let status = if removing {
-                    "removing"
-                } else if let Some(init) = init_state {
-                    init
-                } else if waiting {
-                    "waiting"
-                } else if agent == "working" || rex == "working" {
-                    "working"
-                } else {
-                    "idle"
-                };
-                // rexomp 0.15's groups: Working, Waiting, Finished, Open, No tab, Removing.
-                let group = if removing {
-                    "Removing"
-                } else if closed {
-                    "No tab"
-                } else if status == "waiting" {
-                    "Waiting"
-                } else if status == "working" || status == "init" {
-                    "Working"
-                } else if agent == "idle" {
-                    "Finished"
-                } else {
-                    "Open"
-                };
-                let activity = if removing {
-                    "removing…".to_owned()
-                } else if status == "waiting" {
-                    "Waits for your answer".to_owned()
-                } else {
-                    report["activity"].as_str().filter(|a| !a.is_empty()).unwrap_or(if agent == "idle" { "Idle" } else { "" }).to_owned()
-                };
+                let report = &agents["reports"][&block];
+                let TabActivity { status, group, activity, closed } = self.activity(w, &agents);
                 (w, json!({
-                    "slug": w.slug, "name": Self::name(w), "type": w.kind, "title": w.title, "branch": w.branch,
-                    "status": status, "group": group, "dot": "●",
+                    "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.branch,
+                    "parent": w.parent, "status": status, "group": group, "dot": "●",
                     "pr_state": Self::pr_state(&prs, &w.branch),
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
@@ -1787,12 +1760,108 @@ impl DashHost {
                         report["transcript"].as_str().or(w.omp_session_file.as_deref()).and_then(|path| self.transcript_model(path))
                     }),
                     "activity": activity,
-                    "rexomp_tab": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
+                    "rexomp_tab": Self::jump_target(w),
                     "block": block,
                     "created_at": w.created_at,
                 }))
             })
-            .collect()
+            .collect();
+        rows.sort_by_key(|(w, _)| w.created_at);
+        Self::nest(rows)
+    }
+
+    /// A rexompTab's status, its group on the master dashboard and what its agent does.
+    fn activity(&self, w: &RexompTab, agents: &Value) -> TabActivity {
+        let block = w.block.as_deref().unwrap_or_default();
+        let report = &agents["reports"][block];
+        let rex = agents["statuses"][block]["record"]["state"]
+            .as_str()
+            .unwrap_or_default();
+        let agent = report["state"].as_str().unwrap_or_default();
+        let waiting = agent == "waiting" || rex == "blocked" || rex == "question";
+        let removing = w.wrap.is_some();
+        let closed = Self::tab_closed(w);
+        let status = if removing {
+            "removing"
+        } else if let Some(init) = self.read_init_state(&w.slug) {
+            init
+        } else if waiting {
+            "waiting"
+        } else if agent == "working" || rex == "working" {
+            "working"
+        } else {
+            "idle"
+        };
+        // rexomp 0.15's groups: Working, Waiting, Finished, Open, No tab, Removing.
+        let group = if removing {
+            "Removing"
+        } else if closed {
+            "No tab"
+        } else if status == "waiting" {
+            "Waiting"
+        } else if status == "working" || status == "init" {
+            "Working"
+        } else if agent == "idle" {
+            "Finished"
+        } else {
+            "Open"
+        };
+        let activity = if removing {
+            "removing…".to_owned()
+        } else if status == "waiting" {
+            "Waits for your answer".to_owned()
+        } else {
+            report["activity"]
+                .as_str()
+                .filter(|a| !a.is_empty())
+                .unwrap_or(if agent == "idle" { "Idle" } else { "" })
+                .to_owned()
+        };
+        TabActivity {
+            status,
+            group,
+            activity,
+            closed,
+        }
+    }
+
+    /// Each child row right after its parent's when the list holds the parent, in the parent's
+    /// group so grouping keeps them together; the other rows keep their order.
+    fn nest(rows: Vec<(&RexompTab, Value)>) -> Vec<(&RexompTab, Value)> {
+        let listed: std::collections::HashSet<&str> =
+            rows.iter().map(|(w, _)| w.slug.as_str()).collect();
+        let (mut children, top): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(w, _)| {
+            w.parent
+                .as_deref()
+                .is_some_and(|parent| listed.contains(parent))
+        });
+        let mut nested = Vec::with_capacity(top.len() + children.len());
+        for (parent, row) in top {
+            let group = row.get("group").cloned();
+            nested.push((parent, row));
+            for (child, mut row) in children.extract_if(.., |(w, _)| {
+                w.parent.as_deref() == Some(parent.slug.as_str())
+            }) {
+                if let (Some(group), Some(fields)) = (&group, row.as_object_mut()) {
+                    fields.insert("group".to_owned(), group.clone());
+                }
+                nested.push((child, row));
+            }
+        }
+        nested
+    }
+
+    /// The `session|window` a row's jump selects.
+    fn jump_target(w: &RexompTab) -> String {
+        format!(
+            "{}|{}",
+            w.rex_session.as_deref().unwrap_or_default(),
+            w.window.as_deref().unwrap_or_default()
+        )
+    }
+
+    fn tab_closed(w: &RexompTab) -> bool {
+        w.tab.as_deref() == Some("closed") || w.block.is_none()
     }
 
     fn rexomp_tabs_worktrees(&self) -> Result<SourceData, String> {
@@ -1871,25 +1940,27 @@ impl DashHost {
         let state = self.state()?;
         let prs = self.prs();
         let monday = Self::week_start();
-        let items = state
+        let mut rows: Vec<(&RexompTab, Value)> = state
             .rexomp_tabs
             .iter()
             .filter(|w| w.status == RexompTabStatus::Wrapped && w.wrapped_at.is_some_and(|at| at >= monday))
             .map(|w| {
                 let wrapped = w.wrapped_at.unwrap_or(w.created_at);
-                json!({
-                    "slug": w.slug, "name": Self::name(w), "type": w.kind, "title": w.title, "branch": w.branch,
-                    "status": "wrapped", "dot": "●", "pr_state": Self::pr_state(&prs, &w.branch),
+                (w, json!({
+                    "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.branch,
+                    "parent": w.parent, "status": "wrapped", "dot": "●", "pr_state": Self::pr_state(&prs, &w.branch),
                     // Wrap closes the tab.
                     "tab": "closed",
                     "result": w.result.clone(),
                     "age": wrapped.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| w.omp_session_file.as_deref().and_then(|path| self.transcript_model(path))),
                     "wrapped_at": wrapped,
-                    "rexomp_tab": format!("{}|{}", w.rex_session.clone().unwrap_or_default(), w.window.clone().unwrap_or_default()),
-                })
+                    "rexomp_tab": Self::jump_target(w),
+                }))
             })
             .collect();
+        rows.sort_by_key(|(w, _)| std::cmp::Reverse(w.wrapped_at));
+        let items = Self::nest(rows).into_iter().map(|(_, row)| row).collect();
         Ok(Self::records(items))
     }
 
@@ -1923,6 +1994,110 @@ impl DashHost {
         } else {
             format!("[{}] {}", rexomp_tab.kind, rexomp_tab.title)
         }
+    }
+
+    /// The name in the master's lists: a child's is `↳ [Type] Title`.
+    fn listed_name(rexomp_tab: &RexompTab) -> String {
+        match rexomp_tab.parent {
+            Some(_) => format!("↳ {}", Self::name(rexomp_tab)),
+            None => Self::name(rexomp_tab),
+        }
+    }
+
+    /// The rexompTab's children, active and wrapped this week, with their last report.
+    fn rexomp_tab_children(&self) -> Result<SourceData, String> {
+        let slug = self
+            .slug
+            .as_deref()
+            .ok_or("no rexompTab: run the Work pane with --slug")?;
+        let state = self.state()?;
+        let monday = Self::week_start();
+        let children: Vec<&RexompTab> = state
+            .children(slug)
+            .filter(|w| {
+                w.status != RexompTabStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= monday)
+            })
+            .collect();
+        if children.is_empty() {
+            return Ok(SourceData::default());
+        }
+        let prs = self.prs();
+        let agents = self.agent_status();
+        let slugs: Vec<&str> = children.iter().map(|w| w.slug.as_str()).collect();
+        let mut reports = InboxTarget::Tab(slug.to_owned())
+            .root(&self.dir)
+            .map(|root| Self::last_reports(&root, &slugs))
+            .unwrap_or_default();
+        let items = children
+            .iter()
+            .map(|w| {
+                let (status, closed) = if w.status == RexompTabStatus::Wrapped {
+                    ("wrapped", true)
+                } else {
+                    let activity = self.activity(w, &agents);
+                    (activity.status, activity.closed)
+                };
+                json!({
+                    "slug": w.slug, "name": Self::name(w), "branch": w.branch,
+                    "pr": prs.get(&w.branch).and_then(|pr| pr.split_whitespace().next()),
+                    "pr_state": Self::pr_state(&prs, &w.branch),
+                    "status": status, "dot": "●", "report": reports.remove(&w.slug),
+                    "tab": if closed { "closed" } else { "open" },
+                    "rexomp_tab": Self::jump_target(w),
+                    "created_at": w.created_at,
+                })
+            })
+            .collect();
+        Ok(Self::records(items))
+    }
+
+    /// Inbox messages read at most per fetch to find the children's last reports.
+    const REPORT_SCAN: usize = 200;
+
+    /// The newest `report` of each child in its parent's inbox (`new`, `claimed`, `held`, `done`),
+    /// on one line: the newest messages first, until every child has one.
+    fn last_reports(root: &Path, children: &[&str]) -> HashMap<String, String> {
+        let owners = ["claimed", "held"].into_iter().flat_map(|kind| {
+            fs::read_dir(root.join(kind))
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        });
+        let mut files: Vec<PathBuf> = [root.join("new"), root.join("done")]
+            .into_iter()
+            .chain(owners)
+            .flat_map(|dir| {
+                fs::read_dir(dir)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            })
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .collect();
+        // Message ids are time-ordered.
+        files.sort_unstable_by(|a, b| b.file_name().cmp(&a.file_name()));
+        let mut reports = HashMap::new();
+        for path in files.iter().take(Self::REPORT_SCAN) {
+            if reports.len() == children.len() {
+                break;
+            }
+            let Some(message) = fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<InboxMessage>(&text).ok())
+            else {
+                continue;
+            };
+            if message.kind == MessageKind::Report && children.contains(&message.from.as_str()) {
+                reports.entry(message.from).or_insert_with(|| {
+                    message
+                        .text
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                });
+            }
+        }
+        reports
     }
 
     /// Pings a master holds for its next message (`inbox/held/<block>/`, `inbox.on_open`).
@@ -1961,7 +2136,7 @@ impl DashHost {
         let brief = self
             .full_state()?
             .memory
-            .get(&format!("briefs/{}.md", rexomp_tab.slug))
+            .get(&TabFiles::brief(&rexomp_tab))
             .cloned()
             .unwrap_or_default();
         let task = brief
@@ -1978,12 +2153,20 @@ impl DashHost {
             ),
             Err(_) => ("Set editor.command".to_owned(), "editor".to_owned(), false),
         };
+        let state = self.state()?;
+        let parent = rexomp_tab
+            .parent
+            .as_deref()
+            .and_then(|slug| state.rexomp_tabs.iter().find(|w| w.slug == slug));
         let mut data = Self::meta(json!({
             "kind": format!("[{}]", rexomp_tab.kind), "title": rexomp_tab.title, "branch": rexomp_tab.branch,
             "slug": rexomp_tab.slug, "block": rexomp_tab.block, "worktree": rexomp_tab.worktree,
             "base": rexomp_tab.base, "editor_label": editor_label, "editor_kind": editor_kind,
             "editor_ready": editor_ready, "editor_problem": self.editor.as_ref().err(),
             "init_failed": self.read_init_state(&rexomp_tab.slug) == Some("init_failed"),
+            "parent": rexomp_tab.parent,
+            "parent_tab": parent.map(Self::jump_target),
+            "parent_open": parent.is_some_and(|w| w.status != RexompTabStatus::Wrapped && !Self::tab_closed(w)),
         }));
         if !task.is_empty() {
             data.items.push(
@@ -2645,6 +2828,7 @@ impl Host for DashHost {
             "rexomp_tab.tasks" => self.worktree_tasks(),
             "rexomp_tab.upstream" => self.upstream(),
             "rexomp_tab.screenshots" => self.screenshots(),
+            "rexomp_tab.children" => self.rexomp_tab_children(),
             other => Err(format!("unknown built-in source {other}")),
         }
     }
@@ -3328,5 +3512,74 @@ mod tests {
                 .items
                 .is_empty()
         );
+    }
+
+    fn tab(slug: &str, parent: Option<&str>) -> rexomp_domain::state::RexompTab {
+        serde_json::from_value(serde_json::json!({
+            "slug": slug, "type": "Fix", "title": slug, "branch": slug, "base": "origin/main",
+            "worktree": format!("/w/{slug}"), "location_policy": "sibling", "status": "active",
+            "created_at": 1, "parent": parent,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn children_follow_their_parent_in_its_group_and_an_orphan_keeps_its_place() {
+        let (a, b) = (tab("a", None), tab("b", None));
+        let (b1, b2, orphan) = (
+            tab("b1", Some("b")),
+            tab("b2", Some("b")),
+            tab("x1", Some("x")),
+        );
+        fn row<'a>(
+            w: &'a rexomp_domain::state::RexompTab,
+            group: &str,
+        ) -> (&'a rexomp_domain::state::RexompTab, serde_json::Value) {
+            (w, serde_json::json!({"slug": w.slug, "group": group}))
+        }
+        let nested = DashHost::nest(vec![
+            row(&b2, "Waiting"),
+            row(&a, "Working"),
+            row(&orphan, "Open"),
+            row(&b, "Finished"),
+            row(&b1, "Working"),
+        ]);
+        let seen: Vec<(&str, &str)> = nested
+            .iter()
+            .map(|(w, row)| (w.slug.as_str(), row["group"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("a", "Working"),
+                ("x1", "Open"),
+                ("b", "Finished"),
+                ("b2", "Finished"),
+                ("b1", "Finished"),
+            ]
+        );
+        assert_eq!(DashHost::listed_name(&b1), "↳ [Fix] b1");
+        assert_eq!(DashHost::listed_name(&b), "[Fix] b");
+    }
+
+    #[test]
+    fn a_child_s_last_report_is_its_newest_one_in_any_inbox_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let post = |dir: &str, id: &str, kind: &str, from: &str, text: &str| {
+            let dir = root.join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let message = serde_json::json!({"id": id, "kind": kind, "from": from, "text": text});
+            std::fs::write(dir.join(format!("{id}.json")), message.to_string()).unwrap();
+        };
+        post("done", "01A", "report", "c1", "PR #8 opened");
+        post("done", "01B", "report", "c2", "blocked on\n  the API");
+        post("held/block-1", "01C", "report", "c1", "PR #8 merged");
+        post("new", "01D", "wrap", "c1", "wrapped");
+        post("new", "01E", "report", "other", "not a child");
+        let reports = DashHost::last_reports(root, &["c1", "c2", "c3"]);
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports["c1"], "PR #8 merged");
+        assert_eq!(reports["c2"], "blocked on the API");
     }
 }

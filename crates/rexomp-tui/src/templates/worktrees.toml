@@ -4,7 +4,6 @@ widget = "table"
 source = "builtin:rexomp_tabs.worktrees"
 border = "cyan"
 title_style = "bold light-magenta"
-sort = [{ field = "created_at", order = "asc" }]
 group_by = "group"
 groups = ["Working", "Waiting", "Finished", "Open", "No tab", "Removing"]
 row_action = [
@@ -13,7 +12,7 @@ row_action = [
 ]
 height = { min = 4, max = "rows", priority = 3 }
 columns = [
-  { field = "branch", style = { by = "status", map = { removing = "dark-gray" }, default = "light-green" }, parts = [{ text = "  {branch}", style = "bold" }, { text = "{task| · }", style = "dark-gray" }, { text = "{task}", style = "light-yellow" }], flex = 1, max = "content", protect = 20, min = 8 },
+  { field = "branch", style = { by = "status", map = { removing = "dark-gray" }, default = "light-green" }, parts = [{ text = "  {parent|↳ }{branch}", style = "bold" }, { text = "{task| · }", style = "dark-gray" }, { text = "{task}", style = "light-yellow" }], flex = 1, max = "content", protect = 20, min = 8 },
   { field = "files", parts = [{ text = "{files| {files}}", style = "dark-gray" }, { text = "{files| +{added}}", style = "green dim" }, { text = "{files| -{deleted}}", style = "red dim" }], drop = 2 },
 ]
 buttons = [

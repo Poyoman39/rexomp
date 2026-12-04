@@ -36,7 +36,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/worktrees.toml"),
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
-        revision: 1,
+        revision: 2,
         overview: false,
         sample: include_str!("templates/worktrees.json"),
     },
@@ -307,6 +307,10 @@ mod tests {
             row("fix/login-redirect").contains("4 files +120 -18"),
             "{text}"
         );
+        assert!(
+            row("fix/login-cookie").contains("  ↳ fix/login-cookie"),
+            "{text}"
+        );
     }
 
     fn build_preview(name: &str) -> Dashboard {
@@ -399,7 +403,7 @@ mod tests {
         assert!(screen.contains("Open tab t"), "{screen}");
         assert!(!screen.contains("Respawn"), "{screen}");
         assert_eq!(dash.key("t"), Some(Request::Jump("rexomp|2".to_owned())));
-        (0..4).for_each(|_| {
+        (0..5).for_each(|_| {
             dash.key("Down");
             render_screen(&mut dash);
         });
@@ -448,8 +452,8 @@ mod tests {
                 .map(|template| template.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(&[("issues", 0), ("worktrees", 1)]), ["issues"]);
+        assert_eq!(names(&[("issues", 0), ("worktrees", 2)]), ["issues"]);
         assert_eq!(names(&[("issues", 2)]), ["worktrees"]);
-        assert!(names(&[("issues", 2), ("worktrees", 1), ("actions", 0)]).is_empty());
+        assert!(names(&[("issues", 2), ("worktrees", 2), ("actions", 0)]).is_empty());
     }
 }

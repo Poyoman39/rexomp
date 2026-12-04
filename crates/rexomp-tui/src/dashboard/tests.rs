@@ -438,6 +438,113 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
 }
 
 #[test]
+fn a_parent_lists_its_children_above_the_work_and_c_digits_jump_without_taking_the_pins() {
+    let mut dash = work_pane();
+    dash.set_data(
+        "builtin:rexomp_tab.children",
+        records(json!([
+            {"slug": "login-cookie", "name": "[Fix] Login cookie", "branch": "fix/login-cookie", "pr": "#8",
+             "pr_state": "OPEN", "status": "working", "dot": "●", "report": "PR #8 opened",
+             "tab": "open", "rexomp_tab": "session:s|window:5", "created_at": 1},
+            {"slug": "login-copy", "name": "[Fix] Login copy", "branch": "fix/login-copy", "pr": null,
+             "pr_state": null, "status": "wrapped", "dot": "●", "report": null,
+             "tab": "closed", "rexomp_tab": "session:s|", "created_at": 2},
+        ])),
+    );
+    let screen = render(&mut dash, 100, 34);
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("Children · c1-c9 jump ─"))
+        .unwrap();
+    assert_eq!(
+        lines[at + 1..=at + 3]
+            .iter()
+            .map(|l| l.trim_end())
+            .collect::<Vec<_>>(),
+        [
+            "      child              branch           pr  state status  last report",
+            " c1 ● [Fix] Login cookie fix/login-cookie #8  open  working PR #8 opened",
+            "    ● [Fix] Login copy   fix/login-copy       -     wrapped",
+        ],
+        "{screen}"
+    );
+    assert!(lines[at + 4].starts_with("Work ─"), "{screen}");
+    assert_eq!(dash.key("c"), None);
+    assert_eq!(
+        dash.key("1"),
+        Some(Request::Jump("session:s|window:5".to_owned()))
+    );
+    // A wrapped child has no tab: no key, and the pinned task keeps 1.
+    assert_eq!(dash.key("c"), None);
+    assert_eq!(dash.key("2"), None);
+    assert!(matches!(dash.key("1"), Some(Request::Run { .. })));
+    let narrow = render(&mut dash, 50, 34);
+    assert!(narrow.contains(" c1 ● [Fix] Login cookie"), "{narrow}");
+
+    dash.set_data("builtin:rexomp_tab.children", records(json!([])));
+    let screen = render(&mut dash, 100, 34);
+    assert!(!screen.contains("Children"), "{screen}");
+}
+
+#[test]
+fn a_child_shows_its_parent_and_u_jumps_to_its_tab() {
+    let mut dash = work_pane();
+    render(&mut dash, 80, 30);
+    assert_eq!(dash.key("u"), None);
+    dash.set_data(
+        "builtin:rexomp_tab.task",
+        serde_json::from_value(json!({"items": [{"line": "Keep the cookie."}],
+            "meta": {"kind": "[Fix]", "title": "Login cookie", "branch": "fix/login-cookie", "slug": "login-cookie",
+                "block": "block:c", "worktree": "/w/login-cookie", "base": "origin/main",
+                "editor_label": "Open in Zed", "editor_kind": "editor", "editor_ready": true,
+                "parent": "fix-login", "parent_tab": "session:s|window:1", "parent_open": true}}))
+        .unwrap(),
+    );
+    let screen = render(&mut dash, 100, 30);
+    assert!(
+        screen
+            .lines()
+            .next()
+            .unwrap()
+            .trim_end()
+            .ends_with(" · ↑ parent fix-login"),
+        "{screen}"
+    );
+    assert!(screen.contains("↑ fix-login u"), "{screen}");
+    assert_eq!(
+        dash.key("u"),
+        Some(Request::Jump("session:s|window:1".to_owned()))
+    );
+}
+
+#[test]
+fn the_master_keeps_a_child_right_after_its_parent_as_the_source_orders_them() {
+    let mut dash = master();
+    dash.set_data(
+        "builtin:rexomp_tabs.active",
+        records(json!([
+            {"slug": "add-export", "name": "add-export", "status": "working", "group": "Working", "dot": "●",
+             "tab": "open", "age": 60, "rexomp_tab": "session:s|window:2", "created_at": 2},
+            {"slug": "export-csv", "name": "↳ export-csv", "parent": "add-export", "status": "idle",
+             "group": "Working", "dot": "●", "tab": "open", "age": 30, "rexomp_tab": "session:s|window:3",
+             "created_at": 3},
+            {"slug": "fix-login", "name": "fix-login", "status": "working", "group": "Working", "dot": "●",
+             "tab": "open", "age": 90, "rexomp_tab": "session:s|window:1", "created_at": 1},
+        ])),
+    );
+    let screen = render(&mut dash, 80, 22);
+    let names: Vec<&str> = screen
+        .lines()
+        .filter_map(|l| l.split('●').nth(1))
+        .map(|rest| rest.split_whitespace().next().unwrap_or_default())
+        .take(3)
+        .collect();
+    assert!(screen.contains("2 ● ↳ export-csv"), "{screen}");
+    assert_eq!(names, ["add-export", "↳", "fix-login"], "{screen}");
+}
+
+#[test]
 fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
     let mut dash = work_pane();
     let wrap = Request::SendToAgent {

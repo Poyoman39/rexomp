@@ -37,8 +37,8 @@ columns = [
 [panels.active]
 title = "¹ active"
 widget = "table"
+# In the source's order: by creation, each child rexompTab (↳) right after its parent.
 source = "builtin:rexomp_tabs.active"
-sort = [{ field = "created_at", order = "asc" }]
 group_by = "group"
 groups = ["Working", "Waiting", "Finished", "Open", "No tab", "Removing"]
 number_rows = true
@@ -81,8 +81,8 @@ buttons = [
 [panels.done]
 title = "² done · this week"
 widget = "table"
+# Last wrapped first, each child (↳) right after its parent.
 source = "builtin:rexomp_tabs.done_week"
-sort = [{ field = "wrapped_at", order = "desc" }]
 number_rows = true
 row_keys = "digits"
 height = { min = 1, max = "rows", priority = 2 }
@@ -138,11 +138,12 @@ left = [
   { text = "{source:rexomp_tab.upstream/meta.upstream| → {source:rexomp_tab.upstream/meta.upstream} ↑{source:rexomp_tab.upstream/meta.ahead} ↓{source:rexomp_tab.upstream/meta.behind}| · no upstream}", style = "default" },
   { text = "{source:git.commits/meta.behind| · ↓{source:git.commits/meta.behind}}", style = "bold yellow" },
   { text = "{source:rexomp_tab.pr/meta.summary| · {source:rexomp_tab.pr/meta.summary}}", style = "cyan" },
+  { text = "{source:rexomp_tab.task/meta.parent| · ↑ parent {source:rexomp_tab.task/meta.parent}}", style = "magenta" },
 ]
 
 [[views.rexomp_tab.layouts]]
 when = "true"
-root = { col = ["work_buttons", "work"] }
+root = { col = ["work_buttons", "children", "work"] }
 
 # Buttons above the sections: the editor, the PR, Rebase when the base moved on, then the pinned tasks.
 [panels.work_buttons]
@@ -156,6 +157,8 @@ buttons = [
   { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
   { key = "v", label = "Review", kind = "pr", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}"] },
+  # A child rexompTab's jump to its parent's tab.
+  { key = "u", label = "↑ {source:rexomp_tab.task/meta.parent}", kind = "tab", action = "jump", target = "{source:rexomp_tab.task/meta.parent_tab}", when = "{source:rexomp_tab.task/meta.parent_open} == true" },
   { key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
   { key = "i", label = "Reinit", kind = "start", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-reinit", when = "{source:rexomp_tab.task/meta.init_failed} == true", confirm = "Restart this worktree's init? (/rx-reinit)" },
   { key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)" },
@@ -163,6 +166,27 @@ buttons = [
   { key = "d", label = "Delete", kind = "remove", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap cancelled", confirm = "Wrap this rexompTab as cancelled?" },
 ]
 button_items = { source = "builtin:rexomp_tab.tasks", filter = "pin != null", key = "{pin}", label = "{label}", kind = "task", action = "run", command = ["sh", "-c", "{command}"], text = "{label}", pane = true }
+
+# A parent's child rexompTabs (§7.7), active and wrapped this week; c1-c9 jump to a child's tab.
+[panels.children]
+title = "Children · c1-c9 jump"
+widget = "table"
+frame = "rule"
+source = "builtin:rexomp_tab.children"
+hide_when = "empty"
+row_keys = "c"
+row_action = { action = "jump", target = "{rexomp_tab}", when = "tab != 'closed'" }
+height = { min = 3, max = "rows+0", priority = 3 }
+header_row = true
+columns = [
+  { field = "dot", format = "icon", style = { by = "status", map = { working = "green", idle = "blue", waiting = "yellow", init = "magenta", init_failed = "red", removing = "dim", wrapped = "dim" }, default = "blue" } },
+  { field = "name", label = "child", style = "bold", flex = 1, max = "content", protect = 12, min = 6 },
+  { field = "branch", style = "light-green", flex = 1, max = "content", min = 6, drop = 3 },
+  { field = "pr", min = 3, style = "dim", drop = 2 },
+  { field = "pr_state", label = "state", format = "pr_state", min = 5, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
+  { field = "status", min = 6, style = { by = "status", map = { working = "green", waiting = "yellow", wrapped = "dim" } } },
+  { field = "report", label = "last report", style = "dim", flex = 2, hide_below = 12, drop = 1 },
+]
 
 [panels.work]
 title = "Work"

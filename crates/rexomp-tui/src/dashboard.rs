@@ -139,6 +139,8 @@ struct Built {
     keys: Vec<(String, Bound)>,
     row_keys: String,
     number: bool,
+    /// Columns reserved before each row for its key: 3 for digits, 4 for a table's ` c1 `.
+    key_width: u16,
     hidden: bool,
     empty: String,
     overflow: String,
@@ -217,7 +219,8 @@ pub struct Dashboard {
     /// The `/` filter of the filterable panels, and whether keys type into it.
     filter: String,
     typing: bool,
-    pending_d: bool,
+    /// The letter of a lettered row key (`d` of `d1`) typed first.
+    pending: Option<String>,
     /// Keys of disabled buttons: they do nothing rather than fall through to a view key.
     inert: Vec<String>,
     bindings: HashMap<String, Bound>,
@@ -254,7 +257,7 @@ impl Dashboard {
             selectable: Vec::new(),
             filter: String::new(),
             typing: false,
-            pending_d: false,
+            pending: None,
             inert: Vec::new(),
             bindings: HashMap::new(),
             hits: Vec::new(),
@@ -570,7 +573,7 @@ impl Dashboard {
             self.place(root, body, now, &mut placed);
         }
         let mut number = 0usize;
-        let mut d_number = 0usize;
+        let mut lettered = HashMap::new();
         let placed: Vec<(Built, Rect)> = placed
             .into_iter()
             .enumerate()
@@ -580,7 +583,7 @@ impl Dashboard {
             })
             .collect();
         for (built, rect) in &placed {
-            self.draw_panel(built, *rect, buf, &mut number, &mut d_number, now);
+            self.draw_panel(built, *rect, buf, &mut number, &mut lettered, now);
         }
         if let Some(confirm) = &self.confirm {
             self.choices = Self::draw_confirm(&confirm.question, self.look, self.hover, area, buf);
@@ -991,11 +994,15 @@ impl Dashboard {
         }
         let row_keys = panel.row_keys.clone().unwrap_or_else(|| "none".to_owned());
         let number = panel.number_rows || row_keys == "digits";
-        let content_width = if number {
-            width.saturating_sub(3)
+        // A table keeps its columns aligned: lettered keys get their own column.
+        let key_width = if number {
+            3
+        } else if Self::key_letter(&row_keys).is_some() && panel.widget == "table" {
+            4
         } else {
-            width
+            0
         };
+        let content_width = width.saturating_sub(key_width);
         let mut labels = None;
         let mut need = 0;
         let rows = match panel.widget.as_str() {
@@ -1005,8 +1012,8 @@ impl Dashboard {
                 need = natural;
                 if panel.header_row {
                     let mut line = Line::new();
-                    if number {
-                        line.push("   ", Self::labels_style());
+                    if key_width > 0 {
+                        line.push(" ".repeat(usize::from(key_width)), Self::labels_style());
                     }
                     line.spans.extend(header.spans);
                     labels = Some(line);
@@ -1144,6 +1151,7 @@ impl Dashboard {
             keys,
             row_keys,
             number,
+            key_width,
             hidden,
             empty: Template::render(&panel.empty, &vars),
             overflow: panel.overflow.clone(),
@@ -1293,6 +1301,14 @@ impl Dashboard {
             }));
         }
         rows
+    }
+
+    /// The letter of `row_keys = "<letter>"` (`d` → d1-d9).
+    pub(crate) fn key_letter(row_keys: &str) -> Option<char> {
+        let mut chars = row_keys.chars();
+        chars
+            .next()
+            .filter(|c| c.is_ascii_lowercase() && chars.next().is_none())
     }
 
     fn labels_style() -> Style {
@@ -1820,7 +1836,7 @@ impl Dashboard {
         rect: Rect,
         buf: &mut Buffer,
         number: &mut usize,
-        d_number: &mut usize,
+        lettered: &mut HashMap<char, usize>,
         now: u64,
     ) {
         let (mut x, mut w) = (rect.x, rect.width);
@@ -1876,15 +1892,17 @@ impl Dashboard {
             .and_then(|row| row.record.as_ref());
         for row in rows.iter().take(show) {
             let mut line = Line::new();
-            if built.number || built.row_keys == "d" {
+            let letter = Self::key_letter(&built.row_keys);
+            if built.number || letter.is_some() {
                 let key = if row.keyed && !row.heading {
-                    match built.row_keys.as_str() {
-                        "d" if row.bound.is_some() => {
-                            *d_number += 1;
-                            (*d_number <= 9).then(|| format!("d{d_number}"))
+                    match letter {
+                        Some(letter) if row.bound.is_some() => {
+                            let n = lettered.entry(letter).or_default();
+                            *n += 1;
+                            (*n <= 9).then(|| format!("{letter}{n}"))
                         }
-                        "d" => None,
-                        _ => {
+                        Some(_) => None,
+                        None => {
                             *number += 1;
                             (*number <= 9).then(|| number.to_string())
                         }
@@ -1892,15 +1910,22 @@ impl Dashboard {
                 } else {
                     None
                 };
-                if built.row_keys == "d" {
+                match letter {
                     // eclips: ` d1 ` before a deploy todo, nothing before other lines.
-                    if let Some(key) = &key {
-                        line.push(format!(" {key} "), Theme::get("cyan"));
+                    Some(_) if built.key_width == 0 => {
+                        if let Some(key) = &key {
+                            line.push(format!(" {key} "), Theme::get("cyan"));
+                        }
                     }
-                } else {
-                    let label = key.clone().unwrap_or_default();
-                    line.push(fit(&label, 2, true), Theme::dim())
-                        .push(" ", Style::default());
+                    Some(_) => {
+                        let label = key.as_deref().unwrap_or_default();
+                        line.push(format!(" {label:<2} "), Theme::get("cyan"));
+                    }
+                    None => {
+                        let label = key.clone().unwrap_or_default();
+                        line.push(fit(&label, 2, true), Theme::dim())
+                            .push(" ", Style::default());
+                    }
                 }
                 if let (Some(key), Some(bound)) = (key, &row.bound) {
                     self.bindings.insert(key, bound.clone());
@@ -2323,16 +2348,16 @@ impl Dashboard {
         if key == "e" && !self.bindings.contains_key("e") {
             return Some(Request::EditDashboard);
         }
-        let key = if std::mem::take(&mut self.pending_d) {
-            format!("d{key}")
-        } else if key == "d"
-            && self
-                .bindings
-                .keys()
-                .any(|k| k.starts_with('d') && k.len() > 1)
-            && !self.bindings.contains_key("d")
+        let key = if let Some(letter) = self.pending.take() {
+            format!("{letter}{key}")
+        } else if !self.bindings.contains_key(key)
+            && self.bindings.keys().any(|k| {
+                k.strip_prefix(key)
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            && Self::key_letter(key).is_some()
         {
-            self.pending_d = true;
+            self.pending = Some(key.to_owned());
             return None;
         } else {
             key.to_owned()

@@ -17,7 +17,7 @@ use crate::theme::Theme;
 pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
-pub const BUILTINS: [&str; 22] = [
+pub const BUILTINS: [&str; 23] = [
     "rexomp_tabs.active",
     "rexomp_tabs.worktrees",
     "rexomp_tabs.done_week",
@@ -39,6 +39,7 @@ pub const BUILTINS: [&str; 22] = [
     "rexomp_tab.tasks",
     "rexomp_tab.upstream",
     "rexomp_tab.screenshots",
+    "rexomp_tab.children",
     "triggers",
 ];
 
@@ -371,7 +372,7 @@ pub struct Panel {
     pub keys: BTreeMap<String, ActionSpec>,
     #[serde(default, deserialize_with = "deserialize_row_actions")]
     pub row_action: Vec<ActionSpec>,
-    /// `digits` (1–9, numbered across panels), `d` (d1–d9) or `none`.
+    /// `digits` (1–9, numbered across panels), a letter (`d`: d1–d9) or `none`.
     #[serde(default)]
     pub row_keys: Option<String>,
     /// Rows grouped under headings by this field, in `groups` order; empty groups are hidden.
@@ -1038,9 +1039,13 @@ impl Definitions {
                 }
             }
             if let Some(keys) = &panel.row_keys
-                && !["digits", "d", "none"].contains(&keys.as_str())
+                && !["digits", "none"].contains(&keys.as_str())
+                && crate::dashboard::Dashboard::key_letter(keys).is_none()
             {
-                bad(keys, "row_keys is digits, d or none".to_owned());
+                bad(
+                    keys,
+                    "row_keys is digits, none or a letter (d: d1-d9)".to_owned(),
+                );
             }
             for button in &panel.buttons {
                 if let Some(kind) = &button.kind
