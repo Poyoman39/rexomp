@@ -1,4 +1,4 @@
-// The rexomp extension (architecture §14): master pings and session record, rexompTab transcript,
+// The rexomp extension (architecture §14): master and rexompTab pings, session record, rexompTab transcript,
 // subagent view panes, service panes, write guards and status pushed to the core. Everything here
 // is fire and forget: the core may be down, and nothing waits on it (§5.1).
 import { type ChildProcess, execFile, spawn } from "node:child_process";
@@ -18,7 +18,7 @@ import {
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { DELIVER, MasterInbox, type PingSink } from "./inbox.ts";
+import { DELIVER, Inbox, type PingSink } from "./inbox.ts";
 import {
 	capIndex,
 	changedFiles,
@@ -81,7 +81,7 @@ const STATE = env.REXOMP_STATE ?? "";
 const BLOCK = env.REX_BLOCK ?? "";
 const BIN = env.REXOMP_BIN || "rexomp";
 const MEMORY = join(STATE, "memory");
-const INBOX = join(STATE, "inbox");
+const SLUG = env.REXOMP_SLUG ?? "";
 const SWEEP_MS = 15_000;
 const NOTICE = "rexomp-update";
 
@@ -100,7 +100,7 @@ let socket: Socket | undefined;
 let connected = false;
 let retryAt = 0;
 const queue: Queued[] = [];
-let lineHandler: ((message: { method?: string }) => void) | undefined;
+let lineHandler: ((message: { method?: string; params?: { tab?: string } }) => void) | undefined;
 
 function line(method: string, params: unknown, id?: number): string {
 	return `${JSON.stringify({ jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, params })}\n`;
@@ -118,7 +118,7 @@ function link(): boolean {
 		s.setEncoding("utf8");
 		s.on("connect", () => {
 			connected = true;
-			const hello = { protocol: { major: 2, minor: 0 }, client: { kind: "ext", version: "1", pid: process.pid, role: ROLE, block: BLOCK } };
+			const hello = { protocol: { major: 2, minor: 2 }, client: { kind: "ext", version: "1", pid: process.pid, role: ROLE, block: BLOCK } };
 			s.write(line("hello", hello, 1));
 			for (const queued of queue.splice(0)) s.write(queued.text);
 		});
@@ -181,11 +181,13 @@ function report(fields: Record<string, unknown>, fallback = false) {
 	notify("agent.report", { block: BLOCK, role: ROLE, slug: env.REXOMP_SLUG, ...fields }, fallback);
 }
 
-// --- inbox (master) -------------------------------------------------------------------------
+// --- inbox (the masters', or a rexompTab's own, §7.7) ----------------------------------------
 
-let masterCtx: Ctx | undefined;
+/** The rexompTab whose inbox this process delivers; undefined for a master. */
+const TAB = ROLE === "rexomp_tab" && SLUG ? SLUG : undefined;
+let inboxCtx: Ctx | undefined;
 let inboxWatcher: FSWatcher | undefined;
-const inbox = new MasterInbox(INBOX, BLOCK, MEMORY);
+const inbox = Inbox.open(STATE, BLOCK, TAB);
 
 function sink(pi: Api): PingSink {
 	return {
@@ -199,7 +201,7 @@ function sink(pi: Api): PingSink {
 
 /** Live pings (§6.4): sent as they arrive; when idle, the first starts a turn. */
 function deliver(pi: Api) {
-	const ctx = masterCtx;
+	const ctx = inboxCtx;
 	if (!ctx) return;
 	inbox.deliver(sink(pi), ctx.isIdle?.() ?? false);
 	if (inbox.deliverRequested() && inbox.held() > 0) {
@@ -236,16 +238,31 @@ function reinjectIndex(pi: Api) {
 function subscribe(pi: Api) {
 	if (!link()) return;
 	lineHandler = message => {
-		if (message.method === "inbox.available") deliver(pi);
+		if (message.method === "inbox.available" && message.params?.tab === TAB) deliver(pi);
 		else if (message.method === "memory.changed") reinjectIndex(pi);
 	};
-	send(line("subscribe", { topics: ["inbox", "memory"], master: BLOCK }, 2));
+	const params = TAB ? { topics: ["inbox"], tab: TAB } : { topics: ["inbox", "memory"], master: BLOCK };
+	send(line("subscribe", params, 2));
 }
 
 function startMaster(pi: Api, ctx: Ctx) {
-	masterCtx = ctx;
 	const file = ctx.sessionManager?.getSessionFile?.();
 	notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, omp_session_file: file }, true);
+	startInbox(pi, ctx);
+	// What's new and update warnings (§20.3): drawn dim, never in context, never a turn.
+	const notices = env.REXOMP_NOTICES;
+	delete env.REXOMP_NOTICES;
+	if (notices) {
+		try {
+			pi.sendMessage({ customType: NOTICE, content: notices, display: true, excludeFromContext: true }, {});
+		} catch {}
+	}
+}
+
+/** A master's or a rexompTab's inbox: recovered, held at open, then delivered live (§6.4, §7.7). */
+function startInbox(pi: Api, ctx: Ctx) {
+	inboxCtx = ctx;
+	const file = ctx.sessionManager?.getSessionFile?.();
 	inbox.recover(full => transcriptText(file, full));
 	// Opening never starts a turn (inbox.on_open = "hold"): what was waiting joins the context.
 	if (env.REXOMP_INBOX_ON_OPEN !== "deliver") {
@@ -255,7 +272,7 @@ function startMaster(pi: Api, ctx: Ctx) {
 				pi.sendMessage(
 					{
 						customType: "rexomp-notice",
-						content: `rexomp: ${held} pending message${held === 1 ? "" : "s"} held for your next message (i in the dashboard hands ${held === 1 ? "it" : "them"} over now)`,
+						content: `rexomp: ${held} pending message${held === 1 ? "" : "s"} held for your next message${TAB ? "" : ` (i in the dashboard hands ${held === 1 ? "it" : "them"} over now)`}`,
 						display: true,
 						excludeFromContext: true,
 					},
@@ -264,26 +281,18 @@ function startMaster(pi: Api, ctx: Ctx) {
 			} catch {}
 		}
 	}
-	// What's new and update warnings (§20.3): drawn dim, never in context, never a turn.
-	const notices = env.REXOMP_NOTICES;
-	delete env.REXOMP_NOTICES;
-	if (notices) {
-		try {
-			pi.sendMessage({ customType: NOTICE, content: notices, display: true, excludeFromContext: true }, {});
-		} catch {}
-	}
 	subscribe(pi);
 	deliver(pi);
 	if (inboxWatcher) return;
 	try {
-		mkdirSync(join(INBOX, "new"), { recursive: true });
-		mkdirSync(join(INBOX, "held", BLOCK), { recursive: true });
-		inboxWatcher = watch(join(INBOX, "new"), () => {
+		mkdirSync(inbox.dir("new"), { recursive: true });
+		mkdirSync(inbox.dir("held"), { recursive: true });
+		inboxWatcher = watch(inbox.dir("new"), () => {
 			try {
 				deliver(pi);
 			} catch {}
 		});
-		watch(join(INBOX, "held", BLOCK), (_kind, name) => {
+		watch(inbox.dir("held"), (_kind, name) => {
 			try {
 				if (name === DELIVER) deliver(pi);
 			} catch {}
@@ -298,7 +307,7 @@ function startMaster(pi: Api, ctx: Ctx) {
 
 const TAIL_BYTES = 1 << 20;
 
-/** The master's transcript: its last `TAIL_BYTES`, or all of it when `full`. */
+/** The agent's transcript: its last `TAIL_BYTES`, or all of it when `full`. */
 function transcriptText(file: string | undefined, full: boolean): string {
 	if (!file) return "";
 	try {
@@ -454,6 +463,7 @@ export default function rexomp(pi: Api) {
 			memory: MEMORY,
 			cwd: ctx.cwd ?? process.cwd(),
 			slug: env.REXOMP_SLUG,
+			parent: env.REXOMP_PARENT,
 			config: env.REXOMP_CONFIG_DIR,
 			ompDir: env.HOME ? join(env.HOME, ".omp") : undefined,
 		});
@@ -482,12 +492,13 @@ export default function rexomp(pi: Api) {
 			} catch {}
 			respawnNote = undefined;
 		}
+		if (TAB) startInbox(pi, ctx);
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
 		const agent = ctx.agent;
 		if (agent?.kind === "main") {
-			if (ROLE === "master") inbox.release();
+			if (inboxCtx) inbox.release();
 			report({ state: "working" });
 			return;
 		}

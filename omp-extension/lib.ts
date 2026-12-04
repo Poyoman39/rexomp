@@ -114,6 +114,8 @@ export interface GuardScope {
 	memory: string;
 	cwd: string;
 	slug?: string;
+	/** A child rexompTab's parent: its summary is `summaries/<parent>/<slug>.md` (§7.7). */
+	parent?: string;
 	/** `$XDG_CONFIG_HOME/rexomp`: changed only through `rexomp config set` and `project script set`. */
 	config?: string;
 	/** omp's own config dir, which the setup agent never edits. */
@@ -131,7 +133,10 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	if (!targets.length && tool !== "generate_image" && repoGuarded) {
 		return `rexomp ${scope.role}: cannot tell which files this ${tool} writes; refused.`;
 	}
-	const own = scope.role === "rexomp_tab" && scope.slug ? join(scope.memory, "summaries", `${scope.slug}.md`) : undefined;
+	const own =
+		scope.role === "rexomp_tab" && scope.slug
+			? join(scope.memory, "summaries", ...(scope.parent ? [scope.parent] : []), `${scope.slug}.md`)
+			: undefined;
 	const memory = targets.filter(t => insideRoot(t, scope.memory, scope.cwd) && !(own && insideRoot(t, own, scope.cwd)));
 	if (memory.length) {
 		return `rexomp: memory is written with rexomp memory put (keeps concurrent masters consistent): ${memory.join(", ")}`;
@@ -226,11 +231,14 @@ export interface InboxMessage {
 	ref?: string;
 }
 
-/** The text a master receives; recovery finds `REXOMP-PING <id>` in its transcript (§6.4). */
-export function pingText(message: InboxMessage, memory: string): string {
+/** The text an agent receives; recovery finds `REXOMP-PING <id>` in its transcript (§6.4). In a
+ * rexompTab's inbox (`tab`), the sender is named: its parent (`from = parent:<slug>`) or a child. */
+export function pingText(message: InboxMessage, memory: string, tab = false): string {
 	const target = message.ref && (/^[a-z]+:\/\//.test(message.ref) ? message.ref : join(memory, message.ref));
 	const ref = target ? ` (${target})` : "";
-	return `REXOMP-PING ${message.id} ${message.kind}: ${message.text}${ref}`;
+	const parent = message.from.startsWith("parent:") ? message.from.slice("parent:".length) : undefined;
+	const sender = !tab ? "" : parent ? ` from your parent tab ${parent}` : ` from your child tab ${message.from}`;
+	return `REXOMP-PING ${message.id} ${message.kind}${sender}: ${message.text}${ref}`;
 }
 
 /** The memory index for the master's context, capped (§6.3, OQ-6). */

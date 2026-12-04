@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DELIVER, MasterInbox, type PingSink } from "./inbox.ts";
+import { DELIVER, Inbox, type PingSink } from "./inbox.ts";
 
 function setup(...ids: string[]) {
 	const root = mkdtempSync(join(tmpdir(), "rexomp-inbox-"));
 	mkdirSync(join(root, "new"), { recursive: true });
 	for (const id of ids) post(root, id);
-	return { root, inbox: new MasterInbox(root, "block:m", "/m") };
+	return { root, inbox: new Inbox(root, "block:m", "/m") };
 }
 
 function post(root: string, id: string) {
@@ -126,5 +126,49 @@ describe("master inbox", () => {
 		inbox.recover(transcript);
 		expect(reads).toEqual([false]);
 		expect(files(root, "done")).toEqual(["01K.json"]);
+	});
+});
+
+describe("rexompTab inbox", () => {
+	function tab(slug: string, ...messages: object[]) {
+		const state = mkdtempSync(join(tmpdir(), "rexomp-tab-inbox-"));
+		const inbox = Inbox.open(state, "block:t", slug);
+		const root = join(state, "inbox", "tabs", slug);
+		mkdirSync(join(root, "new"), { recursive: true });
+		for (const m of messages) writeFileSync(join(root, "new", `${(m as { id: string }).id}.json`), JSON.stringify(m));
+		return { state, root, inbox };
+	}
+
+	test("claims only its own inbox and names the child or the parent who sent each ping", () => {
+		const { state, root, inbox } = tab(
+			"parent-x",
+			{ id: "01R", kind: "report", from: "child-a", text: "PR opened https://x/pull/2" },
+			{ id: "01W", kind: "wrap", from: "child-a", text: "child-a wrapped: success", ref: "summaries/parent-x/child-a.md" },
+		);
+		mkdirSync(join(state, "inbox", "new"), { recursive: true });
+		writeFileSync(join(state, "inbox", "new", "01M.json"), JSON.stringify({ id: "01M", kind: "wrap", from: "w", text: "w" }));
+		const { sent, sink } = recorder();
+		expect(inbox.deliver(sink, false)).toBe(2);
+		expect(sent).toEqual([
+			["REXOMP-PING 01R report from your child tab child-a: PR opened https://x/pull/2", false],
+			[
+				`REXOMP-PING 01W wrap from your child tab child-a: child-a wrapped: success (${join(state, "memory", "summaries", "parent-x", "child-a.md")})`,
+				false,
+			],
+		]);
+		expect(files(root, "done")).toEqual(["01R.json", "01W.json"]);
+		// The masters' inbox is not this tab's.
+		expect(files(state, "inbox", "new")).toEqual(["01M.json"]);
+	});
+
+	test("a tell is shown as coming from the parent; held at open, then recovered from the transcript", () => {
+		const { root, inbox } = tab("child-a", { id: "01T", kind: "tell", from: "parent:parent-x", text: "rebase on main" });
+		const { held, sink } = recorder();
+		expect(inbox.hold(sink)).toBe(1);
+		expect(held).toEqual(["REXOMP-PING 01T tell from your parent tab parent-x: rebase on main"]);
+		expect(files(root, "held", "block:t")).toEqual(["01T.json"]);
+		// The agent died before a turn: the resumed transcript lacks it, so it is new again.
+		inbox.recover(() => "");
+		expect(files(root, "new")).toEqual(["01T.json"]);
 	});
 });

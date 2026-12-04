@@ -45,6 +45,8 @@ pub struct PromptVars<'a> {
     /// The command agents run, by name (its directory is first on their PATH).
     pub bin: &'a str,
     pub slug: &'a str,
+    /// A child rexompTab's parent slug; empty for every other tab and role.
+    pub parent: &'a str,
 }
 
 pub struct Prompt;
@@ -64,6 +66,12 @@ impl Prompt {
     }
 
     fn fill(template: &str, vars: &PromptVars<'_>) -> String {
+        let (parent, dir) = match vars.parent {
+            "" => ("none", String::new()),
+            parent => (parent, format!("{parent}/")),
+        };
+        let brief = format!("briefs/{dir}{}.md", vars.slug);
+        let summary = format!("summaries/{dir}{}.md", vars.slug);
         [
             ("{{user_name}}", vars.user_name),
             ("{{language}}", vars.language),
@@ -72,6 +80,9 @@ impl Prompt {
             ("{{memory}}", vars.memory),
             ("{{bin}}", vars.bin),
             ("{{slug}}", vars.slug),
+            ("{{parent}}", parent),
+            ("{{brief}}", &brief),
+            ("{{summary}}", &summary),
         ]
         .into_iter()
         .fold(template.to_owned(), |text, (key, value)| {
@@ -92,6 +103,7 @@ mod tests {
         memory: "/s/memory",
         bin: "rexomp",
         slug: "fix-x",
+        parent: "",
     };
 
     #[test]
@@ -102,6 +114,16 @@ mod tests {
         assert!(rexomp_tab.contains("Talk to Jonas in French"));
         assert!(rexomp_tab.contains("`rexomp memory get briefs/fix-x.md`"));
         assert!(!rexomp_tab.contains("{{"));
+        let child = Prompt::render(
+            Role::RexompTab,
+            &PromptVars {
+                parent: "big-x",
+                ..VARS
+            },
+            tmp.path(),
+        );
+        assert!(child.contains("`rexomp memory get briefs/big-x/fix-x.md`"));
+        assert!(child.contains("Your summary is `summaries/big-x/fix-x.md`"));
         let prompts = tmp.path().join("prompts");
         std::fs::create_dir_all(&prompts).unwrap();
         std::fs::write(prompts.join("ask.append.md"), "Always cite {{project}}.").unwrap();

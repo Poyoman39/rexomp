@@ -1,5 +1,5 @@
 ---
-description: Spawn a rexompTab for a goal (rexomp master only)
+description: Spawn a rexompTab for a goal (master), or a child of this rexompTab (rexompTab)
 argument-hint: <goal> [--model <model>]
 ---
 Spawn a rexompTab for this goal:
@@ -8,15 +8,32 @@ Spawn a rexompTab for this goal:
 $ARGUMENTS
 </goal>
 
+Check with bash what `$REXOMP_ROLE` is. `master`: follow "From the master". `rexomp_tab`: follow "From a rexompTab". Anything else: stop and say `/rx-spawn` is only for the rexomp master and rexompTabs.
+
+## From the master
+
 Be fast: a handful of tool calls. No code reading, no grep/find, no MCP or GitHub research, no subagents, no questions to the user. The rexompTab investigates and asks.
 
-1. Check with bash that `$REXOMP_ROLE` is `master`. If not, stop and say `/rx-spawn` is only for the rexomp master.
-2. Read the memory index `$REXOMP_STATE/memory/README.md`, and only the files it lists that matter for this goal.
-3. Pick a short kebab-case slug (it names the worktree and, by default, the branch). Avoid slugs already in `rexomp ls`. Pick the type (Feat, Fix, Chore, Refactor, Docs, Test or Perf) and a short human title in sentence case (`Fix login redirect`, `Add GitHub API retries`).
-4. Write the brief in English to `$REXOMP_STATE/drafts/<slug>.md` (not into the memory dir; spawn files it there):
+1. Read the memory index `$REXOMP_STATE/memory/README.md`, and only the files it lists that matter for this goal.
+2. Pick a short kebab-case slug (it names the worktree and, by default, the branch). Avoid slugs already in `rexomp ls`. Pick the type (Feat, Fix, Chore, Refactor, Docs, Test or Perf) and a short human title in sentence case (`Fix login redirect`, `Add GitHub API retries`).
+3. Write the brief in English to `$REXOMP_STATE/drafts/<slug>.md` (not into the memory dir; spawn files it there):
    - Request: the user's goal above, verbatim (without a trailing `--model <model>`).
    - Links: every link or ticket given, as-is; do not fetch them.
    - Memory: the decisions, knowledge and preferences from memory relevant to this goal.
    - A note that this brief is thin on purpose: the rexompTab must investigate (code, tickets, PRs) and ask the user the open questions itself before building.
-5. Run `rexomp spawn <slug> --brief "$REXOMP_STATE/drafts/<slug>.md" --type <type> --title "<title>"`, plus `--model <model>` if the goal ends with `--model <model>`. If the branch exists, add `--branch <other name>`.
-6. Tell the user in one line.
+4. Run `rexomp spawn <slug> --brief "$REXOMP_STATE/drafts/<slug>.md" --type <type> --title "<title>"`, plus `--model <model>` if the goal ends with `--model <model>`. If the branch exists, add `--branch <other name>`.
+5. Tell the user in one line.
+
+## From a rexompTab: a child of this tab
+
+1. If your system prompt names a parent tab (anything but `none`), stop and say: only a tab spawned by the master can have children; ask your parent with `rexomp report`.
+2. Pick a short kebab-case slug for the child (it names the worktree and, by default, the branch), not one already in `rexomp ls`. Pick its type (Feat, Fix, Chore, Refactor, Docs, Test or Perf) and a short human title in sentence case.
+3. Pick its base: `origin/main` by default; `--base <branch>` (your branch or a sibling's) only when the child builds on work not merged yet, so its PR stacks on that branch.
+4. Write the brief in English to `$REXOMP_STATE/drafts/<child>.md` (spawn files it as `briefs/$REXOMP_SLUG/<child>.md`):
+   - Request: the goal above, verbatim (without a trailing `--model <model>`).
+   - Context: what you already know that this child needs: the code involved, the decisions taken with the user, how the work is split into PRs and what the other children do.
+   - Links: every link or ticket that matters, as-is.
+   - A note that it reports to you with `rexomp report "<text>"`: PR opened (with its link), PR merged, blocked or a question, a change of plan.
+5. Ask the user's approval with the `ask` tool before creating anything. Show the slug, type, title, branch (the slug unless you pass `--branch`), base and a two or three line summary of the brief; offer approve, change and cancel. On change, revise and ask again; on cancel, stop. Never spawn without an explicit approval.
+6. Once approved, run `rexomp spawn <child> --brief "$REXOMP_STATE/drafts/<child>.md" --type <type> --title "<title>" --parent --yes`, plus `--base <branch>` if picked, `--model <model>` if the goal ends with `--model <model>`, and `--branch <other name>` if the branch exists. If it refuses (unknown or inactive parent, a parent that is itself a child, already 6 active children), tell the user why.
+7. Tell the user in one line.

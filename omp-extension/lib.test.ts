@@ -75,6 +75,10 @@ describe("guard", () => {
 		expect(guard("write", { path: join(memory, "knowledge", "x.md") }, rexompTab)).toContain("rexomp memory put");
 		expect(guard("write", { path: summary }, rexompTab)).toBeUndefined();
 		expect(guard("write", { path: summary }, { ...rexompTab, slug: "w2" })).toContain("rexomp memory put");
+		const child = { ...rexompTab, slug: "c1", parent: "w1" };
+		expect(guard("write", { path: join(memory, "summaries", "w1", "c1.md") }, child)).toBeUndefined();
+		expect(guard("write", { path: join(memory, "summaries", "c1.md") }, child)).toContain("rexomp memory put");
+		expect(guard("write", { path: join(memory, "summaries", "w1", "c2.md") }, child)).toContain("rexomp memory put");
 		expect(guard("edit", { input: `[${join(memory, "README.md")}#ABCD]` }, { ...scope, role: "master" })).toContain(
 			"rexomp memory put",
 		);
@@ -137,6 +141,14 @@ describe("pings and index", () => {
 	test("a URL ref is kept as is", () => {
 		const text = pingText({ id: "01ABD", kind: "item", from: "trigger:t", text: "trigger t notify: x", ref: "https://x/pull/1" }, "/m");
 		expect(text).toBe("REXOMP-PING 01ABD item: trigger t notify: x (https://x/pull/1)");
+	});
+	test("in a rexompTab's inbox, a ping names the child or the parent who sent it", () => {
+		const report = { id: "01R", kind: "report", from: "c1", text: "PR merged" };
+		expect(pingText(report, "/m", true)).toBe("REXOMP-PING 01R report from your child tab c1: PR merged");
+		expect(pingText({ id: "01T", kind: "tell", from: "parent:w1", text: "stop" }, "/m", true)).toBe(
+			"REXOMP-PING 01T tell from your parent tab w1: stop",
+		);
+		expect(pingText(report, "/m")).toBe("REXOMP-PING 01R report: PR merged");
 	});
 	test("the index is capped on a line boundary", () => {
 		const index = Array.from({ length: 100 }, (_, i) => `- line ${i} ${"x".repeat(30)}`).join("\n");

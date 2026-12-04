@@ -1,5 +1,5 @@
-// The master's inbox (§6.4): files moved by rename between `new/`, `claimed/<block>/`,
-// `held/<block>/` and `done/`, so each ping reaches exactly one master exactly once.
+// An inbox (§6.4, §7.7): the masters' or one rexompTab's. Files move by rename between `new/`,
+// `claimed/<block>/`, `held/<block>/` and `done/`, so each ping reaches exactly one agent exactly once.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type InboxMessage, pingText } from "./lib.ts";
@@ -15,18 +15,28 @@ export interface PingSink {
 /** The file `rexomp dashboard deliver-inbox` drops to hand held pings over now. */
 export const DELIVER = ".deliver";
 
-export class MasterInbox {
+type Box = "new" | "claimed" | "held" | "done";
+
+export class Inbox {
 	constructor(
-		private readonly root: string,
+		readonly root: string,
 		private readonly block: string,
 		private readonly memory: string,
+		/** The rexompTab owning this inbox; undefined for the masters'. */
+		private readonly tab?: string,
 	) {}
 
-	private dir(name: string): string {
+	/** The inbox of `$REXOMP_STATE` `state`: the rexompTab `tab`'s, else the masters'. */
+	static open(state: string, block: string, tab?: string): Inbox {
+		const root = tab ? join(state, "inbox", "tabs", tab) : join(state, "inbox");
+		return new Inbox(root, block, join(state, "memory"), tab);
+	}
+
+	dir(name: Box): string {
 		return name === "claimed" || name === "held" ? join(this.root, name, this.block) : join(this.root, name);
 	}
 
-	private names(name: string): string[] {
+	private names(name: Box): string[] {
 		try {
 			return readdirSync(this.dir(name))
 				.filter(n => n.endsWith(".json"))
@@ -36,7 +46,7 @@ export class MasterInbox {
 		}
 	}
 
-	private move(from: string, to: string, name: string): boolean {
+	private move(from: Box, to: Box, name: string): boolean {
 		try {
 			mkdirSync(this.dir(to), { recursive: true });
 			renameSync(join(this.dir(from), name), join(this.dir(to), name));
@@ -47,14 +57,14 @@ export class MasterInbox {
 	}
 
 	/** Claims each new message by rename and hands its text to `put`; a failure puts it back. */
-	private take(put: (text: string) => void, to: string): number {
+	private take(put: (text: string) => void, to: "done" | "held"): number {
 		let count = 0;
 		for (const name of this.names("new")) {
 			if (!this.move("new", "claimed", name)) continue;
 			let message: InboxMessage;
 			try {
 				message = JSON.parse(readFileSync(join(this.dir("claimed"), name), "utf8"));
-				put(pingText(message, this.memory));
+				put(pingText(message, this.memory, this.tab !== undefined));
 			} catch {
 				this.move("claimed", "new", name);
 				continue;
@@ -99,7 +109,7 @@ export class MasterInbox {
 	}
 
 	/**
-	 * What a previous master in this block left (it died): a claimed ping is done when the
+	 * What a previous agent in this block left (it died): a claimed ping is done when the
 	 * transcript has it, else new again; a held one stays held when the resumed context has it.
 	 * `transcript(false)` is its tail, read first; the whole of it is read only when an id is missing.
 	 */
