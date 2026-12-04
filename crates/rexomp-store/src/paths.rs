@@ -52,15 +52,18 @@ impl Project {
         }
     }
 
+    pub fn git_dir(worktree: &Path) -> Option<PathBuf> {
+        let dot_git = worktree.join(".git");
+        if dot_git.is_dir() {
+            return Some(dot_git);
+        }
+        let text = fs::read_to_string(&dot_git).ok()?;
+        Some(worktree.join(text.strip_prefix("gitdir:")?.trim()))
+    }
+
     /// Same answer as `git rev-parse --git-common-dir` (§12.4) without a subprocess.
     fn root_at(dir: &Path) -> Option<PathBuf> {
-        let dot_git = dir.join(".git");
-        let git_dir = if dot_git.is_dir() {
-            dot_git
-        } else {
-            let text = fs::read_to_string(&dot_git).ok()?;
-            dir.join(text.strip_prefix("gitdir:")?.trim())
-        };
+        let git_dir = Self::git_dir(dir)?;
         let common = match fs::read_to_string(git_dir.join("commondir")) {
             Ok(relative) => git_dir.join(relative.trim()),
             Err(_) => git_dir,
