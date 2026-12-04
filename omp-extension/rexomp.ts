@@ -25,6 +25,7 @@ import {
 	commandPrompt,
 	dimRows,
 	guard,
+	launchEnv,
 	pluginCommands,
 	sentenceCase,
 	statusSnapshot,
@@ -82,6 +83,8 @@ const BLOCK = env.REX_BLOCK ?? "";
 const BIN = env.REXOMP_BIN || "rexomp";
 const MEMORY = join(STATE, "memory");
 const SLUG = env.REXOMP_SLUG ?? "";
+// The live env can lose REX_BLOCK after load; panes and services get it from here.
+const LAUNCH_ENV = launchEnv(env);
 const SWEEP_MS = 15_000;
 const NOTICE = "rexomp-update";
 
@@ -445,7 +448,7 @@ const viewers = new Set<string>();
 
 function detached(args: string[]) {
 	try {
-		const child = spawn(BIN, args, { detached: true, stdio: "ignore" });
+		const child = spawn(BIN, args, { detached: true, stdio: "ignore", env: { ...env, ...LAUNCH_ENV } });
 		child.on("error", () => {});
 		child.unref();
 	} catch {}
@@ -469,7 +472,7 @@ export default function rexomp(pi: Api) {
 		});
 		if (reason) return { block: true, reason };
 		if (event.toolName !== "bash") return;
-		const command = termRewrite(input, BIN, env);
+		const command = termRewrite(input, BIN, LAUNCH_ENV);
 		return command ? { input: { ...input, command } } : undefined;
 	});
 	if ((ROLE === "ask" || ROLE === "setup" || ROLE === "dashboard") && root) diffWarning(pi, root);

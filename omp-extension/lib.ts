@@ -182,6 +182,11 @@ export function forwarded(env: Record<string, string | undefined>): string[] {
 		.sort();
 }
 
+/** The forwarded variables as omp launched this process, minus the master's one-shot notices. */
+export function launchEnv(env: Record<string, string | undefined>): Record<string, string> {
+	return Object.fromEntries(forwarded(env).filter(k => k !== "REXOMP_NOTICES").map(k => [k, env[k]!]));
+}
+
 /** A named bash call becomes a service pane: `term` runs the command under the pty runner (§14.3). */
 export function termRewrite(
 	input: Record<string, unknown>,

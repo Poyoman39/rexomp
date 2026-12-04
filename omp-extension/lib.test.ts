@@ -9,6 +9,7 @@ import {
 	dimRows,
 	guard,
 	insideRoot,
+	launchEnv,
 	pingText,
 	pluginCommands,
 	quote,
@@ -130,6 +131,15 @@ describe("termRewrite", () => {
 		expect(termRewrite({ command: "ls" }, "/bin/rx", env)).toBeUndefined();
 		const done = `env A=1 ${quote("/bin/rx")} term --label 'x' -- 'ls'`;
 		expect(termRewrite({ name: "x", command: done }, "/bin/rx", env)).toBeUndefined();
+	});
+	test("keeps the launch env after the live env loses it", () => {
+		const live: Record<string, string | undefined> = { ...env, REXOMP_NOTICES: "new" };
+		const snapshot = launchEnv(live);
+		delete live.REX_BLOCK;
+		delete live.REXOMP_NOTICES;
+		expect(termRewrite({ name: "dev", command: "ls" }, "/bin/rx", snapshot)).toBe(
+			"env PATH='/bin' REXOMP_ROLE='master' REXOMP_STATE='/s' REX_BLOCK='block:1' '/bin/rx' term --label 'dev' -- 'ls'",
+		);
 	});
 });
 
