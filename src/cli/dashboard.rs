@@ -2236,6 +2236,7 @@ impl DashHost {
             "parent": rexomp_tab.parent,
             "parent_tab": parent.map(Self::jump_target),
             "parent_open": parent.is_some_and(|w| w.status != RexompTabStatus::Wrapped && !Self::tab_closed(w)),
+            "issue_url": rexomp_tab.links.first().map(|link| &link.url),
         }));
         if !task.is_empty() {
             data.items.push(

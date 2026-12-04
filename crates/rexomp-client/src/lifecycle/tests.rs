@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use rexomp_domain::ports::{Git, PrState, Rex};
-use rexomp_domain::state::{PaneKind, RexompTabStatus, State};
+use rexomp_domain::state::{Link, PaneKind, RexompTabStatus, State};
 use rexomp_domain::wrap::{WrapResult, WrapStep};
 use rexomp_memory::Kit;
 use rexomp_store::apply::Applier;
@@ -35,6 +35,7 @@ fn spawn_args<'a>(
         kind: None,
         title: None,
         model: None,
+        issue: None,
         branch_template: "{slug}",
         location_policy: "sibling",
         placement,
@@ -105,7 +106,18 @@ fn pings(scratch: &Scratch) -> usize {
 #[test]
 fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
     let scratch = Scratch::new().with_init("echo ready\n");
-    spawn(&scratch, "add-export").unwrap();
+    let brief = scratch.brief("# Brief\n\nAdd a CSV export.\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    SpawnCommand::run(
+        &scratch.master(),
+        &SpawnArgs {
+            issue: Some("https://github.com/acme/demo/issues/7"),
+            ..spawn_args("add-export", &brief, &placement)
+        },
+        &mut Lines::default(),
+    )
+    .unwrap();
 
     let worktree = scratch.worktree("add-export");
     assert!(worktree.is_dir());
@@ -122,6 +134,15 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
         ("Chore", "Add export")
     );
     assert_eq!(rexomp_tab.base, "origin/main");
+    assert_eq!(
+        rexomp_tab.links,
+        vec![Link {
+            source: "url".to_owned(),
+            id: "https://github.com/acme/demo/issues/7".to_owned(),
+            url: "https://github.com/acme/demo/issues/7".to_owned(),
+            title: String::new(),
+        }]
+    );
     assert_eq!(rexomp_tab.status, RexompTabStatus::Active);
     let block = rexomp_tab.block.clone().unwrap();
     assert!(scratch.rex.alive(&block));

@@ -73,6 +73,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`child-tabs.md`](decisions/product/child-tabs.md)
   - [`agent-tabs.md`](decisions/product/agent-tabs.md)
   - [`pane-titles.md`](decisions/product/pane-titles.md)
+  - [`open-ticket-button.md`](decisions/product/open-ticket-button.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

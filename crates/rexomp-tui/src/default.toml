@@ -145,7 +145,7 @@ left = [
 when = "true"
 root = { col = ["work_buttons", "children", "work"] }
 
-# Buttons above the sections: the editor, the PR, Rebase when the base moved on, then the pinned tasks.
+# Buttons above the sections: the editor, the ticket, the PR, Rebase when the base moved on, then the pinned tasks.
 [panels.work_buttons]
 widget = "buttons"
 frame = "none"
@@ -153,6 +153,7 @@ source = "builtin:rexomp_tab.pr"
 height = { min = 3, max = 9, priority = 5 }
 buttons = [
   { key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "open_editor", target = "{source:rexomp_tab.task/meta.worktree}", enabled = "{source:rexomp_tab.task/meta.editor_ready}" },
+  { key = "o", label = "Open ticket", kind = "ticket", action = "open_url", target = "{source:rexomp_tab.task/meta.issue_url}", when = "'{source:rexomp_tab.task/meta.issue_url}' != ''" },
   { key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
   { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
