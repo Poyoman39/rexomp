@@ -332,10 +332,10 @@ pub(crate) const ROOT: Fields = &[
         Kind::Table(&[
             (
                 "button_style",
-                Kind::Enum(&["two-tone", "left-bar"]),
+                Kind::Enum(&["two-tone", "left-bar", "outline"]),
                 V1_10_0,
                 true,
-                "Design of the buttons: two-tone or left-bar; defaults to two-tone.",
+                "Design of the buttons: two-tone, left-bar or outline; defaults to two-tone.",
             ),
             (
                 "icons",

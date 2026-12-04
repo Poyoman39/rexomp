@@ -33,6 +33,16 @@ fn every_design_puts_its_icon_label_and_key_where_the_sheet_shows() {
             "▗────────────────╮\n▐ p    Open PR   │\n▝────────────────╯\n",
         ),
         (
+            ButtonStyle::Outline,
+            true,
+            "╭──────────── p ─╮\n│   \u{f408}  Open PR   │\n╰────────────────╯\n",
+        ),
+        (
+            ButtonStyle::Outline,
+            false,
+            "╭────────────────╮\n│   p  Open PR   │\n╰────────────────╯\n",
+        ),
+        (
             ButtonStyle::TwoTone,
             true,
             "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖\n█\u{f408}    Open PR p  █\n▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘\n",
@@ -68,9 +78,11 @@ fn every_state_of_every_design_looks_different_in_the_same_place() {
                     State::NAMES[i]
                 );
                 for (j, b) in looks.iter().enumerate().skip(i + 1) {
-                    assert_ne!(
-                        a,
-                        b,
+                    let zero_x_focus = style == ButtonStyle::Outline
+                        && (State::NAMES[i], State::NAMES[j]) == ("hover", "selected");
+                    assert_eq!(
+                        a == b,
+                        zero_x_focus,
                         "{} icons={icons}: {} and {}",
                         style.name(),
                         State::NAMES[i],
@@ -182,6 +194,15 @@ fn a_bar_on_one_line_keeps_natural_widths_and_one_wider_than_the_bar_is_left_out
         [Some(Rect::new(0, 0, 18, 3)), Some(Rect::new(19, 0, 20, 3))]
     );
     assert_eq!(place(Rect::new(0, 0, 16, 3), &[18]), [None]);
+}
+#[test]
+fn outline_fills_with_its_kind_color_on_hover() {
+    let color = super::shade(Theme::button_kind("pr").unwrap().rgb, 1.25);
+    let hover = button(ButtonStyle::Outline, true, State::named("hover"));
+    assert_eq!(hover[(8, 1)].bg, color);
+    let normal = button(ButtonStyle::Outline, true, State::default());
+    assert_eq!(normal[(0, 0)].fg, color);
+    assert_eq!(normal[(8, 1)].bg, Color::Reset);
 }
 
 #[test]

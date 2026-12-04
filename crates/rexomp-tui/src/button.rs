@@ -1,6 +1,6 @@
-//! Buttons (§17.3): two designs, the one in use set by `ui.button_style`. `two-tone` draws as
-//! Johan's rexomp 0.x buttons (`src/button.rs`); `left-bar` is a rounded outline with a colored
-//! left bar. Every design is 3 rows tall, and the whole drawn box is the mouse hit-box.
+//! Buttons (§17.3): three designs, the one in use set by `ui.button_style`. `two-tone` and
+//! `outline` draw as Johan's rexomp 0.x buttons (`src/button.rs`); `left-bar` is a rounded outline
+//! with a colored left bar. Every design is 3 rows tall, and the whole drawn box is the mouse hit-box.
 
 use std::iter;
 
@@ -26,15 +26,21 @@ pub enum ButtonStyle {
     #[default]
     TwoTone,
     LeftBar,
+    Outline,
 }
 
 impl ButtonStyle {
-    pub const ALL: [ButtonStyle; 2] = [ButtonStyle::TwoTone, ButtonStyle::LeftBar];
+    pub const ALL: [ButtonStyle; 3] = [
+        ButtonStyle::TwoTone,
+        ButtonStyle::LeftBar,
+        ButtonStyle::Outline,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             ButtonStyle::TwoTone => "two-tone",
             ButtonStyle::LeftBar => "left-bar",
+            ButtonStyle::Outline => "outline",
         }
     }
 
@@ -46,6 +52,9 @@ impl ButtonStyle {
         match self {
             ButtonStyle::TwoTone => "two-tone pill: colored icon segment + neutral label segment",
             ButtonStyle::LeftBar => "thin rounded outline with a colored bar on the left edge",
+            ButtonStyle::Outline => {
+                "colored outline + icon inside, key on the border, fills on hover"
+            }
         }
     }
 }
@@ -255,6 +264,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
     match look.style {
         ButtonStyle::TwoTone => two_tone(buf, area, face, look, state),
         ButtonStyle::LeftBar => left_bar(buf, area, face, look, state),
+        ButtonStyle::Outline => outline(buf, area, face, look, state),
     }
     clear_edge_backgrounds(buf, area);
 }
@@ -476,6 +486,58 @@ fn left_bar(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         buf,
         Rect::new(area.x + 4, y, area.width.saturating_sub(5), 1),
         &spans,
+    );
+}
+
+fn outline(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
+    let filled = (state.hover || state.selected || state.pressed) && !state.disabled;
+    let color = shade(face.base(state), 1.25);
+    rounded(buf, area, Style::new().fg(color));
+    let inside = Rect::new(area.x + 1, area.y + 1, area.width.saturating_sub(2), 1);
+    if filled {
+        let bg = if state.pressed {
+            shade(face.kind.rgb, 0.8)
+        } else {
+            color
+        };
+        fill(buf, inside, Style::new().bg(bg));
+    }
+    let ink = if state.disabled {
+        MUTED
+    } else if filled {
+        WHITE
+    } else {
+        color
+    };
+    if look.icons {
+        let cap = format!(" {} ", face.key());
+        let x = area.right() - 2 - u16::try_from(text::width(&cap)).unwrap_or(3);
+        put(
+            buf,
+            x,
+            area.y,
+            &cap,
+            Style::new().fg(ink).add_modifier(Modifier::BOLD),
+        );
+    }
+    let label = if state.disabled {
+        Style::new().fg(MUTED)
+    } else if filled {
+        Style::new().fg(WHITE).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    };
+    centered(
+        buf,
+        inside,
+        &[
+            (
+                face.glyph(look),
+                Style::new().fg(ink).add_modifier(Modifier::BOLD),
+            ),
+            ("  ".to_owned(), Style::new()),
+            (face.label.to_owned(), label),
+        ],
     );
 }
 
