@@ -26,7 +26,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/issues.toml"),
         panels: &["issues"],
         since: "1.0.0",
-        revision: 2,
+        revision: 3,
         overview: false,
         sample: include_str!("templates/issues.json"),
     },
@@ -453,7 +453,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(&[("issues", 0), ("worktrees", 2)]), ["issues"]);
-        assert_eq!(names(&[("issues", 2)]), ["worktrees"]);
-        assert!(names(&[("issues", 2), ("worktrees", 2), ("actions", 0)]).is_empty());
+        assert_eq!(names(&[("issues", 3)]), ["worktrees"]);
+        assert!(names(&[("issues", 3), ("worktrees", 2), ("actions", 0)]).is_empty());
     }
 }
