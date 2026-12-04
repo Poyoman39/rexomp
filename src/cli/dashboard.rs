@@ -67,6 +67,18 @@ pub enum DashboardCommand {
         slug: Option<String>,
         #[arg(long = "panel")]
         panels: Vec<String>,
+        /// The staged definition while there is one, else the live one; reloaded like it.
+        #[arg(long)]
+        staging: bool,
+    },
+    /// Open the staged definition's view right of this agent, reloaded on every write; run
+    /// again, it replaces that pane.
+    Show {
+        #[arg(long, default_value = "master", value_parser = ["master", "rexomp_tab"])]
+        view: String,
+        /// The rexompTab of `--view rexomp_tab`: by default `REXOMP_SLUG`, else the newest.
+        #[arg(long)]
+        slug: Option<String>,
     },
     /// Print a view once as plain text, its sources fetched now.
     Render {
@@ -197,7 +209,12 @@ pub(super) fn run(
     let files = Files::new(session);
     let host = |view: &str, slug: Option<String>| DashHost::new(session, ctx, view, slug);
     match command {
-        DashboardCommand::Run { view, slug, panels } => {
+        DashboardCommand::Run {
+            view,
+            slug,
+            panels,
+            staging,
+        } => {
             let host = Arc::new(host(&view, slug.clone()));
             host.refresh_fragments();
             let cache = session
@@ -224,6 +241,10 @@ pub(super) fn run(
                     panels,
                     project: session.project.clone(),
                     files: Self_::with_fragments(session, files.live()),
+                    staged: staging.then(|| shell::Staged {
+                        dir: files.staging_dir(),
+                        files: Self_::with_fragments(session, files.staged()),
+                    }),
                     // The whole config dir: definitions, source scripts and config.toml
                     // (`ui.button_style` applies live); and the plugins' panel fragments.
                     watch: vec![
@@ -261,6 +282,7 @@ pub(super) fn run(
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Panes => open_panes(session, ctx, &files),
+        DashboardCommand::Show { view, slug } => show(session, ctx, &view, slug, console),
         DashboardCommand::Check { live } => {
             let staged = !live && files.staging_dir().is_dir();
             let paths = if staged { files.staged() } else { files.live() };
@@ -283,17 +305,7 @@ pub(super) fn run(
             const MASTER: [(u16, u16); 3] = [(80, 24), (130, 24), (200, 24)];
             const TAB: [(u16, u16); 2] = [(80, 30), (120, 30)];
             let host = host("master", None);
-            // The Work pane, on a live rexompTab: the asking one, else the newest.
-            let slug = std::env::var("REXOMP_SLUG").ok().or_else(|| {
-                Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
-                    o.state
-                        .rexomp_tabs
-                        .iter()
-                        .filter(|w| w.status != RexompTabStatus::Wrapped)
-                        .max_by_key(|w| w.created_at)
-                        .map(|w| w.slug.clone())
-                })
-            });
+            let slug = Self_::default_slug(session);
             let tab = slug.map(|slug| {
                 let host = DashHost::new(session, ctx, "rexomp_tab", Some(slug.clone()));
                 (slug, host)
@@ -1044,6 +1056,20 @@ impl Self_ {
             .map(|entry| DashHost::fragment(&session.dir, &entry.name))
             .chain(files)
             .collect()
+    }
+
+    /// The rexompTab a Work pane view is about: the asking one, else the newest live one.
+    fn default_slug(session: &Session) -> Option<String> {
+        std::env::var("REXOMP_SLUG").ok().or_else(|| {
+            Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
+                o.state
+                    .rexomp_tabs
+                    .iter()
+                    .filter(|w| w.status != RexompTabStatus::Wrapped)
+                    .max_by_key(|w| w.created_at)
+                    .map(|w| w.slug.clone())
+            })
+        })
     }
 
     fn errors(errors: &[def::DefError]) -> Failure {
@@ -3227,6 +3253,51 @@ fn open_panes(
     })
     .collect();
     LayoutExec::open_stack(ctx, &block, &specs)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A band right of the caller running `dashboard run --staging`, keyed by the caller's block:
+/// the one already open is closed first, so the new view replaces it.
+fn show(
+    session: &Session,
+    ctx: &rexomp_client::lifecycle::Ctx<'_>,
+    view: &str,
+    slug: Option<String>,
+    console: &mut dyn Console,
+) -> Result<ExitCode, Failure> {
+    let block = std::env::var("REXOMP_ANCHOR_BLOCK")
+        .ok()
+        .filter(|block| !block.is_empty())
+        .or_else(|| ctx.env.rex_block.clone())
+        .ok_or_else(|| Failure::new(1, "run it inside a Rex pane (no REX_BLOCK)"))?;
+    let mut args = vec!["--view".to_owned(), view.to_owned(), "--staging".to_owned()];
+    let label = if view == "rexomp_tab" {
+        let slug = slug
+            .or_else(|| Self_::default_slug(session))
+            .ok_or_else(|| Failure::new(1, "no rexompTab to show: pass --slug"))?;
+        let label = format!("Preview: Work pane of {slug}");
+        args.extend(["--slug".to_owned(), slug]);
+        label
+    } else {
+        "Preview: dashboard".to_owned()
+    };
+    let key = format!("preview-{block}");
+    for pane in ctx.state()?.panes.iter().filter(|p| {
+        p.anchor == block && p.kind == PaneKind::Band && p.key.as_deref() == Some(key.as_str())
+    }) {
+        let _ = ctx.rex.block_close(&pane.block);
+    }
+    let spec = PaneSpec {
+        anchor: block.clone(),
+        kind: PaneKind::Band,
+        label,
+        key: Some(key),
+        rows: None,
+        argv: Launch::dashboard_argv(ctx, &block, &args),
+        cwd: ctx.root.clone(),
+    };
+    LayoutExec::open(ctx, &spec)?;
+    console.out("the preview opened on the right: the staged definition, reloaded on every write");
     Ok(ExitCode::SUCCESS)
 }
 

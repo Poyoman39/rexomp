@@ -65,6 +65,8 @@ pub struct ShellConfig {
     pub project: String,
     /// The definition layers after the embedded default, in merge order.
     pub files: Vec<PathBuf>,
+    /// Loaded instead of `files` while their directory exists (`dashboard run --staging`).
+    pub staged: Option<Staged>,
     /// Watched for hot reload.
     pub watch: Vec<PathBuf>,
     pub cache: PathBuf,
@@ -72,6 +74,20 @@ pub struct ShellConfig {
     pub idle_minutes: u64,
     #[cfg(feature = "screensaver")]
     pub tab: Option<crate::screensaver::tab::TabLink>,
+}
+
+#[derive(Clone)]
+pub struct Staged {
+    pub dir: PathBuf,
+    pub files: Vec<PathBuf>,
+}
+
+/// The layers to load now: the staged ones while their directory exists, else `files`.
+fn layers<'a>(files: &'a [PathBuf], staged: Option<&'a Staged>) -> &'a [PathBuf] {
+    match staged {
+        Some(staged) if staged.dir.is_dir() => &staged.files,
+        _ => files,
+    }
 }
 
 enum Msg {
@@ -164,7 +180,10 @@ pub fn measure_panes(
 }
 
 pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
-    let (def, badge) = load(&config.files, &host.plugins());
+    let (def, badge) = load(
+        layers(&config.files, config.staged.as_ref()),
+        &host.plugins(),
+    );
     let mut dash = Dashboard::new(def, &config.view, &config.project);
     if !config.panels.is_empty() {
         dash.isolate(&config.panels);
@@ -378,11 +397,12 @@ impl Loop {
         let tx = self.tx.clone();
         let host = Arc::clone(&self.host);
         let files = self.config.files.clone();
+        let staged = self.config.staged.clone();
         thread::spawn(move || {
             let (look, warning) = host.look();
             let _ = tx.send(Msg::Look(look, warning));
             let plugins = host.plugins();
-            let result = Definitions::load(&Definitions::layers(&files))
+            let result = Definitions::load(&Definitions::layers(layers(&files, staged.as_ref())))
                 .map(|mut def| {
                     def.retain_plugins(&plugins);
                     def
@@ -924,7 +944,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        CommandRunner, Host, Reload, SourceCache, base64, fetch, render_fetched, text_sources,
+        CommandRunner, Host, Reload, SourceCache, Staged, base64, fetch, layers, render_fetched,
+        text_sources,
     };
     use crate::button::Look;
     use crate::dashboard::Request;
@@ -1015,6 +1036,22 @@ mod tests {
         assert!(reload.start(ms(600)));
         reload.done(ms(700));
         assert_eq!(reload.deadline(), None);
+    }
+
+    #[test]
+    fn a_staged_run_follows_the_staging_dir_and_falls_back_to_the_live_files() {
+        let root = tempfile::tempdir().unwrap();
+        let live = vec![root.path().join("dashboard.toml")];
+        let staged = Staged {
+            dir: root.path().join(".staging"),
+            files: vec![root.path().join(".staging/dashboard.toml")],
+        };
+        assert_eq!(layers(&live, None), live.as_slice());
+        assert_eq!(layers(&live, Some(&staged)), live.as_slice());
+        std::fs::create_dir(&staged.dir).unwrap();
+        assert_eq!(layers(&live, Some(&staged)), staged.files.as_slice());
+        std::fs::remove_dir(&staged.dir).unwrap();
+        assert_eq!(layers(&live, Some(&staged)), live.as_slice());
     }
 
     #[test]
