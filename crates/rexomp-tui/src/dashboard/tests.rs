@@ -278,7 +278,7 @@ fn work_pane() -> Dashboard {
         data(json!({"items": [{"line": "Fix the login redirect loop on expired sessions."}],
             "meta": {"kind": "[Fix]", "title": "Fix login", "branch": "fix-login", "slug": "fix-login",
                 "block": "block:w", "worktree": "/w/fix-login", "base": "origin/main",
-                "editor_label": "Open in Zed", "editor_kind": "editor", "editor_ready": true}})),
+                "editor_label": "Open in Zed", "editor_kind": "editor", "review_kind": "review", "editor_ready": true}})),
     );
     dash.set_data(
         "builtin:rexomp_tab.upstream",
@@ -500,7 +500,7 @@ fn a_child_shows_its_parent_and_u_jumps_to_its_tab() {
         serde_json::from_value(json!({"items": [{"line": "Keep the cookie."}],
             "meta": {"kind": "[Fix]", "title": "Login cookie", "branch": "fix/login-cookie", "slug": "login-cookie",
                 "block": "block:c", "worktree": "/w/login-cookie", "base": "origin/main",
-                "editor_label": "Open in Zed", "editor_kind": "editor", "editor_ready": true,
+                "editor_label": "Open in Zed", "editor_kind": "editor", "review_kind": "review", "editor_ready": true,
                 "parent": "fix-login", "parent_tab": "session:s|window:1", "parent_open": true,
                 "issue_url": "https://github.com/o/r/issues/3"}}))
         .unwrap(),
