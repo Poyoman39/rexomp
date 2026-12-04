@@ -204,7 +204,7 @@ pub(super) fn submit(
     Ok(ExitCode::SUCCESS)
 }
 
-fn find_dinoculus() -> Option<PathBuf> {
+pub(super) fn find_dinoculus() -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
             .map(|dir| dir.join("dinoculus"))

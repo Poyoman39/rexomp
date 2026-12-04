@@ -1128,7 +1128,7 @@ icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.f
 filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \
 (label, kind, when and enabled are templates over the panel's source; row = true: the button acts on the focused row, its templates and \
 when see that row's fields, a false `when` hides it (two buttons may share a key with exclusive `when`s), and it is inactive while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
-start, rebase, finish, close, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
+start, rebase, finish, close, review, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
 Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|\"content\", min, width, protect, drop, hide_below, align = left|right, icons, \
 parts = [{{ text = \"<template over the row>\", style }}] (one cell of differently styled parts, e.g. \"{{task|· }}\" then \"{{task}}\") }}]\n  \
 list: line = \"<template per item>\", style\n  kv: items {{key, value, format?}} or meta\n  meter: items {{label, pct, resets_at?, text?}}\n  \
@@ -2231,6 +2231,7 @@ impl DashHost {
             "kind": format!("[{}]", rexomp_tab.kind), "title": rexomp_tab.title, "branch": rexomp_tab.branch,
             "slug": rexomp_tab.slug, "block": rexomp_tab.block, "worktree": rexomp_tab.worktree,
             "base": rexomp_tab.base, "editor_label": editor_label, "editor_kind": editor_kind,
+            "review_kind": if super::review::find_dinoculus().is_some() { "review" } else { editor_kind.as_str() },
             "editor_ready": editor_ready, "editor_problem": self.editor.as_ref().err(),
             "init_failed": self.read_init_state(&rexomp_tab.slug) == Some("init_failed"),
             "parent": rexomp_tab.parent,

@@ -186,13 +186,14 @@ const COLOR_TOKENS: [&str; 13] = [
     "light-cyan",
 ];
 
-const KIND_TOKENS: [(&str, &str); 14] = [
+const KIND_TOKENS: [(&str, &str); 15] = [
     ("action", "dark-gray"),
     ("editor", "blue"),
     ("vscode", "blue"),
     ("ticket", "dark-gray"),
     ("browser", "dark-gray"),
     ("pr", "green"),
+    ("review", "light-cyan"),
     ("tab", "magenta"),
     ("new", "cyan"),
     ("remove", "red"),
@@ -484,7 +485,7 @@ pub struct ButtonKind {
 }
 
 /// Johan's rexomp 0.x palette (`src/button.rs`), plus `action` for buttons of no particular kind.
-pub const BUTTON_KINDS: [(&str, ButtonKind); 14] = [
+pub const BUTTON_KINDS: [(&str, ButtonKind); 15] = [
     (
         "action",
         ButtonKind {
@@ -525,6 +526,13 @@ pub const BUTTON_KINDS: [(&str, ButtonKind); 14] = [
         ButtonKind {
             icon: '\u{f408}',
             rgb: (38, 134, 62),
+        },
+    ),
+    (
+        "review",
+        ButtonKind {
+            icon: '\u{f0208}',
+            rgb: (32, 150, 180),
         },
     ),
     (
