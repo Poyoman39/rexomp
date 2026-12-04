@@ -509,7 +509,7 @@ export default function rexomp(pi: Api) {
 		const file = ctx.sessionManager?.getSessionFile?.();
 		if (agent?.kind !== "sub" || agent.name === "advisor" || !sessionId || !file || viewers.has(sessionId)) return;
 		viewers.add(sessionId);
-		detached(["pane", "open", "--kind", "agent", "--label", sentenceCase(agent.id), "--key", sessionId, "--", BIN, "view", file, "--done-key", sessionId]);
+		detached(["pane", "open", "--kind", "agent", "--label", `Subagent: ${sentenceCase(agent.id)}`, "--key", sessionId, "--", BIN, "view", file, "--done-key", sessionId]);
 	});
 
 	const finish = (_event: unknown, ctx: Ctx) => {
