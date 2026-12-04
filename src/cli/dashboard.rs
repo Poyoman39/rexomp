@@ -9,7 +9,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use clap::Subcommand;
 use rexomp_client::health::CoreHealth;
@@ -36,7 +36,7 @@ use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::files::{DOCS, FileStamp, StateFiles};
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::overlay::Overlay;
-use rexomp_store::paths::StateDir;
+use rexomp_store::paths::{Project, StateDir};
 use rexomp_tui::button::{self, Look};
 use rexomp_tui::dashboard::Request;
 use rexomp_tui::data::SourceData;
@@ -1266,7 +1266,7 @@ struct DashHost {
     agents: Memo<(), (), Arc<Value>>,
     /// `git status --porcelain=v2 --branch` per worktree, shared by `git.status` and
     /// `rexomp_tab.upstream`.
-    statuses: Memo<PathBuf, (), Arc<str>>,
+    statuses: Memo<PathBuf, [Option<SystemTime>; 2], Arc<str>>,
     /// `git.commits` per worktree, kept while HEAD and the base stay.
     branches: Memo<PathBuf, String, Arc<Branch>>,
     /// `rexomp_tabs.worktrees`' diffstat against the worktree and commits behind the base.
@@ -1467,7 +1467,7 @@ impl DashHost {
             states: Memo::new(Duration::from_secs(1)),
             full_states: Memo::new(Duration::from_secs(1)),
             agents: Memo::new(Duration::from_secs(1)),
-            statuses: Memo::new(Duration::from_secs(8)),
+            statuses: Memo::new(Duration::from_secs(60)),
             branches: Memo::new(Duration::MAX),
             stats: Memo::new(Duration::from_secs(60)),
             plugins: std::sync::Mutex::new(DashPlugins {
@@ -2384,7 +2384,14 @@ impl DashHost {
     /// `git status --porcelain=v2 --branch` of a worktree, run once for `git.status` and
     /// `rexomp_tab.upstream`.
     fn worktree_status(&self, worktree: &str) -> Result<Arc<str>, String> {
-        self.statuses.get(PathBuf::from(worktree), (), || {
+        let tag = Project::git_dir(Path::new(worktree)).map_or([None, None], |git_dir| {
+            ["index", "HEAD"].map(|name| {
+                fs::metadata(git_dir.join(name))
+                    .and_then(|metadata| metadata.modified())
+                    .ok()
+            })
+        });
+        self.statuses.get(PathBuf::from(worktree), tag, || {
             self.git(
                 Path::new(worktree),
                 &["status", "--porcelain=v2", "--branch"],
