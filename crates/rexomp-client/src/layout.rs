@@ -47,7 +47,7 @@ impl LayoutExec {
         rows: 24,
     };
 
-    /// Opens `spec` beside its anchor (or reuses a pane), then equalizes the columns.
+    /// Opens `spec` beside its anchor (or reuses a pane), then equalizes the column heights.
     pub fn open(ctx: &Ctx<'_>, spec: &PaneSpec) -> Result<Opened, Failure> {
         if let Some(key) = &spec.key {
             PaneFiles::clear_done(ctx.dir, key);
@@ -170,6 +170,10 @@ impl LayoutExec {
         Fit {
             arrangement: Layout::fit_arrangement(ctx.subagent_layout, tab_columns),
             percent: Layout::fit_agent_column_percent(ctx.subagent_pane_percent, tab_columns),
+            narrow_percent: Layout::fit_agent_column_percent(
+                Layout::DEFAULT_AGENT_COLUMN_PERCENT,
+                tab_columns,
+            ),
             strip_percent: Layout::fit_strip_percent(tab_rows),
             tab_rows,
         }
