@@ -468,7 +468,7 @@ eclips support was removed after the cutover; Jonas was its only user.
 
 ### 7.1 Command
 
-`rexomp spawn <slug> <brief-file> [branch] [--type T] [--title X] [--model M] [--prepared] [--link <source>:<id>]… [--base B] [--parent --yes]`
+`rexomp spawn <slug> <brief-file> [branch] [--type T] [--title X] [--model M] [--prepared] [--issue <url>] [--base B] [--parent --yes]`
 
 Role: master or ask (ask may suggest it but not run it; enforced by role check = master). A rexompTab may spawn only its own children, with `--parent` (§7.7); without `--parent` it is refused. Called by `/rx-spawn`, whose rules are kept: a handful of tool calls, no code reading, no research, no subagents and no questions (Spec §1.2). `/rx-spawn` no longer writes the in-flight line, because the core generates it.
 
@@ -2032,7 +2032,7 @@ Kept from rexomp (Study §5). It is the `views.rexomp_tab` part of the same defi
 
 - It reproduces rexomp 0.x's Work pane:
   - header `<branch> → <upstream> ↑a ↓b · ↓<behind base> · <PR summary with CI checks>`;
-  - buttons `Open in <Editor>` (from `editor.command`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Reinit (`/rx-reinit`, when the worktree's init failed), Wrap, Delete, then the pinned tasks 1–9;
+  - buttons `Open in <Editor>` (from `editor.command`), Open ticket (when spawned with `--issue`), Open PR / Create PR, Address review (unresolved review threads), Rebase (when the base moved on), Reinit (`/rx-reinit`, when the worktree's init failed), Wrap, Delete, then the pinned tasks 1–9;
   - one `Work` panel of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's report), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
   - a parent also gets a `children` panel after the buttons (title, branch, PR number and state, status, last report; `c1`–`c9` jump to the child's tab), and a child's header shows its parent, with a `↑ <parent>` button on key `u` (§7.7);
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.

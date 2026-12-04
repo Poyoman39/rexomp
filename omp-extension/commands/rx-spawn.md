@@ -21,7 +21,7 @@ Be fast: a handful of tool calls. No code reading, no grep/find, no MCP or GitHu
    - Links: every link or ticket given, as-is; do not fetch them.
    - Memory: the decisions, knowledge and preferences from memory relevant to this goal.
    - A note that this brief is thin on purpose: the rexompTab must investigate (code, tickets, PRs) and ask the user the open questions itself before building.
-4. Run `rexomp spawn <slug> --brief "$REXOMP_STATE/drafts/<slug>.md" --type <type> --title "<title>"`, plus `--model <model>` if the goal ends with `--model <model>`. If the branch exists, add `--branch <other name>`.
+4. Run `rexomp spawn <slug> --brief "$REXOMP_STATE/drafts/<slug>.md" --type <type> --title "<title>"`, plus `--model <model>` if the goal ends with `--model <model>` and `--issue <url>` if the goal gives a ticket or issue URL. If the branch exists, add `--branch <other name>`.
 5. Tell the user in one line.
 
 ## From a rexompTab: a child of this tab

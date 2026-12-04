@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{FetchOutcome, Terminal, WorktreeStart};
 use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
-use rexomp_domain::state::{Project, RexompTab, RexompTabStatus};
+use rexomp_domain::state::{Link, Project, RexompTab, RexompTabStatus};
 
 use super::init::{Init, InitFiles};
 use super::{Console, Ctx, Failure, TabFiles, exists, rexomp_tab_json};
@@ -22,6 +22,7 @@ pub struct SpawnArgs<'a> {
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
     pub model: Option<&'a str>,
+    pub issue: Option<&'a str>,
     pub branch_template: &'a str,
     /// `worktree.location` as resolved for the project, recorded on the rexompTab.
     pub location_policy: &'a str,
@@ -264,7 +265,16 @@ impl SpawnCommand {
             status: RexompTabStatus::Active,
             model: args.model.map(str::to_owned),
             prepared: false,
-            links: Vec::new(),
+            links: args
+                .issue
+                .map(|url| Link {
+                    source: "url".to_owned(),
+                    id: url.to_owned(),
+                    url: url.to_owned(),
+                    title: String::new(),
+                })
+                .into_iter()
+                .collect(),
             omp_session_file: None,
             created_at: ctx.now(),
             wrapped_at: None,

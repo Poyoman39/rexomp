@@ -494,13 +494,15 @@ fn a_child_shows_its_parent_and_u_jumps_to_its_tab() {
     let mut dash = work_pane();
     render(&mut dash, 80, 30);
     assert_eq!(dash.key("u"), None);
+    assert_eq!(dash.key("o"), None);
     dash.set_data(
         "builtin:rexomp_tab.task",
         serde_json::from_value(json!({"items": [{"line": "Keep the cookie."}],
             "meta": {"kind": "[Fix]", "title": "Login cookie", "branch": "fix/login-cookie", "slug": "login-cookie",
                 "block": "block:c", "worktree": "/w/login-cookie", "base": "origin/main",
                 "editor_label": "Open in Zed", "editor_kind": "editor", "editor_ready": true,
-                "parent": "fix-login", "parent_tab": "session:s|window:1", "parent_open": true}}))
+                "parent": "fix-login", "parent_tab": "session:s|window:1", "parent_open": true,
+                "issue_url": "https://github.com/o/r/issues/3"}}))
         .unwrap(),
     );
     let screen = render(&mut dash, 100, 30);
@@ -514,6 +516,13 @@ fn a_child_shows_its_parent_and_u_jumps_to_its_tab() {
         "{screen}"
     );
     assert!(screen.contains("↑ fix-login u"), "{screen}");
+    assert!(screen.contains("Open ticket o"), "{screen}");
+    assert_eq!(
+        dash.key("o"),
+        Some(Request::OpenUrl(
+            "https://github.com/o/r/issues/3".to_owned()
+        ))
+    );
     assert_eq!(
         dash.key("u"),
         Some(Request::Jump("session:s|window:1".to_owned()))

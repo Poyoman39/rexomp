@@ -55,6 +55,9 @@ pub enum LifecycleCommand {
         title: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        /// The URL of the issue or ticket the rexompTab works on, opened by its Open ticket button.
+        #[arg(long)]
+        issue: Option<String>,
         /// Start from this branch (local or on origin) instead of the default base.
         #[arg(long)]
         base: Option<String>,
@@ -394,6 +397,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             kind,
             title,
             model,
+            issue,
             base,
             parent,
             yes,
@@ -413,6 +417,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                 kind: kind.as_deref(),
                 title: title.as_deref(),
                 model: model.as_deref(),
+                issue: issue.as_deref(),
                 branch_template: &template,
                 location_policy: &policy,
                 placement: &place,
