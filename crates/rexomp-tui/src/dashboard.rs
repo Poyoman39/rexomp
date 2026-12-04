@@ -2012,8 +2012,11 @@ impl Dashboard {
                     Some((area, *icon))
                 })
                 .collect();
-            line.spans
-                .extend(icons.iter().map(|(glyph, style, _)| (glyph.clone(), *style)));
+            line.spans.extend(
+                icons
+                    .iter()
+                    .map(|(glyph, style, _)| (glyph.clone(), *style)),
+            );
             line.draw(buf, x, y, w, Style::default());
             let hovered_icon = icon_areas
                 .iter()

@@ -3435,8 +3435,14 @@ mod tests {
                 seen: Some(3),
                 fired: 2,
                 events: vec![
-                    rexomp_store::triggers::FiredEvent { at_ms: 90, title: "Fix login redirect".to_owned() },
-                    rexomp_store::triggers::FiredEvent { at_ms: 60, title: "Typo in README".to_owned() },
+                    rexomp_store::triggers::FiredEvent {
+                        at_ms: 90,
+                        title: "Fix login redirect".to_owned(),
+                    },
+                    rexomp_store::triggers::FiredEvent {
+                        at_ms: 60,
+                        title: "Typo in README".to_owned(),
+                    },
                 ],
             }],
             errors: vec![Broken {

@@ -70,9 +70,15 @@ pub enum PaneAction {
         cmd: Vec<String>,
     },
     /// Mark the view of `key` done: it prints its closing line and its pane closes in 15 s.
-    Done { key: String },
-    Stop { dir: PathBuf },
-    Restart { dir: PathBuf },
+    Done {
+        key: String,
+    },
+    Stop {
+        dir: PathBuf,
+    },
+    Restart {
+        dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]

@@ -376,7 +376,10 @@ mod tests {
         assert!(row("pr-reviews").contains("next in 1m"), "{text}");
         assert!(row("pr-reviews").contains("3 fired"), "{text}");
         assert!(!row("pr-reviews").contains("seen"), "{text}");
-        assert!(row("Fix login redirect").contains("→ master · Fix login redirect"), "{text}");
+        assert!(
+            row("Fix login redirect").contains("→ master · Fix login redirect"),
+            "{text}"
+        );
         assert!(!row("notion-tickets").contains("fired"), "{text}");
         assert!(
             row("notion-tickets").contains("notion: 401 unauthorized"),
