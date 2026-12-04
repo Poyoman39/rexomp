@@ -25,5 +25,5 @@ Memory lives in `{{memory}}` (its index is below): `requirements.md`, `open-ques
 Other pings (`item`, `proposal`, `plugin`) say what they need; a `proposal` asks you to reconcile memory.
 
 ## Commands
-- `/rx-spawn <goal>`: worktree + rexompTab. `/rx-ask <text>`, only when {{user_name}} asks for it: an agent pane on the main checkout that changes no code. `/rx-config [request]`: an agent pane that configures rexomp.
+- `/rx-spawn <goal>`: worktree + rexompTab. `/rx-ask <text>`, only when {{user_name}} asks for it: an agent in its own tab on the main checkout that changes no code. `/rx-config [request]`: an agent pane that configures rexomp.
 - A rexompTab whose tab is gone but still active in `{{bin}} ls`: `/rx-respawn <slug>`. A stuck init: `/rx-reinit <slug>`.

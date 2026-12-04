@@ -108,8 +108,8 @@ pub enum DashboardCommand {
     Schema,
     /// Every source, with one cached sample row.
     Sources,
-    /// Open the dashboard agent beside the master (`/rx-dashboard`); without a request it
-    /// proposes ideas.
+    /// Open the dashboard agent in its own tab (`/rx-dashboard`); without a request it proposes
+    /// ideas.
     Edit {
         #[arg(long)]
         model: Option<String>,
@@ -381,13 +381,13 @@ pub(super) fn run(
         DashboardCommand::Apply => match apply_staged(session, ctx, &files)? {
             Staged::Applied(message) => {
                 console.out(&message);
-                if std::env::var_os("REXOMP_UPGRADE_PANE").is_some()
+                if std::env::var_os("REXOMP_UPGRADE_TAB").is_some()
                     && get_upgrade_request(session).is_none()
                     && let Some(block) = &ctx.env.rex_block
                 {
+                    let place = ctx.rex.block_inspect(block)?;
                     ctx.rex
-                        .block_close(block)
-                        .map_err(|e| Failure::new(1, e.to_string()))?;
+                        .window_close(&place.session_id, &place.block.window_id)?;
                 }
                 Ok(ExitCode::SUCCESS)
             }
@@ -867,7 +867,7 @@ pub(super) fn get_upgrade_request(session: &Session) -> Option<(Vec<String>, Str
             .collect::<Vec<_>>()
             .join("\n");
         (names, format!(
-            "Upgrade these built-in dashboard templates to their new revision. Never ask the user any question.\n\n{list}\n\nFor each template:\n1. Print its new fragment with `rexomp dashboard templates <name>`.\n2. Merge it into the staged `dashboard.toml` (its panels, sources and styles), keeping the user's own customizations.\n3. Set `[templates] <name> = <new revision>` in the staged `dashboard.toml`.\n\nIf a template cannot be upgraded, leave it out of the apply and run `rexomp dashboard upgrade-failed <name> '<reason>'` before applying.\n\nThen run `rexomp dashboard check`, then `rexomp dashboard apply` (apply keeps the previous file in `.history/`, `rexomp dashboard undo` restores it). A successful apply with every template upgraded closes this pane."
+            "Upgrade these built-in dashboard templates to their new revision. Never ask the user any question.\n\n{list}\n\nFor each template:\n1. Print its new fragment with `rexomp dashboard templates <name>`.\n2. Merge it into the staged `dashboard.toml` (its panels, sources and styles), keeping the user's own customizations.\n3. Set `[templates] <name> = <new revision>` in the staged `dashboard.toml`.\n\nIf a template cannot be upgraded, leave it out of the apply and run `rexomp dashboard upgrade-failed <name> '<reason>'` before applying.\n\nThen run `rexomp dashboard check`, then `rexomp dashboard apply` (apply keeps the previous file in `.history/`, `rexomp dashboard undo` restores it). A successful apply with every template upgraded closes this tab."
         ))
     })
 }
@@ -3006,9 +3006,7 @@ impl Host for DashHost {
                 }
                 let out = System.run(&cmd).map_err(|e| e.to_string())?;
                 if out.success() {
-                    Ok(Some(
-                        "the dashboard agent opened beside the master".to_owned(),
-                    ))
+                    Ok(Some("the dashboard agent opened in a new tab".to_owned()))
                 } else {
                     Err(out.stderr.trim().to_owned())
                 }

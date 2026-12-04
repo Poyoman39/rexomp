@@ -10,6 +10,7 @@ use rexomp_store::apply::Applier;
 use rexomp_store::intents::Intents;
 use rexomp_store::overlay::Overlay;
 
+use super::agent_tab::AgentTab;
 use super::fakes::{CLOCK, Lines, Scratch};
 use super::init::{Init, InitFiles};
 use super::ls::LsCommand;
@@ -221,6 +222,33 @@ fn every_spawn_refusal_exits_1_and_creates_nothing() {
     assert_eq!(Intents::list(&scratch.dir).unwrap().len(), pending);
     assert!(!scratch.worktree("ok").exists());
     assert!(!scratch.git.branch_exists(&scratch.root, "ok").unwrap());
+}
+
+#[test]
+fn an_agent_tab_is_a_window_that_records_nothing() {
+    let scratch = Scratch::new();
+    let windows = scratch.rex.view().windows.len();
+    let args = ["_run-agent", "ask", "/s/asks/1.md"];
+
+    AgentTab::open(&scratch.master(), "Ask: why", true, &[], &args).unwrap();
+    AgentTab::open(&scratch.master(), "Dashboard", false, &[], &args).unwrap();
+
+    let opened = scratch.rex.opened.lock().unwrap();
+    let [asked, upgrade] = opened.as_slice() else {
+        panic!("two terminals expected: {opened:?}");
+    };
+    assert!(asked.focus);
+    assert!(!upgrade.focus);
+    assert_eq!(asked.label, "Ask: why");
+    assert_eq!(asked.cwd, scratch.root);
+    assert!(
+        asked
+            .argv
+            .ends_with(&["/usr/bin/true", "_run-agent", "ask", "/s/asks/1.md"].map(String::from))
+    );
+    assert_eq!(scratch.rex.view().windows.len(), windows + 2);
+    assert!(scratch.rex.moved.lock().unwrap().is_empty());
+    assert!(Intents::list(&scratch.dir).unwrap().is_empty());
 }
 
 #[test]

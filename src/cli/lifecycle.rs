@@ -122,8 +122,8 @@ pub enum LifecycleCommand {
         #[arg(long)]
         model: Option<String>,
     },
-    /// Open an agent pane that answers or acts on the main checkout without changing code
-    /// (master only); the text comes from the arguments or stdin.
+    /// Open an agent in its own tab that answers or acts on the main checkout without changing
+    /// code (master only); the text comes from the arguments or stdin.
     Ask {
         #[arg(long)]
         model: Option<String>,

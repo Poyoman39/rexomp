@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use rexomp_client::lifecycle::agent_tab::AgentTab;
 use rexomp_client::lifecycle::master::MasterCommand;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::{Detect, DetectInput, Detected};
@@ -33,7 +34,8 @@ use super::update::UpdateCli;
 
 /// The index part of the master's prompt is capped like the extension's re-injection (§6.3).
 const INDEX_MAX: usize = 2048;
-/// `rex new` outside Rex, and `pane open` for an ask: short calls that return once the pane exists.
+/// `rex new` outside Rex, and `pane open` for the setup agent: short calls that return once the
+/// pane exists.
 const PANE_DEADLINE: Duration = Duration::from_secs(5);
 
 pub(super) struct Launch;
@@ -394,13 +396,14 @@ impl MasterCli {
                 }
                 _ => format!("⬆️ rexomp {version} · dashboard update"),
             };
-            Self::agent_pane(
+            Self::agent_tab(
                 ctx,
                 Role::Dashboard,
                 &label,
+                false,
                 &text,
                 None,
-                &["REXOMP_UPGRADE_PANE=1"],
+                &[("REXOMP_UPGRADE_TAB", "1".to_owned())],
             )
             .map_err(|failure| eprintln!("rexomp: warning: {}", failure.message))
             .ok()
@@ -411,7 +414,7 @@ impl MasterCli {
             .into_iter()
             .chain(upgrading.map(|names| {
                 format!(
-                    "Dashboard update: rexomp is upgrading the {} template(s) in the pane above, automatically; nothing to do. `rexomp dashboard undo` restores the previous version.",
+                    "Dashboard update: rexomp is upgrading the {} template(s) in its own tab, automatically; nothing to do. `rexomp dashboard undo` restores the previous version.",
                     names.join(", ")
                 )
             }))
@@ -486,7 +489,7 @@ impl MasterCli {
         )
     }
 
-    /// `rexomp ask`: an agent pane beside the master that answers on the main checkout.
+    /// `rexomp ask`: an agent in its own tab that answers on the main checkout.
     pub(super) fn ask(
         session: &Session,
         ctx: &Ctx<'_>,
@@ -515,8 +518,8 @@ impl MasterCli {
             ));
         }
         let label = Self::label("Ask", &text);
-        Self::agent_pane(ctx, Role::Ask, &label, &text, model, &[])?;
-        console.out(&format!("ask opened in the master tab: {label}"));
+        Self::agent_tab(ctx, Role::Ask, &label, true, &text, model, &[])?;
+        console.out(&format!("ask opened in a new tab: {label}"));
         Ok(ExitCode::SUCCESS)
     }
 
@@ -539,13 +542,13 @@ impl MasterCli {
         } else {
             Self::label("Config", &text)
         };
-        Self::agent_pane(ctx, Role::Setup, &label, &text, model, &[])?;
+        Self::agent_pane(ctx, Role::Setup, &label, &text, model)?;
         console.out(&format!("setup opened beside this pane: {label}"));
         Ok(ExitCode::SUCCESS)
     }
 
-    /// `rexomp dashboard edit`: the dashboard agent beside the master (§18.6); without a
-    /// request it proposes ideas.
+    /// `rexomp dashboard edit`: the dashboard agent in its own tab (§18.6); without a request it
+    /// proposes ideas.
     pub(super) fn dashboard(
         ctx: &Ctx<'_>,
         model: Option<&str>,
@@ -557,10 +560,8 @@ impl MasterCli {
         } else {
             Self::label("Dashboard", text)
         };
-        Self::agent_pane(ctx, Role::Dashboard, &label, text, model, &[])?;
-        console.out(&format!(
-            "the dashboard agent opened beside the master: {label}"
-        ));
+        Self::agent_tab(ctx, Role::Dashboard, &label, true, text, model, &[])?;
+        console.out(&format!("the dashboard agent opened in a new tab: {label}"));
         Ok(ExitCode::SUCCESS)
     }
 
@@ -580,20 +581,38 @@ impl MasterCli {
         }
     }
 
+    /// Saves the request and opens the agent in its own tab, running
+    /// `_run-agent <role> <file>`; only one the user asked for takes focus.
+    fn agent_tab(
+        ctx: &Ctx<'_>,
+        role: Role,
+        label: &str,
+        focus: bool,
+        text: &str,
+        model: Option<&str>,
+        extra: &[(&str, String)],
+    ) -> Result<(), Failure> {
+        let file = Self::request(ctx, text)?.display().to_string();
+        let mut args = vec!["_run-agent", role.name(), &file];
+        if let Some(model) = model {
+            args.extend(["--model", model]);
+        }
+        AgentTab::open(ctx, label, focus, extra, &args)
+    }
+
     fn agent_pane(
         ctx: &Ctx<'_>,
         role: Role,
         label: &str,
         text: &str,
         model: Option<&str>,
-        env: &[&str],
     ) -> Result<(), Failure> {
         let block = ctx
             .env
             .rex_block
             .clone()
             .ok_or_else(|| Failure::new(1, format!("{} runs in a Rex pane", role.name())))?;
-        Self::open_agent_pane(ctx, &block, role, label, text, model, env)
+        Self::open_agent_pane(ctx, &block, role, label, text, model)
     }
 
     /// Saves the request and opens a pane stacked with the anchor, running
@@ -605,37 +624,36 @@ impl MasterCli {
         label: &str,
         text: &str,
         model: Option<&str>,
-        env: &[&str],
     ) -> Result<(), Failure> {
+        let file = Self::request(ctx, text)?;
+        let argv = [
+            ctx.env.bin.display().to_string(),
+            "_run-agent".to_owned(),
+            role.name().to_owned(),
+            file.display().to_string(),
+        ]
+        .into_iter()
+        .chain(
+            model
+                .into_iter()
+                .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
+        );
+        let key = file
+            .file_stem()
+            .map(|id| format!("{}-{}", role.name(), id.to_string_lossy()))
+            .unwrap_or_default();
+        Self::open_pane(ctx, block, "ask", role.name(), &key, label, argv)
+    }
+
+    /// The request of an agent, in `asks/<id>.md`.
+    fn request(ctx: &Ctx<'_>, text: &str) -> Result<PathBuf, Failure> {
         let id = OpId::next(ctx.now(), fastrand::u128(..), None).to_string();
         let dir = ctx.dir.path().join("asks");
         std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
         let file = dir.join(format!("{id}.md"));
         Atomic::create_new(&ctx.dir.tmp(), &file, text.as_bytes())
             .map_err(|e| Failure::new(1, e.to_string()))?;
-        let argv = env
-            .iter()
-            .map(|entry| (*entry).to_owned())
-            .chain([
-                ctx.env.bin.display().to_string(),
-                "_run-agent".to_owned(),
-                role.name().to_owned(),
-                file.display().to_string(),
-            ])
-            .chain(
-                model
-                    .into_iter()
-                    .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
-            );
-        Self::open_pane(
-            ctx,
-            block,
-            "ask",
-            role.name(),
-            &format!("{}-{id}", role.name()),
-            label,
-            argv,
-        )
+        Ok(file)
     }
 
     pub(super) fn open_pane(
@@ -678,7 +696,8 @@ impl MasterCli {
         }
     }
 
-    /// An ask or setup pane's process: omp on the main checkout with that role and its guard.
+    /// An ask, setup or dashboard agent's process: omp on the main checkout with that role and
+    /// its guard.
     pub(super) fn run_agent(
         session: &Session,
         ctx: &Ctx<'_>,
@@ -710,8 +729,12 @@ impl MasterCli {
         };
         let mut omp = Launch::omp(session, ctx, role, "", model, &extra)?;
         omp.extend(["--".to_owned(), text]);
-        // Its own subagents and services open in the master's grid, not beside this pane.
-        let anchor = std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default();
+        // The setup agent's subagents and services open in the master's grid; an ask or
+        // dashboard agent's in its own tab.
+        let anchor = match role {
+            Role::Setup => std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default(),
+            _ => ctx.env.rex_block.clone().unwrap_or_default(),
+        };
         Err(Launch::exec(
             ctx,
             omp,

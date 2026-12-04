@@ -4,6 +4,7 @@
 //! The client performs the effects itself (git, Rex) and records each one as an intent, so the
 //! lifecycle works the same whether the core is up, down or racing another core (§5.1).
 
+pub mod agent_tab;
 pub mod init;
 pub mod ls;
 pub mod master;

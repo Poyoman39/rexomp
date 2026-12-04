@@ -420,11 +420,11 @@ pub(crate) const ROOT: Fields = &[
             Kind::Bool,
             V1_1_0,
             true,
-            "Enables /rx-ask and rexomp ask, an ask pane beside the master opened only on demand; defaults to false.",
+            "Enables /rx-ask and rexomp ask, an ask agent in its own tab opened only on demand; defaults to false.",
         )]),
         V1_1_0,
         false,
-        "The ask pane beside the master.",
+        "The ask agent, in its own tab.",
     ),
     (
         "update",

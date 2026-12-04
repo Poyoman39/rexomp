@@ -18,4 +18,4 @@ rexomp dashboard edit --stdin <<'REXOMP_DASHBOARD'
 REXOMP_DASHBOARD
 ```
 
-Then tell the user in one line that the dashboard agent runs in the new pane.
+Then tell the user in one line that the dashboard agent runs in the new tab.

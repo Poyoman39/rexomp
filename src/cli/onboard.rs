@@ -324,7 +324,7 @@ impl OnboardingHost for Host<'_, '_, '_> {
 
     fn open_setup(&mut self) -> Result<String, String> {
         let block = get_anchor_block(self.ctx).map_err(|e| e.message)?;
-        MasterCli::open_agent_pane(self.ctx, &block, Role::Setup, "Config", "", None, &[])
+        MasterCli::open_agent_pane(self.ctx, &block, Role::Setup, "Config", "", None)
             .map(|()| "the setup agent opened beside the master".to_owned())
             .map_err(|e| e.message)
     }
