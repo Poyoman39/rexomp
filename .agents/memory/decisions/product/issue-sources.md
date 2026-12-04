@@ -12,6 +12,6 @@ notion = {}
 github = { repo = "owner/name" }
 ```
 
-First iteration: a GitHub issue offers only Open in browser and Start work. The Notion ticket workflow (`on_start`/`on_finish`) does not apply to GitHub issues.
+First iteration: a GitHub issue offers only Open in browser and Create tab. The Notion ticket workflow (`on_start`/`on_finish`) does not apply to GitHub issues.
 
 After the ticket sources, the panel lists the pull requests waiting for the user's review (see [`review-requests.md`](review-requests.md)), and ticket rows show their linked pull request (see [`linked-pr.md`](linked-pr.md)).
