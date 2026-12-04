@@ -152,7 +152,9 @@ pub enum Receipt {
     /// No receipt (`cargo install`, a dev build): no self-update.
     Missing,
     /// The receipt belongs to another copy, installed under `prefix`.
-    Other { prefix: String },
+    Other {
+        prefix: String,
+    },
     Homebrew,
 }
 

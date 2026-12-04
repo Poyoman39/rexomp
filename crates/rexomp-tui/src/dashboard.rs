@@ -2168,7 +2168,10 @@ impl Dashboard {
             ..inner
         });
         let placed = button::place(bar, &widths);
-        let rects = match (placed.first().copied().flatten(), placed.get(1).copied().flatten()) {
+        let rects = match (
+            placed.first().copied().flatten(),
+            placed.get(1).copied().flatten(),
+        ) {
             (Some(yes), Some(no)) if yes.y == no.y => {
                 let free = bar.width.saturating_sub(yes.width.saturating_add(no.width));
                 let yes = Rect {
