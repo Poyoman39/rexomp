@@ -352,7 +352,7 @@ impl SpawnCommand {
         };
         let _ = ctx
             .rex
-            .block_rename(&block, &format!("rexomp:{}", rexomp_tab.slug));
+            .block_rename(&block, &format!("rexompTab: {}", rexomp_tab.slug));
         ctx.queue(Op::RexompTabRexTab {
             slug: rexomp_tab.slug.clone(),
             rex_session: session.to_owned(),

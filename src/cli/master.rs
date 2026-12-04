@@ -47,7 +47,15 @@ impl Launch {
         let key = format!("band-{block}");
         let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
         let argv = [
-            "pane", "open", "--kind", "band", "--label", "Work", "--key", &key, "--",
+            "pane",
+            "open",
+            "--kind",
+            "band",
+            "--label",
+            "Rexomp: Work",
+            "--key",
+            &key,
+            "--",
         ]
         .iter()
         .map(|s| (*s).to_owned())
@@ -392,9 +400,9 @@ impl MasterCli {
             let version = env!("CARGO_PKG_VERSION");
             let label = match seen.as_deref() {
                 Some(from) if from != version => {
-                    format!("⬆️ rexomp {from} → {version} · dashboard update")
+                    format!("Dashboard agent: ⬆️ rexomp {from} → {version} · dashboard update")
                 }
-                _ => format!("⬆️ rexomp {version} · dashboard update"),
+                _ => format!("Dashboard agent: ⬆️ rexomp {version} · dashboard update"),
             };
             Self::agent_tab(
                 ctx,
@@ -458,14 +466,15 @@ impl MasterCli {
         let labels = (
             master.rex_session.clone(),
             format!("{} - rexomp", ctx.project),
+            format!("Master: {}", ctx.project),
             master.window.clone(),
             block.to_owned(),
         );
         std::thread::spawn(move || {
-            let (rex_session, session_label, window, block) = labels;
+            let (rex_session, session_label, master_label, window, block) = labels;
             let _ = rex.session_rename(&rex_session, &session_label);
-            let _ = rex.window_rename(&rex_session, &window, "rexomp - master");
-            let _ = rex.block_rename(&block, "rexomp:master");
+            let _ = rex.window_rename(&rex_session, &window, &master_label);
+            let _ = rex.block_rename(&block, &master_label);
         });
     }
 
@@ -556,9 +565,9 @@ impl MasterCli {
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         let label = if text.trim().is_empty() {
-            "Dashboard".to_owned()
+            "Dashboard agent".to_owned()
         } else {
-            Self::label("Dashboard", text)
+            Self::label("Dashboard agent", text)
         };
         Self::agent_tab(ctx, Role::Dashboard, &label, true, text, model, &[])?;
         console.out(&format!("the dashboard agent opened in a new tab: {label}"));

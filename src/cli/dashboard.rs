@@ -3244,7 +3244,7 @@ fn open_panes(
         PaneSpec {
             anchor: block.clone(),
             kind: PaneKind::Band,
-            label: pane.label,
+            label: format!("Rexomp: {}", pane.label),
             key: Some(format!("band-{block}-{index}-{}", pane.panels.join("+"))),
             rows: pane.rows,
             argv: Launch::dashboard_argv(ctx, &block, &args),

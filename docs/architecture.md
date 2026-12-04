@@ -116,7 +116,7 @@ Every section and sequence diagram is checked against these.
 | Embedded, versioned omp files (no pollution of the user's omp dirs) | **Keep**, but loaded with `-e` instead of `--plugin-dir` | §14.1 (OQ-1, decided) |
 | Personas | **Keep** as data files; plugins can add more | Study §3 |
 | Screensaver | **Keep** as an optional module (cargo feature plus config) | Study §5 |
-| Tab naming | **Replaced** by eclips `[Type] Title` for rexompTabs and `★ master` | Spec §4.1; one naming scheme |
+| Tab naming | **Replaced** by eclips `[Type] Title` for rexompTabs and `★ master`; every pane title states its kind as `<Type>: <title>` (`Master: <project>`, `rexompTab: <slug>`, `Subagent: …`, `Run: <label>`, `Dashboard agent: …`, `Rexomp: <pane>` for the panes running rexomp itself) | Spec §4.1; one naming scheme |
 | `.agents/memory` practice | **Keep**; it becomes the format of the master's memory (§6) | Jonas's decision |
 | First-start wizard and `rexomp setup` | **Replaced** by optional, resumable onboarding with plugin-contributed steps (§19) | Too complex to use |
 | Notion everywhere (preview panel, `ticket` CLI, first start, config types) | **Moved**: the tickets list to the built-in `issues` plugin; the ticket workflow and `ticket` CLI will be added to it later | P6; §16.8 |
@@ -516,7 +516,7 @@ All of these are local and finish in under 50 ms.
 5. Open the tab, as an effect in the client:
    - `rex window new -s S "[Type] Title" --focus=false --json -c <wt> -- <env…> rexomp _run rexomp_tab <slug> [--model M]`.
    - Read `.block_ids[0]` and `.window_id`, then queue `RexompTabRexTab{block, window, rex_session}`.
-   - The block label `rexomp:<slug>` is cosmetic (P3).
+   - The block label `rexompTab: <slug>` is cosmetic (P3).
    - If the Rex call fails, keep the rexompTab `active` with `tab: none`, print `rexomp respawn <slug>` as the fix, and exit 0, because the worktree exists.
 6. Print `spawned <slug>: [Type] Title, branch B from BASE, worktree WT` and **return**. Exit 0.
 7. Async, in the core or a detached helper:
@@ -1359,8 +1359,8 @@ A band is a pane of kind `band`, at the top of the right area, right of the comm
 
 Where bands go:
 
-- **Master tab**: the dashboard panes, one Rex pane per entry of `[views.master] panes` (§17.2), created at launch by a detached `rexomp dashboard _panes` (log `band.log`). Each is keyed `band-<block>-<index>-<panels>` and asks for its measured `rows` (none for a pane that shares the height). `LayoutExec::open_stack` reclaims the stack when every key and rows match the master's live bands, else closes them all and opens the stack again, top to bottom. Wrap never closes them.
-- **rexompTab**: the Work pane band (rexomp's Work pane), created after spawn, keyed `band-<block>`. Configurable with `ui.work_band`.
+- **Master tab**: the dashboard panes, one Rex pane per entry of `[views.master] panes` (§17.2), created at launch by a detached `rexomp dashboard _panes` (log `band.log`), labelled `Rexomp: <pane label>`. Each is keyed `band-<block>-<index>-<panels>` and asks for its measured `rows` (none for a pane that shares the height). `LayoutExec::open_stack` reclaims the stack when every key and rows match the master's live bands, else closes them all and opens the stack again, top to bottom. Wrap never closes them.
+- **rexompTab**: the Work pane band (rexomp's Work pane, labelled `Rexomp: Work`), created after spawn, keyed `band-<block>`. Configurable with `ui.work_band`.
 
 ### 13.4 Executor
 
@@ -1433,7 +1433,7 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 | `tool_execution_start` / `_end` | main | `agent.report{activity: input.i ?? intent ?? name}` (Spec §7.2 activity rules) |
 | `tool_approval_requested` / `_resolved` | main | `agent.report{state: waiting}` |
 | `tool_result`, `toolName == "todo"` | main | `agent.report{todo: phases}`, for the Work pane. This replaces jsonl scraping (Study §4) **[INFERENCE: check the `details` payload shape in phase 4; alternative `registerTodoBackend` needs a user setting]** |
-| `agent_start` | `ctx.agent.kind == "sub"`, name ≠ `advisor` | `pane.open{kind: agent, key: sessionId, label: sentenceCase(agent.id), argv: [bin, "view", file, "--done-key", sid]}`; fallback: detached `rexomp pane …` |
+| `agent_start` | `ctx.agent.kind == "sub"`, name ≠ `advisor` | `pane.open{kind: agent, key: sessionId, label: "Subagent: " + sentenceCase(agent.id), argv: [bin, "view", file, "--done-key", sid]}`; fallback: detached `rexomp pane …` |
 | `agent_end`, `session_shutdown` | sub, viewed | `pane.done{key}` |
 | `tool_call` | `bash` with non-empty `input.name` and no existing `'<bin>' term ` | Rewrite to `env <FORWARD K='v'…> '<bin>' term --label '<name>' -- '<cmd>'`, escaping single quotes as `'\''` (Spec §5.2). FORWARD = `PATH` + the `REXOMP_*` variables + `REX_BLOCK`. |
 | `tool_call` | master or ask role (main checkout, P10), or the memory dir for any role | Write guard (§14.4) |
@@ -1507,7 +1507,7 @@ The host never lists processes and never prints from background loops (Spec less
 ### 15.3 `rexomp term` (the omp job side)
 
 1. Delete the `terms/` dirs whose `exit` file is more than 7 days old. Then create `terms/<sanitized-label>-<ts>-<pid>/` with `meta.json`, owner = own pid, and an empty `log`.
-2. `term.start` (core), or the client's own layout when the core is down → service pane (command column) → host → runner.
+2. `term.start` (core), or the client's own layout when the core is down → service pane (command column, labelled `Run: <label>`) → host → runner.
 3. Follow `log` to stdout from offset 0 (a 250 ms poll; the file stays open and is read only when it grew) until `exit` exists or the dir is gone; flush the remaining output.
 4. On SIGTERM, INT or HUP: `term.stop` (or SIGUSR2 to `runner_pid`; a pane not started yet is closed), wait at most 5 s for `exit`, exit 143. Without a pane (no Rex block, Rex down) the command runs inline instead (P1).
 5. Exit with the child's code.
@@ -2319,7 +2319,7 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 
 **Steps:**
 
-1. `dashboard edit` opens, **asynchronously**, a new Rex tab at the end of the caller's session, focused, labelled `Dashboard: <request…>`. It runs `rexomp _run-agent dashboard <request-file>` on the main checkout and returns at once, so the master keeps working (P1). It has no worktree, Work pane or dashboard, and nothing is recorded in rexomp state. The agent's subagents and services open inside that tab (`REXOMP_ANCHOR_BLOCK` is its own pane), and the tab stays open when the master's omp quits.
+1. `dashboard edit` opens, **asynchronously**, a new Rex tab at the end of the caller's session, focused, labelled `Dashboard agent: <request…>`. It runs `rexomp _run-agent dashboard <request-file>` on the main checkout and returns at once, so the master keeps working (P1). It has no worktree, Work pane or dashboard, and nothing is recorded in rexomp state. The agent's subagents and services open inside that tab (`REXOMP_ANCHOR_BLOCK` is its own pane), and the tab stays open when the master's omp quits.
 2. The tab runs omp with role `dashboard`:
    - model `@rexomp-dashboard`, else omp's default model;
    - ask-like config (yolo approvals);
@@ -2352,7 +2352,7 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 
 **Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts and to `panes` (`actions` and `triggers` join its first Overview group), then runs `check` and `apply`. Templates: `actions` (a buttons bar for the top of the master view: Ask sends `/rx-ask` to the master agent, Settings runs `rexomp onboard --pane --step settings`, the onboarding pane on its settings step), `issues` (a `sections` widget fed by the `issues` plugin: `issues_stories` and `issues_feedback` over `plugin:issues/notion.stories` and `notion.feedback`, one per Notion source, `issues_github` titled `GitHub · <repo>` over `plugin:issues/github`, and `issues_reviews` over `plugin:issues/reviews`; each sub-panel has `hide_when = "meta.off"`, so an unconfigured source is hidden; every row ends with how many days the item has been open (the record's `days`, from Notion's `created_time` or gh's `createdAt`), muted and right-aligned as `Nd`; a row opens its URL, and the generic Create tab `w` asks the master to spawn a rexompTab on the ticket, branch `<type>/<id>-<slug>` with the link in the brief, or to review the pull request for a review row), `triggers` (over `builtin:triggers`: a row per trigger with `id → action`, its error in the error style, a live `next in` countdown, the events fired this session, and the files that do not load; without triggers, a line on what they do and how to add one), and `worktrees` (revision 2: no `sort`, since the source orders the rows; a child's branch is drawn as `  ↳ <branch>`; a row without a tab offers Respawn, `rexomp respawn <slug>`, instead of Open tab on the same key `t`).
 
-**Template upgrades:** each template has a `revision`, bumped whenever its TOML changes. Installing one records it in the global `dashboard.toml` root table `[templates]` (`issues = 1`), which has no effect on the effective definition. A template is installed when all its panel ids exist in the effective definition; it is outdated when its recorded revision (missing = 0) is below the built-in one. At master launch, any outdated template opens the dashboard agent in its own tab, unfocused (label `⬆️ rexomp <from> → <version> · dashboard update`, a master notice names the templates), with a generated request: for each one, print the new fragment, merge it into the staged `dashboard.toml` keeping the user's customizations, set `[templates] <name> = <revision>`, then `check` and `apply` (the previous file stays in `.history/`, `undo` restores it). The tab carries `REXOMP_UPGRADE_TAB`: it closes itself once `apply` succeeds with every template upgraded, and stays open otherwise. It never asks the user. A template it cannot upgrade is not applied: the agent runs the hidden `rexomp dashboard upgrade-failed <name> '<reason>'`, which posts one inbox item to the master; the old panel stays and the next launch retries. A failure to open the tab prints one warning and the launch continues.
+**Template upgrades:** each template has a `revision`, bumped whenever its TOML changes. Installing one records it in the global `dashboard.toml` root table `[templates]` (`issues = 1`), which has no effect on the effective definition. A template is installed when all its panel ids exist in the effective definition; it is outdated when its recorded revision (missing = 0) is below the built-in one. At master launch, any outdated template opens the dashboard agent in its own tab, unfocused (label `Dashboard agent: ⬆️ rexomp <from> → <version> · dashboard update`, a master notice names the templates), with a generated request: for each one, print the new fragment, merge it into the staged `dashboard.toml` keeping the user's customizations, set `[templates] <name> = <revision>`, then `check` and `apply` (the previous file stays in `.history/`, `undo` restores it). The tab carries `REXOMP_UPGRADE_TAB`: it closes itself once `apply` succeeds with every template upgraded, and stays open otherwise. It never asks the user. A template it cannot upgrade is not applied: the agent runs the hidden `rexomp dashboard upgrade-failed <name> '<reason>'`, which posts one inbox item to the master; the old panel stays and the next launch retries. A failure to open the tab prints one warning and the launch continues.
 
 Manual editing is first-class too: users may edit `dashboard.toml` directly. The same validation guards the live view (§18.1 invariant 3).
 

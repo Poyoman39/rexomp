@@ -165,7 +165,7 @@ impl Term {
         let spec = PaneSpec {
             anchor: anchor.to_owned(),
             kind: PaneKind::Service,
-            label: meta.label.clone(),
+            label: format!("Run: {}", meta.label),
             key: None,
             rows: None,
             argv: ctx.pane_argv(&[], &["_term-run", &term.path.display().to_string()]),
