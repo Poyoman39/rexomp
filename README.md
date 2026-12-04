@@ -39,7 +39,7 @@ Installing from a checkout: [Development](docs/development.md).
 
 1. Open a Rex terminal and `cd` into your git repository.
 2. Run `rexomp`: a master agent opens with its dashboard.
-3. Ask it for work (`/rx-spawn`), talk to a rexompTab in its tab, and `/rx-wrap` when it is done. `/rx-config` changes settings, `/rx-dashboard` reshapes the dashboard.
+3. Ask it for work (`/rx-spawn`), talk to a rexompTab in its tab, and `/rx-wrap` when it is done, or ask it to wrap itself. `/rx-config` changes settings, `/rx-dashboard` reshapes the dashboard.
 
 Settings, project scripts, plugins, the dashboard and where the memory lives: [Configuration](docs/configuration.md).
 

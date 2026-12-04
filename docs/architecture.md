@@ -613,7 +613,7 @@ A rexompTab spawned by the master can split its work into child rexompTabs, typi
 
 `rexomp wrap --result success|cancelled|error [--slug S]`
 
-- Run by the rexompTab. `--slug` lets it run from the main checkout to finish an interrupted wrap.
+- Run by the rexompTab, following `skill://rx-cli/wrap.md` (`omp-extension/skills/rx-cli/wrap.md`): from `/rx-wrap`, or on its own when the work has landed and the brief or the user asks for it, or when the user cancels the work. `--slug` lets it run from the main checkout to finish an interrupted wrap.
 - A parent's wrap cascades to its active children: checks on the whole batch first, then the children, then the parent (§7.7). A refusal prints one `<slug>: <reason>` line per problem and exits with the highest code among them.
 - Exit codes:
   - 0: wrapped;
@@ -1407,7 +1407,7 @@ The validated decision said to load the extension with `--plugin-dir`. A probe o
 
 **Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**.
 
-- The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `commands/rx-{spawn,wrap,ask,respawn,reinit,config,dashboard}.md` and the skills `skills/rx-cli/` and `skills/rx-config/`.
+- The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `commands/rx-{spawn,wrap,ask,respawn,reinit,config,dashboard}.md` and the skills `skills/rx-cli/` (with `wrap.md`, the wrap steps shared by `/rx-wrap` and the rexompTab prompt) and `skills/rx-config/`.
 - **Every slash command and skill rexomp ships is prefixed `rx-`**, including plugin-contributed ones (§14.3). omp's built-in commands are dispatched before extension commands, so an unprefixed name can be shadowed: omp 19.4's built-in `/setup [providers]` hid a rexomp `/setup` **[verified]**. No omp 19.4 built-in starts with `rx-`.
 - There is still no global plugin link and nothing in the user's omp dirs, so the intent of decision 4 is kept.
 - Decided (OQ-1 closed).

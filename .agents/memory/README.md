@@ -60,6 +60,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`dashboard-dropdown.md`](decisions/product/dashboard-dropdown.md)
   - [`ask-optional.md`](decisions/product/ask-optional.md)
   - [`wrap-delivery-agnostic.md`](decisions/product/wrap-delivery-agnostic.md)
+  - [`self-wrap.md`](decisions/product/self-wrap.md)
   - [`master-role.md`](decisions/product/master-role.md)
   - [`fresh-master-session.md`](decisions/product/fresh-master-session.md)
   - [`eclips-removed.md`](decisions/product/eclips-removed.md)
