@@ -192,7 +192,7 @@ impl Wrap {
             .collect()
     }
 
-    /// One done-log line (§8.3 step 5).
+    /// One done-log line (§8.3 step 5), citing the summary at `summary`.
     pub fn done_line(
         date: &str,
         slug: &str,
@@ -200,9 +200,47 @@ impl Wrap {
         title: &str,
         result: WrapResult,
         pr: Option<u64>,
+        summary: &str,
     ) -> String {
         let pr = pr.map(|n| format!(" — PR #{n}")).unwrap_or_default();
-        format!("{date} {slug} [{kind}] {title} — {result}{pr} — summaries/{slug}.md")
+        format!("{date} {slug} [{kind}] {title} — {result}{pr} — {summary}")
+    }
+
+    /// A parent's summary must cite each of its children by slug (§8, child tabs). Matching is
+    /// case-insensitive and whole-slug: `c1` is not cited by `c10`.
+    pub fn check_children_cited(summary: &str, children: &[&str]) -> Result<(), WrapRefusal> {
+        let text = summary.to_lowercase();
+        let missing: Vec<&str> = children
+            .iter()
+            .copied()
+            .filter(|slug| !Self::cites(&text, slug))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(WrapRefusal::new(
+            "summary",
+            2,
+            format!(
+                "the summary does not cite these children: {}; name each one with its result",
+                missing.join(", ")
+            ),
+        ))
+    }
+
+    fn cites(text: &str, slug: &str) -> bool {
+        let inside = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        text.match_indices(slug).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + slug.len()..].chars().next();
+            !before.is_some_and(inside)
+                && !after.is_some_and(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+        })
+    }
+
+    /// The summary of a child wrapped by its parent's cascade without one of its own.
+    pub fn cascade_summary(parent: &str) -> String {
+        format!("Result: cancelled\n\nWrapped with its parent {parent}; work not finished here.\n")
     }
 }
 
@@ -290,9 +328,21 @@ mod tests {
                 "Fix",
                 "Login",
                 WrapResult::Success,
-                Some(3)
+                Some(3),
+                "summaries/x.md"
             ),
             "2026-12-01 x [Fix] Login — success — PR #3 — summaries/x.md"
         );
+    }
+
+    #[test]
+    fn a_parent_summary_cites_every_child_by_whole_slug() {
+        let summary = "Result: success\n\nShipped via C1 (PR #4) and summaries/p/c2.md.\n";
+        assert_eq!(Wrap::check_children_cited(summary, &["c1", "c2"]), Ok(()));
+        let refusal = Wrap::check_children_cited(summary, &["c1", "c", "c2-b", "c3"]).unwrap_err();
+        assert_eq!(refusal.code, 2);
+        assert!(refusal.reason.contains("c, c2-b, c3"), "{}", refusal.reason);
+        assert!(Wrap::check_children_cited("see c10", &["c1"]).is_err());
+        assert_eq!(Wrap::check_children_cited("", &[]), Ok(()));
     }
 }

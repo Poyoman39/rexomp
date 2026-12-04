@@ -103,6 +103,7 @@ fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
         spawned_by: None,
         wrap: None,
         branch_preexisting: false,
+        parent: None,
     })
 }
 
@@ -578,7 +579,7 @@ fn a_wrap_records_its_steps_and_keeps_its_committed_result() {
 }
 
 #[test]
-fn pruning_forgets_only_tabs_wrapped_before_the_cutoff() {
+fn pruning_forgets_tabs_wrapped_before_the_cutoff_with_their_wrapped_children() {
     let mut state = State::default();
     let wrapped = |slug: &str, at: Option<u64>| RexompTab {
         wrapped_at: at,
@@ -593,6 +594,14 @@ fn pruning_forgets_only_tabs_wrapped_before_the_cutoff() {
             ..*rexomp_tab("wrapping", RexompTabStatus::Wrapping)
         },
         *rexomp_tab("active", RexompTabStatus::Active),
+        RexompTab {
+            parent: Some("old".to_owned()),
+            ..wrapped("old-child", Some(30))
+        },
+        RexompTab {
+            parent: Some("recent".to_owned()),
+            ..wrapped("recent-child", Some(30))
+        },
     ];
     let prune = intent(1, Op::RexompTabsPruned { wrapped_before: 20 });
     assert_eq!(
@@ -600,7 +609,10 @@ fn pruning_forgets_only_tabs_wrapped_before_the_cutoff() {
         Ok(Effect::Changed)
     );
     let slugs: Vec<&str> = state.rexomp_tabs.iter().map(|t| t.slug.as_str()).collect();
-    assert_eq!(slugs, ["recent", "undated", "wrapping", "active"]);
+    assert_eq!(
+        slugs,
+        ["recent", "undated", "wrapping", "active", "recent-child"]
+    );
     assert_eq!(
         Reducer::reduce(&mut state, &prune, &KIT),
         Ok(Effect::Unchanged)

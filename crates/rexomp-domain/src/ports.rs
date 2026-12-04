@@ -235,6 +235,7 @@ pub trait Rex {
     fn block_ls(&self, session: &str) -> PortResult<Vec<Block>>;
     fn window_new(&self, session: &str, terminal: &Terminal) -> PortResult<Created>;
     fn window_rename(&self, session: &str, window: &str, label: &str) -> PortResult<()>;
+    fn window_move_after(&self, session: &str, window: &str, after: &str) -> PortResult<()>;
     fn window_close(&self, session: &str, window: &str) -> PortResult<()>;
     fn split(
         &self,

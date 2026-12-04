@@ -226,5 +226,10 @@ mod tests {
         let no_session = "Result: cancelled\n\nNot needed after all.\n";
         assert_eq!(Summary::validate(no_session).unwrap().omp_session, None);
         assert_eq!(Format::check(Kind::Summary, no_session).errors.len(), 1);
+        let cascade = rexomp_domain::wrap::Wrap::cascade_summary("p");
+        assert_eq!(
+            Summary::validate(&cascade).unwrap().result,
+            WrapResult::Cancelled
+        );
     }
 }

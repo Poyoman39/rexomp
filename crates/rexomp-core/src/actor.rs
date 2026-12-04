@@ -26,7 +26,7 @@ use rexomp_rex::events::{RexEvent, RexEvents};
 use rexomp_store::StoreError;
 use rexomp_store::apply::{Applier, Drained};
 use rexomp_store::clock::Millis;
-use rexomp_store::inbox::Inbox;
+use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use rexomp_store::status::SpawnStamp;
 use serde_json::json;
@@ -221,19 +221,23 @@ impl Core {
         Ok(exit)
     }
 
-    /// Watches `intents/` and `inbox/new/`; without a watch the sweep still catches everything.
+    /// Watches `intents/`, `inbox/new/` and the rexompTabs' inboxes; without a watch the sweep
+    /// still catches everything.
     fn watch(
         dir: &StateDir,
         events: &Sender<Event>,
         triggers: Option<&Path>,
     ) -> Option<notify::RecommendedWatcher> {
         let inbox = dir.inbox_new();
+        let tabs = Inbox::tabs_root(dir);
         let _ = fs::create_dir_all(&inbox);
+        let _ = fs::create_dir_all(&tabs);
         let _ = fs::create_dir_all(dir.intents());
         let triggers = triggers.filter(|path| fs::create_dir_all(path).is_ok());
         let sender = events.clone();
         // FSEvents reports resolved paths (`/private/var/…`), so compare against the resolved dir.
         let inbox_path = fs::canonicalize(&inbox).unwrap_or_else(|_| inbox.clone());
+        let tabs_path = fs::canonicalize(&tabs).unwrap_or_else(|_| tabs.clone());
         let triggers_path =
             triggers.map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -242,7 +246,7 @@ impl Core {
                     .as_ref()
                     .is_ok_and(|event| event.paths.iter().any(|path| path.starts_with(root)))
             };
-            let _ = sender.send(if into(&inbox_path) {
+            let _ = sender.send(if into(&inbox_path) || into(&tabs_path) {
                 Event::InboxChanged
             } else if triggers_path.as_deref().is_some_and(into) {
                 Event::TriggersChanged
@@ -253,6 +257,7 @@ impl Core {
         .and_then(|mut watcher| {
             watcher.watch(&dir.intents(), RecursiveMode::NonRecursive)?;
             watcher.watch(&inbox, RecursiveMode::NonRecursive)?;
+            watcher.watch(&tabs, RecursiveMode::Recursive)?;
             triggers
                 .map(|path| watcher.watch(path, RecursiveMode::Recursive))
                 .transpose()?;
@@ -263,6 +268,36 @@ impl Core {
             Err(error) => {
                 tracing::warn!("no file watch, relying on the {SWEEP:?} sweep: {error}");
                 None
+            }
+        }
+    }
+
+    /// Claimed and held messages in the rexompTabs' inboxes whose block Rex no longer has
+    /// (`live`), searched in that tab's transcript (slug → transcript).
+    fn recover_tabs(
+        dir: &StateDir,
+        live: &BTreeSet<String>,
+        transcripts: &BTreeMap<String, Option<String>>,
+        events: &Sender<Event>,
+    ) {
+        for slug in Inbox::tabs(dir).unwrap_or_default() {
+            let transcript = transcripts.get(&slug).cloned().flatten();
+            let target = InboxTarget::Tab(slug);
+            for owner in Inbox::owners_in(dir, &target).unwrap_or_default() {
+                if live.contains(&owner) {
+                    continue;
+                }
+                let transcript = transcript.as_deref().map(Path::new);
+                match Inbox::recover_in(dir, &target, &owner, transcript) {
+                    Ok(recovered) if recovered.done + recovered.requeued > 0 => {
+                        tracing::info!(?target, block = %owner, done = recovered.done, requeued = recovered.requeued, "recovered a tab's claims");
+                        let _ = events.send(Event::InboxChanged);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!("recovering {owner}'s claims in {target:?}: {error}");
+                    }
+                }
             }
         }
     }
@@ -480,8 +515,10 @@ impl Loop<'_> {
         masters
     }
 
-    /// `inbox.available` to the preferred master now, to the others after the stagger.
+    /// `inbox.available` to the preferred master now, to the others after the stagger, and to
+    /// each rexompTab with messages waiting in its own inbox.
     fn notify_inbox(&mut self, state: &State) {
+        self.notify_tabs();
         let count = Inbox::pending(self.dir).map_or(0, |ids| ids.len());
         if count == 0 {
             return;
@@ -493,7 +530,7 @@ impl Loop<'_> {
         self.hub.send_to_master(
             first,
             notification::INBOX_AVAILABLE,
-            json!(InboxAvailable { count }),
+            json!(InboxAvailable { count, tab: None }),
         );
         if rest.is_empty() {
             return;
@@ -508,6 +545,22 @@ impl Loop<'_> {
         });
     }
 
+    /// A rexompTab's inbox has one reader, its own agent: no preference, no stagger.
+    fn notify_tabs(&self) {
+        for slug in Inbox::tabs(self.dir).unwrap_or_default() {
+            let target = InboxTarget::Tab(slug.clone());
+            let count = Inbox::pending_in(self.dir, &target).map_or(0, |ids| ids.len());
+            if count > 0 {
+                let params = json!(InboxAvailable {
+                    count,
+                    tab: Some(slug.clone()),
+                });
+                self.hub
+                    .send_to_tab(&slug, notification::INBOX_AVAILABLE, params);
+            }
+        }
+    }
+
     /// The staggered `inbox.available`, unless the preferred master took everything meanwhile.
     fn notify_staggered(&mut self) {
         let Some(stagger) = self.stagger.take() else {
@@ -517,7 +570,7 @@ impl Loop<'_> {
         if count == 0 {
             return;
         }
-        let params = json!(InboxAvailable { count });
+        let params = json!(InboxAvailable { count, tab: None });
         for master in &stagger.masters {
             self.hub
                 .send_to_master(master, notification::INBOX_AVAILABLE, params.clone());
@@ -542,10 +595,16 @@ impl Loop<'_> {
             .filter(|master| !master.pid.is_some_and(Process::alive))
             .map(|master| (master.id.clone(), master.omp_session_file.clone()))
             .collect();
+        let transcripts: BTreeMap<String, Option<String>> = state
+            .rexomp_tabs
+            .iter()
+            .map(|tab| (tab.slug.clone(), tab.omp_session_file.clone()))
+            .collect();
         let (dir, rex, events) = (self.dir.clone(), Arc::clone(&self.rex), self.events.clone());
         self.sweeping = Some(thread::spawn(move || {
             Core::recover(&dir, &dead, &events);
             if sessions.is_empty() {
+                Core::recover_tabs(&dir, &BTreeSet::new(), &transcripts, &events);
                 return;
             }
             let live = sessions
@@ -554,11 +613,15 @@ impl Loop<'_> {
                     live.extend(rex.block_ls(session).ok()?.into_iter().map(|b| b.block_id));
                     Some(live)
                 });
+            if let Some(live) = &live {
+                Core::recover_tabs(&dir, live, &transcripts, &events);
+            }
             let _ = events.send(Event::Swept(live));
         }));
     }
 
-    /// Forgets what nobody reads any more: old wrapped rexompTabs and delivered messages.
+    /// Forgets what nobody reads any more: old wrapped rexompTabs, delivered messages, and the
+    /// inboxes of rexompTabs no longer in the state.
     fn housekeep(&self, state: &State) {
         let cutoff = self
             .clock
@@ -579,6 +642,12 @@ impl Loop<'_> {
             Ok(0) => {}
             Ok(pruned) => tracing::info!(pruned, "pruned delivered inbox messages"),
             Err(error) => tracing::warn!("pruning delivered inbox messages: {error}"),
+        }
+        let known = |slug: &str| state.rexomp_tabs.iter().any(|tab| tab.slug == slug);
+        match Inbox::prune_tabs(self.dir, cutoff, known) {
+            Ok(0) => {}
+            Ok(pruned) => tracing::info!(pruned, "pruned the inboxes of forgotten rexompTabs"),
+            Err(error) => tracing::warn!("pruning rexompTab inboxes: {error}"),
         }
     }
 

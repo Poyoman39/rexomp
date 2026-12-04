@@ -1,4 +1,4 @@
-//! Inbox messages: create-only files in `inbox/new/`, never intents (§6.4).
+//! Inbox messages: create-only files in an inbox's `new/`, never intents (§6.4).
 
 use serde::{Deserialize, Serialize};
 
@@ -9,12 +9,17 @@ pub enum MessageKind {
     Item,
     Proposal,
     Plugin,
+    /// A child rexompTab's `rexomp report` to its parent.
+    Report,
+    /// A parent's `rexomp tell` to one of its children.
+    Tell,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct InboxMessage {
     pub id: String,
     pub kind: MessageKind,
+    /// The sender: a slug, `dashboard`, a plugin, or `parent:<slug>` for a tell.
     pub from: String,
     pub text: String,
     /// For a wrap ping, `summaries/<slug>.md`.

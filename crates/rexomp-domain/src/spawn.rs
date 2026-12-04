@@ -11,6 +11,8 @@ pub struct SpawnInput<'a> {
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
     pub branch_template: &'a str,
+    /// The rexompTab spawning this one as its child (`--parent`).
+    pub parent: Option<&'a str>,
 }
 
 /// A request that passed the local rules.
@@ -44,12 +46,27 @@ pub enum SpawnRefusal {
     NoMaster,
     #[error("not inside a git repository")]
     NoProject,
+    #[error("parent rexompTab {0} does not exist")]
+    ParentUnknown(String),
+    #[error("parent rexompTab {0} is not active")]
+    ParentNotActive(String),
+    #[error(
+        "{0} is a child: only a tab spawned by the master can have children; ask your parent with rexomp report"
+    )]
+    ParentIsChild(String),
+    #[error("the parent already has {0} active children, the most allowed; wrap one first")]
+    TooManyChildren(usize),
+    #[error("spawning a child needs --yes: ask the user to approve it first")]
+    ParentNeedsYes,
 }
 
 pub struct Spawn;
 
 impl Spawn {
-    /// Slug, type, branch and title rules, and the registry check on the overlay.
+    /// Active children one parent may have.
+    pub const MAX_CHILDREN: usize = 6;
+
+    /// Slug, type, branch and title rules, the registry check on the overlay, and the parent rules.
     pub fn plan(input: &SpawnInput<'_>, state: &State) -> Result<SpawnPlan, SpawnRefusal> {
         if !Naming::slug_valid(input.slug) {
             return Err(SpawnRefusal::Slug(input.slug.to_owned()));
@@ -72,12 +89,33 @@ impl Spawn {
         if active {
             return Err(SpawnRefusal::Active(input.slug.to_owned()));
         }
+        if let Some(parent) = input.parent {
+            Self::check_parent(parent, state)?;
+        }
         Ok(SpawnPlan {
             slug: input.slug.to_owned(),
             title: Naming::title(input.title, input.slug),
             kind: kind.to_owned(),
             branch,
         })
+    }
+
+    fn check_parent(slug: &str, state: &State) -> Result<(), SpawnRefusal> {
+        let parent = state
+            .rexomp_tabs
+            .iter()
+            .find(|tab| tab.slug == slug)
+            .ok_or_else(|| SpawnRefusal::ParentUnknown(slug.to_owned()))?;
+        if parent.parent.is_some() {
+            return Err(SpawnRefusal::ParentIsChild(slug.to_owned()));
+        }
+        if parent.status != RexompTabStatus::Active {
+            return Err(SpawnRefusal::ParentNotActive(slug.to_owned()));
+        }
+        if state.active_children(slug).count() >= Self::MAX_CHILDREN {
+            return Err(SpawnRefusal::TooManyChildren(Self::MAX_CHILDREN));
+        }
+        Ok(())
     }
 }
 
@@ -93,6 +131,7 @@ mod tests {
             kind: None,
             title: None,
             branch_template: "{slug}",
+            parent: None,
         }
     }
 
@@ -120,6 +159,7 @@ mod tests {
             spawned_by: None,
             wrap: None,
             branch_preexisting: false,
+            parent: None,
         }
     }
 
@@ -184,5 +224,48 @@ mod tests {
         );
         assert!(Spawn::plan(&input("closing"), &state).is_err());
         assert!(Spawn::plan(&input("done"), &state).is_ok());
+    }
+
+    #[test]
+    fn a_child_needs_an_active_parent_spawned_by_the_master_with_room_left() {
+        let child_of = |slug: &str, parent: &str, status| RexompTab {
+            parent: Some(parent.to_owned()),
+            ..rexomp_tab(slug, status)
+        };
+        let mut state = State {
+            rexomp_tabs: vec![
+                rexomp_tab("p", RexompTabStatus::Active),
+                rexomp_tab("closing", RexompTabStatus::Wrapping),
+                child_of("c0", "p", RexompTabStatus::Active),
+                child_of("old", "p", RexompTabStatus::Wrapped),
+            ],
+            ..State::default()
+        };
+        let under = |parent| SpawnInput {
+            parent: Some(parent),
+            ..input("new")
+        };
+        assert!(Spawn::plan(&under("p"), &state).is_ok());
+        assert_eq!(
+            Spawn::plan(&under("nope"), &state),
+            Err(SpawnRefusal::ParentUnknown("nope".to_owned()))
+        );
+        assert_eq!(
+            Spawn::plan(&under("closing"), &state),
+            Err(SpawnRefusal::ParentNotActive("closing".to_owned()))
+        );
+        assert_eq!(
+            Spawn::plan(&under("c0"), &state),
+            Err(SpawnRefusal::ParentIsChild("c0".to_owned()))
+        );
+        for n in 1..Spawn::MAX_CHILDREN {
+            state
+                .rexomp_tabs
+                .push(child_of(&format!("c{n}"), "p", RexompTabStatus::Wrapping));
+        }
+        assert_eq!(
+            Spawn::plan(&under("p"), &state),
+            Err(SpawnRefusal::TooManyChildren(Spawn::MAX_CHILDREN))
+        );
     }
 }

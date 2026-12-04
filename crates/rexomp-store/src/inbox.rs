@@ -1,5 +1,7 @@
-//! The inbox (§6.4): `inbox/new/<id>.json` messages, delivered exactly once across masters by
-//! atomic rename: `new/X` → `claimed/<master>/X` → `done/X`, or back to `new/` on failure.
+//! The inboxes (§6.4): the masters' `inbox/` and one per rexompTab at `inbox/tabs/<slug>/`. Each
+//! holds `new/<id>.json` messages, delivered exactly once by atomic rename: `new/X` →
+//! `claimed/<block>/X` → `done/X`, or back to `new/` on failure. An extension may park a message
+//! in `held/<block>/` until its next turn.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -7,18 +9,40 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use rexomp_domain::inbox::InboxMessage;
+use rexomp_domain::naming::Naming;
 
 use crate::atomic::Atomic;
-use crate::error::{At, Result};
+use crate::error::{At, Result, StoreError};
 use crate::paths::StateDir;
 
 /// Recovery searches this much of a transcript's end first: a ping lands near where it died.
 const TRANSCRIPT_TAIL: u64 = 4 * 1024 * 1024;
 
-/// The text a master's agent receives; its transcript then holds this exact marker, which
-/// recovery searches for.
+/// The text an agent receives; its transcript then holds this exact marker, which recovery
+/// searches for.
 pub fn marker(id: &str) -> String {
     format!("REXOMP-PING {id}")
+}
+
+/// Whose inbox: the masters' one, or one rexompTab's.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum InboxTarget {
+    Masters,
+    Tab(String),
+}
+
+impl InboxTarget {
+    /// `inbox/` for the masters, `inbox/tabs/<slug>/` for a rexompTab.
+    pub fn root(&self, dir: &StateDir) -> Result<PathBuf> {
+        let inbox = dir.path().join("inbox");
+        match self {
+            InboxTarget::Masters => Ok(inbox),
+            InboxTarget::Tab(slug) if Naming::slug_valid(slug) => {
+                Ok(inbox.join(Inbox::TABS).join(slug))
+            }
+            InboxTarget::Tab(slug) => Err(StoreError::Slug(slug.clone())),
+        }
+    }
 }
 
 pub struct Inbox;
@@ -30,26 +54,38 @@ pub struct Recovered {
 }
 
 impl Inbox {
-    fn root(dir: &StateDir) -> PathBuf {
-        dir.path().join("inbox")
-    }
-
-    fn claimed(dir: &StateDir, master: &str) -> PathBuf {
-        Self::root(dir).join("claimed").join(master)
-    }
+    const TABS: &'static str = "tabs";
 
     fn file(id: &str) -> String {
         format!("{id}.json")
     }
 
-    /// Creates a message (create-only: posting the same id again is a no-op). A message already
-    /// claimed or done is not posted again.
+    /// `inbox/tabs/`, which holds the rexompTabs' inboxes.
+    pub fn tabs_root(dir: &StateDir) -> PathBuf {
+        dir.path().join("inbox").join(Self::TABS)
+    }
+
+    /// Slugs of the rexompTabs that have an inbox.
+    pub fn tabs(dir: &StateDir) -> Result<Vec<String>> {
+        let mut slugs = Self::names(&Self::tabs_root(dir))?;
+        slugs.retain(|slug| Naming::slug_valid(slug));
+        Ok(slugs)
+    }
+
+    /// Posts to the masters' inbox.
     pub fn post(dir: &StateDir, message: &InboxMessage) -> Result<bool> {
+        Self::post_to(dir, &InboxTarget::Masters, message)
+    }
+
+    /// Creates a message (create-only: posting the same id again is a no-op). A message already
+    /// claimed, held or done is not posted again.
+    pub fn post_to(dir: &StateDir, target: &InboxTarget, message: &InboxMessage) -> Result<bool> {
+        let root = target.root(dir)?;
         let name = Self::file(&message.id);
-        if Self::delivered_or_claimed(dir, &name) {
+        if Self::delivered_or_taken(&root, &name) {
             return Ok(false);
         }
-        let new = dir.inbox_new();
+        let new = root.join("new");
         fs::create_dir_all(&new).at(&new)?;
         let path = new.join(&name);
         let bytes = serde_json::to_vec_pretty(message).at(&path)?;
@@ -59,31 +95,58 @@ impl Inbox {
         }
     }
 
-    fn delivered_or_claimed(dir: &StateDir, name: &str) -> bool {
-        let root = Self::root(dir);
+    fn delivered_or_taken(root: &Path, name: &str) -> bool {
         root.join("done").join(name).exists()
-            || fs::read_dir(root.join("claimed"))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|master| master.path().join(name).exists())
+            || ["claimed", "held"].into_iter().any(|kind| {
+                fs::read_dir(root.join(kind))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|owner| owner.path().join(name).exists())
+            })
+    }
+
+    /// Ids waiting in the masters' `new/`, oldest first.
+    pub fn pending(dir: &StateDir) -> Result<Vec<String>> {
+        Self::pending_in(dir, &InboxTarget::Masters)
     }
 
     /// Ids waiting in `new/`, oldest first.
-    pub fn pending(dir: &StateDir) -> Result<Vec<String>> {
-        Self::ids(&dir.inbox_new())
+    pub fn pending_in(dir: &StateDir, target: &InboxTarget) -> Result<Vec<String>> {
+        Self::ids(&target.root(dir)?.join("new"))
     }
 
     pub fn claimed_by(dir: &StateDir, master: &str) -> Result<Vec<String>> {
-        Self::ids(&Self::claimed(dir, master))
+        Self::claimed_by_in(dir, &InboxTarget::Masters, master)
+    }
+
+    pub fn claimed_by_in(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<Vec<String>> {
+        Self::ids(&target.root(dir)?.join("claimed").join(owner))
+    }
+
+    pub fn held_by_in(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<Vec<String>> {
+        Self::ids(&target.root(dir)?.join("held").join(owner))
     }
 
     /// Masters with claims in flight.
     pub fn claimers(dir: &StateDir) -> Result<Vec<String>> {
-        let path = Self::root(dir).join("claimed");
-        let entries = match fs::read_dir(&path) {
+        Self::names(&InboxTarget::Masters.root(dir)?.join("claimed"))
+    }
+
+    /// Blocks with claimed or held messages, each once.
+    pub fn owners_in(dir: &StateDir, target: &InboxTarget) -> Result<Vec<String>> {
+        let root = target.root(dir)?;
+        let mut owners = Self::names(&root.join("claimed"))?;
+        owners.extend(Self::names(&root.join("held"))?);
+        owners.sort();
+        owners.dedup();
+        Ok(owners)
+    }
+
+    fn names(path: &Path) -> Result<Vec<String>> {
+        let entries = match fs::read_dir(path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            other => other.at(&path)?,
+            other => other.at(path)?,
         };
         Ok(entries
             .flatten()
@@ -92,25 +155,26 @@ impl Inbox {
     }
 
     fn ids(path: &Path) -> Result<Vec<String>> {
-        let entries = match fs::read_dir(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            other => other.at(path)?,
-        };
-        let mut ids: Vec<String> = entries
-            .flatten()
-            .filter_map(|entry| entry.file_name().into_string().ok())
+        let mut ids: Vec<String> = Self::names(path)?
+            .into_iter()
             .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
             .collect();
         ids.sort();
         Ok(ids)
     }
 
-    /// Claims a message for `master`. Exactly one claimant wins; the others get `None`.
-    pub fn claim(dir: &StateDir, master: &str, id: &str) -> Result<Option<InboxMessage>> {
-        let claimed = Self::claimed(dir, master);
+    /// Claims a message for `owner`. Exactly one claimant wins; the others get `None`.
+    pub fn claim_in(
+        dir: &StateDir,
+        target: &InboxTarget,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<InboxMessage>> {
+        let root = target.root(dir)?;
+        let claimed = root.join("claimed").join(owner);
         fs::create_dir_all(&claimed).at(&claimed)?;
         let to = claimed.join(Self::file(id));
-        match fs::rename(dir.inbox_new().join(Self::file(id)), &to) {
+        match fs::rename(root.join("new").join(Self::file(id)), &to) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => other.at(&to)?,
         }
@@ -118,55 +182,69 @@ impl Inbox {
         Ok(Some(serde_json::from_slice(&bytes).at(&to)?))
     }
 
-    /// The master delivered it.
-    pub fn done(dir: &StateDir, master: &str, id: &str) -> Result<()> {
-        let done = Self::root(dir).join("done");
-        fs::create_dir_all(&done).at(&done)?;
-        Self::moved(
-            &Self::claimed(dir, master).join(Self::file(id)),
-            &done.join(Self::file(id)),
-        )
+    /// The owner delivered it.
+    pub fn done_in(dir: &StateDir, target: &InboxTarget, owner: &str, id: &str) -> Result<()> {
+        Self::finish(&target.root(dir)?, "claimed", owner, id, "done")
     }
 
-    /// The master could not deliver it: someone else may.
-    pub fn release(dir: &StateDir, master: &str, id: &str) -> Result<()> {
-        let new = dir.inbox_new();
-        Self::moved(
-            &Self::claimed(dir, master).join(Self::file(id)),
-            &new.join(Self::file(id)),
-        )
+    /// The owner could not deliver it: someone else may.
+    pub fn release_in(dir: &StateDir, target: &InboxTarget, owner: &str, id: &str) -> Result<()> {
+        Self::finish(&target.root(dir)?, "claimed", owner, id, "new")
     }
 
-    fn moved(from: &Path, to: &Path) -> Result<()> {
-        match fs::rename(from, to) {
+    /// Moves `<from>/<owner>/<id>` to `<to>/<id>`.
+    fn finish(root: &Path, from: &str, owner: &str, id: &str, to: &str) -> Result<()> {
+        let name = Self::file(id);
+        let dest = root.join(to);
+        fs::create_dir_all(&dest).at(&dest)?;
+        let dest = dest.join(&name);
+        match fs::rename(root.join(from).join(owner).join(&name), &dest) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other.at(to),
+            other => other.at(&dest),
         }
     }
 
-    /// A dead master's claims (§6.4 step 5): delivered if its transcript holds the marker, else
-    /// back in `new/` for another master. Its claim dir is then removed.
     pub fn recover(dir: &StateDir, master: &str, transcript: Option<&Path>) -> Result<Recovered> {
-        let ids = Self::claimed_by(dir, master)?;
+        Self::recover_in(dir, &InboxTarget::Masters, master, transcript)
+    }
+
+    /// A dead owner's claimed and held messages (§6.4 step 5): delivered if its transcript holds
+    /// the marker, else back in `new/` for another delivery. Its claim and held dirs are then
+    /// removed.
+    pub fn recover_in(
+        dir: &StateDir,
+        target: &InboxTarget,
+        owner: &str,
+        transcript: Option<&Path>,
+    ) -> Result<Recovered> {
+        let root = target.root(dir)?;
+        let mut taken = Vec::new();
+        for kind in ["claimed", "held"] {
+            for id in Self::ids(&root.join(kind).join(owner))? {
+                taken.push((kind, id));
+            }
+        }
         let mut recovered = Recovered::default();
-        if !ids.is_empty() {
-            let markers: Vec<String> = ids.iter().map(|id| marker(id)).collect();
+        if !taken.is_empty() {
+            let markers: Vec<String> = taken.iter().map(|(_, id)| marker(id)).collect();
             let found = transcript.map_or_else(
-                || vec![false; ids.len()],
+                || vec![false; taken.len()],
                 |path| Self::search(path, &markers, TRANSCRIPT_TAIL),
             );
-            for (id, found) in ids.iter().zip(found) {
+            for ((kind, id), found) in taken.iter().zip(found) {
                 if found {
-                    Self::done(dir, master, id)?;
+                    Self::finish(&root, kind, owner, id, "done")?;
                     recovered.done += 1;
                 } else {
-                    Self::release(dir, master, id)?;
+                    Self::finish(&root, kind, owner, id, "new")?;
                     recovered.requeued += 1;
                 }
             }
         }
         // Fails harmlessly when a claim arrived meanwhile: the next sweep recovers it.
-        let _ = fs::remove_dir(Self::claimed(dir, master));
+        for kind in ["claimed", "held"] {
+            let _ = fs::remove_dir(root.join(kind).join(owner));
+        }
         Ok(recovered)
     }
 
@@ -200,44 +278,87 @@ impl Inbox {
         found
     }
 
-    /// Deletes delivered messages last modified before `cutoff`; returns how many.
+    /// Deletes delivered messages last modified before `cutoff`, in every inbox; returns how many.
     pub fn prune_done(dir: &StateDir, cutoff: SystemTime) -> Result<usize> {
-        let done = Self::root(dir).join("done");
-        let entries = match fs::read_dir(&done) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
-            other => other.at(&done)?,
-        };
+        let mut roots = vec![InboxTarget::Masters.root(dir)?];
+        for slug in Self::tabs(dir)? {
+            roots.push(InboxTarget::Tab(slug).root(dir)?);
+        }
         let mut pruned = 0;
-        for entry in entries.flatten() {
-            let old = entry
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .is_ok_and(|modified| modified < cutoff);
-            if old && fs::remove_file(entry.path()).is_ok() {
+        for root in roots {
+            let done = root.join("done");
+            let entries = match fs::read_dir(&done) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                other => other.at(&done)?,
+            };
+            for entry in entries.flatten() {
+                if Self::older(&entry.path(), cutoff) && fs::remove_file(entry.path()).is_ok() {
+                    pruned += 1;
+                }
+            }
+        }
+        Ok(pruned)
+    }
+
+    /// Removes the inboxes of rexompTabs `known` does not have any more, once nothing in them
+    /// changed since `cutoff`; returns how many.
+    pub fn prune_tabs(
+        dir: &StateDir,
+        cutoff: SystemTime,
+        known: impl Fn(&str) -> bool,
+    ) -> Result<usize> {
+        let mut pruned = 0;
+        for slug in Self::tabs(dir)? {
+            if known(&slug) {
+                continue;
+            }
+            let root = InboxTarget::Tab(slug).root(dir)?;
+            let quiet = Self::older(&root, cutoff)
+                && ["new", "claimed", "held", "done"]
+                    .into_iter()
+                    .all(|kind| Self::older(&root.join(kind), cutoff));
+            if quiet && fs::remove_dir_all(&root).is_ok() {
                 pruned += 1;
             }
         }
         Ok(pruned)
     }
 
-    /// Delivers every pending message with `send`, as a master's extension does: claim, send,
-    /// then done, or release on a send error. Returns how many were delivered.
+    /// Last modified before `cutoff`; a missing path counts as old.
+    fn older(path: &Path, cutoff: SystemTime) -> bool {
+        match fs::metadata(path).and_then(|meta| meta.modified()) {
+            Ok(modified) => modified < cutoff,
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        }
+    }
+
     pub fn deliver(
         dir: &StateDir,
         master: &str,
+        send: impl FnMut(&InboxMessage) -> std::result::Result<(), String>,
+    ) -> Result<usize> {
+        Self::deliver_in(dir, &InboxTarget::Masters, master, send)
+    }
+
+    /// Delivers every pending message with `send`, as an extension does: claim, send, then done,
+    /// or release on a send error. Returns how many were delivered.
+    pub fn deliver_in(
+        dir: &StateDir,
+        target: &InboxTarget,
+        owner: &str,
         mut send: impl FnMut(&InboxMessage) -> std::result::Result<(), String>,
     ) -> Result<usize> {
         let mut delivered = 0;
-        for id in Self::pending(dir)? {
-            let Some(message) = Self::claim(dir, master, &id)? else {
+        for id in Self::pending_in(dir, target)? {
+            let Some(message) = Self::claim_in(dir, target, owner, &id)? else {
                 continue;
             };
             match send(&message) {
                 Ok(()) => {
-                    Self::done(dir, master, &id)?;
+                    Self::done_in(dir, target, owner, &id)?;
                     delivered += 1;
                 }
-                Err(_) => Self::release(dir, master, &id)?,
+                Err(_) => Self::release_in(dir, target, owner, &id)?,
             }
         }
         Ok(delivered)
@@ -251,7 +372,7 @@ mod tests {
 
     use rexomp_domain::inbox::{InboxMessage, MessageKind};
 
-    use super::{Inbox, Recovered, marker};
+    use super::{Inbox, InboxTarget, Recovered, marker};
     use crate::paths::StateDir;
 
     fn message(id: &str) -> InboxMessage {
@@ -309,9 +430,15 @@ mod tests {
         let (tmp, dir) = dir();
         for id in ["a", "b"] {
             Inbox::post(&dir, &message(id)).unwrap();
-            Inbox::claim(&dir, "dead", id).unwrap().unwrap();
+            Inbox::claim_in(&dir, &InboxTarget::Masters, "dead", id)
+                .unwrap()
+                .unwrap();
         }
-        assert!(Inbox::claim(&dir, "other", "a").unwrap().is_none());
+        assert!(
+            Inbox::claim_in(&dir, &InboxTarget::Masters, "other", "a")
+                .unwrap()
+                .is_none()
+        );
         let transcript = tmp.path().join("t.jsonl");
         fs::write(
             &transcript,
@@ -367,5 +494,51 @@ mod tests {
         assert!(!done.join("old.json").exists());
         assert!(done.join("new.json").exists());
         assert_eq!(Inbox::pending(&dir).unwrap(), ["pending"]);
+    }
+
+    #[test]
+    fn a_tab_inbox_is_apart_from_the_masters_and_recovers_held_messages() {
+        let (tmp, dir) = dir();
+        let tab = InboxTarget::Tab("p".to_owned());
+        assert!(Inbox::post_to(&dir, &tab, &message("r1")).unwrap());
+        assert!(Inbox::post_to(&dir, &tab, &message("r2")).unwrap());
+        assert!(Inbox::pending(&dir).unwrap().is_empty());
+        assert_eq!(Inbox::pending_in(&dir, &tab).unwrap(), ["r1", "r2"]);
+        assert_eq!(Inbox::tabs(&dir).unwrap(), ["p"]);
+        assert!(Inbox::post_to(&dir, &InboxTarget::Tab("../x".to_owned()), &message("x")).is_err());
+
+        // The old block held r1 and claimed r2, then the tab was respawned elsewhere.
+        Inbox::claim_in(&dir, &tab, "old", "r1").unwrap().unwrap();
+        let root = tab.root(&dir).unwrap();
+        fs::create_dir_all(root.join("held/old")).unwrap();
+        fs::rename(
+            root.join("claimed/old/r1.json"),
+            root.join("held/old/r1.json"),
+        )
+        .unwrap();
+        Inbox::claim_in(&dir, &tab, "old", "r2").unwrap().unwrap();
+        assert!(!Inbox::post_to(&dir, &tab, &message("r1")).unwrap());
+        assert_eq!(Inbox::owners_in(&dir, &tab).unwrap(), ["old"]);
+        let transcript = tmp.path().join("t.jsonl");
+        fs::write(&transcript, marker("r1")).unwrap();
+        let recovered = Inbox::recover_in(&dir, &tab, "old", Some(&transcript)).unwrap();
+        assert_eq!((recovered.done, recovered.requeued), (1, 1));
+        assert_eq!(Inbox::pending_in(&dir, &tab).unwrap(), ["r2"]);
+        assert!(Inbox::owners_in(&dir, &tab).unwrap().is_empty());
+        assert_eq!(Inbox::deliver_in(&dir, &tab, "new", |_| Ok(())).unwrap(), 1);
+    }
+
+    #[test]
+    fn only_quiet_inboxes_of_unknown_tabs_are_pruned() {
+        let (_tmp, dir) = dir();
+        for slug in ["kept", "gone"] {
+            Inbox::post_to(&dir, &InboxTarget::Tab(slug.to_owned()), &message("m")).unwrap();
+        }
+        let known = |slug: &str| slug == "kept";
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert_eq!(Inbox::prune_tabs(&dir, epoch, known).unwrap(), 0);
+        let later = SystemTime::now() + Duration::from_secs(3_600);
+        assert_eq!(Inbox::prune_tabs(&dir, later, known).unwrap(), 1);
+        assert_eq!(Inbox::tabs(&dir).unwrap(), ["kept"]);
     }
 }

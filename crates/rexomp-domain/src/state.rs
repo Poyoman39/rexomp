@@ -29,6 +29,19 @@ impl State {
             .max()
             .unwrap_or(0)
     }
+
+    /// The rexompTabs whose parent is `slug`, wrapped ones included.
+    pub fn children<'a>(&'a self, slug: &'a str) -> impl Iterator<Item = &'a RexompTab> {
+        self.rexomp_tabs
+            .iter()
+            .filter(move |tab| tab.parent.as_deref() == Some(slug))
+    }
+
+    /// The children of `slug` not wrapped yet.
+    pub fn active_children<'a>(&'a self, slug: &'a str) -> impl Iterator<Item = &'a RexompTab> {
+        self.children(slug)
+            .filter(|tab| tab.status != RexompTabStatus::Wrapped)
+    }
 }
 
 /// One state file. Every op touches exactly one.
@@ -151,6 +164,9 @@ pub struct RexompTab {
     /// The local branch existed before spawn (a reused branch): wrap keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub branch_preexisting: bool,
+    /// The rexompTab that spawned this one; `None` for a tab spawned by the master.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// A wrap in progress (§8): its result, and the steps done after the point of no return.

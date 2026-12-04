@@ -1,5 +1,7 @@
 //! Paths of the memory tree and the rules of each kind of file (§6.1, §6.5).
 
+use rexomp_domain::naming::Naming;
+
 /// What a memory path holds, which decides its format rules and budget.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -36,16 +38,36 @@ impl MemoryPath {
             ["knowledge", file] if Self::kebab(file) => Kind::Knowledge,
             ["summaries", file] if Self::kebab(file) => Kind::Summary,
             ["summaries", "archive", file] if Self::archived(file) => Kind::Summary,
+            ["summaries", parent, file] if Self::child(parent, file) => Kind::Summary,
             ["briefs", file] if Self::kebab(file) => Kind::Brief,
+            ["briefs", parent, file] if Self::child(parent, file) => Kind::Brief,
             _ => {
                 return Err(format!(
                     "{path} is not a memory path: use requirements.md, open-questions.md, \
                      decisions/product/<kebab>.md, decisions/tech/<kebab>.md, knowledge/<kebab>.md, \
-                     summaries/<slug>.md or briefs/<slug>.md"
+                     summaries/<slug>.md, summaries/<parent>/<child>.md, briefs/<slug>.md or \
+                     briefs/<parent>/<child>.md"
                 ));
             }
         };
         Ok(kind)
+    }
+
+    /// A child rexompTab's brief or summary, `briefs/<parent>/<child>.md` or
+    /// `summaries/<parent>/<child>.md`: kept out of the index.
+    pub fn is_child_file(path: &str) -> bool {
+        let parts: Vec<&str> = path.split('/').collect();
+        matches!(
+            parts.as_slice(),
+            ["summaries" | "briefs", parent, file] if Self::child(parent, file)
+        )
+    }
+
+    /// `<parent>/<child>.md`; `archive` is the archived summaries' folder, never a parent.
+    fn child(parent: &str, file: &str) -> bool {
+        parent != "archive"
+            && Naming::slug_valid(parent)
+            && file.strip_suffix(".md").is_some_and(Naming::slug_valid)
     }
 
     /// The done log of one ISO week.
@@ -100,8 +122,20 @@ mod tests {
             "knowledge/.md",
             ".history/x.md",
             "notes.txt",
+            "briefs/p/c/d.md",
+            "briefs/P/c.md",
+            "summaries/p/.md",
         ] {
             assert!(MemoryPath::kind(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_childs_brief_and_summary_sit_under_its_parent() {
+        assert_eq!(MemoryPath::kind("briefs/p/c.md"), Ok(Kind::Brief));
+        assert_eq!(MemoryPath::kind("summaries/p/c.md"), Ok(Kind::Summary));
+        assert!(MemoryPath::is_child_file("summaries/p/c.md"));
+        assert!(!MemoryPath::is_child_file("summaries/archive/c.md"));
+        assert!(!MemoryPath::is_child_file("summaries/c.md"));
     }
 }

@@ -16,6 +16,8 @@ pub enum StoreError {
     NoProject,
     #[error("no home directory, and XDG_STATE_HOME is not set")]
     NoHome,
+    #[error("invalid rexompTab slug {0:?}")]
+    Slug(String),
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;

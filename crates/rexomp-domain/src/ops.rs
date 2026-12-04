@@ -449,9 +449,19 @@ impl Reducer {
                 Ok(effect)
             }
             Op::RexompTabsPruned { wrapped_before } => {
+                let wrapped = |tab: &RexompTab| tab.status == RexompTabStatus::Wrapped;
+                let old: Vec<String> = state
+                    .rexomp_tabs
+                    .iter()
+                    .filter(|tab| {
+                        wrapped(tab) && tab.wrapped_at.is_some_and(|at| at < *wrapped_before)
+                    })
+                    .map(|tab| tab.slug.clone())
+                    .collect();
+                // A wrapped parent takes its wrapped children with it.
                 Ok(Self::remove(&mut state.rexomp_tabs, |tab| {
-                    tab.status == RexompTabStatus::Wrapped
-                        && tab.wrapped_at.is_some_and(|at| at < *wrapped_before)
+                    old.contains(&tab.slug)
+                        || wrapped(tab) && tab.parent.as_ref().is_some_and(|p| old.contains(p))
                 }))
             }
             Op::PaneOpened { pane } => {

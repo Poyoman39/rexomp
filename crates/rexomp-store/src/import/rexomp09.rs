@@ -171,6 +171,7 @@ impl Rexomp09Import {
             spawned_by: None,
             wrap: None,
             branch_preexisting: false,
+            parent: None,
         }
     }
 

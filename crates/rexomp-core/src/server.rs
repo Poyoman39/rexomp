@@ -32,6 +32,8 @@ use crate::actor::Event;
 struct Subscriber {
     topics: Vec<String>,
     master: Option<String>,
+    /// The rexompTab slug a tab's extension subscribed for, to hear of its own inbox.
+    tab: Option<String>,
     stream: UnixStream,
 }
 
@@ -66,10 +68,20 @@ impl Hub {
 
     /// Sends to the subscribers registered as `master`.
     pub fn send_to_master(&self, master: &str, method: &str, params: Value) -> bool {
+        self.send_to(|sub| sub.master.as_deref() == Some(master), method, params)
+    }
+
+    /// Sends to the subscribers registered for the rexompTab `slug`.
+    pub fn send_to_tab(&self, slug: &str, method: &str, params: Value) -> bool {
+        self.send_to(|sub| sub.tab.as_deref() == Some(slug), method, params)
+    }
+
+    /// Sends to the subscribers `to` picks; one that cannot take it is dropped.
+    fn send_to(&self, to: impl Fn(&Subscriber) -> bool, method: &str, params: Value) -> bool {
         let line = Message::notification(method, params).line();
         let mut sent = false;
         self.lock().subscribers.retain_mut(|sub| {
-            if sub.master.as_deref() != Some(master) {
+            if !to(sub) {
                 return true;
             }
             let ok = sub.stream.write_all(line.as_bytes()).is_ok();
@@ -251,10 +263,11 @@ impl Server {
                 inner.subscribers.push(Subscriber {
                     topics: subscribe.topics,
                     master: subscribe.master.clone(),
+                    tab: subscribe.tab.clone(),
                     stream,
                 });
                 drop(inner);
-                if subscribe.master.is_some() {
+                if subscribe.master.is_some() || subscribe.tab.is_some() {
                     let _ = self.events.send(Event::InboxChanged);
                 }
                 reply(json!({ "subscription": sub_id }))
@@ -391,20 +404,21 @@ impl Drop for SocketFile {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::time::Duration;
 
     use rexomp_proto::rpc::{
-        ClientHello, Hello, Message, StateChanged, Subscribe, Version, method, notification, topic,
+        ClientHello, Hello, InboxAvailable, Message, StateChanged, Subscribe, Version, method,
+        notification, topic,
     };
     use rexomp_store::intents::Intents;
     use rexomp_store::paths::StateDir;
     use serde_json::json;
 
-    use super::{Hub, Server};
+    use super::{Hub, Server, Subscriber};
     use crate::actor::Event;
 
     fn hello() -> Hello {
@@ -458,6 +472,7 @@ mod tests {
         let subscribe = Subscribe {
             topics: vec![topic::STATE.to_owned()],
             master: Some("m1".to_owned()),
+            tab: None,
         };
         call(Message::request(4, method::SUBSCRIBE, subscribe));
         assert_eq!(hub.masters(), ["m1"]);
@@ -478,5 +493,32 @@ mod tests {
         );
         let note = call(Message::request(7, method::AGENT_STATUS, ()));
         assert_eq!(note.method.as_deref(), Some(notification::STATE_CHANGED));
+    }
+
+    #[test]
+    fn a_tab_subscriber_hears_only_its_own_inbox() {
+        let hub = Hub::default();
+        let (ours, mut reader) = UnixStream::pair().unwrap();
+        let (theirs, _keep) = UnixStream::pair().unwrap();
+        for (tab, stream) in [("p", ours), ("q", theirs)] {
+            hub.lock().subscribers.push(Subscriber {
+                topics: vec![topic::INBOX.to_owned()],
+                master: None,
+                tab: Some(tab.to_owned()),
+                stream,
+            });
+        }
+        assert!(!hub.send_to_master("p", notification::INBOX_AVAILABLE, json!({})));
+        assert!(hub.masters().is_empty());
+        let params = json!(InboxAvailable {
+            count: 2,
+            tab: Some("p".to_owned())
+        });
+        assert!(hub.send_to_tab("p", notification::INBOX_AVAILABLE, params));
+        drop(hub);
+        let mut line = String::new();
+        reader.read_to_string(&mut line).unwrap();
+        let note: Message = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(note.params.unwrap()["tab"], "p");
     }
 }

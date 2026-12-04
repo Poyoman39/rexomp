@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::PROTOCOL_MAJOR;
 
 /// Additive changes only; unknown methods answer `-32601` and clients fall back.
-pub const PROTOCOL_MINOR: u32 = 1;
+pub const PROTOCOL_MINOR: u32 = 2;
 pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 /// The core does not host this plugin (not enabled when it started): the client runs it.
@@ -196,6 +196,9 @@ pub struct Subscribe {
     /// Set by a master's extension, so `inbox.available` reaches the preferred master first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master: Option<String>,
+    /// Set by a rexompTab's extension (its slug), so `inbox.available` for its own inbox reaches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -207,6 +210,9 @@ pub struct StateChanged {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct InboxAvailable {
     pub count: usize,
+    /// The rexompTab whose inbox has the messages; `None` for the masters' inbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
