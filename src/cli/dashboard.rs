@@ -1676,8 +1676,8 @@ impl DashHost {
     }
 
     fn triggers(listing: Listing) -> SourceData {
-        let triggers = listing.triggers.into_iter().map(|listed| {
-            json!({
+        let triggers = listing.triggers.into_iter().flat_map(|listed| {
+            let record = json!({
                 "id": listed.id,
                 "source": listed.source,
                 "action": listed.action,
@@ -1688,7 +1688,13 @@ impl DashHost {
                 "error": listed.last_error,
                 "seen": listed.seen,
                 "fired": listed.fired,
-            })
+            });
+            std::iter::once(record).chain(listed.events.into_iter().map(|event| {
+                json!({
+                    "event_at": event.at_ms,
+                    "event_title": event.title,
+                })
+            }))
         });
         let errors = listing.errors.into_iter().map(|broken| {
             json!({
@@ -3412,6 +3418,10 @@ mod tests {
                 last_error: Some("gh: timed out".to_owned()),
                 seen: Some(3),
                 fired: 2,
+                events: vec![
+                    rexomp_store::triggers::FiredEvent { at_ms: 90, title: "Fix login redirect".to_owned() },
+                    rexomp_store::triggers::FiredEvent { at_ms: 60, title: "Typo in README".to_owned() },
+                ],
             }],
             errors: vec![Broken {
                 id: "slack".to_owned(),
@@ -3431,6 +3441,8 @@ mod tests {
                     "id": "pr-reviews", "source": "builtin:github.pr_review", "action": "spawn", "every": "2m",
                     "file": "triggers/pr-reviews.toml", "last_run": 42, "next_run": 120_042, "error": "gh: timed out", "seen": 3, "fired": 2,
                 }),
+                serde_json::json!({ "event_at": 90, "event_title": "Fix login redirect" }),
+                serde_json::json!({ "event_at": 60, "event_title": "Typo in README" }),
                 serde_json::json!({ "id": "slack", "file": "triggers/slack.toml", "error": "unknown source" }),
             ]
         );
