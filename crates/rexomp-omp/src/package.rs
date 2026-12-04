@@ -50,6 +50,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../omp-extension/skills/rx-cli/SKILL.md"),
     ),
     (
+        "skills/rx-cli/wrap.md",
+        include_str!("../../../omp-extension/skills/rx-cli/wrap.md"),
+    ),
+    (
         "skills/rx-config/SKILL.md",
         include_str!("../../../omp-extension/skills/rx-config/SKILL.md"),
     ),
