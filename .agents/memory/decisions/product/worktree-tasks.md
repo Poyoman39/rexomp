@@ -2,6 +2,8 @@
 
 Decided for rexomp 1.0: the Work pane's Tasks section lists the project's tasks and runs one in a pane of the rexompTab's Rex tab: the `zed` plugin's tasks from `.zed/tasks.json` (except `create_worktree` ones; `worktree.tasks.zed_tasks` points elsewhere) and `[[worktree.tasks.list]]`, whose entries take only `label`, `command`, `args` and `cwd`. `worktree.tasks.pinned` tasks also appear as buttons with number keys.
 
+Each task line shows the state of its last run in this rexompTab, read from its `terms/` dir: `running` (yellow), `done` (green) or `exit <code>` (red); nothing when it never ran. While it runs, the line ends with two clickable icons (the panel's `row_icons`): Restart (`s`) and Kill (`k`), which run `rexomp pane restart|stop <term dir>`; the keys act on the selected row. Icons in the line were chosen over buttons under the panel so no empty band is kept when no task runs.
+
 ## Superseded: rexomp 0.x
 
 Still how rexomp 0.x works.

@@ -39,6 +39,12 @@ pub struct TermMeta {
     pub block: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TermState {
+    Running,
+    Exited(i32),
+}
+
 /// `terms/<label>-<ts>-<pid>/`.
 pub struct TermDir {
     path: PathBuf,
@@ -87,6 +93,42 @@ impl TermDir {
     pub fn open(path: &Path) -> TermDir {
         TermDir {
             path: path.to_owned(),
+        }
+    }
+
+    pub fn latest(dir: &StateDir, slug: &str, label: &str) -> Option<TermDir> {
+        let prefix = format!("{}-", Self::sanitize(label));
+        fs::read_dir(dir.path().join("terms"))
+            .ok()?
+            .flatten()
+            .filter_map(|entry| {
+                let started = entry
+                    .file_name()
+                    .to_str()?
+                    .strip_prefix(&prefix)?
+                    .rsplit('-')
+                    .nth(1)?
+                    .parse::<u64>()
+                    .ok()?;
+                Some((started, TermDir { path: entry.path() }))
+            })
+            .filter(|(_, term)| {
+                term.meta()
+                    .is_ok_and(|meta| meta.slug.as_deref() == Some(slug) && meta.label == label)
+            })
+            .max_by_key(|(started, _)| *started)
+            .map(|(_, term)| term)
+    }
+
+    pub fn state(&self) -> Option<TermState> {
+        match self.exit() {
+            Some(code) => Some(TermState::Exited(code)),
+            None => self
+                .meta()
+                .ok()?
+                .runner_pid
+                .is_none_or(Process::alive)
+                .then_some(TermState::Running),
         }
     }
 
@@ -187,7 +229,7 @@ impl Term {
         let mut log = Tail::new(&term.log());
         loop {
             if stop.load(Ordering::Relaxed) {
-                Self::stop(ctx, term, &mut log, out)?;
+                Self::stop(ctx, term, || Self::copy(&mut log, out))?;
                 return Ok(143);
             }
             Self::copy(&mut log, out)?;
@@ -204,17 +246,21 @@ impl Term {
 
     /// `term.stop` without a core: SIGUSR2 to the runner (INT, TERM, KILL on the service, exit
     /// 143), then waits up to 5 s for it. A pane not started yet is closed instead.
-    fn stop(ctx: &Ctx<'_>, term: &TermDir, log: &mut Tail, out: &mut dyn Write) -> io::Result<()> {
+    pub fn stop(
+        ctx: &Ctx<'_>,
+        term: &TermDir,
+        mut poll: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
         let meta = term.meta().unwrap_or_default();
         match meta.runner_pid.filter(|pid| Process::alive(*pid)) {
             Some(runner) => {
                 let _ = Process::signal(runner, libc::SIGUSR2);
                 let start = Instant::now();
                 while term.exit().is_none() && term.exists() && start.elapsed() < Self::STOP_WAIT {
-                    Self::copy(log, out)?;
+                    poll()?;
                     thread::sleep(Self::POLL);
                 }
-                Self::copy(log, out)
+                poll()
             }
             None => {
                 if let Some(block) = meta.block {

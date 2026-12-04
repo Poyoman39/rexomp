@@ -85,6 +85,14 @@ struct Row {
     keyed: bool,
     heading: bool,
     record: Option<RowRef>,
+    icons: Vec<BuiltIcon>,
+}
+
+#[derive(Clone, Debug)]
+struct BuiltIcon {
+    key: String,
+    kind: ButtonKind,
+    bound: Bound,
 }
 
 /// A row's record: the index of the item in its source.
@@ -1266,6 +1274,7 @@ impl Dashboard {
             keyed: false,
             heading: true,
             record: None,
+            icons: Vec::new(),
         };
         let mut rows = Vec::new();
         for id in &panel.sections {
@@ -1415,6 +1424,7 @@ impl Dashboard {
                         keyed: false,
                         heading: true,
                         record: None,
+                        icons: Vec::new(),
                     });
                     group = Some(value);
                 }
@@ -1446,6 +1456,7 @@ impl Dashboard {
                 keyed: true,
                 heading: false,
                 record: source.clone().map(|source| RowRef { source, index }),
+                icons: self.row_icons(panel, row, data, now, measure),
             });
         }
         (rows, labels, u16::try_from(need).unwrap_or(u16::MAX))
@@ -1468,6 +1479,33 @@ impl Dashboard {
             .iter()
             .find(|spec| self.holds(spec, Some(row), data, now))
             .and_then(|spec| self.bind(spec, Some(row), data, now))
+    }
+
+    fn row_icons(
+        &self,
+        panel: &Panel,
+        row: &Record,
+        data: &SourceData,
+        now: u64,
+        measure: bool,
+    ) -> Vec<BuiltIcon> {
+        panel
+            .row_icons
+            .iter()
+            .filter(|_| !measure)
+            .filter_map(|icon| {
+                self.bind(&icon.spec(), Some(row), data, now)
+                    .map(|bound| BuiltIcon {
+                        key: icon.key.clone(),
+                        kind: icon
+                            .kind
+                            .as_deref()
+                            .and_then(Theme::button_kind)
+                            .unwrap_or(BUTTON_KINDS[0].1),
+                        bound,
+                    })
+            })
+            .collect()
     }
 
     /// The source rows point into, unless measuring.
@@ -1579,6 +1617,7 @@ impl Dashboard {
                     bound,
                     heading: false,
                     record: source.clone().map(|source| RowRef { source, index }),
+                    icons: self.row_icons(panel, row, data, now, measure),
                 }
             })
             .collect()
@@ -1625,6 +1664,7 @@ impl Dashboard {
                     keyed: false,
                     heading: false,
                     record: None,
+                    icons: Vec::new(),
                 }
             })
             .collect()
@@ -1684,6 +1724,7 @@ impl Dashboard {
                     keyed: false,
                     heading: false,
                     record: None,
+                    icons: Vec::new(),
                 }
             })
             .collect()
@@ -1723,6 +1764,7 @@ impl Dashboard {
             keyed: false,
             heading: false,
             record: None,
+            icons: Vec::new(),
         }]
     }
 
@@ -1763,6 +1805,7 @@ impl Dashboard {
                     keyed: false,
                     heading: false,
                     record: None,
+                    icons: Vec::new(),
                 });
             }
         }
@@ -1791,6 +1834,7 @@ impl Dashboard {
                     keyed: false,
                     heading: false,
                     record: None,
+                    icons: Vec::new(),
                 }
             })
             .collect()
@@ -1811,6 +1855,7 @@ impl Dashboard {
                     keyed: false,
                     heading: false,
                     record: None,
+                    icons: Vec::new(),
                 });
             }
             if line.width() > 0 {
@@ -1825,6 +1870,7 @@ impl Dashboard {
                 keyed: false,
                 heading: false,
                 record: None,
+                icons: Vec::new(),
             });
         }
         rows
@@ -1932,7 +1978,59 @@ impl Dashboard {
                 }
             }
             line.spans.extend(row.line.spans.iter().cloned());
+            let icons: Vec<(String, Style, &BuiltIcon)> = row
+                .icons
+                .iter()
+                .map(|icon| {
+                    let face = Face {
+                        key: &icon.key,
+                        label: "",
+                        kind: icon.kind,
+                    };
+                    let (red, green, blue) = icon.kind.rgb;
+                    (
+                        format!(" {} ", face.glyph(self.look)),
+                        Style::default().fg(Color::Rgb(red, green, blue)),
+                        icon,
+                    )
+                })
+                .collect();
+            let room = usize::from(w)
+                .saturating_sub(icons.iter().map(|(glyph, _, _)| text::width(glyph)).sum());
+            let mut line = if !icons.is_empty() && line.width() > room {
+                line.fit(room, false, Style::default())
+            } else {
+                line
+            };
+            let text_end = x.saturating_add(u16::try_from(line.width()).unwrap_or(u16::MAX));
+            let icon_areas: Vec<(Rect, &BuiltIcon)> = icons
+                .iter()
+                .scan(text_end, |at, (glyph, _, icon)| {
+                    let width = u16::try_from(text::width(glyph)).unwrap_or(u16::MAX);
+                    let area = Rect::new(*at, y, width, 1);
+                    *at = at.saturating_add(width);
+                    Some((area, *icon))
+                })
+                .collect();
+            line.spans
+                .extend(icons.iter().map(|(glyph, style, _)| (glyph.clone(), *style)));
             line.draw(buf, x, y, w, Style::default());
+            let hovered_icon = icon_areas
+                .iter()
+                .map(|(area, _)| *area)
+                .find(|area| !self.covered() && covers(*area, self.hover));
+            if row.bound.is_some() && self.row_focus == Some(self.selectable.len()) {
+                self.bindings.extend(
+                    row.icons
+                        .iter()
+                        .map(|icon| (icon.key.clone(), icon.bound.clone())),
+                );
+            }
+            self.hits.extend(icon_areas.iter().map(|(area, icon)| Hit {
+                area: *area,
+                bound: icon.bound.clone(),
+                row: None,
+            }));
             if let Some(bound) = &row.bound {
                 let area = Rect::new(x, y, w, 1);
                 let name = if self.row_focus == Some(self.selectable.len()) {
@@ -1942,7 +2040,8 @@ impl Dashboard {
                         "selected_inactive"
                     })
                 } else {
-                    (!self.covered() && covers(area, self.hover)).then_some("hovered")
+                    (!self.covered() && covers(area, self.hover) && hovered_icon.is_none())
+                        .then_some("hovered")
                 };
                 if let Some(name) = name {
                     buf.set_style(area, self.named_style(name));
@@ -1953,6 +2052,9 @@ impl Dashboard {
                     row: Some(self.selectable.len()),
                 });
                 self.selectable.push(bound.clone());
+            }
+            if let Some(area) = hovered_icon {
+                buf.set_style(area, self.named_style("hovered"));
             }
             y += 1;
         }

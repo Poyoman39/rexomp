@@ -699,7 +699,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp report "<text>"` | Child rexompTab only: post `kind: "report"` to its parent's inbox (§7.7). Exit 1 from a tab without a parent or with empty text | new |
 | `rexomp tell <child> "<text>"` | The child's parent only: post `kind: "tell"` to the child's inbox (§7.7). Exit 1 when the caller is not its parent, the child is unknown or wrapped, or the text is empty | new |
 | `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<ts>-<pid>.md`; open a new Rex tab at the end of the master's session, focused, labelled `Ask: <first 39 characters>…`; it runs `rexomp _run-agent ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root. No worktree, Work pane or dashboard, and nothing in rexomp state: the user closes the tab. Its subagents and services open inside that tab, and it stays open when the master's omp quits | Opened from the calling master, not "the" master |
-| `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>` | Public, as in eclips | layout by the core, or in the client when the core is down; the pane row is queued |
+| `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>`, `rexomp pane stop <term dir>`, `rexomp pane restart <term dir>` | Public, as in eclips; `stop` ends a service as `term.stop` does, `restart` stops it then reruns its command in a fresh service pane | layout by the core, or in the client when the core is down; the pane row is queued |
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
 | `rexomp memory get/put/rm/mv` | §6.5 | new |
@@ -2156,6 +2156,7 @@ keys = { c = { action = "refresh" } }         # panel-local keys
 row_action = { action = "jump", target = "{row.rexomp_tab}" } # Enter / double-click on a row / its number key
 # row_action may be a list of actions: a row gets the first one whose `when` holds, none when no `when` holds.
 row_keys = "digits"                           # digits | <letter> (d: d1–d9, c: c1–c9) | none
+row_icons = [{ key = "k", kind = "remove", action = "run", command = ["rexomp", "pane", "stop", "{term}"], when = "state == 'running'" }]   # clickable glyphs after a row's text, `when` over the row; keys while the row is focused
 
 # Command source: any executable printing JSON (§18.4).
 [sources.<id>]
