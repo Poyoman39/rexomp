@@ -70,6 +70,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`dinoculus.md`](decisions/product/dinoculus.md)
   - [`dashboard-rex-panes.md`](decisions/product/dashboard-rex-panes.md)
   - [`child-tabs.md`](decisions/product/child-tabs.md)
+  - [`agent-tabs.md`](decisions/product/agent-tabs.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)

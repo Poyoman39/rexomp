@@ -1,4 +1,4 @@
-# Ask panes run without approval prompts. Repo and memory writes are refused by the rexomp
-# extension (REXOMP_ROLE=ask), not here: approval rules cannot scope by path.
+# The ask, setup and dashboard agents run without approval prompts. Their write limits are
+# enforced by the rexomp extension (per REXOMP_ROLE), not here: approval rules cannot scope by path.
 tools:
   approvalMode: yolo

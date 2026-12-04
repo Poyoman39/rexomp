@@ -172,7 +172,7 @@ Every section and sequence diagram is checked against these.
 | Process | Started by | Lifetime | Role |
 |---|---|---|---|
 | `rexomp core` (one per project) | Any client, lazily, detached; never waited on | Until 10 min with no live session and no client | Normal writer of state; event hub (Rex events, extension events, fs notify); layout executor; inbox notifier; scheduler for cached jobs (PR, usage, deploy, work sources); plugin host |
-| `omp` with the embedded extension | `rexomp` (master), `_run rexomp_tab`, `_run ask` | The pane's lifetime | The agent. The extension is a client of the core (§14) |
+| `omp` with the embedded extension | `rexomp` (master), `_run rexomp_tab`, `_run-agent ask\|setup\|dashboard` (the ask and dashboard agents in their own tab, §18.6) | The pane's lifetime | The agent. The extension is a client of the core (§14) |
 | `rexomp _pane <id>` (pane host) | Layout executor | The pane's lifetime | Runs the pane's child (view, pty runner, TUI), handles idle, handoff and close (§15) |
 | `rexomp dashboard`, `rexomp work` | Pane host | The pane's lifetime | TUI clients (§17) |
 | `rexomp <cmd>` CLI | User or agent bash | One shot | Client: runs effects, queues state as intents, reads the overlay (§5) |
@@ -225,10 +225,11 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 | `REXOMP_PROJECT` | Project id (§12.4) | `ECLIPS_PROJECT` |
 | `REXOMP_STATE` | Project state dir | `ECLIPS_STATE` |
 | `REXOMP_SLUG` | rexompTab slug | `ECLIPS_SLUG` |
-| `REXOMP_MASTER_BLOCK` | Master anchor for ask panes | `ECLIPS_MASTER_BLOCK` |
+| `REXOMP_MASTER_BLOCK` | Master anchor of the setup pane (`/rx-config`); its subagents and services open there | `ECLIPS_MASTER_BLOCK` |
 | `REXOMP_PARENT` | The parent's slug, child rexompTabs only (§7.7); read by the memory guard | — |
 | `REXOMP_ANCHOR_BLOCK` | Layout anchor override | `ECLIPS_ANCHOR_BLOCK` |
 | `REXOMP_ROOT_PATH`, `REXOMP_WORKTREE_PATH` | Paths given to scripts and the ask guard | same |
+| `REXOMP_UPGRADE_TAB` | Set in the template-upgrade dashboard agent's tab: a successful `dashboard apply` with every template upgraded closes that tab (§18.6) | — |
 | `REXOMP_BIN` | Absolute path of the running binary | — (eclips used `import.meta.dir`) |
 | `REXOMP_SOCKET` | Core socket path | — |
 | `REXOMP_TEST_AGENT_CMD` | Test hook that replaces omp | `_ECLIPS_TEST_AGENT_CMD` |
@@ -335,7 +336,7 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 - **`rexomp master [--model m]`** always starts a fresh master in the current pane. This is how to open a second master on purpose.
 - **`rexomp resume [--model m]`** is `rexomp` resuming instead: it resumes the most recent master omp session whose file exists and is not leased by a live process, else starts a fresh one (outside Rex the new session runs `rexomp resume`).
 - Each master tab gets its own stack of dashboard panes (§13.3).
-- Subagent, ask and service panes anchor at the master that opened them.
+- Subagent, setup and service panes anchor at the master that opened them. The ask and dashboard agents open in their own tab instead (§9, §18.6).
 - Pings go to exactly one master (§6.4).
 - Memory writes from several masters are serialized and merged (§6.5).
 
@@ -697,7 +698,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp ls` | `SLUG NAME BRANCH STATUS PANE PR WORKTREE` from the overlay registry (state + pending intents), Rex liveness from the core view (core down: one `block ls`) and cached PR. Children are listed under their parent, slug indented by two spaces (§7.7) | Never calls gh synchronously |
 | `rexomp report "<text>"` | Child rexompTab only: post `kind: "report"` to its parent's inbox (§7.7). Exit 1 from a tab without a parent or with empty text | new |
 | `rexomp tell <child> "<text>"` | The child's parent only: post `kind: "tell"` to the child's inbox (§7.7). Exit 1 when the caller is not its parent, the child is unknown or wrapped, or the text is empty | new |
-| `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<ts>-<pid>.md`; open a pane of kind `ask` anchored at the calling master with label `Ask: <first 39 characters>…`; it runs `rexomp _run ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root | Anchored at the calling master, not "the" master |
+| `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<ts>-<pid>.md`; open a new Rex tab at the end of the master's session, focused, labelled `Ask: <first 39 characters>…`; it runs `rexomp _run-agent ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root. No worktree, Work pane or dashboard, and nothing in rexomp state: the user closes the tab. Its subagents and services open inside that tab, and it stays open when the master's omp quits | Opened from the calling master, not "the" master |
 | `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>` | Public, as in eclips | layout by the core, or in the client when the core is down; the pane row is queued |
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
@@ -736,11 +737,14 @@ sequenceDiagram
   end
   CLI->>FS: ensure launch package (version-hashed dir exists?)
   CLI--)Rex: rename session, tab and pane (thread, alongside omp's start)
+  opt a dashboard template is outdated
+    CLI--)Rex: new tab at the end, unfocused: the dashboard agent upgrades the templates (§18.6)
+  end
   CLI->>Omp: run omp -e <pkg> --append-system-prompt <master.md> [--resume f] as a child
   Note over Omp: silent start, ext session_start → master.attach, sweep inbox
   Core->>Rex: split dashboard band (async)
   Omp-->>CLI: exit
-  CLI->>Rex: close the panes anchored to the master pane, print the `rexomp resume` hint
+  CLI->>Rex: close the panes anchored to the master pane (the ask and dashboard tabs stay), print the `rexomp resume` hint
 ```
 
 ### 10.2 /rx-spawn rexompTab with init
@@ -1289,7 +1293,7 @@ The model is built from `rex api call -s S session.view`, which returns windows 
 ```rust
 pub struct RexView { pub session_id: String, pub revision: u64, pub windows: Vec<ViewWindow> } // ViewWindow: every block + the tiled layout
 pub enum Node { Leaf { block: String, rect: Rect }, Split { id: String, dir: Dir, ratio: f64, before: Box<Node>, after: Box<Node> } }
-// Pane rows are `state::Pane` (§12.5); `col` is set at open from the kind and the arrangement, and the planner reads it: agent → L (the agent column right of the anchor, or the strip above it), ask (`/rx-ask`, `/rx-config`, `/rx-dashboard`) → Stack (the anchor's own column: above the anchor in `column`, below it in `top`), onboarding → L in `column`, R in `top`, service → Command (the command column between the agent area and the right area), init → R, band → none (top of the right area).
+// Pane rows are `state::Pane` (§12.5); `col` is set at open from the kind and the arrangement, and the planner reads it: agent → L (the agent column right of the anchor, or the strip above it), ask (the setup agent, `/rx-config`) → Stack (the anchor's own column: above the anchor in `column`, below it in `top`), onboarding → L in `column`, R in `top`, service → Command (the command column between the agent area and the right area), init → R, band → none (top of the right area).
 pub struct OpenReq { pub anchor: String, pub kind: PaneKind, pub key: Option<String> }
 pub enum LayoutOp {                            // geometry only: the executor adds the label and the host command
     Split { target: String, side: Side, ratio: u8 },
@@ -1314,9 +1318,9 @@ impl Layout {                                  // times are Unix ms from the `Cl
 
 ### 13.2 Rules (Spec §4.2, kept except the sizes: the agent column is 18% wide by default, every other share is equal)
 
-A tab is laid out as `[ stack / anchor | agent column | command column | right area (band on top, column R below) ]`. The band keeps the full height; subagent views and the onboarding pane (column L) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. Service panes (column Command: Work pane Tasks, the dashboard's tasks, an agent's named bash calls through `rexomp term`) stack top to bottom in their own full-height column, right of the agent column (of the anchor without one) and left of the right area. The omp extension blocks an agent's own `rex split` bash calls and points it to a named bash call, which becomes a service pane in that column, so a command never stacks under the agent. Ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`) stack in the anchor's own column, above it (Stack): the anchor keeps half of that column's height and they share the other half equally; without them the anchor keeps the full height. The executor measures the tab once per open, equalize or plan: the anchor's columns and rows (`rex block call size`) over its width and height fractions in `session.view`; when that fails, the configured percent applies.
+A tab is laid out as `[ stack / anchor | agent column | command column | right area (band on top, column R below) ]`. The band keeps the full height; subagent views and the onboarding pane (column L) stack in one narrow column directly right of the anchor, `ui.subagent_pane_percent` (18%) of the tab width, never under 30 columns and at most 50%. Service panes (column Command: Work pane Tasks, the dashboard's tasks, an agent's named bash calls through `rexomp term`) stack top to bottom in their own full-height column, right of the agent column (of the anchor without one) and left of the right area. The omp extension blocks an agent's own `rex split` bash calls and points it to a named bash call, which becomes a service pane in that column, so a command never stacks under the agent. Ask panes (kind `ask`: the setup agent, `/rx-config`) stack in the anchor's own column, above it (Stack): the anchor keeps half of that column's height and they share the other half equally; without them the anchor keeps the full height. The ask and dashboard agents (`/rx-ask`, `/rx-dashboard`) are not panes of this tab: each opens in its own Rex tab (§9, §18.6). The executor measures the tab once per open, equalize or plan: the anchor's columns and rows (`rex block call size`) over its width and height fractions in `session.view`; when that fails, the configured percent applies.
 
-`ui.subagent_layout` picks that arrangement: `column` (the layout just described), `top`, or `auto` (default): `top` when the tab is under 240 columns, `column` when it is wider or its width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor; that size counts as unknown for the arrangement, the column width and the strip height. In `top`, subagent views (column L) sit side by side in a strip about 6 rows high (`ceil(600 / tab rows)` percent, at most 50%; 24 rows when unknown) directly above the anchor, spanning its width: `[ strip / anchor / stack | command column | right area ]`. Ask panes then stack below the anchor, in its column under the strip: the anchor keeps half of the height under the strip and they share the other half. The onboa…
+`ui.subagent_layout` picks that arrangement: `column` (the layout just described), `top`, or `auto` (default): `top` when the tab is under 240 columns, `column` when it is wider or its width is unknown. A tab Rex has not shown yet reports 80x24 for the anchor; that size counts as unknown for the arrangement, the column width and the strip height. In `top`, subagent views (column L) sit side by side in a strip about 6 rows high (`ceil(600 / tab rows)` percent, at most 50%; 24 rows when unknown) directly above the anchor, spanning its width: `[ strip / anchor / stack | command column | right area ]`. Ask panes then stack below the anchor, in its column under the strip: the anchor keeps half of the height under the strip and they share the other half. The onboarding pane joins column R with the init, under the band, which keeps the full height on the right. The choice is made for an anchor without L or Stack panes only: once it has some, their place (L panes above the anchor or right of it, else Stack panes above or below it) wins, so a resize or a config change never moves panes; it applies when they are all closed. Equalize measures again, so the column and the strip get their real size once the tab is shown.
 
 1. **Agent reuse**, only for `kind=agent`:
    - Same key, block alive and running → `Noop`.
@@ -1342,7 +1346,7 @@ A tab is laid out as `[ stack / anchor | agent column | command column | right a
    - A resumed subagent reclaims its view by key (rule 1).
    - A rexompTab whose tab died gets fresh panes in the new tab.
 
-**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views and the onboarding pane their own column right next to the anchor, 18% of the tab by default (`ui.subagent_pane_percent`), never under 30 columns, capped at 50%, stacked and equalized; ask panes stack in the anchor's own column; services stack in the command column right of the agent column; the init goes to column R under the band, right of the command column. Why: the anchor and the Work pane (the band) keep their full height however many subagents or commands run, the subagent views stay together beside the agent that runs them instead of stacking under one pane, and the panes are planned from IDs by tested pure code.
+**rexomp 0.15 places subagent panes differently** (`subagent-panes.md`): in the tab's right column under the Work pane, sized by `work.subagent_pane_percent` (30). rexomp gives agent views and the onboarding pane their own column right next to the anchor, 18% of the tab by default (`ui.subagent_pane_percent`), never under 30 columns, capped at 50%, stacked and equalized; the setup pane stacks in the anchor's own column; services stack in the command column right of the agent column; the init goes to column R under the band, right of the command column. Why: the anchor and the Work pane (the band) keep their full height however many subagents or commands run, the subagent views stay together beside the agent that runs them instead of stacking under one pane, and the panes are planned from IDs by tested pure code.
 
 ### 13.3 Bands (dashboard panes or Work pane)
 
@@ -2018,7 +2022,7 @@ The **default definition** (§18.5) reproduces Spec §7.2. Everything below is d
 - **Keys**:
   - `1`–`9` jump (`session.select` with the rexompTab's window);
   - `c` usage refresh, `p` deploy refresh, `d`+digit marks a todo done;
-  - `?` help; `e` opens the `/rx-dashboard` editor (§18.6);
+  - `?` help; `e` opens the dashboard agent (`/rx-dashboard`) in its own tab (§18.6);
   - **no quit key** (the band is permanent; closing it is a Rex action, matching eclips).
   - Mouse: click a row to select it, double-click it (400 ms) to jump, buttons replay keys; hovering a row with an action tints it (`[styles] hovered = "bg:#22252e"`, the selection wins) and the pointer turns into a hand over rows and buttons with OSC 22 (rexomp).
 
@@ -2190,7 +2194,7 @@ shape = "records"                             # records | meters | text | lines 
 | `send_to_master` | inbox message `kind: "plugin"` with templated text |
 | `copy` | OSC 52 clipboard |
 | `plugin:<name>/<action>` | invoke a plugin action (§16.3) |
-| `edit_dashboard` | open the `/rx-dashboard` agent pane (§18.6) |
+| `edit_dashboard` | open the dashboard agent (`/rx-dashboard`) in its own tab (§18.6) |
 | `dropdown` | opens a filterable list over the button's `source` (only `plugin:zed/tasks` for now); Enter or a click runs the selected item's `run` line in a service pane |
 
 ### 18.4 Sources
@@ -2315,8 +2319,8 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
 
 **Steps:**
 
-1. `dashboard edit` opens, **asynchronously**, a pane of kind `ask` anchored at the master, labelled `Dashboard: <request…>`. It runs `rexomp _run-agent dashboard <request-file>` and returns at once, so the master keeps working (P1).
-2. The pane runs omp with role `dashboard`:
+1. `dashboard edit` opens, **asynchronously**, a new Rex tab at the end of the caller's session, focused, labelled `Dashboard: <request…>`. It runs `rexomp _run-agent dashboard <request-file>` on the main checkout and returns at once, so the master keeps working (P1). It has no worktree, Work pane or dashboard, and nothing is recorded in rexomp state. The agent's subagents and services open inside that tab (`REXOMP_ANCHOR_BLOCK` is its own pane), and the tab stays open when the master's omp quits.
+2. The tab runs omp with role `dashboard`:
    - model `@rexomp-dashboard`, else omp's default model;
    - ask-like config (yolo approvals);
    - prompt `dashboard.md`.
@@ -2331,18 +2335,24 @@ root = { col = ["task", "todo", "commits", "status", "tasks"] }
    - schema validation with line-precise errors;
    - **dry run of every command source** (timeout, JSON shape);
    - a render of the result at 80, 130 and 200 columns to text, which the agent can read to check its work.
-5. `rexomp dashboard apply`:
+5. **Preview**: `rexomp dashboard show [--view master|rexomp_tab] [--slug s]`. The agent runs it once a staged change is worth seeing, and whenever the user asks.
+   - It opens a pane of kind `band` on the agent's right, inside the agent's tab (key `preview-<agent block>`, label `Preview: dashboard` or `Preview: Work pane of <slug>`). The pane runs `rexomp dashboard run --view <v> --staging [--slug s]`.
+   - `--view master` (default) draws the whole master view in one pane: its layouts and header, not the `panes` split. `--view rexomp_tab` draws the Work pane of `--slug`, else of `REXOMP_SLUG`, else of the newest rexompTab not wrapped.
+   - `dashboard run --staging` loads `.staging/` while it exists, else the live files, and chooses again at every reload. The watcher on the config dir reloads it on every write. An invalid staged definition keeps the last valid one with the ⚠ badge.
+   - Running `show` again closes the previous preview and opens the new one. The preview stays after `apply`.
+   - Known limits: buttons that send to the anchor agent (Ask, for example) go to the dashboard agent, which is the preview's anchor. `.staging/` is never removed, `apply` included, so after `apply` the preview keeps showing the staged copy: identical to the live files right after apply, but a later manual edit of the live files is not shown.
+6. `rexomp dashboard apply`:
    - refuses unless `check` passes;
    - snapshots the live files into `.history/`;
-   - moves staging into place atomically;
+   - writes the staged files into place atomically (the staged copy stays);
    - live dashboards hot-reload (§18.2).
-6. The agent reports the diff in one or two lines. The pane stays open for follow-ups ("smaller", "move it left") and closes like any ask pane.
-7. `rexomp dashboard undo` restores the previous version of the most recently changed file, and re-seeds staging from it; `rexomp dashboard history` lists versions; `rexomp dashboard diff` shows the last change.
-8. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
+7. The agent reports the diff in one or two lines. The tab stays open for follow-ups ("smaller", "move it left") until the user closes it.
+8. `rexomp dashboard undo` restores the previous version of the most recently changed file, and re-seeds staging from it; `rexomp dashboard history` lists versions; `rexomp dashboard diff` shows the last change.
+9. **Not expressible?** The agent answers `not possible with the current widgets: <gap>` and runs `rexomp dashboard gap '<text>'`, which appends to `$XDG_CONFIG_HOME/rexomp/dashboard/gaps.md` for the user to turn into a feature request. It never edits rexomp.
 
 **Built-in templates:** ready-made panel fragments embedded in the binary, never part of the effective definition. `rexomp dashboard templates` lists them, `rexomp dashboard templates <name>` prints a fragment, and `rexomp dashboard preview <name> [--width N] [--height N]` renders it with the real renderer on embedded sample data. The agent copies a picked fragment into the staged `dashboard.toml`, adapts user values, adds its panel ids to the layouts and to `panes` (`actions` and `triggers` join its first Overview group), then runs `check` and `apply`. Templates: `actions` (a buttons bar for the top of the master view: Ask sends `/rx-ask` to the master agent, Settings runs `rexomp onboard --pane --step settings`, the onboarding pane on its settings step), `issues` (a `sections` widget fed by the `issues` plugin: `issues_stories` and `issues_feedback` over `plugin:issues/notion.stories` and `notion.feedback`, one per Notion source, `issues_github` titled `GitHub · <repo>` over `plugin:issues/github`, and `issues_reviews` over `plugin:issues/reviews`; each sub-panel has `hide_when = "meta.off"`, so an unconfigured source is hidden; every row ends with how many days the item has been open (the record's `days`, from Notion's `created_time` or gh's `createdAt`), muted and right-aligned as `Nd`; a row opens its URL, and the generic Start work `w` asks the master to spawn a rexompTab on the ticket, branch `<type>/<id>-<slug>` with the link in the brief, or to review the pull request for a review row), `triggers` (over `builtin:triggers`: a row per trigger with `id → action`, its error in the error style, a live `next in` countdown, the events fired this session, and the files that do not load; without triggers, a line on what they do and how to add one), and `worktrees` (revision 2: no `sort`, since the source orders the rows; a child's branch is drawn as `  ↳ <branch>`; a row without a tab offers Respawn, `rexomp respawn <slug>`, instead of Open tab on the same key `t`).
 
-**Template upgrades:** each template has a `revision`, bumped whenever its TOML changes. Installing one records it in the global `dashboard.toml` root table `[templates]` (`issues = 1`), which has no effect on the effective definition. A template is installed when all its panel ids exist in the effective definition; it is outdated when its recorded revision (missing = 0) is below the built-in one. At master launch, any outdated template opens the dashboard agent beside the master (label `⬆️ rexomp <from> → <version> · dashboard update`, a master notice names the templates) with a generated request: for each one, print the new fragment, merge it into the staged `dashboard.toml` keeping the user's customizations, set `[templates] <name> = <revision>`, then `check` and `apply` (the previous file stays in `.history/`, `undo` restores it); the pane closes itself once `apply` succeeds with every template upgraded, and stays open otherwise. It never asks the user. A template it cannot upgrade is not applied: the agent runs the hidden `rexomp dashboard upgrade-failed <name> '<reason>'`, which posts one inbox item to the master; the old panel stays and the next launch retries. A failure to open the pane prints one warning and the launch continues.
+**Template upgrades:** each template has a `revision`, bumped whenever its TOML changes. Installing one records it in the global `dashboard.toml` root table `[templates]` (`issues = 1`), which has no effect on the effective definition. A template is installed when all its panel ids exist in the effective definition; it is outdated when its recorded revision (missing = 0) is below the built-in one. At master launch, any outdated template opens the dashboard agent in its own tab, unfocused (label `⬆️ rexomp <from> → <version> · dashboard update`, a master notice names the templates), with a generated request: for each one, print the new fragment, merge it into the staged `dashboard.toml` keeping the user's customizations, set `[templates] <name> = <revision>`, then `check` and `apply` (the previous file stays in `.history/`, `undo` restores it). The tab carries `REXOMP_UPGRADE_TAB`: it closes itself once `apply` succeeds with every template upgraded, and stays open otherwise. It never asks the user. A template it cannot upgrade is not applied: the agent runs the hidden `rexomp dashboard upgrade-failed <name> '<reason>'`, which posts one inbox item to the master; the old panel stays and the next launch retries. A failure to open the tab prints one warning and the launch continues.
 
 Manual editing is first-class too: users may edit `dashboard.toml` directly. The same validation guards the live view (§18.1 invariant 3).
 
@@ -2541,7 +2551,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-M2 | Wrap summaries `Result:`, ≤5 paragraphs, omp session id | 1, 2 | ✅ validated by wrap |
 | E-M3 | Briefs written by /rx-spawn, read by the rexompTab | 1, 2 | ✅ |
 | E-M4 | Memory safe with several masters | 1, 4 | ✅ rev + merge |
-| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: subagents and the onboarding pane get a 25% column right next to their agent pane, ask panes (`/rx-ask`, `/rx-config`, `/rx-dashboard`) stack in the agent pane's own column, and the anchor and the right area split the other 75% equally |
+| E-L1 | Agent 60%, columns L and R by kind | 3 | ✅ columns by kind; **simplified**: subagents and the onboarding pane get a 25% column right next to their agent pane, the setup pane (`/rx-config`) stacks in the agent pane's own column, and the anchor and the right area split the other 75% equally; `/rx-ask` and `/rx-dashboard` open their own tab |
 | E-L2 | Equalize per column | 3 | ✅ |
 | E-L3 | Dashboard band 35% | 3, 6 | ✅ band on top; **simplified**: one equal share of the height, the whole column when alone |
 | E-L4 | Reuse ≤12 s, close 15 s, reclaim by key | 3 | ✅ |
@@ -2566,7 +2576,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | E-R1 | Master: silent start, resume, never codes | 5 | ✅ |
 | E-R2 | rexompTab transcript path record | 5 | ✅ |
 | E-R3 | Subagent view panes (not advisor) | 5 | ✅ |
-| E-R4 | Ask pane: yolo config, write guard, git diff warning | 5 | ✅ |
+| E-R4 | Ask pane: yolo config, write guard, git diff warning | 5 | ✅ the ask agent runs in its own tab |
 | E-R5 | Prompts rendered with user name and language | 5 | ✅ |
 | E-R6 | Slash commands /spawn /wrap /ask /respawn /reinit | 5 | ✅ renamed with the `rx-` prefix (`/rx-spawn` …), plus `/rx-config` |
 | E-D1 | Dashboard active and done panels, row columns, colors, ages | 6 | ✅ |
@@ -2606,7 +2616,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | R-U13 | First frame from cached data, no loading animation (0.16) | 6 | ✅ per-project source cache (`$STATE/cache/sources/<view or rexompTab>`), refreshed behind |
 | R-U14 | Screensaver plays the Eclips Lullaby about once in ten, other scenes dropped (0.16) | 6 | ✅ Johan's screensaver code, unchanged |
 | R-U10 | Existing branch reused by worktree creation (0.15) | 2 | ✅ spawn reuses a local or remote-only branch (§7.2) |
-| R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the agent column right of the anchor, 25% wide, shared by subagents and the onboarding pane, left of the band and column R; ask panes stack in the anchor's own column (§13.2) |
+| R-U11 | Subagent panes in the right column under the Work pane (0.15) | 3 | **replaced** by the agent column right of the anchor, 25% wide, shared by subagents and the onboarding pane, left of the band and column R; the setup pane stacks in the anchor's own column (§13.2) |
 | R-U6 | Agent todo progress | 5, 6 | ✅ extension push |
 | R-A1 | rexompTab → director reports | 4 | ✅ inbox (replaces `rex send`) |
 | R-A2 | Agent working/idle display | 5 | ✅ Rex `program_status` + extension |

@@ -30,9 +30,9 @@ Repo scripts never run until you run `rexomp trust` in a terminal in the project
 
 Rexomp updates itself in the background at launch. `update.auto = false`, or `REXOMP_NO_UPDATE=1` in the environment, turns that off; see [Updates](updates.md).
 
-## Ask pane
+## Ask agent
 
-`ask.enabled = true` enables `/rx-ask` and `rexomp ask`: an ask pane beside the master, opened only on demand, and the Ask button of the `actions` template. Off by default.
+`ask.enabled = true` enables `/rx-ask` and `rexomp ask`: an ask agent in its own tab, opened only on demand, and the Ask button of the `actions` template. Off by default.
 
 ## Dashboard
 
