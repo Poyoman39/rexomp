@@ -217,6 +217,7 @@ pub enum Arrangement {
 pub struct Fit {
     pub arrangement: Arrangement,
     pub percent: u8,
+    pub narrow_percent: u8,
     pub strip_percent: u8,
     pub tab_rows: Option<u16>,
 }
@@ -313,6 +314,7 @@ impl Layout {
     /// Resizes closer than this to the target are skipped.
     const TOLERANCE: f64 = 0.005;
     pub const DEFAULT_AGENT_COLUMN_PERCENT: u8 = 18;
+    const BAND_PERCENT: u8 = 35;
     const MAX_AGENT_COLUMN_PERCENT: u8 = 50;
     const MIN_AGENT_COLUMNS: u16 = 30;
     const TOP_BELOW_COLUMNS: u16 = 240;
@@ -490,53 +492,80 @@ impl Layout {
                 },
                 ratio: 50,
             },
-            (Column::L, _) if strip => Self::beside(tree, &home, Side::Above, fit.strip_percent),
-            (Column::L, band) => Self::beside(
+            (Column::L, _) if strip => Self::beside(
+                tree,
+                &home,
+                Side::Above,
+                f64::from(fit.strip_percent) / 100.0,
+            ),
+            (Column::L, _) => Self::beside(
                 tree,
                 &home,
                 Side::Right,
-                if band.is_none() && children.r.is_empty() && children.command.is_empty() {
-                    fit.percent
-                } else {
-                    50
-                },
+                Self::fraction_of(tree, &home, f64::from(fit.percent) / 100.0),
             ),
             (Column::R, Some((band, _))) => LayoutOp::Split {
                 target: band.block.clone(),
                 side: Side::Below,
                 ratio: 50,
             },
-            (Column::R, None) => {
-                Self::plan_right_area(tree, &children, &req.anchor, &[Column::L, Column::Command])
-            }
-            (Column::Command, _) => {
-                Self::plan_right_area(tree, &children, &req.anchor, &[Column::L])
-            }
+            (Column::R, None) => Self::plan_right_area(
+                tree,
+                &children,
+                &req.anchor,
+                &[Column::L, Column::Command],
+                f64::from(fit.narrow_percent) / 100.0,
+            ),
+            (Column::Command, _) => Self::plan_right_area(
+                tree,
+                &children,
+                &req.anchor,
+                &[Column::L],
+                f64::from(fit.narrow_percent) / 100.0,
+            ),
         };
         Ok(vec![op])
     }
 
-    /// A new pane on `side` of the whole anchor column (`home`, anchor first), with `ratio`
-    /// percent; a split of the anchor alone when it has no stack.
-    fn beside(tree: &Node, home: &[&str], side: Side, ratio: u8) -> LayoutOp {
+    fn width_of(tree: &Node, blocks: &[&str]) -> f64 {
+        let rects: Vec<Rect> = blocks.iter().filter_map(|b| tree.rect(b)).collect();
+        let left = rects.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+        let right = rects
+            .iter()
+            .map(|r| r.x + r.w)
+            .fold(f64::NEG_INFINITY, f64::max);
+        right - left
+    }
+
+    fn fraction_of(tree: &Node, blocks: &[&str], share: f64) -> f64 {
+        (share / Self::width_of(tree, blocks)).min(0.5)
+    }
+
+    fn to_percent(fraction: f64) -> u8 {
+        (fraction * 100.0).round() as u8
+    }
+
+    /// A new pane on `side` of the whole anchor column (`home`, anchor first), taking `fraction`
+    /// of it; a split of the anchor alone when it has no stack.
+    fn beside(tree: &Node, home: &[&str], side: Side, fraction: f64) -> LayoutOp {
         let Some(split) = tree.split_holding(home) else {
             return LayoutOp::Split {
                 target: home[0].to_owned(),
                 side,
-                ratio,
+                ratio: Self::to_percent(fraction),
             };
         };
         let (dir, place, before) = match side {
-            Side::Left => (Dir::Horizontal, Place::Before, ratio),
-            Side::Right => (Dir::Horizontal, Place::After, 100 - ratio),
-            Side::Above => (Dir::Vertical, Place::Before, ratio),
-            Side::Below => (Dir::Vertical, Place::After, 100 - ratio),
+            Side::Left => (Dir::Horizontal, Place::Before, fraction),
+            Side::Right => (Dir::Horizontal, Place::After, 1.0 - fraction),
+            Side::Above => (Dir::Vertical, Place::Before, fraction),
+            Side::Below => (Dir::Vertical, Place::After, 1.0 - fraction),
         };
         LayoutOp::NewSplit {
             anchor: split.to_owned(),
             dir,
             side: place,
-            ratio: Some(f64::from(before) / 100.0),
+            ratio: Some(before),
         }
     }
 
@@ -545,6 +574,7 @@ impl Layout {
         children: &Children<'_>,
         anchor: &str,
         columns: &[Column],
+        share: f64,
     ) -> LayoutOp {
         let area: Vec<&str> = children
             .home(anchor)
@@ -560,24 +590,25 @@ impl Layout {
                 anchor: split.to_owned(),
                 dir: Dir::Horizontal,
                 side: Place::After,
-                ratio: None,
+                ratio: Some(1.0 - Self::fraction_of(tree, &area, share)),
             },
-            None => LayoutOp::Split {
-                target: columns
+            None => {
+                let target = columns
                     .iter()
                     .rev()
                     .find_map(|col| children.column(*col).first())
-                    .map_or(anchor, |(p, _)| p.block.as_str())
-                    .to_owned(),
-                side: Side::Right,
-                ratio: 50,
-            },
+                    .map_or(anchor, |(p, _)| p.block.as_str());
+                LayoutOp::Split {
+                    target: target.to_owned(),
+                    side: Side::Right,
+                    ratio: Self::to_percent(Self::fraction_of(tree, &[target], share)),
+                }
+            }
         }
     }
 
-    /// Equal shares (Spec §4.2 rule 5, simplified): the agent column sits right of the anchor
-    /// with `percent` of the width, the anchor, the command column and the right area share the
-    /// rest equally, and every pane of a column the same height. The right area is the band
+    /// Heights only (Spec §4.2 rule 5, simplified): widths are set when a column is created and
+    /// never resized here. Every pane of a column gets the same height. The right area is the band
     /// stack on top of column R: a band asking for `rows` keeps them (plus Rex's chrome) when the
     /// tab's rows are known, and the other panes share the rest. The anchor keeps half of its own
     /// column's height and its stack shares the other half. Ratios are the before part's leaf
@@ -625,15 +656,6 @@ impl Layout {
                 })
                 .sum::<f64>()
         };
-        let agent_area: Vec<&str> = home.iter().chain(&l).copied().collect();
-        let left_area: Vec<&str> = agent_area.iter().chain(&command).copied().collect();
-        let agents = if l.is_empty() || top {
-            0.0
-        } else {
-            f64::from(fit.percent) / 100.0
-        };
-        let shares = 1 + usize::from(!command.is_empty()) + usize::from(!right.is_empty());
-        let share = (1.0 - agents) / shares as f64;
         let strip = if top { Dir::Horizontal } else { Dir::Vertical };
         let inside = |set: &[&str], side: &[&str]| side.iter().all(|b| set.contains(b));
         let exactly = |set: &[&str], side: &[&str]| side.len() == set.len() && inside(set, side);
@@ -664,19 +686,6 @@ impl Layout {
                     }
                     Dir::Vertical if inside(&command, before) && inside(&command, after) => {
                         Some(before.len() as f64 / leaves)
-                    }
-                    Dir::Horizontal if exactly(&home, before) && exactly(&l, after) => {
-                        Some(share / (share + agents))
-                    }
-                    Dir::Horizontal if exactly(&agent_area, before) && exactly(&command, after) => {
-                        Some((share + agents) / (2.0 * share + agents))
-                    }
-                    Dir::Horizontal
-                        if exactly(&left_area, before)
-                            && !after.is_empty()
-                            && inside(&right, after) =>
-                    {
-                        Some(1.0 - share)
                     }
                     _ => None,
                 };
@@ -716,7 +725,13 @@ impl Layout {
         }
         let blocks: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
         let op = match blocks.as_slice() {
-            [] => Self::plan_right_area(tree, &children, anchor, &[Column::L, Column::Command]),
+            [] => Self::plan_right_area(
+                tree,
+                &children,
+                anchor,
+                &[Column::L, Column::Command],
+                f64::from(Self::BAND_PERCENT) / 100.0,
+            ),
             [only] => LayoutOp::Split {
                 target: (*only).to_owned(),
                 side: Side::Above,
