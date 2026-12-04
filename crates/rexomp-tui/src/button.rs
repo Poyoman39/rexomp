@@ -136,7 +136,7 @@ impl Face<'_> {
         }
     }
 
-    fn glyph(&self, look: Look) -> String {
+    pub fn glyph(&self, look: Look) -> String {
         if look.icons {
             self.kind.icon.to_string()
         } else {

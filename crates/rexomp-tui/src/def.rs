@@ -372,6 +372,8 @@ pub struct Panel {
     pub keys: BTreeMap<String, ActionSpec>,
     #[serde(default, deserialize_with = "deserialize_row_actions")]
     pub row_action: Vec<ActionSpec>,
+    #[serde(default)]
+    pub row_icons: Vec<RowIcon>,
     /// `digits` (1–9, numbered across panels), a letter (`d`: d1–d9) or `none`.
     #[serde(default)]
     pub row_keys: Option<String>,
@@ -549,6 +551,41 @@ pub struct Button {
     pub row: bool,
     #[serde(default)]
     pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RowIcon {
+    pub key: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    pub action: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub pane: bool,
+    #[serde(default)]
+    pub confirm: Option<Value>,
+    #[serde(default)]
+    pub when: Option<String>,
+}
+
+impl RowIcon {
+    pub fn spec(&self) -> ActionSpec {
+        ActionSpec {
+            action: self.action.clone(),
+            target: self.target.clone(),
+            text: self.text.clone(),
+            command: self.command.clone(),
+            pane: self.pane,
+            confirm: self.confirm.clone(),
+            when: self.when.clone(),
+        }
+    }
 }
 
 /// Buttons made from a source's rows: every field is a template over the row.
@@ -1072,11 +1109,13 @@ impl Definitions {
                 }
             }
             let buttons: Vec<ActionSpec> = panel.buttons.iter().map(Button::spec).collect();
+            let icons: Vec<ActionSpec> = panel.row_icons.iter().map(RowIcon::spec).collect();
             let actions = panel
                 .keys
                 .values()
                 .chain(panel.row_action.iter())
-                .chain(buttons.iter());
+                .chain(buttons.iter())
+                .chain(icons.iter());
             for action in actions {
                 if let Err(message) = Self::action_ok(action) {
                     bad(&action.action, message);
@@ -1493,7 +1532,7 @@ root = { col = ["active", "mine"] }
         );
         let errors = Definitions::load(&[default(), broken]).unwrap_err();
         let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
+        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_icons`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
         assert!(
             text.iter()
                 .any(|e| e.starts_with("dashboard.toml:3: panels.prs: unknown widget \"tabel\"")),

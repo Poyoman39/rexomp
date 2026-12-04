@@ -71,6 +71,8 @@ pub enum PaneAction {
     },
     /// Mark the view of `key` done: it prints its closing line and its pane closes in 15 s.
     Done { key: String },
+    Stop { dir: PathBuf },
+    Restart { dir: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -203,6 +205,30 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
             PaneFiles::mark_done(ctx.dir, &key).map_err(|e| Failure::new(1, e.to_string()))?;
             Ok(ExitCode::SUCCESS)
         }
+        PaneAction::Stop { dir } => {
+            Term::stop(ctx, &TermDir::open(&dir), || Ok(()))
+                .map_err(|e| Failure::new(1, format!("{}: {e}", dir.display())))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        PaneAction::Restart { dir } => {
+            let anchor = anchor()?;
+            let old = TermDir::open(&dir);
+            let meta = old
+                .meta()
+                .map_err(|e| Failure::new(1, format!("{}: {e}", dir.display())))?;
+            Term::stop(ctx, &old, || Ok(()))
+                .map_err(|e| Failure::new(1, format!("{}: {e}", dir.display())))?;
+            let fresh = TermMeta {
+                label: meta.label,
+                cmd: meta.cmd,
+                cwd: meta.cwd,
+                slug: meta.slug,
+                ..TermMeta::default()
+            };
+            let term = create_term(ctx, &fresh)?;
+            Term::open(ctx, &term, &anchor)?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
@@ -269,7 +295,11 @@ fn new_term(ctx: &Ctx<'_>, label: &str, cmd: &str, owner: Option<u32>) -> Result
         slug: ctx.env.slug.clone(),
         ..TermMeta::default()
     };
-    TermDir::create(ctx.dir, &meta, ctx.now()).map_err(|e| Failure::new(1, format!("terms: {e}")))
+    create_term(ctx, &meta)
+}
+
+fn create_term(ctx: &Ctx<'_>, meta: &TermMeta) -> Result<TermDir, Failure> {
+    TermDir::create(ctx.dir, meta, ctx.now()).map_err(|e| Failure::new(1, format!("terms: {e}")))
 }
 
 /// `_term-run <dir>`: the service pane's runner. Exits with the service's code, 129 or 143.

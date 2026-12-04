@@ -19,6 +19,7 @@ use rexomp_client::lifecycle::{Console, Failure, TabFiles};
 use rexomp_client::pane::PaneSpec;
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
+use rexomp_client::term::{TermDir, TermState};
 use rexomp_config::SetupProgress;
 use rexomp_config::history::Versioned;
 use rexomp_domain::ids::OpId;
@@ -1122,7 +1123,9 @@ left (unless its height.max is a number); an array stacks panels in one pane lab
 their rows unless one has height.fill. Without `panes`, each \
 panel of the layout is its own pane. The master view's header and footer are not drawn there; changes to `panes` apply at the next master start.\n\n\
 [panels.<id>] title, widget, source, filter (expr), sort = [{{field, order = asc|desc}}], height = {{ min, max = N|\"rows\"|\"rows+N\", priority }}, \
-number_rows, row_keys = digits|d|none, row_action (one action, or a list: the first whose `when` holds), keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
+number_rows, row_keys = digits|d|none, row_action (one action, or a list: the first whose `when` holds), \
+row_icons = [{{ key, kind, action, target, text, command, pane, confirm, when }}] (clickable kind glyphs after a row's text, when over the row; keys while it is focused), \
+keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
 overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
 filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \
@@ -2707,7 +2710,17 @@ impl DashHost {
                     .take(9)
                     .position(|p| *p == label)
                     .map(|i| i + 1);
-                json!({"label": label, "command": command, "pin": pin})
+                let term = TermDir::latest(&self.dir, &rexomp_tab.slug, &label);
+                let (state, status) = match term.as_ref().and_then(TermDir::state) {
+                    Some(TermState::Running) => (Some("running"), Some("running".to_owned())),
+                    Some(TermState::Exited(0)) => (Some("success"), Some("done".to_owned())),
+                    Some(TermState::Exited(code)) => (Some("failed"), Some(format!("exit {code}"))),
+                    None => (None, None),
+                };
+                json!({
+                    "label": label, "command": command, "pin": pin, "state": state, "status": status,
+                    "term": term.map(|t| t.path().display().to_string()),
+                })
             })
             .collect();
         Ok(Self::records(items))
@@ -2993,6 +3006,9 @@ impl Host for DashHost {
                         .cwd(self.run_cwd());
                     if let Some(anchor) = &self.anchor {
                         cmd = cmd.env("REXOMP_ANCHOR_BLOCK", anchor);
+                    }
+                    if let Some(slug) = &self.slug {
+                        cmd = cmd.env("REXOMP_SLUG", slug);
                     }
                     let out = System.run(&cmd).map_err(|e| e.to_string())?;
                     return if out.success() {
