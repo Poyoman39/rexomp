@@ -250,18 +250,23 @@ fn load_worktree(
     owner: Option<&RexompTab>,
 ) -> Result<Value, Failure> {
     let status = ctx.git.status(worktree)?;
+    let local = !status.clean();
     let branch = status.branch.unwrap_or_else(|| "HEAD".to_owned());
     let base = match owner {
         Some(w) => w.base.clone(),
         None => ctx.git.default_base(worktree)?,
     };
-    let fork = git.merge_base(worktree, "HEAD", &base)?;
+    let from = if local {
+        "HEAD".to_owned()
+    } else {
+        git.merge_base(worktree, "HEAD", &base)?
+    };
     let untracked = status
         .untracked
         .iter()
         .map(|path| git.diff_new_file(worktree, path))
         .collect::<Result<Vec<_>, _>>()?;
-    let diff: String = iter::once(git.diff(worktree, &fork)?)
+    let diff: String = iter::once(git.diff(worktree, &from)?)
         .chain(untracked)
         .collect();
     let added = status.untracked.iter().map(|path| ChangedFile {
@@ -269,14 +274,14 @@ fn load_worktree(
         old: None,
         new: true,
     });
-    let images: Vec<Value> = parse_name_status(&git.diff_names(worktree, &fork)?)
+    let images: Vec<Value> = parse_name_status(&git.diff_names(worktree, &from)?)
         .into_iter()
         .chain(added)
         .filter(|file| is_image(&file.path))
         .map(|file| {
             let old = file.old.as_deref().and_then(|old| {
-                cache_file(ctx.dir, &fork, old, |into| {
-                    git.show_to(worktree, &fork, old, into)
+                cache_file(ctx.dir, &from, old, |into| {
+                    git.show_to(worktree, &from, old, into)
                 })
             });
             let new = Some(worktree.join(&file.path))
@@ -306,7 +311,7 @@ fn load_worktree(
             "submit_label": "Send feedback",
             "events": [],
         },
-        "refs": { "head": branch, "base": base },
+        "refs": { "head": branch, "base": if local { "HEAD" } else { base.as_str() } },
         "link": pr.as_ref().map(build_link),
         "diff": diff,
         "threads": threads.iter().map(to_thread).collect::<Vec<_>>(),
