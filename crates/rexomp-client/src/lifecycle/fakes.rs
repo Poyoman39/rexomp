@@ -101,6 +101,8 @@ pub struct FakeRex {
     pub apps: Mutex<Vec<AppClient>>,
     /// `(client, session, window)` of each `session.select`; never a real app here.
     pub selected: Mutex<Vec<(String, String, String)>>,
+    /// The Rex app's own resize of each new `split` to this ratio, as the real app may do.
+    pub app_ratio: Mutex<Option<f64>>,
 }
 
 impl FakeRex {
@@ -268,7 +270,20 @@ impl Rex for FakeRex {
         if !self.alive(anchor) {
             return Err(Self::missing(anchor));
         }
-        let block = self.in_window(anchor, |sim| sim.split(anchor, side, ratio))?;
+        let app = *self.app_ratio.lock().unwrap();
+        let block = self.in_window(anchor, |sim| {
+            let block = sim.split(anchor, side, ratio)?;
+            if let Some(app) = app {
+                let (dir, before, after) = match side {
+                    Side::Right => (Dir::Horizontal, anchor, block.as_str()),
+                    Side::Left => (Dir::Horizontal, block.as_str(), anchor),
+                    Side::Below => (Dir::Vertical, anchor, block.as_str()),
+                    Side::Above => (Dir::Vertical, block.as_str(), anchor),
+                };
+                sim.resize(before, after, dir, app)?;
+            }
+            Ok(block)
+        })?;
         self.blocks.lock().unwrap().insert(block.clone());
         self.opened.lock().unwrap().push(terminal.clone());
         Ok(block)
@@ -683,6 +698,7 @@ impl Scratch {
             subagent_pane_percent: Layout::DEFAULT_AGENT_COLUMN_PERCENT,
             subagent_layout: SubagentLayout::Auto,
             plugins: &self.plugins,
+            pause: |_| {},
         }
     }
 

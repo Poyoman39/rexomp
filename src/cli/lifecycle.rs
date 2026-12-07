@@ -349,6 +349,7 @@ impl Session {
                 })
                 .unwrap_or_default(),
             plugins: &self.plugins,
+            pause: std::thread::sleep,
         })
     }
 }

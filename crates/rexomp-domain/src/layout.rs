@@ -247,6 +247,9 @@ pub enum LayoutOp {
         dir: Dir,
         ratio: f64,
     },
+    /// After the placement before it: the `dir` split that took the new block on `side` keeps
+    /// `ratio` (the before part's fraction), a new column's width or the strip's height.
+    Keep { dir: Dir, side: Place, ratio: f64 },
     /// The same key's pane is still running: nothing to do.
     Noop { pane: String },
 }
@@ -453,8 +456,8 @@ impl Layout {
             })
     }
 
-    /// Where `req` goes (Spec §4.2): one op, a reuse or a placement. The executor equalizes
-    /// against the next view.
+    /// Where `req` goes (Spec §4.2): a reuse, or a placement followed by a [`LayoutOp::Keep`]
+    /// when it opens a new column. The executor equalizes against the next view.
     pub fn plan_open(
         view: &RexView,
         panes: &[Pane],
@@ -482,8 +485,8 @@ impl Layout {
             }]);
         }
         let home = children.home(&req.anchor);
-        let op = match (column, children.bands.last()) {
-            (Column::Stack, _) => LayoutOp::Split {
+        let ops = match (column, children.bands.last()) {
+            (Column::Stack, _) => vec![LayoutOp::Split {
                 target: req.anchor.clone(),
                 side: if arrangement == Arrangement::Top {
                     Side::Below
@@ -491,7 +494,7 @@ impl Layout {
                     Side::Above
                 },
                 ratio: 50,
-            },
+            }],
             (Column::L, _) if strip => Self::beside(
                 tree,
                 &home,
@@ -504,11 +507,11 @@ impl Layout {
                 Side::Right,
                 Self::fraction_of(tree, &home, f64::from(fit.percent) / 100.0),
             ),
-            (Column::R, Some((band, _))) => LayoutOp::Split {
+            (Column::R, Some((band, _))) => vec![LayoutOp::Split {
                 target: band.block.clone(),
                 side: Side::Below,
                 ratio: 50,
-            },
+            }],
             (Column::R, None) => Self::plan_right_area(
                 tree,
                 &children,
@@ -524,7 +527,7 @@ impl Layout {
                 f64::from(fit.narrow_percent) / 100.0,
             ),
         };
-        Ok(vec![op])
+        Ok(ops)
     }
 
     fn width_of(tree: &Node, blocks: &[&str]) -> f64 {
@@ -545,27 +548,54 @@ impl Layout {
         (fraction * 100.0).round() as u8
     }
 
-    /// A new pane on `side` of the whole anchor column (`home`, anchor first), taking `fraction`
-    /// of it; a split of the anchor alone when it has no stack.
-    fn beside(tree: &Node, home: &[&str], side: Side, fraction: f64) -> LayoutOp {
-        let Some(split) = tree.split_holding(home) else {
-            return LayoutOp::Split {
-                target: home[0].to_owned(),
-                side,
-                ratio: Self::to_percent(fraction),
-            };
-        };
-        let (dir, place, before) = match side {
+    /// The direction, the new part and the before part's fraction of a split giving `fraction`
+    /// to a new part on `side`.
+    fn cut(side: Side, fraction: f64) -> (Dir, Place, f64) {
+        match side {
             Side::Left => (Dir::Horizontal, Place::Before, fraction),
             Side::Right => (Dir::Horizontal, Place::After, 1.0 - fraction),
             Side::Above => (Dir::Vertical, Place::Before, fraction),
             Side::Below => (Dir::Vertical, Place::After, 1.0 - fraction),
-        };
-        LayoutOp::NewSplit {
-            anchor: split.to_owned(),
-            dir,
-            side: place,
-            ratio: Some(before),
+        }
+    }
+
+    /// A new column on `side` of `target`, taking `percent` of it, and the [`LayoutOp::Keep`]
+    /// of its width.
+    fn split_keeping(target: &str, side: Side, percent: u8) -> Vec<LayoutOp> {
+        let (dir, side_of_new, ratio) = Self::cut(side, f64::from(percent) / 100.0);
+        vec![
+            LayoutOp::Split {
+                target: target.to_owned(),
+                side,
+                ratio: percent,
+            },
+            LayoutOp::Keep {
+                dir,
+                side: side_of_new,
+                ratio,
+            },
+        ]
+    }
+
+    /// A new column beside the whole split `anchor`, and the [`LayoutOp::Keep`] of its width.
+    fn new_split_keeping(anchor: &str, (dir, side, ratio): (Dir, Place, f64)) -> Vec<LayoutOp> {
+        vec![
+            LayoutOp::NewSplit {
+                anchor: anchor.to_owned(),
+                dir,
+                side,
+                ratio: Some(ratio),
+            },
+            LayoutOp::Keep { dir, side, ratio },
+        ]
+    }
+
+    /// A new pane on `side` of the whole anchor column (`home`, anchor first), taking `fraction`
+    /// of it; a split of the anchor alone when it has no stack.
+    fn beside(tree: &Node, home: &[&str], side: Side, fraction: f64) -> Vec<LayoutOp> {
+        match tree.split_holding(home) {
+            Some(split) => Self::new_split_keeping(split, Self::cut(side, fraction)),
+            None => Self::split_keeping(home[0], side, Self::to_percent(fraction)),
         }
     }
 
@@ -575,7 +605,7 @@ impl Layout {
         anchor: &str,
         columns: &[Column],
         share: f64,
-    ) -> LayoutOp {
+    ) -> Vec<LayoutOp> {
         let area: Vec<&str> = children
             .home(anchor)
             .into_iter()
@@ -586,25 +616,55 @@ impl Layout {
             )
             .collect();
         match tree.split_holding(&area) {
-            Some(split) => LayoutOp::NewSplit {
-                anchor: split.to_owned(),
-                dir: Dir::Horizontal,
-                side: Place::After,
-                ratio: Some(1.0 - Self::fraction_of(tree, &area, share)),
-            },
+            Some(split) => Self::new_split_keeping(
+                split,
+                (
+                    Dir::Horizontal,
+                    Place::After,
+                    1.0 - Self::fraction_of(tree, &area, share),
+                ),
+            ),
             None => {
                 let target = columns
                     .iter()
                     .rev()
                     .find_map(|col| children.column(*col).first())
                     .map_or(anchor, |(p, _)| p.block.as_str());
-                LayoutOp::Split {
-                    target: target.to_owned(),
-                    side: Side::Right,
-                    ratio: Self::to_percent(Self::fraction_of(tree, &[target], share)),
-                }
+                Self::split_keeping(
+                    target,
+                    Side::Right,
+                    Self::to_percent(Self::fraction_of(tree, &[target], share)),
+                )
             }
         }
+    }
+
+    /// The resize putting back the ratio `keep` planned for the split that took `block`: the
+    /// lowest split of its direction with `block` on its side. The Rex app may resize a new
+    /// split after rexomp's own call; splits that were there before are never touched.
+    pub fn plan_keep(view: &RexView, block: &str, keep: &LayoutOp) -> Option<LayoutOp> {
+        let LayoutOp::Keep { dir, side, ratio } = keep else {
+            return None;
+        };
+        let mut splits = Vec::new();
+        view.tree_of(block)?.splits(&mut splits);
+        splits
+            .iter()
+            .rev()
+            .find(|split| {
+                let part = match side {
+                    Place::Before => &split.before,
+                    Place::After => &split.after,
+                };
+                split.dir == *dir && part.contains(&block)
+            })
+            .filter(|split| (split.ratio - ratio).abs() > Self::TOLERANCE)
+            .map(|split| LayoutOp::Resize {
+                before: split.before[0].to_owned(),
+                after: split.after[0].to_owned(),
+                dir: *dir,
+                ratio: *ratio,
+            })
     }
 
     /// Heights only (Spec §4.2 rule 5, simplified): widths are set when a column is created and
@@ -724,7 +784,7 @@ impl Layout {
             }]);
         }
         let blocks: Vec<&str> = children.r.iter().map(|(p, _)| p.block.as_str()).collect();
-        let op = match blocks.as_slice() {
+        let ops = match blocks.as_slice() {
             [] => Self::plan_right_area(
                 tree,
                 &children,
@@ -732,12 +792,12 @@ impl Layout {
                 &[Column::L, Column::Command],
                 f64::from(Self::BAND_PERCENT) / 100.0,
             ),
-            [only] => LayoutOp::Split {
+            [only] => vec![LayoutOp::Split {
                 target: (*only).to_owned(),
                 side: Side::Above,
                 ratio: 50,
-            },
-            [first, ..] => match tree.split_holding(&blocks) {
+            }],
+            [first, ..] => vec![match tree.split_holding(&blocks) {
                 Some(split) => LayoutOp::NewSplit {
                     anchor: split.to_owned(),
                     dir: Dir::Vertical,
@@ -749,9 +809,9 @@ impl Layout {
                     side: Side::Above,
                     ratio: 50,
                 },
-            },
+            }],
         };
-        Ok(vec![op])
+        Ok(ops)
     }
 
     /// Rows of this view's session whose pane is gone: the anchor is alive here but the block

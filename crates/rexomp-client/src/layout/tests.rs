@@ -1,4 +1,4 @@
-use rexomp_domain::layout::Rect;
+use rexomp_domain::layout::{Dir, Rect};
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::Rex;
 use rexomp_domain::state::{PaneKind, PaneState};
@@ -91,6 +91,26 @@ fn an_unshown_tab_counts_as_unknown_so_agents_open_in_the_column() {
     assert!(anchor.y.abs() < 1e-9 && (anchor.h - 1.0).abs() < 1e-9);
     assert!((view.x - anchor.w).abs() < 1e-9 && (view.w - 0.18).abs() < 1e-9);
     assert!((view.h - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_new_column_gets_its_width_back_from_the_app_but_a_user_resize_stays() {
+    let scratch = Scratch::new();
+    *scratch.rex.app_ratio.lock().unwrap() = Some(0.5);
+    let ctx = scratch.master();
+    let agent = open(&ctx, PaneKind::Agent, "Agent 0", None);
+    assert!((rect(&scratch, &agent.block).w - 0.18).abs() < 1e-9);
+    scratch
+        .rex
+        .resize_pane(SESSION, MASTER, &agent.block, Dir::Horizontal, 0.7)
+        .unwrap();
+    let second = open(&ctx, PaneKind::Agent, "Agent 1", None);
+    open(&ctx, PaneKind::Service, "dev", None);
+    assert!((rect(&scratch, MASTER).w - 0.82 * 0.7).abs() < 1e-9);
+    assert!([&agent, &second].iter().all(|o| {
+        let rect = rect(&scratch, &o.block);
+        (rect.w - 0.82 * 0.3).abs() < 1e-9 && (rect.h - 0.5).abs() < 1e-9
+    }));
 }
 
 #[test]

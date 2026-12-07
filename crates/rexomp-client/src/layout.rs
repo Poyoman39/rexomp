@@ -46,25 +46,29 @@ impl LayoutExec {
         columns: 80,
         rows: 24,
     };
+    /// The Rex app may resize a new split after rexomp's call returns: a new column's width is
+    /// put back right after the open and once more this long after.
+    pub const KEEP_DELAY: Duration = Duration::from_millis(300);
 
-    /// Opens `spec` beside its anchor (or reuses a pane), then equalizes the column heights.
+    /// Opens `spec` beside its anchor (or reuses a pane), then equalizes the column heights
+    /// and keeps a new column's planned width.
     pub fn open(ctx: &Ctx<'_>, spec: &PaneSpec) -> Result<Opened, Failure> {
         if let Some(key) = &spec.key {
             PaneFiles::clear_done(ctx.dir, key);
         }
         let session = Self::session(ctx, &spec.anchor)?;
-        let _lock = LayoutLock::acquire(ctx.dir, &session);
+        let lock = LayoutLock::acquire(ctx.dir, &session);
         // Measured only for a placement: a reuse does not depend on it.
         let fit = OnceCell::new();
         // A refused split names a block or split that just went away: plan once more on a
         // fresh view.
         let view = ctx.rex.session_view(&session)?;
-        let (opened, panes) = match Self::place(ctx, &session, spec, &view, &fit)? {
-            Attempt::Done(opened, panes) => (opened, panes),
+        let (opened, panes, keep) = match Self::place(ctx, &session, spec, &view, &fit)? {
+            Attempt::Done(opened, panes, keep) => (opened, panes, keep),
             Attempt::Stale(_) => {
                 let view = ctx.rex.session_view(&session)?;
                 match Self::place(ctx, &session, spec, &view, &fit)? {
-                    Attempt::Done(opened, panes) => (opened, panes),
+                    Attempt::Done(opened, panes, keep) => (opened, panes, keep),
                     Attempt::Stale(error) => return Err(error.into()),
                 }
             }
@@ -77,6 +81,13 @@ impl LayoutExec {
                 Some((&opened.block, panes)),
                 fit.get().copied(),
             );
+        }
+        if let Some(keep) = keep {
+            Self::keep(ctx, &session, &opened.block, &keep);
+            drop(lock);
+            (ctx.pause)(Self::KEEP_DELAY);
+            let _lock = LayoutLock::acquire(ctx.dir, &session);
+            Self::keep(ctx, &session, &opened.block, &keep);
         }
         Ok(opened)
     }
@@ -208,7 +219,9 @@ impl LayoutExec {
                 .cloned()
                 .ok_or_else(|| Failure::new(1, format!("no pane {pane_id}")))
         };
-        let op = match ops.into_iter().next() {
+        let mut ops = ops.into_iter();
+        let (op, keep) = (ops.next(), ops.next());
+        let op = match op {
             Some(op) => op,
             // The band of this key is already there.
             None => {
@@ -225,6 +238,7 @@ impl LayoutExec {
                         how: How::Running,
                     },
                     panes,
+                    None,
                 ));
             }
         };
@@ -238,6 +252,7 @@ impl LayoutExec {
                         how: How::Running,
                     },
                     panes,
+                    None,
                 ))
             }
             LayoutOp::Handoff { pane } => {
@@ -257,9 +272,12 @@ impl LayoutExec {
                         how: How::Reused,
                     },
                     panes,
+                    None,
                 ))
             }
-            LayoutOp::Resize { .. } => Err(Failure::new(1, "the planner returned a resize")),
+            LayoutOp::Resize { .. } | LayoutOp::Keep { .. } => {
+                Err(Failure::new(1, "the planner returned a resize"))
+            }
             placement @ (LayoutOp::Split { .. } | LayoutOp::NewSplit { .. }) => {
                 let pane_id = Self::new_id(ctx);
                 PaneFiles::put(ctx.dir, &pane_id, spec).map_err(Self::io)?;
@@ -325,6 +343,7 @@ impl LayoutExec {
                         how: How::Opened,
                     },
                     panes,
+                    keep,
                 ))
             }
         }
@@ -372,6 +391,22 @@ impl LayoutExec {
         }
     }
 
+    /// Puts back the width `keep` planned for the new `block`'s split; best effort, as equalize.
+    fn keep(ctx: &Ctx<'_>, session: &str, block: &str, keep: &LayoutOp) {
+        let Ok(view) = ctx.rex.session_view(session) else {
+            return;
+        };
+        if let Some(LayoutOp::Resize {
+            before,
+            after,
+            dir,
+            ratio,
+        }) = Layout::plan_keep(&view, block, keep)
+        {
+            let _ = ctx.rex.resize_pane(session, &before, &after, dir, ratio);
+        }
+    }
+
     /// The pane rows, minus those whose block closed in this session (queued as closed).
     fn live(ctx: &Ctx<'_>, view: &RexView) -> Result<Vec<Pane>, Failure> {
         Self::pruned(ctx, view, ctx.state()?.panes)
@@ -400,7 +435,8 @@ impl LayoutExec {
 }
 
 enum Attempt {
-    Done(Opened, Vec<Pane>),
+    /// The pane, the rows it was placed among and the width a new column keeps.
+    Done(Opened, Vec<Pane>, Option<LayoutOp>),
     Stale(PortError),
 }
 

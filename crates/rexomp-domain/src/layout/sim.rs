@@ -88,7 +88,7 @@ impl Sim {
                 dir,
                 ratio,
             } => self.resize(before, after, *dir, *ratio).map(|()| None),
-            LayoutOp::Handoff { .. } | LayoutOp::Noop { .. } => Ok(None),
+            LayoutOp::Handoff { .. } | LayoutOp::Noop { .. } | LayoutOp::Keep { .. } => Ok(None),
         };
         self.relayout();
         result

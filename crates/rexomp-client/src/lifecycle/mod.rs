@@ -21,6 +21,7 @@ pub(crate) mod fakes;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rexomp_domain::calendar::Utc;
 use rexomp_domain::clock::Clock;
@@ -107,6 +108,8 @@ pub struct Ctx<'a> {
     pub subagent_layout: SubagentLayout,
     /// The enabled plugins: hooks and init sources (§16).
     pub plugins: &'a Plugins,
+    /// Waits out a layout delay (`thread::sleep`, nothing in tests).
+    pub pause: fn(Duration),
 }
 
 impl Ctx<'_> {

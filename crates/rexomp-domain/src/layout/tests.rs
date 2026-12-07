@@ -86,8 +86,11 @@ impl World {
             Layout::plan_open(&view, &relabelled, &request, self.now, self.fit).unwrap(),
             ops
         );
-        assert_eq!(ops.len(), 1);
-        let op = ops[0].clone();
+        let (op, keep) = match ops.as_slice() {
+            [op] => (op.clone(), None),
+            [op, keep @ LayoutOp::Keep { .. }] => (op.clone(), Some(keep.clone())),
+            other => panic!("unexpected plan {other:?}"),
+        };
         match &op {
             LayoutOp::Noop { pane } => {
                 let own = self.panes.iter().find(|p| &p.pane_id == pane).unwrap();
@@ -116,6 +119,7 @@ impl World {
                 pane.created_at = self.now;
                 self.panes.push(pane);
                 self.equalize();
+                self.kept(&block, keep.as_ref());
             }
         }
         op
@@ -134,6 +138,14 @@ impl World {
             pane.rows = rows;
             self.panes.push(pane);
             self.equalize();
+            self.kept(&block, ops.get(1));
+        }
+    }
+
+    /// Equalize never undoes a new column's planned width.
+    fn kept(&self, block: &str, keep: Option<&LayoutOp>) {
+        if let Some(keep) = keep {
+            assert_eq!(Layout::plan_keep(&self.sim.view(), block, keep), None);
         }
     }
 
@@ -974,7 +986,11 @@ fn the_band_goes_above_one_r_pane_or_around_several() {
             side: Place::After,
             ratio: Some(ratio),
             ..
-        }] if (ratio - 0.65).abs() < EPS
+        }, LayoutOp::Keep {
+            dir: Dir::Horizontal,
+            side: Place::After,
+            ratio: kept,
+        }] if (ratio - 0.65).abs() < EPS && kept == ratio
     ));
     world.open(PaneKind::Init, None);
     let child = world.panes[1].block.clone();
@@ -1089,6 +1105,56 @@ fn opening_and_equalizing_never_resize_existing_columns_even_after_a_user_resize
             .all(|(now, then)| (now.0 - then.0).abs() < EPS && (now.1 - then.1).abs() < EPS)
     );
     assert!((resized[0].1 - 0.39).abs() < EPS);
+}
+
+#[test]
+fn a_new_column_gets_its_planned_width_back_but_an_older_one_keeps_the_users() {
+    let mut world = World::new();
+    world.open(PaneKind::Agent, None);
+    let agent = world.panes[0].block.clone();
+    world
+        .sim
+        .apply(&LayoutOp::Resize {
+            before: ANCHOR.to_owned(),
+            after: agent.clone(),
+            dir: Dir::Horizontal,
+            ratio: 0.7,
+        })
+        .unwrap();
+    let request = req(PaneKind::Service, None);
+    let ops = Layout::plan_open(
+        &world.sim.view(),
+        &world.panes,
+        &request,
+        world.now,
+        world.fit,
+    )
+    .unwrap();
+    let [placement, keep] = ops.as_slice() else {
+        panic!("no keep in {ops:?}");
+    };
+    let service = world.sim.apply(placement).unwrap().unwrap();
+    // The Rex app halves the new split after the call.
+    world
+        .sim
+        .apply(&LayoutOp::Resize {
+            before: ANCHOR.to_owned(),
+            after: service.clone(),
+            dir: Dir::Horizontal,
+            ratio: 0.5,
+        })
+        .unwrap();
+    let fix = Layout::plan_keep(&world.sim.view(), &service, keep).unwrap();
+    assert!(matches!(
+        &fix,
+        LayoutOp::Resize { before, after, dir: Dir::Horizontal, ratio }
+            if before == ANCHOR && *after == service && (ratio - 0.82).abs() < EPS
+    ));
+    world.sim.apply(&fix).unwrap();
+    assert_eq!(Layout::plan_keep(&world.sim.view(), &service, keep), None);
+    assert!((world.rect(&service).w - 0.18).abs() < EPS);
+    assert!((world.rect(ANCHOR).w - 0.82 * 0.7).abs() < EPS);
+    assert!((world.rect(&agent).w - 0.82 * 0.3).abs() < EPS);
 }
 
 #[derive(Clone, Debug)]
