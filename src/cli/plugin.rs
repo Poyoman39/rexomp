@@ -21,8 +21,8 @@ use rexomp_store::clock::SystemClock;
 use rexomp_store::paths::StateDir;
 use serde_json::{Value, json};
 
-use rexomp_core::session::Session;
 use super::shared::Shared;
+use rexomp_core::session::Session;
 
 const CONFIG_DEADLINE: Duration = Duration::from_millis(500);
 const CORE_DEADLINE: Duration = Duration::from_millis(500);

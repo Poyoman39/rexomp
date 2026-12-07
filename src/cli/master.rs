@@ -29,8 +29,8 @@ use rexomp_rex::RexCli;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::clock::Millis;
 
-use rexomp_core::session::Session;
 use super::update::UpdateCli;
+use rexomp_core::session::Session;
 
 /// The index part of the master's prompt is capped like the extension's re-injection (§6.3).
 const INDEX_MAX: usize = 2048;
