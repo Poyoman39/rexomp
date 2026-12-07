@@ -127,6 +127,16 @@ struct BuiltButton {
     row: Option<Button>,
 }
 
+impl BuiltButton {
+    fn face(&self) -> Face<'_> {
+        Face {
+            key: &self.key,
+            label: &self.label,
+            kind: self.kind,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Built {
     id: String,
@@ -152,6 +162,7 @@ struct Built {
     buttons: Vec<BuiltButton>,
     /// Rows the button bar reserves at this width, its margins included.
     button_height: u16,
+    look: Look,
     flush: bool,
     keys: Vec<(String, Bound)>,
     row_keys: String,
@@ -1141,7 +1152,7 @@ impl Dashboard {
                 }
             }
         }
-        let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
+        let faces: Vec<Face<'_>> = buttons.iter().map(BuiltButton::face).collect();
         let flush = match &self.solo {
             Some(Node::Panel(solo)) => solo == id,
             Some(Node::Col { col, .. }) => {
@@ -1149,7 +1160,9 @@ impl Dashboard {
             }
             _ => false,
         };
-        let button_height = button::get_bar_height(width, &widths).saturating_sub(u16::from(flush));
+        let look = button::settle(self.look, width, &faces);
+        let button_height =
+            button::get_bar_height(width, look, &faces).saturating_sub(u16::from(flush));
         let max = match &panel.height.max {
             Some(toml::Value::Integer(n)) => (*n).clamp(1, i64::from(u16::MAX)) as u16,
             Some(toml::Value::String(s)) if s.starts_with("rows+") => {
@@ -1177,6 +1190,7 @@ impl Dashboard {
             footer,
             buttons,
             button_height,
+            look,
             flush,
             keys,
             row_keys,
@@ -2231,10 +2245,11 @@ impl Dashboard {
                 None => Some(b.clone()),
             })
             .collect();
-        let widths: Vec<u16> = buttons.iter().map(|b| button::width(&b.label)).collect();
+        let faces: Vec<Face<'_>> = buttons.iter().map(BuiltButton::face).collect();
         let trim = u16::from(built.flush);
         let top = bottom.saturating_sub(
-            u16::from(footer.is_some()) + button::get_bar_height(w, &widths).saturating_sub(trim),
+            u16::from(footer.is_some())
+                + button::get_bar_height(w, built.look, &faces).saturating_sub(trim),
         );
         if let Some(footer) = footer
             && top < bottom
@@ -2249,7 +2264,9 @@ impl Dashboard {
                     px >= rect.x && px < rect.right() && py >= rect.y && py < rect.bottom()
                 })
             };
-            for (b, rect) in buttons.iter().zip(button::place(area, &widths)) {
+            let placed = button::place(area, built.look, &faces);
+            button::draw_separators(buf, built.look, &placed);
+            for ((b, face), rect) in buttons.iter().zip(&faces).zip(placed) {
                 let Some(rect) = rect else { continue };
                 let index = self.focusable.len();
                 let firing = matches!(b.press, Press::Fire(_));
@@ -2259,12 +2276,7 @@ impl Dashboard {
                     pressed: b.enabled && inside(rect, self.pressed),
                     disabled: !b.enabled,
                 };
-                let face = Face {
-                    key: &b.key,
-                    label: &b.label,
-                    kind: b.kind,
-                };
-                button::draw(buf, rect, &face, self.look, state);
+                button::draw(buf, rect, face, built.look, state);
                 if !b.enabled {
                     self.inert.push(b.key.clone());
                 }
@@ -2410,8 +2422,12 @@ impl Dashboard {
         let text_rows =
             u16::try_from(text.chars().count().div_ceil(text_width).max(1)).unwrap_or(u16::MAX);
         let choices = [(0, "y", "Yes", "finish"), (1, "n", "No", "close")];
-        let widths = choices.map(|(_, _, label, _)| button::width(label));
-        let bar_height = button::get_bar_height(column.width.saturating_sub(2), &widths);
+        let faces = choices.map(|(_, key, label, kind)| Face {
+            key,
+            label,
+            kind: Theme::button_kind(kind).unwrap_or(crate::theme::BUTTON_KINDS[0].1),
+        });
+        let bar_height = button::get_bar_height(column.width.saturating_sub(2), look, &faces);
         let [modal] = Layout::vertical([Constraint::Length(
             text_rows.saturating_add(bar_height).saturating_add(3),
         )])
@@ -2438,7 +2454,7 @@ impl Dashboard {
             height: inner.height.min(bar_height),
             ..inner
         });
-        let placed = button::place(bar, &widths);
+        let placed = button::place(bar, look, &faces);
         let rects = match (
             placed.first().copied().flatten(),
             placed.get(1).copied().flatten(),
@@ -2459,19 +2475,14 @@ impl Dashboard {
             }
             (yes, no) => [yes, no],
         };
-        choices.map(|(index, key, label, kind)| {
+        choices.map(|(index, ..)| {
             let rect = rects.get(index).copied().flatten().unwrap_or_default();
-            let face = Face {
-                key,
-                label,
-                kind: Theme::button_kind(kind).unwrap_or(crate::theme::BUTTON_KINDS[0].1),
-            };
             let state = State {
                 hover: covers(rect, hover),
                 ..State::default()
             };
             if !rect.is_empty() {
-                button::draw(buf, rect, &face, look, state);
+                button::draw(buf, rect, &faces[index], look, state);
             }
             rect
         })

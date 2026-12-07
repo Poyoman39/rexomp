@@ -2,7 +2,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
-use super::{ButtonStyle, Face, Look, State, demo, draw, place};
+use super::{
+    ButtonStyle, Compact, Face, HEIGHT, Look, State, demo, draw, draw_separators, flow,
+    get_bar_height, place, settle,
+};
 use crate::text::plain;
 use crate::theme::Theme;
 
@@ -15,7 +18,17 @@ fn button(style: ButtonStyle, icons: bool, state: State) -> Buffer {
         kind,
     };
     let area = buf.area;
-    draw(&mut buf, area, &face, Look { style, icons }, state);
+    draw(
+        &mut buf,
+        area,
+        &face,
+        Look {
+            style,
+            icons,
+            ..Look::default()
+        },
+        state,
+    );
     buf
 }
 
@@ -148,7 +161,10 @@ fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
                 &mut redrawn,
                 area,
                 &face,
-                Look { style, icons: true },
+                Look {
+                    style,
+                    ..Look::default()
+                },
                 state,
             );
             assert_eq!(
@@ -164,7 +180,7 @@ fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
 #[test]
 fn a_wrapping_bar_keeps_every_line_left_aligned_with_one_column_gaps() {
     assert_eq!(
-        place(Rect::new(2, 5, 80, 6), &[18; 6]),
+        flow(Rect::new(2, 5, 80, 6), &[18; 6], HEIGHT, 1),
         [
             Rect::new(2, 5, 18, 3),
             Rect::new(21, 5, 18, 3),
@@ -176,7 +192,7 @@ fn a_wrapping_bar_keeps_every_line_left_aligned_with_one_column_gaps() {
         .map(Some)
     );
     assert_eq!(
-        place(Rect::new(0, 0, 30, 6), &[12, 12, 12, 17]),
+        flow(Rect::new(0, 0, 30, 6), &[12, 12, 12, 17], HEIGHT, 1),
         [
             Rect::new(0, 0, 12, 3),
             Rect::new(13, 0, 12, 3),
@@ -190,11 +206,105 @@ fn a_wrapping_bar_keeps_every_line_left_aligned_with_one_column_gaps() {
 #[test]
 fn a_bar_on_one_line_keeps_natural_widths_and_one_wider_than_the_bar_is_left_out() {
     assert_eq!(
-        place(Rect::new(0, 0, 100, 3), &[18, 20]),
+        flow(Rect::new(0, 0, 100, 3), &[18, 20], HEIGHT, 1),
         [Some(Rect::new(0, 0, 18, 3)), Some(Rect::new(19, 0, 20, 3))]
     );
-    assert_eq!(place(Rect::new(0, 0, 16, 3), &[18]), [None]);
+    assert_eq!(flow(Rect::new(0, 0, 16, 3), &[18], HEIGHT, 1), [None]);
 }
+
+fn faces() -> [Face<'static>; 2] {
+    let kind = Theme::button_kind("pr").unwrap();
+    [
+        Face {
+            key: "p",
+            label: "Open PR",
+            kind,
+        },
+        Face {
+            key: "w",
+            label: "Wrap",
+            kind,
+        },
+    ]
+}
+
+#[test]
+fn auto_stays_full_size_while_one_line_fits_and_turns_compact_otherwise() {
+    let faces = faces();
+    let look = Look::default();
+    assert_eq!(
+        place(Rect::new(0, 0, 26, 3), look, &faces),
+        [Some(Rect::new(0, 0, 14, 3)), Some(Rect::new(15, 0, 11, 3))]
+    );
+    assert_eq!(
+        place(Rect::new(0, 0, 25, 2), look, &faces),
+        [Some(Rect::new(0, 0, 14, 1)), Some(Rect::new(0, 1, 11, 1))]
+    );
+    assert_eq!(get_bar_height(28, look, &faces), 5);
+    assert_eq!(get_bar_height(27, look, &faces), 4);
+    let settled = settle(look, 27, &faces);
+    assert_eq!(settled.compact, Compact::Always);
+    assert_eq!(get_bar_height(27, settled, &faces[..1]), 3);
+    let never = Look {
+        compact: Compact::Never,
+        ..look
+    };
+    assert_eq!(get_bar_height(27, never, &faces), 8);
+    let always = Look {
+        compact: Compact::Always,
+        ..look
+    };
+    assert_eq!(get_bar_height(100, always, &faces), 3);
+}
+
+#[test]
+fn plain_compact_buttons_show_icon_key_and_label_with_a_dim_dot_between() {
+    let faces = faces();
+    [
+        (true, "\u{f408} p Open PR · \u{f408} w Wrap\n", 11),
+        (false, "p Open PR · w Wrap\n", 9),
+    ]
+    .into_iter()
+    .for_each(|(icons, expected, first)| {
+        let look = Look {
+            style: ButtonStyle::LeftBar,
+            icons,
+            compact: Compact::Always,
+        };
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 1));
+        let placed = place(buf.area, look, &faces);
+        assert_eq!(placed[0], Some(Rect::new(0, 0, first, 1)));
+        assert_eq!(placed[1].map(|rect| rect.x), Some(first + 3));
+        draw_separators(&mut buf, look, &placed);
+        faces
+            .iter()
+            .zip(placed.iter().flatten())
+            .for_each(|(face, &rect)| draw(&mut buf, rect, face, look, State::default()));
+        assert_eq!(plain(&buf), expected);
+        assert!(buf.content.iter().all(|cell| cell.bg == Color::Reset));
+    });
+}
+
+#[test]
+fn a_compact_two_tone_button_is_its_full_size_middle_row() {
+    let full = button(ButtonStyle::TwoTone, true, State::named("hover"));
+    let mut compact = Buffer::empty(Rect::new(0, 0, 18, 1));
+    let face = Face {
+        key: "p",
+        label: "Open PR",
+        kind: Theme::button_kind("pr").unwrap(),
+    };
+    let area = compact.area;
+    draw(
+        &mut compact,
+        area,
+        &face,
+        Look::default(),
+        State::named("hover"),
+    );
+    assert!((0..18).all(|x| compact[(x, 0)] == full[(x, 1)]));
+}
+
 #[test]
 fn outline_fills_with_its_kind_color_on_hover() {
     let color = super::shade(Theme::button_kind("pr").unwrap().rgb, 1.25);
@@ -234,20 +344,46 @@ fn a_left_bar_paints_its_bar_in_the_kind_color_and_disabled_buttons_dim_it() {
 #[test]
 fn styles_come_from_the_config_and_an_unknown_one_warns_and_falls_back() {
     for style in ButtonStyle::ALL {
-        assert_eq!(Look::from_config(Some(style.name()), None).0.style, style);
+        assert_eq!(
+            Look::from_config(Some(style.name()), None, None).0.style,
+            style
+        );
     }
     // rexomp 0.x's default.
-    assert_eq!(Look::from_config(None, None), (Look::default(), None));
+    assert_eq!(Look::from_config(None, None, None), (Look::default(), None));
     assert_eq!(Look::default().style, ButtonStyle::TwoTone);
-    let (look, warning) = Look::from_config(Some("rounded"), Some(false));
+    let (look, warning) = Look::from_config(Some("rounded"), Some(false), None);
     assert_eq!(
         look,
         Look {
             style: ButtonStyle::TwoTone,
-            icons: false
+            icons: false,
+            compact: Compact::Auto,
         }
     );
     assert!(warning.is_some_and(|w| w.contains("\"rounded\"") && w.contains("left-bar")));
+}
+
+#[test]
+fn compact_comes_from_the_config_and_an_unknown_value_warns_and_falls_back_to_auto() {
+    for compact in Compact::ALL {
+        assert_eq!(
+            Look::from_config(None, None, Some(compact.name()))
+                .0
+                .compact,
+            compact
+        );
+    }
+    assert_eq!(
+        Look::from_config(None, None, Some("tiny")),
+        (
+            Look::default(),
+            Some(
+                "unknown ui.button_compact \"tiny\": using auto (one of auto, always, never)"
+                    .to_owned()
+            )
+        )
+    );
 }
 
 #[test]

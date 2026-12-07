@@ -3,6 +3,7 @@ use ratatui::layout::Rect;
 use serde_json::{Value, json};
 
 use super::{Dashboard, Request};
+use crate::button::Compact;
 use crate::data::SourceData;
 use crate::def::{DEFAULT, Definitions, LayerText};
 use crate::text::{self, plain};
@@ -623,6 +624,7 @@ fn the_master_keeps_a_child_right_after_its_parent_as_the_source_orders_them() {
 #[test]
 fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
     let mut dash = work_pane();
+    dash.look.compact = Compact::Never;
     let wrap = Request::SendToAgent {
         block: "block:w".to_owned(),
         text: "/rx-wrap".to_owned(),
@@ -938,6 +940,7 @@ root = { col = ["tickets"] }
     ])
     .unwrap();
     let mut dash = Dashboard::new(def, "master", "demo");
+    dash.look.compact = Compact::Never;
     dash.set_data("command:tickets", records(json!([{"title": "first"}])));
     let screen = render(&mut dash, 60, 14);
     let lines: Vec<&str> = screen.lines().collect();
@@ -1079,6 +1082,7 @@ fn the_pointer_changes_only_when_the_mouse_enters_or_leaves_a_target() {
 #[test]
 fn the_work_pane_buttons_wrap_left_aligned_and_hit_where_they_are_drawn() {
     let mut dash = work_pane();
+    dash.look.compact = Compact::Never;
     let screen = render(&mut dash, 80, 30);
     let lines: Vec<&str> = screen.lines().collect();
     assert!(
@@ -1091,6 +1095,26 @@ fn the_work_pane_buttons_wrap_left_aligned_and_hit_where_they_are_drawn() {
     );
     dash.press(57, 3);
     assert_eq!(dash.release(57, 3, NOW), None);
+    assert_eq!(
+        dash.confirm.as_ref().unwrap().question,
+        "Ask the agent to rebase on origin/main (3 commits behind)?"
+    );
+}
+
+#[test]
+fn the_work_pane_buttons_turn_compact_when_one_line_does_not_hold_them_and_hit_where_drawn() {
+    let mut dash = work_pane();
+    let screen = render(&mut dash, 80, 30);
+    let lines: Vec<&str> = screen.lines().collect();
+    let row = lines.iter().position(|l| l.contains("Rebase b")).unwrap();
+    assert!(!lines[row - 1].contains('▗'), "{screen}");
+    assert!(!lines[row + 1].contains('▝'), "{screen}");
+    let x = lines[row]
+        .find("Rebase")
+        .map(|b| lines[row][..b].chars().count())
+        .unwrap() as u16;
+    dash.press(x, row as u16);
+    assert_eq!(dash.release(x, row as u16, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
         "Ask the agent to rebase on origin/main (3 commits behind)?"

@@ -1115,6 +1115,7 @@ rex_ms = 3000                   # fetch_background_ms, gh_ms, omp_config_ms, omp
 
 [ui]
 button_style = "two-tone"       # two-tone | left-bar | outline
+button_compact = "auto"         # auto | always | never
 icons = true
 screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
@@ -2055,7 +2056,7 @@ These come from eclips (Spec §7.4, lesson 8) and are enforced in the shell's `L
 - no emoji in data; Nerd Font icons only for chrome, with ASCII fallbacks when `ui.icons = false`;
 - ratatui's diff renderer replaces eclips' one-`printf`-per-frame rule.
 
-Theme: btop look, with rounded borders, dim chrome, three button designs with key caps (`[ui] button_style`: `two-tone`, `left-bar` or `outline`, picked in onboarding's theme step; `ui.icons = false` puts the key letter in place of the icon), a color preset (`ui.color_theme`, default `btop`), one border color or a color per panel (`ui.panel_colors`), and a spinner.
+Theme: btop look, with rounded borders, dim chrome, three button designs with key caps (`[ui] button_style`: `two-tone`, `left-bar` or `outline`, picked in onboarding's theme step; `ui.icons = false` puts the key letter in place of the icon), one-row compact buttons (`ui.button_compact`: `auto`, the default, when a bar's buttons do not fit on one line, `always` or `never`; a two-tone pill without its caps, plain `icon key label` text separated by a dim ` · ` for the other designs), a color preset (`ui.color_theme`, default `btop`), one border color or a color per panel (`ui.panel_colors`), and a spinner.
 
 ### 17.5 Screensaver
 

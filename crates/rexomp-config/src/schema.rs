@@ -33,6 +33,7 @@ const V1_1_0: &str = "1.1.0";
 const V1_2_0: &str = "1.2.0";
 const V1_5_0: &str = "1.5.0";
 const V1_10_0: &str = "1.10.0";
+const V1_25_0: &str = "1.25.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -336,6 +337,13 @@ pub(crate) const ROOT: Fields = &[
                 V1_10_0,
                 true,
                 "Design of the buttons: two-tone, left-bar or outline; defaults to two-tone.",
+            ),
+            (
+                "button_compact",
+                Kind::Enum(&["auto", "always", "never"]),
+                V1_25_0,
+                true,
+                "One-row compact buttons: auto (when a bar does not fit on one line), always or never; defaults to auto.",
             ),
             (
                 "icons",

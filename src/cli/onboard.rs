@@ -219,7 +219,12 @@ fn get_look(session: &Session) -> Look {
         get_current(session, "ui.color_theme").as_deref(),
         get_current(session, "ui.panel_colors").as_deref(),
     );
-    Look::from_config(style.as_deref(), icons).0
+    Look::from_config(
+        style.as_deref(),
+        icons,
+        get_current(session, "ui.button_compact").as_deref(),
+    )
+    .0
 }
 
 fn get_current(session: &Session, path: &str) -> Option<String> {
