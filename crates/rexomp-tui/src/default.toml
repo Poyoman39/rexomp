@@ -203,8 +203,8 @@ row_icons = [
 ]
 height = { min = 3, max = "rows+0", priority = 3 }
 columns = [
-  { field = "icon", style = { by = "status", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },
-  { field = "status", min = 8, style = { by = "status", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },
+  { field = "icon", style = { by = "tone", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },
+  { field = "status", min = 8, style = { by = "tone", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },
   { field = "author", max = "content", min = 6 },
   { field = "place", style = "light-green", max = "content", min = 6, drop = 1 },
   { field = "text", flex = 1, min = 6 },

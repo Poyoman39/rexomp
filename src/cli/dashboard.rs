@@ -2642,7 +2642,7 @@ impl DashHost {
         let rows = Self::build_feedbacks(&feedbacks, &rexomp_tab.worktree, jiff::Timestamp::now());
         let open = rows
             .iter()
-            .filter(|r| r["status"] == "open" || r["status"] == "blocking")
+            .filter(|r| r["tone"] == "open" || r["tone"] == "blocking")
             .count();
         let total = rows.len();
         Ok(SourceData {
@@ -2731,7 +2731,7 @@ impl DashHost {
             .then_some((label, decoration, rest))
     }
 
-    fn classify_thread(thread: &Value, viewer: &str) -> &'static str {
+    fn classify_thread(thread: &Value, viewer: &str) -> (&'static str, &'static str) {
         let comments = Self::get_comments(thread);
         let blocking = || {
             comments
@@ -2742,19 +2742,19 @@ impl DashHost {
                         .is_some_and(|(_, decoration, _)| decoration == Some("blocking"))
                 })
         };
-        if thread["isResolved"] == true {
-            "resolved"
-        } else if thread["isOutdated"] == true {
-            "outdated"
-        } else if blocking() {
-            "blocking"
-        } else if comments
+        let answered = comments
             .last()
-            .is_some_and(|c| c["author"]["login"].as_str() == Some(viewer))
-        {
-            "answered"
+            .is_some_and(|c| c["author"]["login"].as_str() == Some(viewer));
+        if thread["isResolved"] == true {
+            ("resolved", "resolved")
+        } else if thread["isOutdated"] == true {
+            ("outdated", "outdated")
+        } else if blocking() {
+            (if answered { "answered" } else { "blocking" }, "blocking")
+        } else if answered {
+            ("answered", "answered")
         } else {
-            "open"
+            ("open", "open")
         }
     }
 
@@ -2769,7 +2769,7 @@ impl DashHost {
     }
 
     fn build_feedback(
-        status: &str,
+        (status, tone): (&str, &str),
         last: &Value,
         author: &Value,
         url: &Value,
@@ -2808,7 +2808,7 @@ impl DashHost {
             url.as_str().unwrap_or_default()
         );
         json!({
-            "status": status, "icon": icon, "author": Self::get_login(author), "place": place,
+            "status": status, "tone": tone, "icon": icon, "author": Self::get_login(author), "place": place,
             "file": file, "text": text, "age": age, "url": url, "fix": fix,
         })
     }
@@ -2860,7 +2860,7 @@ impl DashHost {
                     Self::collapse_whitespace(body)
                 );
                 Some(Self::build_feedback(
-                    status,
+                    (status, status),
                     r,
                     r,
                     &r["url"],
@@ -2873,7 +2873,7 @@ impl DashHost {
         let rows: Vec<Value> = threads.chain(reviews).collect();
         ORDER
             .iter()
-            .flat_map(|status| rows.iter().filter(|r| r["status"] == *status).cloned())
+            .flat_map(|tone| rows.iter().filter(|r| r["tone"] == *tone).cloned())
             .collect()
     }
 
@@ -3584,11 +3584,11 @@ mod tests {
         let badge = "[![issue(blocking)](https://img.shields.io/badge/x)](https://pullpo.io/cc?l=issue&d=blocking) Fix it";
         assert_eq!(
             classify(&thread(true, true, "CHANGES_REQUESTED", &[("bob", "x")])),
-            "resolved"
+            ("resolved", "resolved")
         );
         assert_eq!(
             classify(&thread(false, true, "CHANGES_REQUESTED", &[("bob", "x")])),
-            "outdated"
+            ("outdated", "outdated")
         );
         assert_eq!(
             classify(&thread(
@@ -3597,7 +3597,7 @@ mod tests {
                 "CHANGES_REQUESTED",
                 &[("bob", "x"), ("me", "ok")]
             )),
-            "blocking"
+            ("answered", "blocking")
         );
         assert_eq!(
             classify(&thread(
@@ -3606,7 +3606,7 @@ mod tests {
                 "COMMENTED",
                 &[("bob", badge), ("me", "ok")]
             )),
-            "blocking"
+            ("answered", "blocking")
         );
         assert_eq!(
             classify(&thread(
@@ -3615,7 +3615,7 @@ mod tests {
                 "COMMENTED",
                 &[("bob", "x"), ("me", "ok")]
             )),
-            "answered"
+            ("answered", "answered")
         );
         assert_eq!(
             classify(&thread(
@@ -3624,7 +3624,7 @@ mod tests {
                 "COMMENTED",
                 &[("me", "x"), ("bob", "no")]
             )),
-            "open"
+            ("open", "open")
         );
         assert_eq!(
             DashHost::classify_review(&json!({"state": "CHANGES_REQUESTED", "body": "Redo"})),
