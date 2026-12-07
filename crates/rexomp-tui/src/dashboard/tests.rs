@@ -537,7 +537,8 @@ fn a_parent_lists_its_children_above_the_work_and_c_digits_jump_without_taking_t
         ],
         "{screen}"
     );
-    assert!(lines[at + 4].starts_with("Work ─"), "{screen}");
+    assert_eq!(lines[at + 4].trim_end(), "", "{screen}");
+    assert!(lines[at + 5].starts_with("Work ─"), "{screen}");
     assert_eq!(dash.key("c"), None);
     assert_eq!(
         dash.key("1"),

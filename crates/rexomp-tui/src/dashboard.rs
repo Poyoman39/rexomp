@@ -155,6 +155,7 @@ struct Built {
     hint: Option<String>,
     /// The last panel of its column, where the hint shows.
     last: bool,
+    gap: u16,
     /// The width that shows the rows whole (eclips' `need`), 0 when unknown.
     need: u16,
     rows: Vec<Row>,
@@ -195,7 +196,7 @@ impl Built {
         if self.fill {
             return u16::MAX;
         }
-        (self.chrome() + content).clamp(self.min.min(least), self.max.max(least))
+        (self.chrome() + content).clamp(self.min.min(least), self.max.max(least)) + self.gap
     }
 }
 
@@ -780,9 +781,15 @@ impl Dashboard {
                         _ => None,
                     })
                     .collect();
+                let mut built = built;
+                let rule = |b: &Built| !b.frame && !b.bare;
+                let mut above = false;
+                for b in built.iter_mut().flatten() {
+                    b.gap = u16::from(above && rule(b));
+                    above = rule(b);
+                }
                 let heights = Self::heights(&built, area.height);
                 let last = (0..col.len()).rev().find(|i| heights[*i] > 0);
-                let mut built = built;
                 if let Some(Some(b)) = last.and_then(|i| built.get_mut(i)) {
                     b.last = true;
                 }
@@ -904,7 +911,7 @@ impl Dashboard {
         let mut left = height;
         for &i in &order {
             let Some(b) = &built[i] else { continue };
-            let min = b.min.max(b.chrome() + 1).min(b.want());
+            let min = (b.min.max(b.chrome() + 1) + b.gap).min(b.want());
             if min <= left {
                 out[i] = min;
                 left -= min;
@@ -1185,6 +1192,7 @@ impl Dashboard {
             labels,
             hint: panel.hint.as_ref().map(|h| Template::render(h, &vars)),
             last: false,
+            gap: 0,
             need,
             rows,
             footer,
@@ -2029,7 +2037,7 @@ impl Dashboard {
         now: u64,
     ) {
         let (mut x, mut w) = (rect.x, rect.width);
-        let mut y = rect.y;
+        let mut y = rect.y + built.gap;
         let mut bottom = rect.y + rect.height;
         let mut footer = built.footer.as_ref();
         if built.frame && rect.height >= 2 && rect.width >= 4 {
