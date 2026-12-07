@@ -86,8 +86,8 @@ pub enum LifecycleCommand {
     },
     /// List rexompTabs: name, branch, status, pane, PR (cached), worktree; children under their parent.
     Ls,
-    /// From a child rexompTab: send a message to its parent's inbox (PR opened or merged, blocked,
-    /// question, plan change).
+    /// To whoever is above: from a child rexompTab, a message to its parent's inbox (PR opened or
+    /// merged, blocked, question, plan change); from an ask agent, work handed over to the master.
     Report {
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
@@ -329,6 +329,7 @@ impl Session {
                 rex_block: var("REX_BLOCK"),
                 role: rexomp_domain::naming::role_from_env(var("REXOMP_ROLE")),
                 slug: var("REXOMP_SLUG"),
+                ask: var("REXOMP_ASK"),
                 bin,
                 forward,
                 config_dir: self.config_home.join("rexomp"),

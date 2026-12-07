@@ -1199,6 +1199,49 @@ mod children {
     }
 
     #[test]
+    fn an_ask_reports_to_the_master_and_other_roles_without_a_parent_are_refused() {
+        let scratch = Scratch::new();
+        spawn(&scratch, "p").unwrap();
+        let lines = &mut Lines::default();
+
+        MessageCommand::report(&scratch.agent("ask", Some("01X")), "spawn it", lines).unwrap();
+        MessageCommand::report(&scratch.agent("ask", None), "older ask", lines).unwrap();
+        let mut reports = inbox(&scratch, InboxTarget::Masters);
+        reports.sort_by(|a, b| a.text.cmp(&b.text));
+        let got: Vec<_> = reports
+            .iter()
+            .map(|m| (m.kind, m.from.as_str(), m.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (MessageKind::Report, "ask", "older ask"),
+                (MessageKind::Report, "ask:01X", "spawn it")
+            ]
+        );
+        assert_eq!(lines.out, ["reported to the master"; 2]);
+
+        let orphan = scratch.rexomp_tab("p", &block_of(&scratch, "p"));
+        let refused = MessageCommand::report(&orphan, "hi", lines).unwrap_err();
+        assert!(
+            refused.message.contains("child rexompTab"),
+            "{}",
+            refused.message
+        );
+        for role in ["master", "setup", "dashboard"] {
+            let refused =
+                MessageCommand::report(&scratch.agent(role, None), "hi", lines).unwrap_err();
+            assert!(
+                refused.message.contains("an ask agent"),
+                "{}",
+                refused.message
+            );
+        }
+        assert_eq!(pings(&scratch), 2);
+        assert!(inbox(&scratch, InboxTarget::Tab("p".to_owned())).is_empty());
+    }
+
+    #[test]
     fn a_childs_wrap_from_anywhere_pings_its_parent_and_cites_its_nested_summary() {
         let scratch = Scratch::new();
         spawn(&scratch, "p").unwrap();

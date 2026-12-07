@@ -1,4 +1,5 @@
-//! `report` and `tell` (§7.7): a child writes to its parent's inbox, a parent to its child's.
+//! `report` and `tell` (§7.7): a child writes to its parent's inbox, an ask agent to the masters',
+//! a parent to its child's.
 
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
@@ -10,18 +11,37 @@ use super::{Console, Ctx, Failure};
 pub struct MessageCommand;
 
 impl MessageCommand {
-    /// From a child: posts `text` to its parent's inbox.
+    /// To whoever is above the caller: a child's parent, or the master for an ask agent.
     pub fn report(ctx: &Ctx<'_>, text: &str, console: &mut dyn Console) -> Result<(), Failure> {
-        let caller = Self::caller(ctx, "report")?;
-        let Some(parent) = caller.parent.as_deref() else {
-            return Err(Failure::new(
+        match ctx.env.role.as_deref() {
+            Some("ask") => {
+                let from = ctx
+                    .env
+                    .ask
+                    .as_deref()
+                    .map_or_else(|| "ask".to_owned(), |id| format!("ask:{id}"));
+                Self::post(ctx, &InboxTarget::Masters, MessageKind::Report, from, text)?;
+                console.out("reported to the master");
+                Ok(())
+            }
+            Some("rexomp_tab") => {
+                let caller = Self::caller(ctx, "report")?;
+                let Some(parent) = caller.parent.as_deref() else {
+                    return Err(Failure::new(
+                        1,
+                        "report runs in a child rexompTab: only a tab spawned by another tab has a parent to report to",
+                    ));
+                };
+                let target = InboxTarget::Tab(parent.to_owned());
+                Self::post(ctx, &target, MessageKind::Report, caller.slug.clone(), text)?;
+                console.out(&format!("reported to {parent}"));
+                Ok(())
+            }
+            _ => Err(Failure::new(
                 1,
-                "report runs in a child rexompTab: only a tab spawned by another tab has a parent to report to",
-            ));
-        };
-        Self::post(ctx, parent, MessageKind::Report, caller.slug.clone(), text)?;
-        console.out(&format!("reported to {parent}"));
-        Ok(())
+                "report runs in a child rexompTab (to its parent) or an ask agent (to the master)",
+            )),
+        }
     }
 
     /// From a parent: posts `text` to its child `child`'s inbox.
@@ -47,7 +67,7 @@ impl MessageCommand {
         }
         Self::post(
             ctx,
-            child,
+            &InboxTarget::Tab(child.to_owned()),
             MessageKind::Tell,
             format!("parent:{}", caller.slug),
             text,
@@ -72,10 +92,10 @@ impl MessageCommand {
         Ok(caller)
     }
 
-    /// Into `to`'s inbox, which keeps it until its tab delivers it, even while that tab is closed.
+    /// Into `to`, which keeps it until an agent there delivers it, even while that agent is closed.
     fn post(
         ctx: &Ctx<'_>,
-        to: &str,
+        to: &InboxTarget,
         kind: MessageKind,
         from: String,
         text: &str,
@@ -98,7 +118,7 @@ impl MessageCommand {
             text: text.to_owned(),
             reference: None,
         };
-        Inbox::post_to(ctx.dir, &InboxTarget::Tab(to.to_owned()), &message)?;
+        Inbox::post_to(ctx.dir, to, &message)?;
         Ok(())
     }
 }

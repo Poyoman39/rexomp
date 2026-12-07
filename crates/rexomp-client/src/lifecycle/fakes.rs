@@ -667,11 +667,21 @@ impl Scratch {
         self.ctx(self.env())
     }
 
+    /// A caller in an agent pane of `role` (ask, setup, dashboard, master), with `REXOMP_ASK`.
+    pub fn agent(&self, role: &str, ask: Option<&str>) -> Ctx<'_> {
+        self.ctx(Env {
+            role: Some(role.to_owned()),
+            ask: ask.map(str::to_owned),
+            ..self.env()
+        })
+    }
+
     fn env(&self) -> Env {
         Env {
             rex_block: None,
             role: None,
             slug: None,
+            ask: None,
             bin: PathBuf::from("/usr/bin/true"),
             forward: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
             config_dir: self.config.clone(),

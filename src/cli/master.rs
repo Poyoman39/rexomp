@@ -744,13 +744,12 @@ impl MasterCli {
             Role::Setup => std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default(),
             _ => ctx.env.rex_block.clone().unwrap_or_default(),
         };
-        Err(Launch::exec(
-            ctx,
-            omp,
-            &ctx.root,
-            role,
-            &[("REXOMP_ANCHOR_BLOCK", anchor)],
-        ))
+        let mut vars = vec![("REXOMP_ANCHOR_BLOCK", anchor)];
+        // `rexomp report` names the ask by its request id, so the master can read the request.
+        if let (Role::Ask, Some(id)) = (role, file.file_stem()) {
+            vars.push(("REXOMP_ASK", id.to_string_lossy().into_owned()));
+        }
+        Err(Launch::exec(ctx, omp, &ctx.root, role, &vars))
     }
 
     /// `setup detect`: what the setup agent can offer, as JSON or a summary.
