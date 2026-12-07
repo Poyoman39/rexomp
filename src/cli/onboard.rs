@@ -21,7 +21,7 @@ use rexomp_tui::onboarding::{
 use rexomp_tui::templates::{self, TEMPLATES};
 use rexomp_tui::theme::Theme;
 
-use super::lifecycle::Session;
+use rexomp_core::session::Session;
 use super::master::MasterCli;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");

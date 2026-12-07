@@ -21,7 +21,7 @@ use rexomp_store::clock::SystemClock;
 use rexomp_store::paths::StateDir;
 use serde_json::{Value, json};
 
-use super::lifecycle::Session;
+use rexomp_core::session::Session;
 use super::shared::Shared;
 
 const CONFIG_DEADLINE: Duration = Duration::from_millis(500);
@@ -66,7 +66,7 @@ pub struct PluginCli;
 impl PluginCli {
     /// For `core run`: the project's plugins, built again with a fresh config on reload.
     pub fn maker(dir: &StateDir) -> Option<Box<MakePlugins>> {
-        let session = Session::open().ok()?;
+        let session = Shared::session().ok()?;
         let (dir, root, project) = (dir.clone(), session.root.clone(), session.project.clone());
         Some(Box::new(move |services: Arc<dyn Services>| {
             let Some(sources) = Self::sources(&root, &project) else {
@@ -115,7 +115,7 @@ impl PluginCli {
         let [plugin, rest @ ..] = args.as_slice() else {
             return Shared::fail("no command");
         };
-        let session = match Session::open() {
+        let session = match Shared::session() {
             Ok(session) => session,
             Err(error) => return Shared::fail(error.message),
         };
@@ -159,7 +159,7 @@ impl PluginCli {
 }
 
 pub fn run(args: Args) -> ExitCode {
-    let session = match Session::open() {
+    let session = match Shared::session() {
         Ok(session) => session,
         Err(error) => return Shared::fail(error.message),
     };

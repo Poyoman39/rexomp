@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -8,7 +8,6 @@ use rexomp_config::triggers::TriggerFiles;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::trigger::{self, Event, Source, Trigger};
-use rexomp_gh::GhCli;
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
@@ -16,14 +15,14 @@ use rexomp_store::triggers::{FIRED_EVENTS, FiredEvent, TriggerRecord};
 use serde_json::Value;
 
 use crate::plugins::Hosting;
+use crate::session::Session;
 
 const ISSUES: &str = "issues";
 const NOTION_PREFIX: &str = "notion.";
 
 pub struct TriggerSetup {
     pub files: TriggerFiles,
-    pub root: PathBuf,
-    pub gh_deadline: Duration,
+    pub session: Session,
 }
 
 struct Poller {
@@ -179,8 +178,11 @@ impl Poller {
 
     fn fetch(&self, source: Source) -> Result<Vec<Event>, String> {
         match source {
-            Source::GithubPrReview => GhCli::new(self.setup.gh_deadline)
-                .pr_activity(&self.setup.root)
+            Source::GithubPrReview => self
+                .setup
+                .session
+                .gh
+                .pr_activity(&self.setup.session.root)
                 .map_err(|error| error.to_string()),
             Source::NotionAssigned => self.fetch_notion(),
         }

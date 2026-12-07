@@ -49,7 +49,7 @@ use rexomp_tui::theme::Theme;
 use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
 
-use super::lifecycle::Session;
+use rexomp_core::session::Session;
 use super::master::{Launch, MasterCli};
 use super::shared::Shared;
 use super::trigger::{Listing, TriggerCli};

@@ -3,7 +3,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
+use rexomp_client::lifecycle::Failure;
 use rexomp_config::{Loader, Sources, Timeouts};
+use rexomp_core::session::Session;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
@@ -18,6 +20,13 @@ impl Shared {
     pub fn state_dir() -> Result<StateDir, String> {
         let cwd = std::env::current_dir().map_err(|error| format!("current dir: {error}"))?;
         StateDir::from_env(&cwd).map_err(|error| error.to_string())
+    }
+
+    pub fn session() -> Result<Session, Failure> {
+        Session::open(
+            Self::state_dir().map_err(|e| Failure::new(1, e))?,
+            Self::client(),
+        )
     }
 
     pub fn fail(error: impl Display) -> ExitCode {
