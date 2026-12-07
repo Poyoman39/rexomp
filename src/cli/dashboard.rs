@@ -2611,34 +2611,54 @@ impl DashHost {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let threads = self.review_threads(cwd, number);
+        let feedbacks = self.fetch_feedbacks(cwd, number);
+        let threads: Vec<(String, Vec<String>)> = feedbacks["threads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["isResolved"] != true)
+            .map(|t| {
+                let comments = Self::get_comments(t)
+                    .iter()
+                    .filter_map(|c| c["body"].as_str().map(str::to_owned))
+                    .collect();
+                (Self::get_place(t), comments)
+            })
+            .collect();
         let comments: usize = threads.iter().map(|t| t.1.len()).sum();
         let review_message = (!threads.is_empty()).then(|| {
             let text = threads
                 .iter()
                 .flat_map(|(place, comments)| {
-                    comments.iter().map(move |c| {
-                        format!(
-                            "{place}: {}",
-                            c.split_whitespace().collect::<Vec<_>>().join(" ")
-                        )
-                    })
+                    comments
+                        .iter()
+                        .map(move |c| format!("{place}: {}", Self::collapse_whitespace(c)))
                 })
                 .collect::<Vec<_>>()
                 .join(" · ");
             format!("Fix these unresolved review comments on the pull request: {text}")
         });
-        Ok(Self::meta(json!({
-            "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
-            "summary": summary, "checks": checks, "badge": summary,
-            "threads": threads.len(), "comments": comments, "review_message": review_message,
-        })))
+        let rows = Self::build_feedbacks(&feedbacks, &rexomp_tab.worktree, jiff::Timestamp::now());
+        let open = rows
+            .iter()
+            .filter(|r| r["status"] == "open" || r["status"] == "blocking")
+            .count();
+        let total = rows.len();
+        Ok(SourceData {
+            meta: Self::meta(json!({
+                "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
+                "summary": summary, "checks": checks, "badge": summary,
+                "threads": threads.len(), "comments": comments, "review_message": review_message,
+                "feedbacks_open": open, "feedbacks_total": total,
+            }))
+            .meta,
+            ..Self::records(rows)
+        })
     }
 
-    /// Unresolved review threads: `(path:line, comments)` (rexomp 0.x, `gh api graphql`).
-    fn review_threads(&self, cwd: &Path, number: u64) -> Vec<(String, Vec<String>)> {
-        const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved path line comments(first: 100) { nodes { body } } } } } } }";
-        const JQ: &str = "[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | {path, line, comments: [.comments.nodes[].body]}]";
+    fn fetch_feedbacks(&self, cwd: &Path, number: u64) -> Value {
+        const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved isOutdated path line comments(first: 100) { nodes { author { login } body createdAt url pullRequestReview { state } } } } } reviews(first: 100) { nodes { author { login } body state createdAt url } } } } }";
+        const JQ: &str = "{viewer: .data.viewer.login, threads: .data.repository.pullRequest.reviewThreads.nodes, reviews: .data.repository.pullRequest.reviews.nodes}";
         let number = format!("number={number}");
         let query = format!("query={QUERY}");
         let Ok(out) = System.run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
@@ -2655,24 +2675,201 @@ impl DashHost {
             "--jq",
             JQ,
         ])) else {
-            return Vec::new();
+            return Value::Null;
         };
-        let threads: Vec<Value> = serde_json::from_str(&out.stdout).unwrap_or_default();
-        threads
+        serde_json::from_str(&out.stdout).unwrap_or_default()
+    }
+
+    fn get_comments(thread: &Value) -> &[Value] {
+        thread["comments"]["nodes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    fn get_place(thread: &Value) -> String {
+        let path = thread["path"].as_str().unwrap_or_default();
+        thread["line"]
+            .as_u64()
+            .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"))
+    }
+
+    fn get_login(node: &Value) -> String {
+        format!("@{}", node["author"]["login"].as_str().unwrap_or_default())
+    }
+
+    fn collapse_whitespace(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    fn parse_pullpo_badge(body: &str) -> Option<(&str, Option<&str>, &str)> {
+        const LABELS: [&str; 8] = [
+            "praise",
+            "nitpick",
+            "suggestion",
+            "todo",
+            "issue",
+            "question",
+            "thought",
+            "chore",
+        ];
+        const DECORATIONS: [&str; 3] = ["non-blocking", "blocking", "if-minor"];
+        let (inner, after) = body
+            .trim_start()
+            .strip_prefix("[![")?
+            .split_once("](https://img.shields.io/badge/")?;
+        let (_, after) = after.split_once(")](https://pullpo.io/cc?")?;
+        let (_, rest) = after.split_once(')')?;
+        let (label, decoration) = inner
+            .strip_suffix(')')
+            .and_then(|i| i.split_once('('))
+            .map_or((inner, None), |(label, decoration)| {
+                (label, Some(decoration))
+            });
+        (LABELS.contains(&label) && decoration.is_none_or(|d| DECORATIONS.contains(&d)))
+            .then_some((label, decoration, rest))
+    }
+
+    fn classify_thread(thread: &Value, viewer: &str) -> &'static str {
+        let comments = Self::get_comments(thread);
+        let blocking = || {
+            comments
+                .first()
+                .is_some_and(|c| c["pullRequestReview"]["state"] == "CHANGES_REQUESTED")
+                || comments.iter().any(|c| {
+                    Self::parse_pullpo_badge(c["body"].as_str().unwrap_or_default())
+                        .is_some_and(|(_, decoration, _)| decoration == Some("blocking"))
+                })
+        };
+        if thread["isResolved"] == true {
+            "resolved"
+        } else if thread["isOutdated"] == true {
+            "outdated"
+        } else if blocking() {
+            "blocking"
+        } else if comments
+            .last()
+            .is_some_and(|c| c["author"]["login"].as_str() == Some(viewer))
+        {
+            "answered"
+        } else {
+            "open"
+        }
+    }
+
+    fn classify_review(review: &Value) -> Option<&'static str> {
+        (review["state"] == "CHANGES_REQUESTED"
+            && !review["body"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .is_empty())
+        .then_some("blocking")
+    }
+
+    fn build_feedback(
+        status: &str,
+        last: &Value,
+        url: &Value,
+        place: &str,
+        file: Option<String>,
+        conversation: &str,
+        now: jiff::Timestamp,
+    ) -> Value {
+        const ICONS: [(&str, &str); 5] = [
+            ("open", "●"),
+            ("answered", "↩"),
+            ("resolved", "✓"),
+            ("outdated", "◌"),
+            ("blocking", "✖"),
+        ];
+        let icon = ICONS
             .iter()
-            .map(|t| {
-                let path = t["path"].as_str().unwrap_or_default();
-                let place = t["line"]
-                    .as_u64()
-                    .map_or_else(|| path.to_owned(), |line| format!("{path}:{line}"));
-                let comments = t["comments"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|c| c.as_str().map(str::to_owned))
-                    .collect();
-                (place, comments)
-            })
+            .find(|(s, _)| *s == status)
+            .map(|(_, icon)| *icon);
+        let body = last["body"].as_str().unwrap_or_default();
+        let text = Self::parse_pullpo_badge(body).map_or_else(
+            || Self::collapse_whitespace(body),
+            |(label, _, rest)| Self::collapse_whitespace(&format!("[{label}] {rest}")),
+        );
+        let age = last["createdAt"]
+            .as_str()
+            .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+            .map(|at| now.as_second() - at.as_second());
+        let location = if place.is_empty() {
+            String::new()
+        } else {
+            format!(" at {place}")
+        };
+        let fix = format!(
+            "Fix this pull request review thread {}{location}: {conversation} Prepare the fix as local uncommitted changes only: never commit, push or resolve the thread. If the comment does not apply, post instead a short, polite, factual reply on the thread with gh, ending with the line \"sent by Hercode Poirot via Rexomp\".",
+            url.as_str().unwrap_or_default()
+        );
+        json!({
+            "status": status, "icon": icon, "author": Self::get_login(last), "place": place,
+            "file": file, "text": text, "age": age, "url": url, "fix": fix,
+        })
+    }
+
+    fn build_feedbacks(feedbacks: &Value, worktree: &str, now: jiff::Timestamp) -> Vec<Value> {
+        const ORDER: [&str; 5] = ["blocking", "open", "answered", "outdated", "resolved"];
+        let viewer = feedbacks["viewer"].as_str().unwrap_or_default();
+        let threads = feedbacks["threads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                let comments = Self::get_comments(t);
+                let (first, last) = (comments.first()?, comments.last()?);
+                let place = Self::get_place(t);
+                let conversation = comments
+                    .iter()
+                    .map(|c| {
+                        let body = c["body"].as_str().unwrap_or_default();
+                        format!(
+                            "{}: {}",
+                            Self::get_login(c),
+                            Self::collapse_whitespace(body)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                Some(Self::build_feedback(
+                    Self::classify_thread(t, viewer),
+                    last,
+                    &first["url"],
+                    &place,
+                    Some(format!("{worktree}/{place}")),
+                    &conversation,
+                    now,
+                ))
+            });
+        let reviews = feedbacks["reviews"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                let status = Self::classify_review(r)?;
+                let body = r["body"].as_str().unwrap_or_default();
+                let conversation = format!(
+                    "{}: {}",
+                    Self::get_login(r),
+                    Self::collapse_whitespace(body)
+                );
+                Some(Self::build_feedback(
+                    status,
+                    r,
+                    &r["url"],
+                    "",
+                    None,
+                    &conversation,
+                    now,
+                ))
+            });
+        let rows: Vec<Value> = threads.chain(reviews).collect();
+        ORDER
+            .iter()
+            .flat_map(|status| rows.iter().filter(|r| r["status"] == *status).cloned())
             .collect()
     }
 
@@ -3366,6 +3563,76 @@ mod tests {
 
     use super::{DashHost, Tails, stage_templates};
     use crate::cli::trigger::{Broken, Listed, Listing};
+    use serde_json::json;
+
+    #[test]
+    fn a_thread_is_classified_by_resolution_review_state_badge_and_last_author() {
+        let thread = |resolved: bool, outdated: bool, state: &str, comments: &[(&str, &str)]| {
+            let nodes: Vec<_> = comments
+                .iter()
+                .map(|(login, body)| json!({"author": {"login": login}, "body": body, "pullRequestReview": {"state": state}}))
+                .collect();
+            json!({"isResolved": resolved, "isOutdated": outdated, "comments": {"nodes": nodes}})
+        };
+        let classify = |t: &serde_json::Value| DashHost::classify_thread(t, "me");
+        let badge = "[![issue(blocking)](https://img.shields.io/badge/x)](https://pullpo.io/cc?l=issue&d=blocking) Fix it";
+        assert_eq!(
+            classify(&thread(true, true, "CHANGES_REQUESTED", &[("bob", "x")])),
+            "resolved"
+        );
+        assert_eq!(
+            classify(&thread(false, true, "CHANGES_REQUESTED", &[("bob", "x")])),
+            "outdated"
+        );
+        assert_eq!(
+            classify(&thread(
+                false,
+                false,
+                "CHANGES_REQUESTED",
+                &[("bob", "x"), ("me", "ok")]
+            )),
+            "blocking"
+        );
+        assert_eq!(
+            classify(&thread(
+                false,
+                false,
+                "COMMENTED",
+                &[("bob", badge), ("me", "ok")]
+            )),
+            "blocking"
+        );
+        assert_eq!(
+            classify(&thread(
+                false,
+                false,
+                "COMMENTED",
+                &[("bob", "x"), ("me", "ok")]
+            )),
+            "answered"
+        );
+        assert_eq!(
+            classify(&thread(
+                false,
+                false,
+                "COMMENTED",
+                &[("me", "x"), ("bob", "no")]
+            )),
+            "open"
+        );
+        assert_eq!(
+            DashHost::classify_review(&json!({"state": "CHANGES_REQUESTED", "body": "Redo"})),
+            Some("blocking")
+        );
+        assert_eq!(
+            DashHost::classify_review(&json!({"state": "CHANGES_REQUESTED", "body": " "})),
+            None
+        );
+        assert_eq!(
+            DashHost::classify_review(&json!({"state": "APPROVED", "body": "Nice"})),
+            None
+        );
+    }
 
     fn collect(tails: &Tails<Vec<String>>, path: &std::path::Path) -> Vec<String> {
         tails
