@@ -162,16 +162,16 @@ fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
 }
 
 #[test]
-fn a_wrapping_bar_spreads_its_free_width_into_equal_gaps_and_its_last_line_keeps_the_gap_above() {
+fn a_wrapping_bar_keeps_every_line_left_aligned_with_one_column_gaps() {
     assert_eq!(
         place(Rect::new(2, 5, 80, 6), &[18; 6]),
         [
             Rect::new(2, 5, 18, 3),
-            Rect::new(22, 5, 18, 3),
-            Rect::new(42, 5, 18, 3),
-            Rect::new(62, 5, 18, 3),
+            Rect::new(21, 5, 18, 3),
+            Rect::new(40, 5, 18, 3),
+            Rect::new(59, 5, 18, 3),
             Rect::new(2, 8, 18, 3),
-            Rect::new(22, 8, 18, 3),
+            Rect::new(21, 8, 18, 3),
         ]
         .map(Some)
     );
@@ -179,7 +179,7 @@ fn a_wrapping_bar_spreads_its_free_width_into_equal_gaps_and_its_last_line_keeps
         place(Rect::new(0, 0, 30, 6), &[12, 12, 12, 17]),
         [
             Rect::new(0, 0, 12, 3),
-            Rect::new(18, 0, 12, 3),
+            Rect::new(13, 0, 12, 3),
             Rect::new(0, 3, 12, 3),
             Rect::new(13, 3, 17, 3),
         ]
