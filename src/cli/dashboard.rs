@@ -2772,7 +2772,6 @@ impl DashHost {
         (status, tone): (&str, &str),
         last: &Value,
         author: &Value,
-        url: &Value,
         place: &str,
         file: Option<String>,
         conversation: &str,
@@ -2805,11 +2804,11 @@ impl DashHost {
         };
         let fix = format!(
             "Fix this pull request review thread {}{location}: {conversation} Prepare the fix as local uncommitted changes only: never commit, push or resolve the thread. If the comment does not apply, post instead a short, polite, factual reply on the thread with gh, ending with the line \"sent by Hercode Poirot via Rexomp\".",
-            url.as_str().unwrap_or_default()
+            author["url"].as_str().unwrap_or_default()
         );
         json!({
             "status": status, "tone": tone, "icon": icon, "author": Self::get_login(author), "place": place,
-            "file": file, "text": text, "age": age, "url": url, "fix": fix,
+            "file": file, "text": text, "age": age, "url": author["url"], "fix": fix,
         })
     }
 
@@ -2840,7 +2839,6 @@ impl DashHost {
                     Self::classify_thread(t, viewer),
                     last,
                     first,
-                    &first["url"],
                     &place,
                     Some(format!("{worktree}/{place}")),
                     &conversation,
@@ -2863,7 +2861,6 @@ impl DashHost {
                     (status, status),
                     r,
                     r,
-                    &r["url"],
                     "",
                     None,
                     &conversation,
