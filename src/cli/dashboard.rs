@@ -3350,14 +3350,16 @@ impl Host for DashHost {
             _ => None,
         };
         Theme::apply_config(get_string("color_theme"), get_string("panel_colors"));
-        let (look, warning) = Look::from_config(style, icons);
+        let (look, warning) = Look::from_config(style, icons, get_string("button_compact"));
         // The loader drops a value its schema refuses: say so rather than silently use the default.
         let refused = loaded
             .diagnostics
             .iter()
             .find(|d| {
                 d.severity != rexomp_config::Severity::Note
-                    && (d.message.contains("button_style") || d.message.contains("ui.icons"))
+                    && ["button_style", "button_compact", "ui.icons"]
+                        .iter()
+                        .any(|key| d.message.contains(key))
             })
             .map(|d| format!("{}; buttons use {}", d.message, look.style.name()));
         (look, warning.or(refused))
