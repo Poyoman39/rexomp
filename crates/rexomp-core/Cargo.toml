@@ -20,6 +20,7 @@ rexomp-exec = { path = "../rexomp-exec" }
 rexomp-client = { path = "../rexomp-client" }
 rexomp-config = { path = "../rexomp-config" }
 rexomp-gh = { path = "../rexomp-gh" }
+rexomp-git = { path = "../rexomp-git" }
 rexomp-memory = { path = "../rexomp-memory" }
 rexomp-plugin = { path = "../rexomp-plugin" }
 rexomp-proto = { path = "../rexomp-proto" }

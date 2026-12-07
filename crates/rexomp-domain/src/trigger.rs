@@ -138,24 +138,43 @@ pub fn sift(seen: Option<&[String]>, events: Vec<Event>) -> (Vec<Event>, Vec<Str
 }
 
 pub fn message(trigger: &Trigger, event: &Event) -> String {
-    match &trigger.action {
-        Action::Notify => format!("trigger {} notify: {}", trigger.id, event.summary),
-        Action::Spawn(spawn) => [
-            Some(format!("trigger {} spawn: {}", trigger.id, event.summary)),
-            spawn
-                .kind
-                .as_ref()
-                .map(|kind| format!("type: {}", render(kind, &event.fields))),
-            spawn
-                .title
-                .as_ref()
-                .map(|title| format!("title: {}", render(title, &event.fields))),
-            Some(format!("brief:\n{}", render(&spawn.brief, &event.fields))),
-        ]
-        .into_iter()
-        .flatten()
+    format!("trigger {} notify: {}", trigger.id, event.summary)
+}
+
+fn to_kebab(text: &str) -> String {
+    text.to_lowercase()
+        .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()))
+        .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join("\n"),
+        .join("-")
+}
+
+pub fn build_slug(trigger: &Trigger, event: &Event, taken: impl Fn(&str) -> bool) -> String {
+    let field = |name: &str| {
+        event
+            .fields
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or_default()
+    };
+    let base = Some(match trigger.source {
+        Source::GithubPrReview => format!("review-pr-{}", to_kebab(field("number"))),
+        Source::NotionAssigned => to_kebab(field("id")),
+    })
+    .filter(|base| !base.is_empty() && base != "review-pr-")
+    .unwrap_or_else(|| trigger.id.clone());
+    std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|slug| !taken(slug))
+        .unwrap_or(base)
+}
+
+pub fn build_brief(spawn: &SpawnTemplates, event: &Event) -> String {
+    let brief = render(&spawn.brief, &event.fields);
+    if event.url.is_empty() {
+        brief
+    } else {
+        format!("{brief}\n\n{}", event.url)
     }
 }
 
@@ -223,30 +242,84 @@ mod tests {
         assert_eq!(kept[0], "new");
     }
 
-    #[test]
-    fn a_spawn_message_carries_the_rendered_brief_title_and_type() {
-        let trigger = Trigger {
+    fn build_trigger(source: Source) -> Trigger {
+        Trigger {
             id: "pr-comments".to_owned(),
-            source: Source::GithubPrReview,
+            source,
             every: DEFAULT_EVERY,
-            action: Action::Spawn(SpawnTemplates {
-                brief: "fix the comments on PR #{number}".to_owned(),
-                title: Some("Address review on PR #{number}".to_owned()),
-                kind: Some("Fix".to_owned()),
-            }),
-        };
-        assert_eq!(
-            message(&trigger, &event("a")),
-            "trigger pr-comments spawn: event a\ntype: Fix\ntitle: Address review on PR #12\nbrief:\nfix the comments on PR #12"
-        );
-        let notify = Trigger {
             action: Action::Notify,
-            ..trigger
-        };
+        }
+    }
+
+    fn build_ticket(id: &str) -> Event {
+        Event {
+            fields: fields(&[("id", id)]),
+            ..event("t")
+        }
+    }
+
+    #[test]
+    fn a_notify_message_names_the_trigger_and_the_event() {
         assert_eq!(
-            message(&notify, &event("a")),
+            message(&build_trigger(Source::GithubPrReview), &event("a")),
             "trigger pr-comments notify: event a"
         );
+    }
+
+    #[test]
+    fn spawn_slugs_come_from_the_pr_number_or_the_kebab_cased_ticket_id() {
+        let free = |_: &str| false;
+        assert_eq!(
+            build_slug(&build_trigger(Source::GithubPrReview), &event("a"), free),
+            "review-pr-12"
+        );
+        assert_eq!(
+            build_slug(
+                &build_trigger(Source::NotionAssigned),
+                &build_ticket("--LEM 42: Fix_login!--"),
+                free
+            ),
+            "lem-42-fix-login"
+        );
+        assert_eq!(
+            build_slug(
+                &build_trigger(Source::NotionAssigned),
+                &build_ticket("é!"),
+                free
+            ),
+            "pr-comments"
+        );
+    }
+
+    #[test]
+    fn a_taken_slug_gets_the_first_free_numeric_suffix() {
+        let taken = ["review-pr-12", "review-pr-12-2"];
+        assert_eq!(
+            build_slug(
+                &build_trigger(Source::GithubPrReview),
+                &event("a"),
+                |slug| taken.contains(&slug)
+            ),
+            "review-pr-12-3"
+        );
+    }
+
+    #[test]
+    fn a_spawn_brief_is_the_rendered_template_then_the_event_url() {
+        let spawn = SpawnTemplates {
+            brief: "fix the comments on PR #{number}".to_owned(),
+            title: None,
+            kind: None,
+        };
+        assert_eq!(
+            build_brief(&spawn, &event("a")),
+            "fix the comments on PR #12\n\nhttps://x/a"
+        );
+        let no_url = Event {
+            url: String::new(),
+            ..event("a")
+        };
+        assert_eq!(build_brief(&spawn, &no_url), "fix the comments on PR #12");
     }
 
     #[test]

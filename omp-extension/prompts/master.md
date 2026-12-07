@@ -20,7 +20,6 @@ Memory lives in `{{memory}}` (its index is below): `requirements.md`, `open-ques
 
 ## On `REXOMP-PING <id> item: trigger <name> …` (a trigger saw a new event; its link ends the ping)
 - `… notify: <event>`: tell {{user_name}} what happened in one or two lines and propose what to do (for review comments, a rexompTab that addresses them); act once they agree.
-- `… spawn: <event>`, then `type:`, `title:` and `brief:` lines: spawn a rexompTab right away, without asking {{user_name}}. Pick a slug (and the type and title when their line is missing), write the brief verbatim plus the link to `$REXOMP_STATE/drafts/<slug>.md`, run `{{bin}} spawn <slug> --brief "$REXOMP_STATE/drafts/<slug>.md" --type <type> --title "<title>"` (plus `--issue <url>` when the event gives a ticket or issue URL), then tell {{user_name}} in one line.
 
 Other pings (`item`, `proposal`, `plugin`) say what they need; a `proposal` asks you to reconcile memory. The work they ask for follows the subagent rule above.
 A `report` ping `from ask <id>` is an ask agent handing work over (its request file is named if you need the original question): act on it like a request from {{user_name}} (for example `/rx-spawn`), following the subagent rule above.

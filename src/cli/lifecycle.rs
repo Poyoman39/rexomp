@@ -3,35 +3,21 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
 
 use clap::Subcommand;
-use rexomp_client::core::CoreProcess;
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
 use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::rename::RenameCommand;
 use rexomp_client::lifecycle::respawn::RespawnCommand;
-use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
 use rexomp_client::lifecycle::sync_main::SyncMainCommand;
 use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
-use rexomp_client::lifecycle::{Console, Ctx, Env, Failure, TabFiles};
-use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
-use rexomp_config::{Config, Loader, Sources, Value};
-use rexomp_domain::layout::{Layout, SubagentLayout};
+use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
+use rexomp_core::session::{Session, Spawn};
 use rexomp_domain::state::RexompTabStatus;
 use rexomp_domain::wrap::WrapResult;
 use rexomp_exec::Detached;
-use rexomp_gh::GhCli;
-use rexomp_git::{GitCli, GitDeadlines};
-use rexomp_memory::Kit;
 use rexomp_omp::prompt::Role;
-use rexomp_plugin::host::Plugins;
-use rexomp_rex::RexCli;
-use rexomp_store::clock::SystemClock;
-use rexomp_store::overlay::Overlay;
-use rexomp_store::paths::{Project, StateDir};
 
 use super::master::{Launch, MasterCli};
 use super::shared::Shared;
@@ -227,137 +213,9 @@ impl Console for Terminal {
     }
 }
 
-/// What a lifecycle command runs with: the project, its config and the ports.
-pub(super) struct Session {
-    pub(super) dir: StateDir,
-    pub(super) root: PathBuf,
-    pub(super) project: String,
-    pub(super) config: Config,
-    pub(super) home: Option<PathBuf>,
-    pub(super) config_home: PathBuf,
-    /// Built-ins here, external plugins through the core while it is up (§16.6).
-    pub(super) plugins: Arc<Plugins>,
-    pub(super) plugin_services: Arc<LocalServices>,
-    pub(super) git: GitCli,
-    pub(super) gh: GhCli,
-    rex: RexCli,
-}
-
-impl Session {
-    /// Works from a deleted cwd: `REXOMP_STATE` and `REXOMP_ROOT_PATH` (set in every pane) or
-    /// the root recorded in the state find the project.
-    pub(super) fn open() -> Result<Session, Failure> {
-        let dir = Shared::state_dir().map_err(|e| Failure::new(1, e))?;
-        let cwd = std::env::current_dir().ok();
-        let root = std::env::var_os("REXOMP_ROOT_PATH")
-            .map(PathBuf::from)
-            .filter(|root| root.is_dir())
-            .or_else(|| cwd.as_deref().and_then(Project::root))
-            .or_else(|| {
-                let state = Overlay::read(&dir, &Kit).ok()?.state;
-                state.project.map(|project| PathBuf::from(project.root))
-            })
-            .ok_or_else(|| {
-                Failure::new(1, "cannot find the project: run this inside its repository")
-            })?;
-        let project = Project::at(&root);
-        let sources = Sources::from_process(Some(rexomp_config::Project {
-            root: root.clone(),
-            name: project.name.clone(),
-        }))
-        .ok_or_else(|| Failure::new(1, "no home directory"))?;
-        let config = Loader::default()
-            .load(&sources, Duration::from_millis(500))
-            .config;
-        let timeouts = config.timeouts();
-        let (plugins, plugin_services) = ClientPlugins::open(
-            &Where {
-                dir: &dir,
-                root: &root,
-                project: &project.name,
-                config_dir: &sources.config_home.join("rexomp"),
-                config: &config,
-            },
-            Arc::new(SystemClock),
-        );
-        Ok(Session {
-            plugins,
-            plugin_services,
-            git: GitCli::new(GitDeadlines {
-                local: timeouts.git,
-                worktree: timeouts.git_worktree,
-                fetch_interactive: timeouts.fetch_interactive,
-                fetch_background: timeouts.fetch_background,
-            }),
-            gh: GhCli::new(timeouts.gh),
-            rex: RexCli::new(timeouts.rex),
-            home: sources.home.clone(),
-            config_home: sources.config_home.clone(),
-            project: project.name,
-            config,
-            root,
-            dir,
-        })
-    }
-
-    pub(super) fn ctx(&self) -> Result<Ctx<'_>, Failure> {
-        let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
-        let bin =
-            CoreProcess::binary().map_err(|e| Failure::new(1, format!("this executable: {e}")))?;
-        let forward = [
-            "PATH",
-            "HOME",
-            "XDG_STATE_HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "REXOMP_TEST_AGENT_CMD",
-        ]
-        .into_iter()
-        .filter_map(|key| var(key).map(|value| (key.to_owned(), value)))
-        .collect();
-        Ok(Ctx {
-            dir: &self.dir,
-            root: self.root.clone(),
-            project: self.project.clone(),
-            git: &self.git,
-            gh: &self.gh,
-            rex: &self.rex,
-            kit: &Kit,
-            clock: &SystemClock,
-            client: Shared::client(),
-            env: Env {
-                rex_block: var("REX_BLOCK"),
-                role: rexomp_domain::naming::role_from_env(var("REXOMP_ROLE")),
-                slug: var("REXOMP_SLUG"),
-                ask: var("REXOMP_ASK"),
-                bin,
-                forward,
-                config_dir: self.config_home.join("rexomp"),
-            },
-            subagent_pane_percent: rexomp_config::get(
-                self.config.tree(),
-                &["ui", "subagent_pane_percent"],
-            )
-            .and_then(|node| match node.value {
-                Value::Integer(percent) => u8::try_from(percent).ok(),
-                _ => None,
-            })
-            .unwrap_or(Layout::DEFAULT_AGENT_COLUMN_PERCENT),
-            subagent_layout: rexomp_config::get(self.config.tree(), &["ui", "subagent_layout"])
-                .and_then(|node| match &node.value {
-                    Value::String(name) => SubagentLayout::from_name(name),
-                    _ => None,
-                })
-                .unwrap_or_default(),
-            plugins: &self.plugins,
-            pause: std::thread::sleep,
-        })
-    }
-}
-
 /// `rexomp` with no arguments.
 pub fn launch() -> ExitCode {
-    let result = Session::open().and_then(|session| {
+    let result = Shared::session().and_then(|session| {
         let ctx = session.ctx()?;
         MasterCli::launch(&session, &ctx, false, None, &mut Terminal)
     });
@@ -371,7 +229,7 @@ pub fn launch() -> ExitCode {
 }
 
 pub fn run(command: LifecycleCommand) -> ExitCode {
-    let session = match Session::open() {
+    let session = match Shared::session() {
         Ok(session) => session,
         Err(error) => return Shared::fail(error),
     };
@@ -403,32 +261,24 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             base,
             parent,
             yes,
-        } => {
-            let placement = session
-                .config
-                .placement(&session.root, session.home.as_deref());
-            let place = |slug: &str, branch: &str| {
-                placement.path(&session.root, &session.project, slug, branch)
-            };
-            let template = session.config.branch_template();
-            let policy = format!("{:?}", session.config.location()).to_lowercase();
-            let args = SpawnArgs {
-                slug: &slug,
-                brief: &brief,
-                branch: branch.as_deref(),
-                kind: kind.as_deref(),
-                title: title.as_deref(),
-                model: model.as_deref(),
-                issue: issue.as_deref(),
-                branch_template: &template,
-                location_policy: &policy,
-                placement: &place,
-                base: base.as_deref(),
-                parent,
-                yes,
-            };
-            SpawnCommand::run(&ctx, &args, console).map(|()| ExitCode::SUCCESS)
-        }
+        } => session
+            .spawn(
+                &ctx,
+                &Spawn {
+                    slug: &slug,
+                    brief: &brief,
+                    branch: branch.as_deref(),
+                    kind: kind.as_deref(),
+                    title: title.as_deref(),
+                    model: model.as_deref(),
+                    issue: issue.as_deref(),
+                    base: base.as_deref(),
+                    parent,
+                    yes,
+                },
+                console,
+            )
+            .map(|()| ExitCode::SUCCESS),
         LifecycleCommand::Wrap { result, slug } => {
             let args = WrapArgs {
                 result,

@@ -49,10 +49,10 @@ use rexomp_tui::theme::Theme;
 use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
 
-use super::lifecycle::Session;
 use super::master::{Launch, MasterCli};
 use super::shared::Shared;
 use super::trigger::{Listing, TriggerCli};
+use rexomp_core::session::Session;
 
 /// A plugin source with no `refresh_every` hint.
 const PLUGIN_EVERY: Duration = Duration::from_secs(60);
@@ -1696,6 +1696,7 @@ impl DashHost {
                 json!({
                     "event_at": event.at_ms,
                     "event_title": event.title,
+                    "event_target": event.target,
                 })
             }))
         });
@@ -3707,10 +3708,12 @@ mod tests {
                     rexomp_store::triggers::FiredEvent {
                         at_ms: 90,
                         title: "Fix login redirect".to_owned(),
+                        target: "review-pr-22360".to_owned(),
                     },
                     rexomp_store::triggers::FiredEvent {
                         at_ms: 60,
                         title: "Typo in README".to_owned(),
+                        target: "master".to_owned(),
                     },
                 ],
             }],
@@ -3732,8 +3735,8 @@ mod tests {
                     "id": "pr-reviews", "source": "builtin:github.pr_review", "action": "spawn", "every": "2m",
                     "file": "triggers/pr-reviews.toml", "last_run": 42, "next_run": 120_042, "error": "gh: timed out", "seen": 3, "fired": 2,
                 }),
-                serde_json::json!({ "event_at": 90, "event_title": "Fix login redirect" }),
-                serde_json::json!({ "event_at": 60, "event_title": "Typo in README" }),
+                serde_json::json!({ "event_at": 90, "event_title": "Fix login redirect", "event_target": "review-pr-22360" }),
+                serde_json::json!({ "event_at": 60, "event_title": "Typo in README", "event_target": "master" }),
                 serde_json::json!({ "id": "slack", "file": "triggers/slack.toml", "error": "unknown source" }),
             ]
         );

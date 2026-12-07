@@ -18,7 +18,6 @@ use rexomp_client::view::View;
 use rexomp_domain::state::PaneKind;
 use rexomp_pty::{Ending, Pty, Spec};
 
-use super::lifecycle::Session;
 use super::shared::Shared;
 
 #[derive(Subcommand)]
@@ -151,7 +150,7 @@ pub fn run(command: PaneCommand) -> ExitCode {
     {
         return view(transcript, done_key.as_deref());
     }
-    let session = match Session::open() {
+    let session = match Shared::session() {
         Ok(session) => session,
         Err(error) => return Shared::fail(error.message),
     };

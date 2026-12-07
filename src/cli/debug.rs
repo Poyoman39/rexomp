@@ -11,7 +11,6 @@ use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
 
 use super::inbox::{InboxCommand, InboxDebug};
-use super::lifecycle::Session;
 use super::panes::{LayoutAction, PaneAction};
 use super::probe::{GhCommand, GitCommand, Probe, RexCommand};
 use super::shared::Shared;
@@ -164,7 +163,7 @@ fn with_ctx(
         &rexomp_client::lifecycle::Ctx<'_>,
     ) -> Result<ExitCode, rexomp_client::lifecycle::Failure>,
 ) -> ExitCode {
-    let result = Session::open().and_then(|session| run(&session.ctx()?));
+    let result = Shared::session().and_then(|session| run(&session.ctx()?));
     result.unwrap_or_else(|error| {
         eprintln!("rexomp: {}", error.message);
         ExitCode::from(error.code)

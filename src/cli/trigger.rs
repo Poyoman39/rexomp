@@ -11,8 +11,8 @@ use rexomp_store::paths::StateDir;
 use rexomp_store::triggers::{FiredEvent, TriggerRecord};
 use serde::Serialize;
 
-use super::lifecycle::Session;
 use super::shared::Shared;
+use rexomp_core::session::Session;
 
 #[derive(clap::Args)]
 #[command(
@@ -83,11 +83,10 @@ pub struct TriggerCli;
 
 impl TriggerCli {
     pub fn setup() -> Option<TriggerSetup> {
-        let session = Session::open().ok()?;
+        let session = Shared::session().ok()?;
         Some(TriggerSetup {
             files: Self::files(&session),
-            root: session.root.clone(),
-            gh_deadline: session.config.timeouts().gh,
+            session,
         })
     }
 
@@ -169,7 +168,7 @@ impl TriggerCli {
 }
 
 pub fn run(args: Args) -> ExitCode {
-    let session = match Session::open() {
+    let session = match Shared::session() {
         Ok(session) => session,
         Err(error) => return Shared::fail(error.message),
     };

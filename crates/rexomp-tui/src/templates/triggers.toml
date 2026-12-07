@@ -7,7 +7,7 @@ title_style = "bold light-magenta"
 height = { min = 3, max = "rows", priority = 4 }
 empty = " Triggers bring events to the master on their own: ask the master for one, or run `rexomp trigger set <id>`"
 columns = [
-  { field = "id", parts = [{ text = "  {id}", style = "bold" }, { text = "{action| → {action}}", style = "dark-gray" }, { text = "{error| {error}}", style = "error" }, { text = "{event_at|  {event_at|hm} → master}", style = "dark-gray" }, { text = "{event_title| · {event_title}}" }], flex = 1, max = "content", protect = 16, min = 8 },
+  { field = "id", parts = [{ text = "  {id}", style = "bold" }, { text = "{action| → {action}}", style = "dark-gray" }, { text = "{error| {error}}", style = "error" }, { text = "{event_at|  {event_at|hm} → {event_target}}", style = "dark-gray" }, { text = "{event_title| · {event_title}}" }], flex = 1, max = "content", protect = 16, min = 8 },
   { field = "next_run", parts = [{ text = "{next_run|next in {next_run|in}}", style = "dark-gray" }], drop = 2 },
   { field = "fired", parts = [{ text = "{fired|· {fired} fired}", style = "dark-gray" }], drop = 1 },
 ]

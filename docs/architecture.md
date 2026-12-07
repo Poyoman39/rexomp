@@ -988,7 +988,7 @@ crates/
   rexomp-gh/              gh port: pr list/view (cached)
   rexomp-omp/             omp port: argv builder, model roles, usage, launch package (embedded TS + md)
   rexomp-plugin/          traits, registry, manifest, external host (stdio JSON-RPC), built-in scripts plugin
-  rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier
+  rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier; the CLI `Session` (project, config, ports, `Ctx`) shared by the binary and the trigger poller
   rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
   rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, screensaver (feature)
 omp-extension/            rexomp.ts, lib.ts, commands/rx-*.md, skills/rx-*/SKILL.md, prompts/*.md (embedded)
@@ -1226,7 +1226,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `asks/<id>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
 | `cache/` | `pr.json`, `usage.json`, `rex-view.json`, `omp-roles.json` (§7.6), `panels/<plugin>/<panel>.json` | core; `omp-roles.json` by the launcher | TUIs (first frame), CLI |
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
-| `triggers/<id>.json` | `{schema, seen?: [≤500 event ids], last_run_ms?, last_error?, fired, fired_since}` (§16.9) | core | core, `rexomp trigger list` |
+| `triggers/<id>.json` | `{schema, seen?: [≤500 event ids], last_run_ms?, last_error?, fired, fired_since, events: [≤3 {at_ms, title, target}]}` (§16.9) | core | core, `rexomp trigger list` |
 | `sync-main.json` | `{at,result,reason,old,new}` | sync-main | dashboard |
 | `memory/…` | §6 | §6 | §6 |
 | `memory.json` | `{schema,seq,done:{<week>:{<slug>:line}}}`: commit point of every memory op; the markdown under `memory/` is written just before it | core | core, overlay |
@@ -1943,7 +1943,7 @@ Item links live in `rexomp_tabs[].links`, which are generic.
 
 ### 16.9 Triggers
 
-Triggers bring events to the master on their own: opt-in built-in sources, polled by the core, each new event one inbox message (`kind: "item"`). Nothing runs until a trigger file enables a source.
+Triggers act on events on their own: opt-in built-in sources, polled by the core. A `notify` event becomes one inbox message to the master (`kind: "item"`); a `spawn` event makes the core spawn a rexompTab itself. Nothing runs until a trigger file enables a source.
 
 **Files**: one trigger per file, its id the file name (`[a-z0-9_-]+`), hot-reloaded and layered like dashboard definitions (§18.2):
 
@@ -1967,8 +1967,8 @@ type = "Fix"                                # spawn only, optional
   - `builtin:github.pr_review`: new reviews and review or issue comments on the user's open PRs in the project repo, from one `gh pr list --author @me --state open --json number,title,url,author,reviews,comments` in the root, with the `timeouts.gh_ms` deadline. The user's own items and pending reviews are skipped. Fields `number`, `title`, `url` (the comment's, else the PR's), `pr_url`, `author`, `kind` (`review`|`comment`), `state`, `body`.
   - `builtin:notion.assigned`: new tickets in the `issues` plugin's Notion sources (`plugins.issues.notion.<id>`), fetched through the plugin the core hosts, so its token resolution applies and the token never leaves it. Event id: the page URL. Fields `id` (the ticket ref), `title`, `url`, `source`.
 - **Scheduler**: the core loads the files at start and on every change of `triggers/` (fs notify), keeps a trigger's last valid definition while its file is invalid, and polls each trigger every `every` on its own thread, skipping a round while the previous poll still runs. Triggers run only while the core does.
-- **Seen**: `$STATE/triggers/<id>.json` keeps the ids seen (≤500, the current ones first). The first successful poll only records them, so enabling a trigger never floods the inbox; later polls post the unseen ones, once. A failed poll records `last_error` and changes nothing else; an event whose post failed stays unseen and is posted on the next poll. `fired` counts the events posted since the rexomp session started (`fired_since`, the latest master `started_at`); a poll in a new session restarts it at 0, and the listing shows 0 for a count from an older session.
-- **Messages**: `from = "trigger:<id>"`, `ref` = the event URL. `notify`: `trigger <id> notify: <event>`; the master reports it and proposes what to do. `spawn`: `trigger <id> spawn: <event>` then `type:`, `title:` and `brief:` lines with the rendered templates; the master opens a rexompTab right away with that brief, without asking, then tells the user in one line.
+- **Seen**: `$STATE/triggers/<id>.json` keeps the ids seen (≤500, the current ones first). The first successful poll only records them, so enabling a trigger never floods the inbox; later polls handle the unseen ones (post or spawn), once. A failed poll records `last_error` and changes nothing else; an event whose post or spawn failed stays unseen and is handled on the next poll. `fired` counts the events posted or spawned since the rexomp session started (`fired_since`, the latest master `started_at`); a poll in a new session restarts it at 0, and the listing shows 0 for a count from an older session. `events` keeps the last 3 fired events with their `target`: `master` for `notify`, the slug for `spawn`.
+- **Actions**: `notify`: the core posts `trigger <id> notify: <event>` with `from = "trigger:<id>"` and `ref` = the event URL; the master reports it and proposes what to do. `spawn`: no message to the master; the core spawns a rexompTab itself, with the same spawn code as `rexomp spawn` (§7), in the Rex session of the most recently active master. Its slug is `review-pr-{number}` for `builtin:github.pr_review` and the kebab-cased `id` field for `builtin:notion.assigned` (the trigger id when that is empty), with `-2`, `-3`, … when a rexompTab already has it. Its brief, in `$STATE/drafts/<slug>.md`, is the rendered `brief` template, a blank line and the event URL. Its type and title are the rendered `type` and `title` templates when set, else spawn's defaults; a Notion ticket's URL is its issue link. A refusal or error becomes the trigger's `last_error` and the event stays unseen, retried on the next poll.
 
 ---
 

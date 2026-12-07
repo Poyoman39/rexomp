@@ -51,7 +51,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **Create a tab from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Create tab` asks the master for a rexompTab.
 
-- **Triggers.** Opt in to new reviews and comments on your pull requests, or new Notion tickets, and the master tells you about each one or opens a rexompTab for it right away. → [Triggers](docs/configuration.md#triggers)
+- **Triggers.** Opt in to new reviews and comments on your pull requests, or new Notion tickets, and the master tells you about each one, or rexomp opens a rexompTab for it right away. → [Triggers](docs/configuration.md#triggers)
 
 - **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
 

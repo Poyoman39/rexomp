@@ -2331,6 +2331,7 @@ dependencies = [
  "rexomp-domain",
  "rexomp-exec",
  "rexomp-gh",
+ "rexomp-git",
  "rexomp-memory",
  "rexomp-plugin",
  "rexomp-proto",
