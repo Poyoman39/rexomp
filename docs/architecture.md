@@ -2199,6 +2199,7 @@ shape = "records"                             # records | meters | text | lines 
 | `plugin:<name>/<action>` | invoke a plugin action (§16.3) |
 | `edit_dashboard` | open the dashboard agent (`/rx-dashboard`) in its own tab (§18.6) |
 | `dropdown` | opens a filterable list over the button's `source` (only `plugin:zed/tasks` for now); Enter or a click runs the selected item's `run` line in a service pane |
+| `toggle_filter` | turns the `filter` of the `target` panel off or back on, in the dashboard only (not saved); the target may be a section of the panel holding the button |
 
 ### 18.4 Sources
 

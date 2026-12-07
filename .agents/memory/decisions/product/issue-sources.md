@@ -15,3 +15,5 @@ github = { repo = "owner/name" }
 First iteration: a GitHub issue offers only Open in browser and Create tab. The Notion ticket workflow (`on_start`/`on_finish`) does not apply to GitHub issues.
 
 After the ticket sources, the panel lists the pull requests waiting for the user's review (see [`review-requests.md`](review-requests.md)), and ticket rows show their linked pull request (see [`linked-pr.md`](linked-pr.md)).
+
+`[plugins.issues.notion.<id>] hide = [...]`: a row whose value of one of its `fields` equals one of these strings exactly (emoji included) gets the row field `hidden = true`; the panel's `filter = "hidden != true"` hides it and the dashboard action `toggle_filter` (target = panel id) shows it again, in memory only.

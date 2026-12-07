@@ -1132,3 +1132,58 @@ fn the_open_dropdown_draws_under_its_button_and_a_click_outside_closes_it() {
     assert_eq!(dash.release(40, 14, NOW), None);
     assert!(!render(&mut dash, 44, 16).contains("Enter run"));
 }
+
+#[test]
+fn a_toggle_filter_button_on_the_parent_shows_and_hides_a_sections_filtered_rows() {
+    let issues = LayerText {
+        file: None,
+        text: r#"
+[panels.issues]
+title = "Issues"
+widget = "sections"
+sections = ["issues_stories"]
+buttons = [{ key = "h", label = "Toggle hidden", action = "toggle_filter", target = "issues_stories" }]
+
+[panels.issues_stories]
+title = "Stories"
+widget = "list"
+source = "plugin:issues/notion.stories"
+filter = "hidden != true"
+line = "{title}"
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["issues"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        issues,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data(
+        "plugin:issues/notion.stories",
+        records(json!([
+            {"title": "Ready story"},
+            {"title": "Backlog story", "hidden": true},
+        ])),
+    );
+    let screen = render(&mut dash, 60, 12);
+    assert!(
+        screen.contains("Ready story") && !screen.contains("Backlog story"),
+        "{screen}"
+    );
+    assert_eq!(dash.key("h"), None);
+    let screen = render(&mut dash, 60, 12);
+    assert!(
+        screen.contains("Ready story") && screen.contains("Backlog story"),
+        "{screen}"
+    );
+    assert_eq!(dash.key("h"), None);
+    assert!(!render(&mut dash, 60, 12).contains("Backlog story"));
+}
