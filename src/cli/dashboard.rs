@@ -2771,6 +2771,7 @@ impl DashHost {
     fn build_feedback(
         status: &str,
         last: &Value,
+        author: &Value,
         url: &Value,
         place: &str,
         file: Option<String>,
@@ -2807,7 +2808,7 @@ impl DashHost {
             url.as_str().unwrap_or_default()
         );
         json!({
-            "status": status, "icon": icon, "author": Self::get_login(last), "place": place,
+            "status": status, "icon": icon, "author": Self::get_login(author), "place": place,
             "file": file, "text": text, "age": age, "url": url, "fix": fix,
         })
     }
@@ -2838,6 +2839,7 @@ impl DashHost {
                 Some(Self::build_feedback(
                     Self::classify_thread(t, viewer),
                     last,
+                    first,
                     &first["url"],
                     &place,
                     Some(format!("{worktree}/{place}")),
@@ -2859,6 +2861,7 @@ impl DashHost {
                 );
                 Some(Self::build_feedback(
                     status,
+                    r,
                     r,
                     &r["url"],
                     "",
