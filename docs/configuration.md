@@ -30,6 +30,10 @@ Repo scripts never run until you run `rexomp trust` in a terminal in the project
 
 Rexomp updates itself in the background at launch. `update.auto = false`, or `REXOMP_NO_UPDATE=1` in the environment, turns that off; see [Updates](updates.md).
 
+## Delivery
+
+`wrap.delivery` tells rexompTabs how work lands: `pr` (default) commits, pushes and opens a pull request, and the tab wraps once it is merged; `trunk` rebases on `origin/main`, merges the branch into `main` with `--no-ff`, pushes, then wraps. `wrap.instructions` adds free text to that rule. Both follow the layers above; set them for one project with `rexomp config set wrap.delivery trunk --project`. A brief that says otherwise wins.
+
 ## Ask agent
 
 `ask.enabled = true` enables `/rx-ask` and `rexomp ask`: an ask agent in its own tab, opened only on demand, and the Ask button of the `actions` template. Off by default.

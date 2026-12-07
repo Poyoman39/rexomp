@@ -34,6 +34,7 @@ const V1_2_0: &str = "1.2.0";
 const V1_5_0: &str = "1.5.0";
 const V1_10_0: &str = "1.10.0";
 const V1_25_0: &str = "1.25.0";
+const V1_26_0: &str = "1.26.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -173,6 +174,28 @@ pub(crate) const ROOT: Fields = &[
         RC1,
         false,
         "How pings reach a master.",
+    ),
+    (
+        "wrap",
+        Kind::Table(&[
+            (
+                "delivery",
+                Kind::Enum(&["pr", "trunk"]),
+                V1_26_0,
+                true,
+                "How rexompTabs deliver work: pr (open a pull request, wrap once merged) or trunk (merge into main and push); defaults to pr.",
+            ),
+            (
+                "instructions",
+                Kind::Str,
+                V1_26_0,
+                false,
+                "Extra delivery instructions added to the rexompTab prompt; defaults to none.",
+            ),
+        ]),
+        V1_26_0,
+        false,
+        "How rexompTabs deliver and wrap their work.",
     ),
     (
         "worktree",

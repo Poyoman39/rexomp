@@ -47,6 +47,10 @@ pub struct PromptVars<'a> {
     pub slug: &'a str,
     /// A child rexompTab's parent slug; empty for every other tab and role.
     pub parent: &'a str,
+    /// `wrap.delivery`: `pr` or `trunk`.
+    pub delivery: &'a str,
+    /// `wrap.instructions`, added after the delivery text; empty for none.
+    pub instructions: &'a str,
 }
 
 pub struct Prompt;
@@ -72,7 +76,25 @@ impl Prompt {
         };
         let brief = format!("briefs/{dir}{}.md", vars.slug);
         let summary = format!("summaries/{dir}{}.md", vars.slug);
+        let mode = match vars.delivery {
+            "trunk" => {
+                "This project delivers on trunk (`wrap.delivery = \"trunk\"`): once checks pass, rebase on the latest `origin/main`, merge your branch into `main` with `--no-ff` from the main checkout, push, then wrap yourself."
+            }
+            _ => {
+                "This project delivers through pull requests (`wrap.delivery = \"pr\"`): commit, push your branch and open a PR. Do not wrap yourself then: tell {{user_name}} the PR is open and that the wrap happens once it is merged."
+            }
+        };
+        let delivery = [
+            mode,
+            "Wrap only when the task is 100% done. A brief that says otherwise wins (for example a demo that stays unmerged).",
+            vars.instructions,
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
         [
+            ("{{delivery}}", delivery.as_str()),
             ("{{user_name}}", vars.user_name),
             ("{{language}}", vars.language),
             ("{{project}}", vars.project),
@@ -104,6 +126,8 @@ mod tests {
         bin: "rexomp",
         slug: "fix-x",
         parent: "",
+        delivery: "pr",
+        instructions: "",
     };
 
     #[test]
@@ -124,6 +148,20 @@ mod tests {
         );
         assert!(child.contains("`rexomp memory get briefs/big-x/fix-x.md`"));
         assert!(child.contains("Your summary is `summaries/big-x/fix-x.md`"));
+        assert!(
+            rexomp_tab.contains("open a PR. Do not wrap yourself then: tell Jonas the PR is open")
+        );
+        let trunk = Prompt::render(
+            Role::RexompTab,
+            &PromptVars {
+                delivery: "trunk",
+                instructions: "Run `just ship` first.",
+                ..VARS
+            },
+            tmp.path(),
+        );
+        assert!(trunk.contains("with `--no-ff` from the main checkout, push, then wrap yourself. Wrap only when the task is 100% done."));
+        assert!(trunk.contains("stays unmerged). Run `just ship` first."));
         let prompts = tmp.path().join("prompts");
         std::fs::create_dir_all(&prompts).unwrap();
         std::fs::write(prompts.join("ask.append.md"), "Always cite {{project}}.").unwrap();

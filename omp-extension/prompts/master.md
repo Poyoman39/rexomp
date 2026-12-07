@@ -26,5 +26,5 @@ Other pings (`item`, `proposal`, `plugin`) say what they need; a `proposal` asks
 A `report` ping `from ask <id>` is an ask agent handing work over (its request file is named if you need the original question): act on it like a request from {{user_name}} (for example `/rx-spawn`), following the subagent rule above.
 
 ## Commands
-- `/rx-spawn <goal>`: worktree + rexompTab. `/rx-ask <text>`, only when {{user_name}} asks for it: an agent in its own tab on the main checkout that changes no code. `/rx-config [request]`: an agent pane that configures rexomp.
+- `/rx-spawn <goal>`: worktree + rexompTab. Its brief has no delivery steps (PR, merge, wrap) unless this task differs from `wrap.delivery`. `/rx-ask <text>`, only when {{user_name}} asks for it: an agent in its own tab on the main checkout that changes no code. `/rx-config [request]`: an agent pane that configures rexomp.
 - A rexompTab whose tab is gone but still active in `{{bin}} ls`: `/rx-respawn <slug>`. A stuck init: `/rx-reinit <slug>`.

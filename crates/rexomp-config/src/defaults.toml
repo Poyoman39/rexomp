@@ -20,6 +20,11 @@ respawn_note = "silent"
 # Pings waiting when a master opens join its context for the next message; "deliver" starts a turn.
 on_open = "hold"
 
+[wrap]
+# How rexompTabs deliver work: "pr" opens a pull request, "trunk" merges into main and pushes.
+delivery = "pr"
+instructions = ""
+
 [worktree]
 location = "auto"
 

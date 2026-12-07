@@ -124,6 +124,7 @@ impl Launch {
             .file_name()
             .map_or_else(|| "rexomp".into(), |n| n.to_string_lossy().into_owned());
         let user = session.config.user();
+        let wrap = session.config.wrap();
         let parent = match role {
             Role::RexompTab => ctx.rexomp_tab(&ctx.state()?, slug)?.parent,
             _ => None,
@@ -137,6 +138,8 @@ impl Launch {
             bin: &bin,
             slug,
             parent: parent.as_deref().unwrap_or_default(),
+            delivery: &wrap.delivery,
+            instructions: &wrap.instructions,
         };
         let mut text = Prompt::render(role, &vars, &session.config_home.join("rexomp"));
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
