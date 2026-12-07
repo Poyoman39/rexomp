@@ -47,7 +47,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **One master agent per project.** It spawns rexompTabs, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
 
-- **One tab and one worktree per rexompTab.** Each rexompTab gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits and pull request, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
+- **One tab and one worktree per rexompTab.** Each rexompTab gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits, pull request and review feedbacks, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
 
 - **Create a tab from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Create tab` asks the master for a rexompTab.
 

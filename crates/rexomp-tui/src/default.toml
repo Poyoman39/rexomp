@@ -143,7 +143,7 @@ left = [
 
 [[views.rexomp_tab.layouts]]
 when = "true"
-root = { col = ["work_buttons", "children", "work"] }
+root = { col = ["work_buttons", "children", "pr_feedbacks", "work"] }
 
 # Buttons above the sections: the editor, the ticket, the PR, Rebase when the base moved on, then the pinned tasks.
 [panels.work_buttons]
@@ -187,6 +187,28 @@ columns = [
   { field = "pr_state", label = "state", format = "pr_state", min = 5, style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } },
   { field = "status", min = 6, style = { by = "status", map = { working = "green", waiting = "yellow", wrapped = "dim" } } },
   { field = "report", label = "last report", style = "dim", flex = 2, hide_below = 12, drop = 1 },
+]
+
+[panels.pr_feedbacks]
+title = "PR feedbacks · {meta.feedbacks_open} open / {meta.feedbacks_total}"
+widget = "table"
+frame = "rule"
+source = "builtin:rexomp_tab.pr"
+hide_when = "empty"
+row_action = { action = "open_url", target = "{url}" }
+row_icons = [
+  { key = "g", kind = "browser", action = "open_url", target = "{url}" },
+  { key = "z", kind = "editor", action = "open_editor", target = "{file}", when = "file != null" },
+  { key = "f", kind = "review", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{fix}" },
+]
+height = { min = 3, max = "rows+0", priority = 3 }
+columns = [
+  { field = "icon", style = { by = "status", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },
+  { field = "status", min = 8, style = { by = "status", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },
+  { field = "author", max = "content", min = 6 },
+  { field = "place", style = "light-green", max = "content", min = 6, drop = 1 },
+  { field = "text", flex = 1, min = 6 },
+  { field = "age", format = "age", width = 4, align = "right" },
 ]
 
 [panels.work]
