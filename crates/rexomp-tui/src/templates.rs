@@ -56,7 +56,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/triggers.toml"),
         panels: &["triggers"],
         since: "1.6.0",
-        revision: 4,
+        revision: 5,
         overview: true,
         sample: include_str!("templates/triggers.json"),
     },
@@ -377,7 +377,11 @@ mod tests {
         assert!(row("pr-reviews").contains("· 3 fired"), "{text}");
         assert!(!row("pr-reviews").contains("seen"), "{text}");
         assert!(
-            row("Fix login redirect").contains("→ master · Fix login redirect"),
+            row("Fix login redirect").contains("→ review-pr-22360 · Fix login redirect"),
+            "{text}"
+        );
+        assert!(
+            row("Typo in README").contains("→ master · Typo in README"),
             "{text}"
         );
         assert!(!row("notion-tickets").contains("fired"), "{text}");

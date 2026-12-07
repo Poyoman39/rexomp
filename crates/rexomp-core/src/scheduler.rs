@@ -1,13 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rexomp_client::lifecycle::{Console, Ctx, Env};
 use rexomp_config::triggers::TriggerFiles;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
-use rexomp_domain::trigger::{self, Event, Source, Trigger};
+use rexomp_domain::ops::ClientInfo;
+use rexomp_domain::trigger::{self, Action, Event, Source, SpawnTemplates, Trigger};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
@@ -15,14 +18,27 @@ use rexomp_store::triggers::{FIRED_EVENTS, FiredEvent, TriggerRecord};
 use serde_json::Value;
 
 use crate::plugins::Hosting;
-use crate::session::Session;
+use crate::session::{Session, Spawn};
 
 const ISSUES: &str = "issues";
 const NOTION_PREFIX: &str = "notion.";
+const DRAFTS: &str = "drafts";
+const MASTER: &str = "master";
 
 pub struct TriggerSetup {
     pub files: TriggerFiles,
     pub session: Session,
+}
+
+struct Log;
+
+impl Console for Log {
+    fn out(&mut self, line: &str) {
+        tracing::info!("{line}");
+    }
+    fn warn(&mut self, line: &str) {
+        tracing::warn!("{line}");
+    }
 }
 
 struct Poller {
@@ -131,7 +147,11 @@ impl Poller {
         let next = match self.fetch(trigger.source) {
             Ok(events) => {
                 let (fresh, seen) = trigger::sift(record.seen.as_deref(), events);
-                let failures = self.post(trigger, &fresh, now);
+                let fired = self.fire(trigger, &fresh, now);
+                let failures: BTreeMap<&String, &String> = fired
+                    .iter()
+                    .filter_map(|(id, result)| result.as_ref().err().map(|error| (id, error)))
+                    .collect();
                 let posted = fresh.len() - failures.len();
                 tracing::info!(trigger = %trigger.id, posted, "trigger polled");
                 TriggerRecord {
@@ -141,18 +161,21 @@ impl Poller {
                             .collect(),
                     ),
                     last_run_ms: Some(now),
-                    last_error: failures
-                        .values()
-                        .next()
-                        .map(|error| format!("inbox: {error}")),
+                    last_error: failures.values().next().map(|error| (*error).clone()),
                     fired: base + u64::try_from(posted).unwrap_or(u64::MAX),
                     fired_since: session,
                     events: fresh
                         .iter()
-                        .filter(|event| !failures.contains_key(&event.id))
-                        .map(|event| FiredEvent {
-                            at_ms: now,
-                            title: event.fields.get("title").cloned().unwrap_or_default(),
+                        .filter_map(|event| {
+                            fired
+                                .get(&event.id)?
+                                .as_ref()
+                                .ok()
+                                .map(|target| FiredEvent {
+                                    at_ms: now,
+                                    title: event.fields.get("title").cloned().unwrap_or_default(),
+                                    target: target.clone(),
+                                })
                         })
                         .chain(record.events)
                         .take(FIRED_EVENTS)
@@ -211,7 +234,27 @@ impl Poller {
             .map(|tickets| tickets.into_iter().flatten().collect())
     }
 
-    fn post(&self, trigger: &Trigger, events: &[Event], now: u64) -> BTreeMap<String, String> {
+    fn fire(
+        &self,
+        trigger: &Trigger,
+        events: &[Event],
+        now: u64,
+    ) -> BTreeMap<String, Result<String, String>> {
+        match &trigger.action {
+            Action::Notify => self.post(trigger, events, now),
+            Action::Spawn(spawn) => events
+                .iter()
+                .map(|event| (event.id.clone(), self.spawn_event(trigger, spawn, event)))
+                .collect(),
+        }
+    }
+
+    fn post(
+        &self,
+        trigger: &Trigger,
+        events: &[Event],
+        now: u64,
+    ) -> BTreeMap<String, Result<String, String>> {
         events
             .iter()
             .scan(None, |floor, event| {
@@ -219,7 +262,7 @@ impl Poller {
                 *floor = Some(id);
                 Some((event, id))
             })
-            .filter_map(|(event, id)| {
+            .map(|(event, id)| {
                 let message = InboxMessage {
                     id: id.to_string(),
                     kind: MessageKind::Item,
@@ -227,11 +270,88 @@ impl Poller {
                     text: trigger::message(trigger, event),
                     reference: Some(event.url.clone()).filter(|url| !url.is_empty()),
                 };
-                Inbox::post(&self.dir, &message)
-                    .err()
-                    .map(|error| (event.id.clone(), error.to_string()))
+                (
+                    event.id.clone(),
+                    Inbox::post(&self.dir, &message)
+                        .map(|_| MASTER.to_owned())
+                        .map_err(|error| format!("inbox: {error}")),
+                )
             })
             .collect()
+    }
+
+    fn spawn_event(
+        &self,
+        trigger: &Trigger,
+        spawn: &SpawnTemplates,
+        event: &Event,
+    ) -> Result<String, String> {
+        let session = &self.setup.session;
+        let base = session
+            .ctx()
+            .map_err(|failure| format!("spawn: {}", failure.message))?;
+        let state = base
+            .state()
+            .map_err(|failure| format!("spawn: {}", failure.message))?;
+        let slug = trigger::build_slug(trigger, event, |slug| {
+            state.rexomp_tabs.iter().any(|tab| tab.slug == slug)
+        });
+        let fail = |message: String| format!("spawn {slug}: {message}");
+        let block = state
+            .masters
+            .iter()
+            .max_by_key(|master| master.last_active_at)
+            .map(|master| master.block.clone())
+            .ok_or_else(|| fail("no master to open the rexompTab in".to_owned()))?;
+        let drafts = session.dir.path().join(DRAFTS);
+        let brief = drafts.join(format!("{slug}.md"));
+        fs::create_dir_all(&drafts)
+            .and_then(|()| fs::write(&brief, trigger::build_brief(spawn, event)))
+            .map_err(|error| fail(format!("{}: {error}", brief.display())))?;
+        let ctx = Ctx {
+            client: ClientInfo {
+                role: None,
+                block: Some(block.clone()),
+                ..base.client
+            },
+            env: Env {
+                rex_block: Some(block),
+                role: None,
+                slug: None,
+                ask: None,
+                ..base.env
+            },
+            ..base
+        };
+        let kind = spawn
+            .kind
+            .as_ref()
+            .map(|kind| trigger::render(kind, &event.fields));
+        let title = spawn
+            .title
+            .as_ref()
+            .map(|title| trigger::render(title, &event.fields));
+        let issue = Some(event.url.as_str())
+            .filter(|url| trigger.source == Source::NotionAssigned && !url.is_empty());
+        session
+            .spawn(
+                &ctx,
+                &Spawn {
+                    slug: &slug,
+                    brief: &brief,
+                    branch: None,
+                    kind: kind.as_deref(),
+                    title: title.as_deref(),
+                    model: None,
+                    issue,
+                    base: None,
+                    parent: false,
+                    yes: false,
+                },
+                &mut Log,
+            )
+            .map_err(|failure| fail(failure.message))?;
+        Ok(slug)
     }
 }
 

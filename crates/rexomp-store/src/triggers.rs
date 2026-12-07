@@ -15,6 +15,14 @@ pub const FIRED_EVENTS: usize = 3;
 pub struct FiredEvent {
     pub at_ms: u64,
     pub title: String,
+    #[serde(default = "FiredEvent::master")]
+    pub target: String,
+}
+
+impl FiredEvent {
+    fn master() -> String {
+        "master".to_owned()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
