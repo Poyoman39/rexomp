@@ -225,6 +225,7 @@ pub struct Dashboard {
     last_click: Option<(u64, usize)>,
     /// The rows with an action of the last frame, in drawing order.
     selectable: Vec<Bound>,
+    scroll: HashMap<String, usize>,
     /// The `/` filter of the filterable panels, and whether keys type into it.
     filter: String,
     typing: bool,
@@ -265,6 +266,7 @@ impl Dashboard {
             row_focus: None,
             last_click: None,
             selectable: Vec::new(),
+            scroll: HashMap::new(),
             filter: String::new(),
             typing: false,
             pending: None,
@@ -1929,23 +1931,59 @@ impl Dashboard {
             y += 1;
         }
         let fits = rows.len() <= usize::from(room);
-        let show = if fits {
-            rows.len()
-        } else {
-            usize::from(room.saturating_sub(1))
+        let lines = usize::from(room);
+        let visible = |offset: usize| {
+            let avail = lines.saturating_sub(usize::from(offset > 0));
+            if offset + avail >= rows.len() {
+                rows.len() - offset
+            } else {
+                avail.saturating_sub(1)
+            }
         };
         let first = self.selectable.len();
-        let focused = self
+        let target = self
             .row_focus
             .and_then(|focus| focus.checked_sub(first))
             .and_then(|n| {
                 rows.iter()
-                    .take(show)
-                    .filter(|row| row.bound.is_some())
+                    .enumerate()
+                    .filter(|(_, row)| row.bound.is_some())
                     .nth(n)
             })
+            .map(|(index, _)| index);
+        let offset = if fits {
+            0
+        } else {
+            let last = (rows.len() + 1).saturating_sub(lines).min(rows.len());
+            let kept = self.scroll.get(&built.id).copied().unwrap_or(0).min(last);
+            match target {
+                Some(index) if index < kept => index,
+                Some(index) => (kept..=last)
+                    .find(|&offset| index < offset + visible(offset))
+                    .unwrap_or(last),
+                None => kept,
+            }
+        };
+        self.scroll.insert(built.id.clone(), offset);
+        let show = if fits { rows.len() } else { visible(offset) };
+        let marker = |hidden: usize| {
+            format!(
+                "{indent}{}",
+                built.overflow.replace("{hidden}", &hidden.to_string())
+            )
+        };
+        let focused = target
+            .and_then(|index| rows.get(index))
             .and_then(|row| row.record.as_ref());
-        for row in rows.iter().take(show) {
+        if offset > 0 && y < bottom.saturating_sub(tail) {
+            Line::new()
+                .push(marker(offset), Theme::dim())
+                .draw(buf, x, y, w, Style::default());
+            y += 1;
+        }
+        self.selectable
+            .extend(rows[..offset].iter().filter_map(|row| row.bound.clone()));
+        for row in rows.iter().skip(offset).take(show) {
             let mut line = Line::new();
             let letter = Self::key_letter(&built.row_keys);
             if built.number || letter.is_some() {
@@ -2070,14 +2108,14 @@ impl Dashboard {
             }
             y += 1;
         }
-        if !fits && y < bottom.saturating_sub(tail) {
-            let hidden = rows.len() - show;
-            let text = format!(
-                "{indent}{}",
-                built.overflow.replace("{hidden}", &hidden.to_string())
-            );
+        self.selectable.extend(
+            rows[offset + show..]
+                .iter()
+                .filter_map(|row| row.bound.clone()),
+        );
+        if !fits && offset + show < rows.len() && y < bottom.saturating_sub(tail) {
             Line::new()
-                .push(text, Theme::dim())
+                .push(marker(rows.len() - offset - show), Theme::dim())
                 .draw(buf, x, y, w, Style::default());
         }
         let none = SourceData::default();
