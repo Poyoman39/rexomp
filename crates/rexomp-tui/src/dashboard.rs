@@ -87,6 +87,14 @@ struct Row {
     heading: bool,
     record: Option<RowRef>,
     icons: Vec<BuiltIcon>,
+    window: Option<Arc<SectionWindow>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct SectionWindow {
+    id: String,
+    cap: usize,
+    overflow: String,
 }
 
 #[derive(Clone, Debug)]
@@ -1050,7 +1058,11 @@ impl Dashboard {
         };
         let rows = if panel.filterable && !self.filter.is_empty() {
             rows.into_iter()
-                .filter(|row| row.heading || row.line.plain().contains(&self.filter))
+                .filter(|row| {
+                    row.heading
+                        || is_fuzzy_match(&row.line.plain(), &self.filter)
+                        || self.is_kept(panel, row, now)
+                })
                 .collect()
         } else {
             rows
@@ -1184,6 +1196,41 @@ impl Dashboard {
         })
     }
 
+    fn is_kept(&self, panel: &Panel, row: &Row, now: u64) -> bool {
+        panel
+            .keep
+            .as_deref()
+            .and_then(|keep| self.expr(keep))
+            .is_some_and(|keep| {
+                row.record
+                    .as_ref()
+                    .and_then(|at| self.data.get(&*at.source)?.items.get(at.index))
+                    .is_some_and(|record| keep.eval(&RowScope { row: record, now }).truthy())
+            })
+    }
+
+    fn get_section_window(
+        &self,
+        id: &str,
+        section: &Panel,
+        sub: &Built,
+        now: u64,
+    ) -> Option<Arc<SectionWindow>> {
+        let Some(toml::Value::Integer(max)) = &section.height.max else {
+            return None;
+        };
+        let kept = sub
+            .rows
+            .iter()
+            .filter(|row| self.is_kept(section, row, now))
+            .count();
+        Some(Arc::new(SectionWindow {
+            id: id.to_owned(),
+            cap: usize::try_from(*max).unwrap_or(0).max(kept),
+            overflow: sub.overflow.clone(),
+        }))
+    }
+
     fn holds(&self, spec: &ActionSpec, row: Option<&Record>, data: &SourceData, now: u64) -> bool {
         spec.when.as_ref().is_none_or(|when| {
             let when = filled(when, &self.vars(Some(data), row, now, 0));
@@ -1286,6 +1333,7 @@ impl Dashboard {
             heading: true,
             record: None,
             icons: Vec::new(),
+            window: None,
         };
         let mut rows = Vec::new();
         for id in &panel.sections {
@@ -1299,12 +1347,11 @@ impl Dashboard {
                 rows.push(text_row(Line::new()));
             }
             let mut heading = Line::new();
-            let heading_style = self
-                .def
-                .panels
-                .get(id)
+            let section = self.def.panels.get(id);
+            let heading_style = section
                 .and_then(|p| p.title_style.as_deref())
                 .map_or_else(Theme::section_title, Theme::get);
+            let window = section.and_then(|p| self.get_section_window(id, p, &sub, now));
             heading.push(sub.title_text.clone(), heading_style);
             rows.push(text_row(heading));
             for line in sub.header.iter().chain(sub.labels.iter()) {
@@ -1317,6 +1364,7 @@ impl Dashboard {
             }
             rows.extend(sub.rows.into_iter().map(|row| Row {
                 keyed: false,
+                window: window.clone(),
                 ..row
             }));
         }
@@ -1436,6 +1484,7 @@ impl Dashboard {
                         heading: true,
                         record: None,
                         icons: Vec::new(),
+                        window: None,
                     });
                     group = Some(value);
                 }
@@ -1468,6 +1517,7 @@ impl Dashboard {
                 heading: false,
                 record: source.clone().map(|source| RowRef { source, index }),
                 icons: self.row_icons(panel, row, data, now, measure),
+                window: None,
             });
         }
         (rows, labels, u16::try_from(need).unwrap_or(u16::MAX))
@@ -1629,6 +1679,7 @@ impl Dashboard {
                     heading: false,
                     record: source.clone().map(|source| RowRef { source, index }),
                     icons: self.row_icons(panel, row, data, now, measure),
+                    window: None,
                 }
             })
             .collect()
@@ -1676,6 +1727,7 @@ impl Dashboard {
                     heading: false,
                     record: None,
                     icons: Vec::new(),
+                    window: None,
                 }
             })
             .collect()
@@ -1736,6 +1788,7 @@ impl Dashboard {
                     heading: false,
                     record: None,
                     icons: Vec::new(),
+                    window: None,
                 }
             })
             .collect()
@@ -1776,6 +1829,7 @@ impl Dashboard {
             heading: false,
             record: None,
             icons: Vec::new(),
+            window: None,
         }]
     }
 
@@ -1817,6 +1871,7 @@ impl Dashboard {
                     heading: false,
                     record: None,
                     icons: Vec::new(),
+                    window: None,
                 });
             }
         }
@@ -1846,6 +1901,7 @@ impl Dashboard {
                     heading: false,
                     record: None,
                     icons: Vec::new(),
+                    window: None,
                 }
             })
             .collect()
@@ -1867,6 +1923,7 @@ impl Dashboard {
                     heading: false,
                     record: None,
                     icons: Vec::new(),
+                    window: None,
                 });
             }
             if line.width() > 0 {
@@ -1882,9 +1939,70 @@ impl Dashboard {
                 heading: false,
                 record: None,
                 icons: Vec::new(),
+                window: None,
             });
         }
         rows
+    }
+
+    fn window_sections<'r>(
+        &mut self,
+        rows: &'r [Row],
+        target: Option<usize>,
+        indent: &str,
+    ) -> Vec<Shown<'r>> {
+        let groups = rows
+            .chunk_by(|a, b| a.window == b.window)
+            .scan(0, |start, group| {
+                let at = *start;
+                *start += group.len();
+                Some((at, group))
+            });
+        groups
+            .flat_map(|(start, group)| {
+                let unfolded =
+                    |rows: &'r [Row]| rows.iter().map(|row| (Cow::Borrowed(row), &[][..]));
+                let Some(window) = group[0].window.clone() else {
+                    return unfolded(group).collect::<Vec<_>>();
+                };
+                let kept = self.scroll.get(&window.id).copied().unwrap_or(0);
+                let index = target
+                    .and_then(|target| target.checked_sub(start))
+                    .filter(|&index| index < group.len());
+                let (offset, show) = if group.len() <= window.cap {
+                    (0, group.len())
+                } else {
+                    let offset = get_section_offset(group.len(), window.cap, kept, index);
+                    (offset, window.cap)
+                };
+                self.scroll.insert(window.id.clone(), offset);
+                let marker = |folded: &'r [Row]| {
+                    let mut line = Line::new();
+                    line.push(
+                        format!("{indent}{}", fill_overflow(&window.overflow, folded.len())),
+                        Theme::dim(),
+                    );
+                    let row = Row {
+                        line,
+                        bound: None,
+                        keyed: false,
+                        heading: true,
+                        record: None,
+                        icons: Vec::new(),
+                        window: Some(window.clone()),
+                    };
+                    (Cow::Owned(row), folded)
+                };
+                let (above, rest) = group.split_at(offset);
+                let (shown, below) = rest.split_at(show);
+                (!above.is_empty())
+                    .then(|| marker(above))
+                    .into_iter()
+                    .chain(unfolded(shown))
+                    .chain((!below.is_empty()).then(|| marker(below)))
+                    .collect()
+            })
+            .collect()
     }
 
     fn draw_panel(
@@ -1923,58 +2041,38 @@ impl Dashboard {
         let indent = "   ";
         let tail = u16::from(footer.is_some()) + built.button_height;
         let room = bottom.saturating_sub(y).saturating_sub(tail);
-        let rows = &built.rows;
+        let first = self.selectable.len();
+        let focus = self.row_focus.and_then(|focus| focus.checked_sub(first));
+        let target = focus
+            .and_then(|n| {
+                built
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.bound.is_some())
+                    .nth(n)
+            })
+            .map(|(index, _)| index);
+        let rows = self.window_sections(&built.rows, target, indent);
         if rows.is_empty() && built.buttons.is_empty() && room > 0 {
             Line::new()
                 .push(format!("{indent}{}", built.empty), Theme::dim())
                 .draw(buf, x, y, w, Style::default());
             y += 1;
         }
-        let fits = rows.len() <= usize::from(room);
-        let lines = usize::from(room);
-        let visible = |offset: usize| {
-            let avail = lines.saturating_sub(usize::from(offset > 0));
-            if offset + avail >= rows.len() {
-                rows.len() - offset
-            } else {
-                avail.saturating_sub(1)
-            }
-        };
-        let first = self.selectable.len();
-        let target = self
-            .row_focus
-            .and_then(|focus| focus.checked_sub(first))
-            .and_then(|n| {
-                rows.iter()
-                    .enumerate()
-                    .filter(|(_, row)| row.bound.is_some())
-                    .nth(n)
-            })
-            .map(|(index, _)| index);
-        let offset = if fits {
-            0
-        } else {
-            let last = (rows.len() + 1).saturating_sub(lines).min(rows.len());
-            let kept = self.scroll.get(&built.id).copied().unwrap_or(0).min(last);
-            match target {
-                Some(index) if index < kept => index,
-                Some(index) => (kept..=last)
-                    .find(|&offset| index < offset + visible(offset))
-                    .unwrap_or(last),
-                None => kept,
-            }
-        };
+        let target = focus.and_then(|n| {
+            rows.iter()
+                .enumerate()
+                .flat_map(|(index, shown)| get_bounds(shown).map(move |_| index))
+                .nth(n)
+        });
+        let kept = self.scroll.get(&built.id).copied().unwrap_or(0);
+        let (offset, show) = get_window(rows.len(), usize::from(room), kept, target);
         self.scroll.insert(built.id.clone(), offset);
-        let show = if fits { rows.len() } else { visible(offset) };
-        let marker = |hidden: usize| {
-            format!(
-                "{indent}{}",
-                built.overflow.replace("{hidden}", &hidden.to_string())
-            )
-        };
+        let marker = |hidden: usize| format!("{indent}{}", fill_overflow(&built.overflow, hidden));
         let focused = target
             .and_then(|index| rows.get(index))
-            .and_then(|row| row.record.as_ref());
+            .and_then(|(row, _)| row.record.as_ref());
         if offset > 0 && y < bottom.saturating_sub(tail) {
             Line::new()
                 .push(marker(offset), Theme::dim())
@@ -1982,8 +2080,10 @@ impl Dashboard {
             y += 1;
         }
         self.selectable
-            .extend(rows[..offset].iter().filter_map(|row| row.bound.clone()));
-        for row in rows.iter().skip(offset).take(show) {
+            .extend(rows[..offset].iter().flat_map(get_bounds).cloned());
+        for (row, folded) in rows.iter().skip(offset).take(show) {
+            self.selectable
+                .extend(folded.iter().filter_map(|row| row.bound.clone()));
             let mut line = Line::new();
             let letter = Self::key_letter(&built.row_keys);
             if built.number || letter.is_some() {
@@ -2108,12 +2208,9 @@ impl Dashboard {
             }
             y += 1;
         }
-        self.selectable.extend(
-            rows[offset + show..]
-                .iter()
-                .filter_map(|row| row.bound.clone()),
-        );
-        if !fits && offset + show < rows.len() && y < bottom.saturating_sub(tail) {
+        self.selectable
+            .extend(rows[offset + show..].iter().flat_map(get_bounds).cloned());
+        if offset + show < rows.len() && y < bottom.saturating_sub(tail) {
             Line::new()
                 .push(marker(rows.len() - offset - show), Theme::dim())
                 .draw(buf, x, y, w, Style::default());
@@ -2668,6 +2765,60 @@ impl Dashboard {
 
 pub(crate) fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
     at.is_some_and(|(x, y)| x >= area.x && x < area.right() && y >= area.y && y < area.bottom())
+}
+
+type Shown<'r> = (Cow<'r, Row>, &'r [Row]);
+
+fn get_bounds<'r>((row, folded): &'r Shown<'_>) -> impl Iterator<Item = &'r Bound> {
+    folded
+        .iter()
+        .chain([row.as_ref()])
+        .filter_map(|row| row.bound.as_ref())
+}
+
+fn get_window(len: usize, lines: usize, kept: usize, target: Option<usize>) -> (usize, usize) {
+    let visible = |offset: usize| {
+        let avail = lines.saturating_sub(usize::from(offset > 0));
+        if offset + avail >= len {
+            len - offset
+        } else {
+            avail.saturating_sub(1)
+        }
+    };
+    if len <= lines {
+        return (0, len);
+    }
+    let last = (len + 1).saturating_sub(lines).min(len);
+    let kept = kept.min(last);
+    let offset = match target {
+        Some(index) if index < kept => index,
+        Some(index) => (kept..=last)
+            .find(|&offset| index < offset + visible(offset))
+            .unwrap_or(last),
+        None => kept,
+    };
+    (offset, visible(offset))
+}
+
+fn get_section_offset(len: usize, cap: usize, kept: usize, target: Option<usize>) -> usize {
+    let kept = kept.min(len - cap);
+    match target {
+        Some(index) if index < kept => index,
+        Some(index) if index >= kept + cap => index + 1 - cap,
+        _ => kept,
+    }
+}
+
+fn fill_overflow(template: &str, hidden: usize) -> String {
+    template.replace("{hidden}", &hidden.to_string())
+}
+
+fn is_fuzzy_match(text: &str, filter: &str) -> bool {
+    let mut chars = text.chars().flat_map(char::to_lowercase);
+    filter
+        .chars()
+        .flat_map(char::to_lowercase)
+        .all(|wanted| chars.any(|c| c == wanted))
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {

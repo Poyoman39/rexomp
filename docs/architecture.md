@@ -2137,8 +2137,9 @@ widget = "table"                              # table | list | kv | meter | spar
 source = "builtin:rexomp_tabs.active"         # builtin:<id> | plugin:<plugin>/<id> | command:<id>
 params = {}                                   # passed to the source
 filter = "status == 'active'"                 # optional row filter (same expression language)
+keep = "state != null"                        # rows always shown: the `/` fuzzy filter and a section's row cap skip them
 sort = [{ field = "created_at", order = "asc" }]
-height = { min = 2, max = "rows", priority = 1 }   # height budget: priority decides who shrinks first
+height = { min = 2, max = "rows", priority = 1 }   # height budget: priority decides who shrinks first; in a section, max = N caps its rows (… N more, scrolled by the selection)
 number_rows = true                            # global 1–9 numbering across panels, in layout order
 empty = "none"
 hide_when = "empty" | "source_missing" | "never"

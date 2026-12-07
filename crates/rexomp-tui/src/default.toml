@@ -264,11 +264,13 @@ empty = " Working tree clean"
 row_action = { action = "open_editor", target = "{file}", when = "file != null" }
 
 [panels.work_tasks]
-title = "Tasks{filter| · /{filter}}"
+title = "Tasks{filter| · /{filter}| · / search}"
 icon = "\U000F040D"
 widget = "list"
 source = "builtin:rexomp_tab.tasks"
 filterable = true
+keep = "state != null"
+height = { max = 10 }
 line = " ▸ {label}{status|  {status}}"
 style = { by = "state", map = { running = "yellow", success = "green", failed = "red" } }
 empty = "{filter| No task matches| No tasks: add [worktree.tasks] to the Rexomp config}"
