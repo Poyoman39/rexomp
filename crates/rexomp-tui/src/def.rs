@@ -352,6 +352,9 @@ pub struct Panel {
     /// `/` types a filter over the rows; `{filter}` in templates.
     #[serde(default)]
     pub filterable: bool,
+    /// Rows where this expression holds skip the `/` filter and a section's row cap.
+    #[serde(default)]
+    pub keep: Option<String>,
     /// `buttons`: one more button per row of a source.
     #[serde(default)]
     pub button_items: Option<ButtonItems>,
@@ -986,7 +989,7 @@ impl Definitions {
                     bad(&items.action, message);
                 }
             }
-            for (name, text) in [("filter", &panel.filter), ("hide_when", &None)] {
+            for (name, text) in [("filter", &panel.filter), ("keep", &panel.keep)] {
                 if let Some(text) = text
                     && let Err(e) = Expr::parse(text)
                 {
@@ -1539,7 +1542,7 @@ root = { col = ["active", "mine"] }
         );
         let errors = Definitions::load(&[default(), broken]).unwrap_err();
         let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_icons`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
+        assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `keep`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_icons`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
         assert!(
             text.iter()
                 .any(|e| e.starts_with("dashboard.toml:3: panels.prs: unknown widget \"tabel\"")),

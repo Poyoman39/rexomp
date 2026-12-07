@@ -371,7 +371,7 @@ fn the_work_pane_reproduces_rexomp_0x() {
             "\u{f0cb6} In progress",
             " Working tree clean",
             "",
-            "\u{f040d} Tasks",
+            "\u{f040d} Tasks · / search",
             " ▸ dev",
         ],
         "{screen}"
@@ -437,6 +437,71 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
     let screen = render(&mut dash, 80, 30);
     assert!(screen.contains(" ▸ test"), "{screen}");
     assert_eq!(dash.key("q"), Some(Request::Quit));
+}
+
+#[test]
+fn the_tasks_filter_matches_in_order_and_keeps_the_running_tasks() {
+    let mut dash = work_pane();
+    dash.set_data(
+        "builtin:rexomp_tab.tasks",
+        records(json!([
+            {"label": "build", "command": "make", "state": "running", "status": "running"},
+            {"label": "check:vitest:all", "command": "vitest"},
+            {"label": "lint", "command": "eslint"},
+        ])),
+    );
+    dash.key("/");
+    for c in ["c", "v", "a"] {
+        dash.key(c);
+    }
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Tasks · /cva"), "{screen}");
+    assert!(screen.contains(" ▸ check:vitest:all"), "{screen}");
+    assert!(screen.contains(" ▸ build  running"), "{screen}");
+    assert!(!screen.contains(" ▸ lint"), "{screen}");
+}
+
+#[test]
+fn the_tasks_section_shows_ten_rows_and_the_selection_scrolls_to_the_others() {
+    let mut dash = work_pane();
+    let tasks = |count: usize| {
+        records(Value::Array(
+            (1..=count)
+                .map(|n| json!({"label": format!("task{n:02}"), "command": "true"}))
+                .collect(),
+        ))
+    };
+    dash.set_data("builtin:rexomp_tab.tasks", tasks(11));
+    let screen = render(&mut dash, 80, 50);
+    let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    let tenth = lines.iter().position(|l| *l == " ▸ task10").unwrap();
+    assert_eq!(lines[tenth + 1], "   … 1 more", "{screen}");
+    dash.set_data("builtin:rexomp_tab.tasks", tasks(12));
+    let screen = render(&mut dash, 80, 50);
+    let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    let tenth = lines.iter().position(|l| *l == " ▸ task10").unwrap();
+    assert_eq!(lines[tenth + 1], "   … 2 more", "{screen}");
+    assert!(!screen.contains("task11"), "{screen}");
+    dash.key("Tab");
+    render(&mut dash, 80, 50);
+    for _ in 0..10 {
+        dash.key("Down");
+    }
+    let screen = render(&mut dash, 80, 50);
+    let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    let second = lines.iter().position(|l| *l == " ▸ task02").unwrap();
+    let shown: Vec<String> = (2..=11).map(|n| format!(" ▸ task{n:02}")).collect();
+    assert_eq!(lines[second - 1], "   … 1 more", "{screen}");
+    assert_eq!(lines[second..second + 10], shown, "{screen}");
+    assert_eq!(lines[second + 10], "   … 1 more", "{screen}");
+    assert_eq!(
+        dash.key("Enter"),
+        Some(Request::Run {
+            argv: ["sh", "-c", "true"].map(String::from).to_vec(),
+            pane: true,
+            label: Some("task11".to_owned()),
+        })
+    );
 }
 
 #[test]

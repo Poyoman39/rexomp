@@ -1128,7 +1128,7 @@ row_icons = [{{ key, kind, action, target, text, command, pane, confirm, when }}
 keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
 overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
-filterable = true (`/` filters rows; `{{filter}}`), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \
+filterable = true (`/` fuzzy-filters rows; `{{filter}}`), keep = <expr> (rows always shown, past the `/` filter and a section's height.max row cap), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \
 (label, kind, when and enabled are templates over the panel's source; row = true: the button acts on the focused row, its templates and \
 when see that row's fields, a false `when` hides it (two buttons may share a key with exclusive `when`s), and it is inactive while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
 start, rebase, finish, close, review, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
@@ -1136,7 +1136,7 @@ Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|
 parts = [{{ text = \"<template over the row>\", style }}] (one cell of differently styled parts, e.g. \"{{task|· }}\" then \"{{task}}\") }}]\n  \
 list: line = \"<template per item>\", style\n  kv: items {{key, value, format?}} or meta\n  meter: items {{label, pct, resets_at?, text?}}\n  \
 sparkline: field, window\n  text: source text (markdown: # headings, - lists, `code`)\n  log: items {{line}}, window, highlight\n  badges: items {{label}}, style\n  buttons: buttons only (ui.button_style draws them)\n  \
-sections: sections = [panel ids] drawn one under the other inside this panel, each under its icon and title, styled by that panel's title_style (the Work pane)\n\n\
+sections: sections = [panel ids] drawn one under the other inside this panel, each under its icon and title, styled by that panel's title_style (the Work pane); a section's height.max = N caps its rows, the rest behind … N more, reached by the selection\n\n\
 Templates: {{path}}, {{path|format}}, {{flag|text if set}}, {{flag|then|else}}, {{meta.x}}, {{source:<id>|count}}, {{source:<id>/meta.x}}, {{project}}, {{now|time}}, \
 {{fetched_at|ago}}, {{stale| · stale}}, {{refreshing|…}}.\nFormats: {formats}, trunc:N, join:SEP, \"#{{}}\" patterns.\nStyles: {styles}; \
 style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}; \
@@ -2899,7 +2899,7 @@ impl DashHost {
                 .to_owned()
         };
         let own: Vec<String> = tasks.list.iter().map(name).collect();
-        let items = imported
+        let (ran, idle): (Vec<Value>, Vec<Value>) = imported
             .into_iter()
             .filter(|t| !own.contains(&name(t)))
             .chain(tasks.list.iter().cloned())
@@ -2925,8 +2925,8 @@ impl DashHost {
                     "term": term.map(|t| t.path().display().to_string()),
                 })
             })
-            .collect();
-        Ok(Self::records(items))
+            .partition(|task| !task["state"].is_null());
+        Ok(Self::records(ran.into_iter().chain(idle).collect()))
     }
 
     /// Image paths in the agent's last report (`write agent://…`), as rexomp 0.x lists them.
