@@ -237,12 +237,21 @@ export interface InboxMessage {
 }
 
 /** The text an agent receives; recovery finds `REXOMP-PING <id>` in its transcript (§6.4). In a
- * rexompTab's inbox (`tab`), the sender is named: its parent (`from = parent:<slug>`) or a child. */
+ * rexompTab's inbox (`tab`), the sender is named: its parent (`from = parent:<slug>`) or a child.
+ * In the masters', an ask agent (`from = ask` or `ask:<id>`) is named with its request file. */
 export function pingText(message: InboxMessage, memory: string, tab = false): string {
 	const target = message.ref && (/^[a-z]+:\/\//.test(message.ref) ? message.ref : join(memory, message.ref));
 	const ref = target ? ` (${target})` : "";
 	const parent = message.from.startsWith("parent:") ? message.from.slice("parent:".length) : undefined;
-	const sender = !tab ? "" : parent ? ` from your parent tab ${parent}` : ` from your child tab ${message.from}`;
+	const ask = message.from === "ask" ? "" : message.from.startsWith("ask:") ? message.from.slice("ask:".length) : undefined;
+	const request = ask ? ` ${ask} (its request: ${join(dirname(memory), "asks", `${ask}.md`)})` : "";
+	const sender = tab
+		? parent
+			? ` from your parent tab ${parent}`
+			: ` from your child tab ${message.from}`
+		: ask === undefined
+			? ""
+			: ` from ask${request}`;
 	return `REXOMP-PING ${message.id} ${message.kind}${sender}: ${message.text}${ref}`;
 }
 

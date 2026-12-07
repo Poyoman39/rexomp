@@ -160,6 +160,14 @@ describe("pings and index", () => {
 		);
 		expect(pingText(report, "/m")).toBe("REXOMP-PING 01R report: PR merged");
 	});
+	test("in the masters' inbox, an ask agent's report names the ask and its request file", () => {
+		expect(pingText({ id: "01A", kind: "report", from: "ask:01X", text: "spawn it" }, "/s/memory")).toBe(
+			"REXOMP-PING 01A report from ask 01X (its request: /s/asks/01X.md): spawn it",
+		);
+		expect(pingText({ id: "01B", kind: "report", from: "ask", text: "spawn it" }, "/s/memory")).toBe(
+			"REXOMP-PING 01B report from ask: spawn it",
+		);
+	});
 	test("the index is capped on a line boundary", () => {
 		const index = Array.from({ length: 100 }, (_, i) => `- line ${i} ${"x".repeat(30)}`).join("\n");
 		const capped = capIndex(index, 200);
