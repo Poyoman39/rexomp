@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
@@ -54,6 +54,7 @@ pub enum Request {
     OpenEditor(String),
     /// Ends the band (`q` in the Work pane, as in rexomp 0.x).
     Quit,
+    ToggleFilter(String),
     /// `plugin:<plugin>/<action>`, on the row it was bound to.
     Plugin {
         action: String,
@@ -238,6 +239,7 @@ pub struct Dashboard {
     menus: Vec<(String, Dropdown)>,
     /// Expression texts parsed once: layout rules, filters, `when` and `enabled`.
     exprs: RefCell<HashMap<String, Option<Arc<Expr>>>>,
+    filters_off: HashSet<String>,
 }
 
 impl Dashboard {
@@ -273,6 +275,7 @@ impl Dashboard {
             dropdown: None,
             menus: Vec::new(),
             exprs: RefCell::default(),
+            filters_off: HashSet::new(),
         }
     }
 
@@ -947,7 +950,12 @@ impl Dashboard {
         let empty_data = SourceData::default();
         let source = data.unwrap_or(&empty_data);
         let mut records: Vec<(usize, &Record)> = source.items.iter().enumerate().collect();
-        if let Some(filter) = panel.filter.as_deref().and_then(|f| self.expr(f)) {
+        if let Some(filter) = panel
+            .filter
+            .as_deref()
+            .filter(|_| !self.filters_off.contains(id))
+            .and_then(|f| self.expr(f))
+        {
             records.retain(|(_, row)| filter.eval(&RowScope { row, now }).truthy());
         }
         for key in panel.sort.iter().rev() {
@@ -1220,6 +1228,7 @@ impl Dashboard {
             "edit_dashboard" => Request::EditDashboard,
             "open_editor" => Request::OpenEditor(fill(&spec.target)),
             "quit" => Request::Quit,
+            "toggle_filter" => Request::ToggleFilter(fill(&spec.target)),
             "dropdown" | "none" => return None,
             other => Request::Plugin {
                 action: other.to_owned(),
@@ -2366,7 +2375,7 @@ impl Dashboard {
         }
         if let Some(confirm) = self.confirm.take() {
             return match key {
-                "y" | "Y" => Some(confirm.bound.request),
+                "y" | "Y" => self.apply_local(confirm.bound.request),
                 "n" | "N" | "Esc" | "Enter" => None,
                 _ => {
                     self.confirm = Some(confirm);
@@ -2516,7 +2525,10 @@ impl Dashboard {
         if self.confirm.is_some() {
             let [yes, no] = self.choices;
             if covers(yes, Some((x, y))) {
-                return self.confirm.take().map(|confirm| confirm.bound.request);
+                return self
+                    .confirm
+                    .take()
+                    .and_then(|confirm| self.apply_local(confirm.bound.request));
             }
             if covers(no, Some((x, y))) {
                 self.confirm = None;
@@ -2591,8 +2603,18 @@ impl Dashboard {
                 self.confirm = Some(Confirm { question, bound });
                 None
             }
-            None => Some(bound.request),
+            None => self.apply_local(bound.request),
         }
+    }
+
+    fn apply_local(&mut self, request: Request) -> Option<Request> {
+        let Request::ToggleFilter(id) = request else {
+            return Some(request);
+        };
+        if !self.filters_off.remove(&id) {
+            self.filters_off.insert(id);
+        }
+        None
     }
 
     fn follow(&mut self, step: Step) -> Option<Request> {

@@ -3103,7 +3103,7 @@ impl Host for DashHost {
                     .and_then(Value::as_str)
                     .map(str::to_owned))
             }
-            Request::Refresh(_) => Ok(None),
+            Request::Refresh(_) | Request::ToggleFilter(_) => Ok(None),
         }
     }
 

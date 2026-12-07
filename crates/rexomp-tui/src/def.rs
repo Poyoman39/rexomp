@@ -56,7 +56,7 @@ pub const WIDGETS: [&str; 10] = [
     "sections",
 ];
 
-pub const ACTIONS: [&str; 13] = [
+pub const ACTIONS: [&str; 14] = [
     "refresh",
     "jump",
     "open_url",
@@ -69,6 +69,7 @@ pub const ACTIONS: [&str; 13] = [
     "quit",
     "plugin",
     "dropdown",
+    "toggle_filter",
     "none",
 ];
 
@@ -981,7 +982,7 @@ impl Definitions {
                 {
                     bad(filter, format!("filter: {e}"));
                 }
-                if let Err(message) = Self::action_ok(&items.spec()) {
+                if let Err(message) = Self::action_ok(def, &items.spec()) {
                     bad(&items.action, message);
                 }
             }
@@ -1117,7 +1118,7 @@ impl Definitions {
                 .chain(buttons.iter())
                 .chain(icons.iter());
             for action in actions {
-                if let Err(message) = Self::action_ok(action) {
+                if let Err(message) = Self::action_ok(def, action) {
                     bad(&action.action, message);
                 }
             }
@@ -1178,7 +1179,7 @@ impl Definitions {
                 }
             }
             for (key, action) in &view.keys {
-                if let Err(message) = Self::action_ok(action) {
+                if let Err(message) = Self::action_ok(def, action) {
                     out.push((
                         "views",
                         name.clone(),
@@ -1340,7 +1341,7 @@ impl Definitions {
         }
     }
 
-    fn action_ok(action: &ActionSpec) -> Result<(), String> {
+    fn action_ok(def: &Definition, action: &ActionSpec) -> Result<(), String> {
         let name = action.action.split(':').next().unwrap_or_default();
         if name == "plugin" && !action.action.contains('/') {
             return Err(format!(
@@ -1357,6 +1358,12 @@ impl Definitions {
         }
         if name == "run" && action.command.is_empty() {
             return Err("action run needs a command".to_owned());
+        }
+        if name == "toggle_filter" {
+            let target = action.target.as_deref().unwrap_or_default();
+            if !def.panels.contains_key(target) {
+                return Err(format!("toggle_filter target \"{target}\" is not a panel"));
+            }
         }
         for text in action
             .target
@@ -1584,6 +1591,25 @@ root = { col = ["active", "mine"] }
         assert!(
             text.iter()
                 .any(|e| e.contains("source is only for action dropdown, not \"quit\"")),
+            "{text:#?}"
+        );
+    }
+
+    #[test]
+    fn a_toggle_filter_action_targets_an_existing_panel() {
+        let buttons = layer(
+            "dashboard.toml",
+            "[panels.b]\nwidget = \"buttons\"\nbuttons = [\n  { key = \"h\", label = \"H\", action = \"toggle_filter\", target = \"active\" },\n  { key = \"n\", label = \"N\", action = \"toggle_filter\", target = \"nope\" },\n]\n",
+        );
+        let errors = Definitions::load(&[default(), buttons]).unwrap_err();
+        let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        let targets: Vec<&String> = text
+            .iter()
+            .filter(|e| e.contains("toggle_filter target"))
+            .collect();
+        assert!(
+            targets.len() == 1
+                && targets[0].ends_with("toggle_filter target \"nope\" is not a panel"),
             "{text:#?}"
         );
     }

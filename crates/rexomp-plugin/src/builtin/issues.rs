@@ -32,6 +32,7 @@ struct NotionSource {
     database: String,
     filter: Value,
     fields: Vec<String>,
+    hide: Vec<String>,
 }
 
 pub struct Issues {
@@ -61,6 +62,12 @@ impl Issues {
                             .into_iter()
                             .flatten()
                             .filter_map(|name| name.as_str().map(str::to_owned))
+                            .collect(),
+                        hide: table["hide"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|value| value.as_str().map(str::to_owned))
                             .collect(),
                     },
                 ))
@@ -135,7 +142,7 @@ impl Issues {
         let pages: &[Value] = response["results"].as_array().map_or(&[], Vec::as_slice);
         let items: Vec<Value> = pages
             .iter()
-            .map(|page| to_notion_record(page, &source.fields, now))
+            .map(|page| to_notion_record(page, &source.fields, &source.hide, now))
             .collect();
         let unknown: Vec<&String> = source
             .fields
@@ -297,7 +304,7 @@ fn to_off() -> Value {
     json!({ "shape": "records", "items": [], "meta": { "off": true } })
 }
 
-fn to_notion_record(page: &Value, fields: &[String], now: Timestamp) -> Value {
+fn to_notion_record(page: &Value, fields: &[String], hide: &[String], now: Timestamp) -> Value {
     let properties: Vec<&Value> = page["properties"]
         .as_object()
         .into_iter()
@@ -329,15 +336,25 @@ fn to_notion_record(page: &Value, fields: &[String], now: Timestamp) -> Value {
         "ref": reference,
         "days": to_days(&page["created_time"], now),
     }));
+    let values: Vec<(String, Value)> = fields
+        .iter()
+        .map(|name| {
+            (
+                name.to_lowercase(),
+                get_option_name(&page["properties"][name]),
+            )
+        })
+        .collect();
+    let hidden = values.iter().any(|(_, value)| {
+        value
+            .as_str()
+            .is_some_and(|name| hide.iter().any(|h| h == name))
+    });
     match record {
         Value::Object(base) => Value::Object(
             base.into_iter()
-                .chain(fields.iter().map(|name| {
-                    (
-                        name.to_lowercase(),
-                        get_option_name(&page["properties"][name]),
-                    )
-                }))
+                .chain(values)
+                .chain(hidden.then(|| ("hidden".to_owned(), json!(true))))
                 .collect(),
         ),
         other => other,
@@ -516,6 +533,29 @@ mod tests {
             ])
         );
         assert_eq!(value["meta"]["unknown_fields"], json!(["Nope"]));
+    }
+
+    #[test]
+    fn rows_with_an_exact_hidden_value_are_marked_hidden() {
+        let issues = build_issues(json!({ "notion": {
+            "stories": { "database": "db1", "fields": ["Lifecycle"], "hide": ["🥊 Backlog"] },
+        } }));
+        let runner = scripted(|_| {
+            json!({ "object": "list", "results": [
+                { "url": "https://notion.so/a", "properties": {
+                    "Lifecycle": { "type": "select", "select": { "name": "🥊 Backlog" } },
+                } },
+                { "url": "https://notion.so/b", "properties": {
+                    "Lifecycle": { "type": "select", "select": { "name": "Backlog" } },
+                } },
+            ] })
+            .to_string()
+        });
+        let value = issues
+            .fetch_notion(&runner, "stories", Some("t"), get_now())
+            .unwrap();
+        assert_eq!(value["items"][0]["hidden"], json!(true));
+        assert!(value["items"][1].get("hidden").is_none());
     }
 
     #[test]
