@@ -1011,12 +1011,12 @@ fn the_pointer_changes_only_when_the_mouse_enters_or_leaves_a_target() {
 }
 
 #[test]
-fn the_work_pane_buttons_wrap_justified_to_the_pane_width_and_hit_where_they_are_drawn() {
+fn the_work_pane_buttons_wrap_left_aligned_and_hit_where_they_are_drawn() {
     let mut dash = work_pane();
     let screen = render(&mut dash, 80, 30);
     let lines: Vec<&str> = screen.lines().collect();
     assert!(
-        lines[2].starts_with(" ▗") && lines[2].ends_with('▖') && text::width(lines[2]) == 78,
+        lines[2].starts_with(" ▗") && text::width(lines[2].trim_end()) < 78,
         "{screen}"
     );
     assert!(

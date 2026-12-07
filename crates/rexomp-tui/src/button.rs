@@ -2,8 +2,6 @@
 //! `outline` draw as Johan's rexomp 0.x buttons (`src/button.rs`); `left-bar` is a rounded outline
 //! with a colored left bar. Every design is 3 rows tall, and the whole drawn box is the mouse hit-box.
 
-use std::iter;
-
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -164,18 +162,14 @@ pub fn get_bar_area(area: Rect) -> Rect {
 }
 
 /// Buttons flow left to right with one blank column between them, wrapping to new rows; every
-/// row but the last widens its gaps evenly to fill the width, the last keeps the gap of the row
-/// above when it fits. `None` for one that does not fit in `area`.
+/// row is left-aligned. `None` for one that does not fit in `area`.
 pub fn place(area: Rect, widths: &[u16]) -> Vec<Option<Rect>> {
-    let lines = get_lines(area.width, widths);
-    let gaps = get_gaps(area.width, widths, &lines);
-    lines
+    get_lines(area.width, widths)
         .iter()
         .zip(widths)
         .scan((0u16, 0u16), |(current, x), (&line, &w)| {
             let left = if line == *current { *x } else { 0 };
-            let gap = gaps[usize::from(line)];
-            (*current, *x) = (line, left.saturating_add(w).saturating_add(gap));
+            (*current, *x) = (line, left.saturating_add(w).saturating_add(1));
             Some(Rect::new(
                 area.x.saturating_add(left),
                 area.y.saturating_add(line.saturating_mul(HEIGHT)),
@@ -202,47 +196,6 @@ fn get_lines(width: u16, widths: &[u16]) -> Vec<u16> {
             Some(*line)
         })
         .collect()
-}
-
-fn get_gaps(width: u16, widths: &[u16], lines: &[u16]) -> Vec<u16> {
-    let last = lines.last().copied().unwrap_or(0);
-    let justified: Vec<u16> = (0..last)
-        .map(|line| get_justified_gap(width, &get_line_widths(widths, lines, line)))
-        .collect();
-    let above = justified.last().copied().unwrap_or(1);
-    let last_fits = get_line_width(&get_line_widths(widths, lines, last), above) <= width;
-    justified
-        .into_iter()
-        .chain(iter::once(if last_fits { above } else { 1 }))
-        .collect()
-}
-
-fn get_line_widths(widths: &[u16], lines: &[u16], line: u16) -> Vec<u16> {
-    widths
-        .iter()
-        .zip(lines)
-        .filter(|(_, at)| **at == line)
-        .map(|(w, _)| *w)
-        .collect()
-}
-
-fn get_gap_count(widths: &[u16]) -> u16 {
-    u16::try_from(widths.len().saturating_sub(1)).unwrap_or(u16::MAX)
-}
-
-fn get_line_width(widths: &[u16], gap: u16) -> u16 {
-    widths
-        .iter()
-        .fold(gap.saturating_mul(get_gap_count(widths)), |sum, w| {
-            sum.saturating_add(*w)
-        })
-}
-
-fn get_justified_gap(width: u16, widths: &[u16]) -> u16 {
-    width
-        .saturating_sub(get_line_width(widths, 1))
-        .checked_div(get_gap_count(widths))
-        .map_or(1, |extra| extra.saturating_add(1))
 }
 
 /// The rows a bar of these widths reserves at this width, its margins included.
