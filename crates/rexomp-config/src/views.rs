@@ -26,6 +26,12 @@ pub struct User {
     pub language: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrap {
+    pub delivery: String,
+    pub instructions: String,
+}
+
 /// omp model roles, used only when the role exists in omp.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Models {
@@ -102,6 +108,13 @@ impl Config {
         User {
             name: self.string(&["user", "name"]),
             language: self.string(&["user", "language"]),
+        }
+    }
+
+    pub fn wrap(&self) -> Wrap {
+        Wrap {
+            delivery: self.string(&["wrap", "delivery"]),
+            instructions: self.string(&["wrap", "instructions"]),
         }
     }
 

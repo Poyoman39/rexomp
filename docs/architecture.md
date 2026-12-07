@@ -620,7 +620,7 @@ A rexompTab spawned by the master can split its work into child rexompTabs, typi
 
 `rexomp wrap --result success|cancelled|error [--slug S]`
 
-- Run by the rexompTab, following `skill://rx-cli/wrap.md` (`omp-extension/skills/rx-cli/wrap.md`): from `/rx-wrap`, or on its own when the work has landed and the brief or the user asks for it, or when the user cancels the work. `--slug` lets it run from the main checkout to finish an interrupted wrap.
+- Run by the rexompTab, following `skill://rx-cli/wrap.md` (`omp-extension/skills/rx-cli/wrap.md`): from `/rx-wrap`, or on its own when the work has landed as `wrap.delivery` says (unless the brief says otherwise), or when the user cancels the work. `--slug` lets it run from the main checkout to finish an interrupted wrap.
 - A parent's wrap cascades to its active children: checks on the whole batch first, then the children, then the parent (§7.7). A refusal prints one `<slug>: <reason>` line per problem and exits with the highest code among them.
 - Exit codes:
   - 0: wrapped;
@@ -1136,6 +1136,10 @@ subagent_layout = "auto"        # column | top (a strip above the agent pane) | 
 [inbox]
 on_open = "hold"                # pings waiting when a master opens join its context, no turn; "deliver" starts one
 
+[wrap]
+delivery = "pr"                 # pr: open a PR, wrap once merged | trunk: merge into main with --no-ff, push, wrap
+instructions = ""               # free text added to the rexompTab's delivery rule
+
 [rexomp_tab]
 respawn_note = "silent"         # a reopened rexompTab resumes with no first message; "message" sends the note
 
@@ -1428,7 +1432,7 @@ The extension finds the binary through `REXOMP_BIN` and the socket through `REXO
 
 - The extension returns without doing anything unless `REXOMP_ROLE`, `REXOMP_STATE` and `REX_BLOCK` are set (Spec §5.2).
 - Prompts: embedded `prompts/{master,rexomp_tab,ask,dashboard}.md` are rendered by the launcher and passed as `--append-system-prompt <file>`. The ask and dashboard roles also get `--config <pkg>/ask.yml` (`tools.approvalMode: yolo`).
-- `rexomp_tab.md` also gets `{{parent}}` (the parent's slug, `none` without one), `{{brief}}` and `{{summary}}` (the tab's brief and summary paths, nested under the parent for a child, §7.7).
+- `rexomp_tab.md` also gets `{{parent}}` (the parent's slug, `none` without one), `{{brief}}` and `{{summary}}` (the tab's brief and summary paths, nested under the parent for a child, §7.7). Its `{{delivery}}` is the delivery rule of `wrap.delivery` (`pr` or `trunk`) followed by `wrap.instructions`.
 - Prompt overrides (P11): a file `$XDG_CONFIG_HOME/rexomp/prompts/<role>.md` replaces the embedded one, and `<role>.append.md` is appended to it. They are rendered with the same variables, need no rebuild, and are read at each launch.
 
 ### 14.3 Hooks and what they send

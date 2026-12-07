@@ -25,7 +25,7 @@ pub use render::{render, render_defaults};
 pub use schema::{COLOR_THEMES, Choice, Diagnostic, KeyInfo, PANEL_COLORS, Severity, keys};
 pub use setup::SetupProgress;
 pub use tree::{Layer, Node, Origin, Tree, Value, get};
-pub use views::{Config, Location, Models, Placement, Timeouts, User, Zed};
+pub use views::{Config, Location, Models, Placement, Timeouts, User, Wrap, Zed};
 
 #[cfg(test)]
 mod tests;
