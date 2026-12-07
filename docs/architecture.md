@@ -227,6 +227,7 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 | `REXOMP_SLUG` | rexompTab slug | `ECLIPS_SLUG` |
 | `REXOMP_MASTER_BLOCK` | Master anchor of the setup pane (`/rx-config`); its subagents and services open there | `ECLIPS_MASTER_BLOCK` |
 | `REXOMP_PARENT` | The parent's slug, child rexompTabs only (§7.7); read by the memory guard | — |
+| `REXOMP_ASK` | The ask agent's request id, the stem of its request file `asks/<id>.md`; `rexomp report` sends as `ask:<id>` (§7.7) | — |
 | `REXOMP_ANCHOR_BLOCK` | Layout anchor override | `ECLIPS_ANCHOR_BLOCK` |
 | `REXOMP_ROOT_PATH`, `REXOMP_WORKTREE_PATH` | Paths given to scripts and the ask guard | same |
 | `REXOMP_UPGRADE_TAB` | Set in the template-upgrade dashboard agent's tab: a successful `dashboard apply` with every template upgraded closes that tab (§18.6) | — |
@@ -578,8 +579,14 @@ A rexompTab spawned by the master can split its work into child rexompTabs, typi
   - its wrap ping (`kind: "wrap"`, `ref = summaries/<parent>/<child>.md`);
   - `rexomp report "<text>"` (`kind: "report"`, `from` = the child's slug): PR opened or merged, blocked or a question, plan change.
 - `rexomp tell <child> "<text>"` posts to the child's inbox (`kind: "tell"`, `from = "parent:<slug>"`), shown as coming from the parent. Only the child's parent may run it; it needs no approval.
-- Both run from an active rexompTab's pane. Refused with exit 1: a report from a tab without a parent; a tell from a tab that is not the child's parent, to an unknown or wrapped child; empty text.
+- From a tab, both run in an active rexompTab's pane. Refused with exit 1: a report from a tab without a parent, or from any role but `rexomp_tab` and `ask` (`report runs in a child rexompTab (to its parent) or an ask agent (to the master)`); a tell from a tab that is not the child's parent, to an unknown or wrapped child; empty text.
 - The master sees the children (`rexomp ls`, dashboard) but receives nothing from them. Only the parent's wrap pings the master.
+
+**Ask agents report to the master**
+
+- `rexomp report "<text>"` from an ask agent (`REXOMP_ROLE=ask`) posts to the masters' inbox (`kind: "report"`, `from = "ask:<id>"` with `<id>` from `REXOMP_ASK`, or `from = "ask"` for an ask started without it) and prints `reported to the master`. It waits there until a master delivers it, like any master ping. The ask prompt uses it when the user wants the master to act (for example spawn the change), with a self-contained message, never omp peer messaging.
+- The master's ping names the ask and its request: `REXOMP-PING <id> report from ask <ask-id> (its request: <state>/asks/<ask-id>.md): <text>` (`from ask` alone without an id). The master acts on it like a user request.
+- One-way: there is no reply route. An ask has no record in rexomp's state and its extension delivers no inbox, so a `tell` to it would need a new inbox, delivery and cleanup for agents that can close at any time; the result of the hand-off (a spawned rexompTab, the master's answer) is already visible to the user.
 
 **Cascade wrap** (§8): wrapping a parent wraps its active children in the same run.
 
@@ -696,9 +703,9 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp init-wait` | §7.5 | Event-driven |
 | `rexomp rename [--type] [--title]` | rexompTab only: `rex window rename` (effect), then queue the new type and title | — |
 | `rexomp ls` | `SLUG NAME BRANCH STATUS PANE PR WORKTREE` from the overlay registry (state + pending intents), Rex liveness from the core view (core down: one `block ls`) and cached PR. Children are listed under their parent, slug indented by two spaces (§7.7) | Never calls gh synchronously |
-| `rexomp report "<text>"` | Child rexompTab only: post `kind: "report"` to its parent's inbox (§7.7). Exit 1 from a tab without a parent or with empty text | new |
+| `rexomp report "<text>"` | To whoever is above: from a child rexompTab, post `kind: "report"` to its parent's inbox; from an ask agent, to the masters' inbox as `ask:<id>` (§7.7). Exit 1 from a tab without a parent, any other role, or with empty text | new |
 | `rexomp tell <child> "<text>"` | The child's parent only: post `kind: "tell"` to the child's inbox (§7.7). Exit 1 when the caller is not its parent, the child is unknown or wrapped, or the text is empty | new |
-| `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<ts>-<pid>.md`; open a new Rex tab at the end of the master's session, focused, labelled `Ask: <first 39 characters>…`; it runs `rexomp _run-agent ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root. No worktree, Work pane or dashboard, and nothing in rexomp state: the user closes the tab. Its subagents and services open inside that tab, and it stays open when the master's omp quits | Opened from the calling master, not "the" master |
+| `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<id>.md`; open a new Rex tab at the end of the master's session, focused, labelled `Ask: <first 39 characters>…`; it runs `rexomp _run-agent ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root. No worktree, Work pane or dashboard, and nothing in rexomp state: the user closes the tab. Its subagents and services open inside that tab, and it stays open when the master's omp quits | Opened from the calling master, not "the" master |
 | `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>`, `rexomp pane stop <term dir>`, `rexomp pane restart <term dir>` | Public, as in eclips; `stop` ends a service as `term.stop` does, `restart` stops it then reruns its command in a fresh service pane | layout by the core, or in the client when the core is down; the pane row is queued |
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
@@ -1212,7 +1219,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `inbox/tabs/<slug>/{new,claimed/<block>,held/<block>,done}/<ulid>.json` | a rexompTab's own inbox (§7.7) | children, parent / ext | ext, core |
 | `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
 | `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
-| `asks/<ts>-<pid>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
+| `asks/<id>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
 | `cache/` | `pr.json`, `usage.json`, `rex-view.json`, `omp-roles.json` (§7.6), `panels/<plugin>/<panel>.json` | core; `omp-roles.json` by the launcher | TUIs (first frame), CLI |
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
 | `triggers/<id>.json` | `{schema, seen?: [≤500 event ids], last_run_ms?, last_error?, fired, fired_since}` (§16.9) | core | core, `rexomp trigger list` |
