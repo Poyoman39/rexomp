@@ -744,7 +744,7 @@ fn nothing_is_selected_until_a_key_or_click_and_esc_clears_the_selection() {
 }
 
 #[test]
-fn reinit_shows_only_when_the_init_failed_and_asks_the_agent_for_rx_reinit() {
+fn reinit_shows_only_when_the_init_failed_and_runs_rexomp_reinit() {
     let mut dash = work_pane();
     let screen = render(&mut dash, 80, 30);
     assert!(!screen.contains("Reinit"), "{screen}");
@@ -758,9 +758,10 @@ fn reinit_shows_only_when_the_init_failed_and_asks_the_agent_for_rx_reinit() {
     assert_eq!(dash.key("i"), None, "Reinit asks first");
     assert_eq!(
         dash.key("y"),
-        Some(Request::SendToAgent {
-            block: "block:w".to_owned(),
-            text: "/rx-reinit".to_owned()
+        Some(Request::Run {
+            argv: ["rexomp", "reinit", "fix-login"].map(String::from).to_vec(),
+            pane: false,
+            label: None,
         })
     );
 }
