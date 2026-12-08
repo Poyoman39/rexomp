@@ -372,7 +372,7 @@ fn the_work_pane_reproduces_rexomp_0x() {
             "\u{f0cb6} In progress",
             " Working tree clean",
             "",
-            "\u{f040d} Tasks · / search",
+            "\u{f040d} Tasks █\u{f0e7}  search /█",
             " ▸ dev",
         ],
         "{screen}"
@@ -441,7 +441,7 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
 }
 
 #[test]
-fn the_tasks_filter_matches_in_order_and_keeps_the_running_tasks() {
+fn the_tasks_filter_matches_a_substring_and_keeps_the_running_tasks() {
     let mut dash = work_pane();
     dash.set_data(
         "builtin:rexomp_tab.tasks",
@@ -452,14 +452,40 @@ fn the_tasks_filter_matches_in_order_and_keeps_the_running_tasks() {
         ])),
     );
     dash.key("/");
+    for c in ["V", "i", "t", "e", "s", "t"] {
+        dash.key(c);
+    }
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Tasks · /Vitest"), "{screen}");
+    assert!(screen.contains(" ▸ check:vitest:all"), "{screen}");
+    assert!(screen.contains(" ▸ build  running"), "{screen}");
+    assert!(!screen.contains(" ▸ lint"), "{screen}");
+    dash.key("Esc");
+    dash.key("/");
     for c in ["c", "v", "a"] {
         dash.key(c);
     }
     let screen = render(&mut dash, 80, 30);
-    assert!(screen.contains("Tasks · /cva"), "{screen}");
-    assert!(screen.contains(" ▸ check:vitest:all"), "{screen}");
+    assert!(!screen.contains(" ▸ check:vitest:all"), "{screen}");
     assert!(screen.contains(" ▸ build  running"), "{screen}");
-    assert!(!screen.contains(" ▸ lint"), "{screen}");
+}
+
+#[test]
+fn clicking_the_tasks_search_button_starts_the_filter() {
+    let mut dash = work_pane();
+    let screen = render(&mut dash, 80, 30);
+    let lines: Vec<&str> = screen.lines().collect();
+    let row = lines.iter().position(|l| l.contains("Tasks")).unwrap();
+    let x = lines[row]
+        .find("search")
+        .map(|b| lines[row][..b].chars().count())
+        .unwrap() as u16;
+    dash.press(x, row as u16);
+    assert_eq!(dash.release(x, row as u16, NOW), None);
+    dash.key("d");
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("Tasks · /d"), "{screen}");
+    assert!(screen.contains("type to filter: d"), "{screen}");
 }
 
 #[test]

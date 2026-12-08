@@ -14,7 +14,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
 use serde_json::{Map, Value};
 
-use crate::button::{self, Face, Look, State};
+use crate::button::{self, Compact, Face, Look, State};
 use crate::data::{Record, SourceData, lookup_record};
 use crate::def::{
     ActionSpec, Button, Column, Definition, Definitions, Header, Node, Panel, Segments, Size,
@@ -55,6 +55,7 @@ pub enum Request {
     /// Ends the band (`q` in the Work pane, as in rexomp 0.x).
     Quit,
     ToggleFilter(String),
+    StartFilter,
     /// `plugin:<plugin>/<action>`, on the row it was bound to.
     Plugin {
         action: String,
@@ -100,8 +101,19 @@ struct SectionWindow {
 #[derive(Clone, Debug)]
 struct BuiltIcon {
     key: String,
+    label: String,
     kind: ButtonKind,
     bound: Bound,
+}
+
+impl BuiltIcon {
+    fn face(&self) -> Face<'_> {
+        Face {
+            key: &self.key,
+            label: &self.label,
+            kind: self.kind,
+        }
+    }
 }
 
 /// A row's record: the index of the item in its source.
@@ -1078,7 +1090,7 @@ impl Dashboard {
             rows.into_iter()
                 .filter(|row| {
                     row.heading
-                        || is_fuzzy_match(&row.line.plain(), &self.filter)
+                        || contains_ignore_case(&row.line.plain(), &self.filter)
                         || self.is_kept(panel, row, now)
                 })
                 .collect()
@@ -1107,7 +1119,7 @@ impl Dashboard {
         let mut buttons = panel
             .buttons
             .iter()
-            .filter(|_| chrome)
+            .filter(|_| !measure)
             .filter(|button| button.row || button.when.as_deref().is_none_or(|w| holds(w, &vars)))
             .filter_map(|button| {
                 let enabled =
@@ -1300,6 +1312,7 @@ impl Dashboard {
             "open_editor" => Request::OpenEditor(fill(&spec.target)),
             "quit" => Request::Quit,
             "toggle_filter" => Request::ToggleFilter(fill(&spec.target)),
+            "start_filter" => Request::StartFilter,
             "dropdown" | "none" => return None,
             other => Request::Plugin {
                 action: other.to_owned(),
@@ -1375,7 +1388,23 @@ impl Dashboard {
                 .map_or_else(Theme::section_title, Theme::get);
             let window = section.and_then(|p| self.get_section_window(id, p, &sub, now));
             heading.push(sub.title_text.clone(), heading_style);
-            rows.push(text_row(heading));
+            rows.push(Row {
+                icons: sub
+                    .buttons
+                    .into_iter()
+                    .filter(|b| b.enabled)
+                    .filter_map(|b| match b.press {
+                        Press::Fire(bound) => Some(BuiltIcon {
+                            key: b.key,
+                            label: b.label,
+                            kind: b.kind,
+                            bound,
+                        }),
+                        Press::Open(_) => None,
+                    })
+                    .collect(),
+                ..text_row(heading)
+            });
             for line in sub.header.iter().chain(sub.labels.iter()) {
                 rows.push(text_row(line.clone()));
             }
@@ -1580,6 +1609,7 @@ impl Dashboard {
                 self.bind(&icon.spec(), Some(row), data, now)
                     .map(|bound| BuiltIcon {
                         key: icon.key.clone(),
+                        label: String::new(),
                         kind: icon
                             .kind
                             .as_deref()
@@ -2147,18 +2177,26 @@ impl Dashboard {
                 }
             }
             line.spans.extend(row.line.spans.iter().cloned());
+            let compact = Look {
+                compact: Compact::Always,
+                ..self.look
+            };
             let icons: Vec<(String, Style, &BuiltIcon)> = row
                 .icons
                 .iter()
                 .map(|icon| {
-                    let face = Face {
-                        key: &icon.key,
-                        label: "",
-                        kind: icon.kind,
-                    };
+                    let face = icon.face();
                     let (red, green, blue) = icon.kind.rgb;
+                    let text = if icon.label.is_empty() {
+                        format!(" {} ", face.glyph(self.look))
+                    } else {
+                        let width = button::place(Rect::new(0, 0, u16::MAX, 1), compact, &[face])
+                            [0]
+                        .map_or(0, |rect| rect.width);
+                        " ".repeat(usize::from(width) + 1)
+                    };
                     (
-                        format!(" {} ", face.glyph(self.look)),
+                        text,
                         Style::default().fg(Color::Rgb(red, green, blue)),
                         icon,
                     )
@@ -2176,7 +2214,11 @@ impl Dashboard {
                 .iter()
                 .scan(text_end, |at, (glyph, _, icon)| {
                     let width = u16::try_from(text::width(glyph)).unwrap_or(u16::MAX);
-                    let area = Rect::new(*at, y, width, 1);
+                    let area = if icon.label.is_empty() {
+                        Rect::new(*at, y, width, 1)
+                    } else {
+                        Rect::new(at.saturating_add(1), y, width.saturating_sub(1), 1)
+                    };
                     *at = at.saturating_add(width);
                     Some((area, *icon))
                 })
@@ -2187,8 +2229,20 @@ impl Dashboard {
                     .map(|(glyph, style, _)| (glyph.clone(), *style)),
             );
             line.draw(buf, x, y, w, Style::default());
+            icon_areas
+                .iter()
+                .filter(|(_, icon)| !icon.label.is_empty())
+                .for_each(|(area, icon)| {
+                    let state = State {
+                        hover: !self.covered() && covers(*area, self.hover),
+                        pressed: covers(*area, self.pressed),
+                        ..State::default()
+                    };
+                    button::draw(buf, *area, &icon.face(), compact, state);
+                });
             let hovered_icon = icon_areas
                 .iter()
+                .filter(|(_, icon)| icon.label.is_empty())
                 .map(|(area, _)| *area)
                 .find(|area| !self.covered() && covers(*area, self.hover));
             if row.bound.is_some() && self.row_focus == Some(self.selectable.len()) {
@@ -2561,9 +2615,7 @@ impl Dashboard {
             return None;
         }
         if key == "/" && self.filterable() {
-            self.typing = true;
-            self.filter.clear();
-            return None;
+            return self.apply_local(Request::StartFilter);
         }
         if key == "Esc" {
             self.filter.clear();
@@ -2762,13 +2814,20 @@ impl Dashboard {
     }
 
     fn apply_local(&mut self, request: Request) -> Option<Request> {
-        let Request::ToggleFilter(id) = request else {
-            return Some(request);
-        };
-        if !self.filters_off.remove(&id) {
-            self.filters_off.insert(id);
+        match request {
+            Request::ToggleFilter(id) => {
+                if !self.filters_off.remove(&id) {
+                    self.filters_off.insert(id);
+                }
+                None
+            }
+            Request::StartFilter => {
+                self.typing = true;
+                self.filter.clear();
+                None
+            }
+            request => Some(request),
         }
-        None
     }
 
     fn follow(&mut self, step: Step) -> Option<Request> {
@@ -2832,12 +2891,8 @@ fn fill_overflow(template: &str, hidden: usize) -> String {
     template.replace("{hidden}", &hidden.to_string())
 }
 
-fn is_fuzzy_match(text: &str, filter: &str) -> bool {
-    let mut chars = text.chars().flat_map(char::to_lowercase);
-    filter
-        .chars()
-        .flat_map(char::to_lowercase)
-        .all(|wanted| chars.any(|c| c == wanted))
+fn contains_ignore_case(text: &str, filter: &str) -> bool {
+    text.to_lowercase().contains(&filter.to_lowercase())
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {

@@ -56,7 +56,7 @@ pub const WIDGETS: [&str; 10] = [
     "sections",
 ];
 
-pub const ACTIONS: [&str; 14] = [
+pub const ACTIONS: [&str; 15] = [
     "refresh",
     "jump",
     "open_url",
@@ -70,6 +70,7 @@ pub const ACTIONS: [&str; 14] = [
     "plugin",
     "dropdown",
     "toggle_filter",
+    "start_filter",
     "none",
 ];
 

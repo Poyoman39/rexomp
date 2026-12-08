@@ -4,7 +4,7 @@ Decided for rexomp 1.0: the Work pane's Tasks section lists the project's tasks 
 
 Each task line shows the state of its last run in this rexompTab, read from its `terms/` dir: `running` (yellow), `done` (green) or `exit <code>` (red); nothing when it never ran. While it runs, the line ends with two clickable icons (the panel's `row_icons`): Restart (`s`) and Kill (`k`), which run `rexomp pane restart|stop <term dir>`; the keys act on the selected row. Icons in the line were chosen over buttons under the panel so no empty band is kept when no task runs.
 
-Tasks that ran (running, done or failed) come first, the never-run ones after, each group in its own order. The heading shows the search field (`Tasks · / search`, then `Tasks · /<text>` while typing after `/`); the filter is fuzzy (the typed characters in order, case-insensitive) and never hides a task that ran (`keep = "state != null"`). The section shows at most 10 tasks (`height = { max = 10 }`, more when more tasks ran); the others hide behind `… N more` and the keyboard selection scrolls to them, as in the other dashboard lists.
+Tasks that ran (running, done or failed) come first, the never-run ones after, each group in its own order. The heading shows `Tasks` and a compact `/ search` button that starts the filter as the `/` key does (it stays shown while typing), then `Tasks · /<text>` while typing; the filter is a case-insensitive substring match and never hides a task that ran (`keep = "state != null"`). The section shows at most 10 tasks (`height = { max = 10 }`, more when more tasks ran); the others hide behind `… N more` and the keyboard selection scrolls to them, as in the other dashboard lists.
 
 ## Superseded: rexomp 0.x
 

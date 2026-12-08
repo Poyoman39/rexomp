@@ -2149,7 +2149,7 @@ widget = "table"                              # table | list | kv | meter | spar
 source = "builtin:rexomp_tabs.active"         # builtin:<id> | plugin:<plugin>/<id> | command:<id>
 params = {}                                   # passed to the source
 filter = "status == 'active'"                 # optional row filter (same expression language)
-keep = "state != null"                        # rows always shown: the `/` fuzzy filter and a section's row cap skip them
+keep = "state != null"                        # rows always shown: the `/` filter and a section's row cap skip them
 sort = [{ field = "created_at", order = "asc" }]
 height = { min = 2, max = "rows", priority = 1 }   # height budget: priority decides who shrinks first; in a section, max = N caps its rows (… N more, scrolled by the selection)
 number_rows = true                            # global 1–9 numbering across panels, in layout order
@@ -2214,6 +2214,7 @@ shape = "records"                             # records | meters | text | lines 
 | `edit_dashboard` | open the dashboard agent (`/rx-dashboard`) in its own tab (§18.6) |
 | `dropdown` | opens a filterable list over the button's `source` (only `plugin:zed/tasks` for now); Enter or a click runs the selected item's `run` line in a service pane |
 | `toggle_filter` | turns the `filter` of the `target` panel off or back on, in the dashboard only (not saved); the target may be a section of the panel holding the button |
+| `start_filter` | starts typing the `/` filter, as the `/` key does; on a section, the button shows compact in its heading |
 
 ### 18.4 Sources
 
