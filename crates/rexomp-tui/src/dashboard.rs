@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
@@ -2500,13 +2500,12 @@ impl Dashboard {
         area: Rect,
         buf: &mut Buffer,
     ) -> [Rect; 2] {
-        let text = format!("{question} [y/N]");
         let [column] = Layout::horizontal([Constraint::Percentage(80)])
             .flex(Flex::Center)
             .areas(area);
         let text_width = usize::from(column.width.saturating_sub(4).max(1));
         let text_rows =
-            u16::try_from(text.chars().count().div_ceil(text_width).max(1)).unwrap_or(u16::MAX);
+            u16::try_from(question.chars().count().div_ceil(text_width).max(1)).unwrap_or(u16::MAX);
         let choices = [(0, "y", "Yes", "finish"), (1, "n", "No", "close")];
         let faces = choices.map(|(_, key, label, kind)| Face {
             key,
@@ -2526,15 +2525,18 @@ impl Dashboard {
             .title(" Confirm ");
         let inner = block.inner(modal);
         block.render(modal, buf);
-        Paragraph::new(text).wrap(Wrap { trim: true }).render(
-            Rect {
-                x: inner.x.saturating_add(1),
-                y: inner.y.saturating_add(1),
-                width: inner.width.saturating_sub(2),
-                height: inner.height.saturating_sub(1),
-            },
-            buf,
-        );
+        Paragraph::new(question)
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true })
+            .render(
+                Rect {
+                    x: inner.x.saturating_add(1),
+                    y: inner.y.saturating_add(1),
+                    width: inner.width.saturating_sub(2),
+                    height: inner.height.saturating_sub(1),
+                },
+                buf,
+            );
         let bar = button::get_bar_area(Rect {
             y: inner.bottom().saturating_sub(bar_height).max(inner.y),
             height: inner.height.min(bar_height),
