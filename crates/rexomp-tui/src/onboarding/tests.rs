@@ -483,7 +483,7 @@ fn the_templates_step_previews_the_highlighted_template() {
 fn the_worktrees_preview_in_a_split_pane_shows_indented_rows_with_diffstat() {
     let mut wizard = build_worktrees_preview();
     let buf = render_buffer(&mut wizard, 120);
-    let (_, y) = find_text(&buf, "│  fix/login-redirect · Run");
+    let (_, y) = find_text(&buf, "│  fix/login-redirect  \u{f408} #12 · Run");
     [
         ("fix/login-redirect", "light-green"),
         ("4 files", "dark-gray"),

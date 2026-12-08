@@ -1833,6 +1833,7 @@ impl DashHost {
                 (w, json!({
                     "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.branch,
                     "parent": w.parent, "status": status, "group": group, "dot": "●",
+                    "pr": prs.get(&w.branch).and_then(|pr| pr.split_whitespace().next()),
                     "pr_state": Self::pr_state(&prs, &w.branch),
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
