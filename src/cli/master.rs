@@ -185,6 +185,7 @@ impl Launch {
                 Role::Ask => models.ask.clone(),
                 Role::Setup => models.setup.clone(),
                 Role::Dashboard => models.dashboard.clone(),
+                Role::Trigger => models.trigger.clone(),
             },
             str::to_owned,
         );
@@ -195,7 +196,10 @@ impl Launch {
             "--append-system-prompt".to_owned(),
             prompt.display().to_string(),
         ];
-        if matches!(role, Role::Ask | Role::Setup | Role::Dashboard) {
+        if matches!(
+            role,
+            Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
+        ) {
             argv.extend([
                 "--config".to_owned(),
                 package.join("ask.yml").display().to_string(),
@@ -630,19 +634,22 @@ impl MasterCli {
         AgentPane::open(ctx, &block, role.name(), label, text, &args)
     }
 
-    /// An ask, setup or dashboard agent's process: omp on the main checkout with that role and
-    /// its guard.
+    /// An ask, setup, dashboard or trigger agent's process: omp with that role and its guard, on
+    /// the main checkout unless `cwd` names another directory.
     pub(super) fn run_agent(
         session: &Session,
         ctx: &Ctx<'_>,
         role: &str,
         file: &Path,
         model: Option<&str>,
+        cwd: Option<&Path>,
+        trigger: Option<&str>,
     ) -> Result<ExitCode, Failure> {
         let role = match role {
             "ask" => Role::Ask,
             "setup" => Role::Setup,
             "dashboard" => Role::Dashboard,
+            "trigger" => Role::Trigger,
             other => return Err(Failure::new(1, format!("unknown agent role {other}"))),
         };
         let text = std::fs::read_to_string(file)
@@ -674,7 +681,8 @@ impl MasterCli {
         if let (Role::Ask, Some(id)) = (role, file.file_stem()) {
             vars.push(("REXOMP_ASK", id.to_string_lossy().into_owned()));
         }
-        Err(Launch::exec(ctx, omp, &ctx.root, role, &vars))
+        vars.extend(trigger.map(|id| ("REXOMP_TRIGGER", id.to_owned())));
+        Err(Launch::exec(ctx, omp, cwd.unwrap_or(&ctx.root), role, &vars))
     }
 
     /// `setup detect`: what the setup agent can offer, as JSON or a summary.

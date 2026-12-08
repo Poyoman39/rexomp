@@ -16,7 +16,7 @@ use rexomp_core::session::Session;
 
 #[derive(clap::Args)]
 #[command(
-    about = "Triggers: built-in event sources that notify the master or spawn a rexompTab (~/.config/rexomp/triggers/<id>.toml)"
+    about = "Triggers: built-in event sources that notify the master or start an agent on each event (~/.config/rexomp/triggers/<id>.toml)"
 )]
 pub struct Args {
     #[command(subcommand)]

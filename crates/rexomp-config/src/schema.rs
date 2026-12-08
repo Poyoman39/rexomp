@@ -35,6 +35,7 @@ const V1_5_0: &str = "1.5.0";
 const V1_10_0: &str = "1.10.0";
 const V1_25_0: &str = "1.25.0";
 const V1_26_0: &str = "1.26.0";
+const V1_29_0: &str = "1.29.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -116,6 +117,13 @@ pub(crate) const ROOT: Fields = &[
                 RC1,
                 false,
                 "omp model role of the dashboard agent; defaults to @rexomp-dashboard, else omp's default model.",
+            ),
+            (
+                "trigger",
+                Kind::Str,
+                V1_29_0,
+                false,
+                "omp model role of the trigger agents; defaults to @rexomp-trigger, else omp's default model.",
             ),
         ]),
         RC1,

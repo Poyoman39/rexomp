@@ -42,6 +42,7 @@ pub struct Models {
     pub setup: String,
     /// The dashboard agent; falls back to omp's default model too.
     pub dashboard: String,
+    pub trigger: String,
 }
 
 /// Deadlines of §12.1.
@@ -125,6 +126,7 @@ impl Config {
             ask: self.string(&["models", "ask"]),
             setup: self.string(&["models", "setup"]),
             dashboard: self.string(&["models", "dashboard"]),
+            trigger: self.string(&["models", "trigger"]),
         }
     }
 

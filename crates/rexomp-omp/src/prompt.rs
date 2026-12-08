@@ -11,6 +11,7 @@ pub enum Role {
     Ask,
     Setup,
     Dashboard,
+    Trigger,
 }
 
 impl Role {
@@ -21,6 +22,7 @@ impl Role {
             Role::Ask => "ask",
             Role::Setup => "setup",
             Role::Dashboard => "dashboard",
+            Role::Trigger => "trigger",
         }
     }
 
@@ -31,6 +33,7 @@ impl Role {
             Role::Ask => include_str!("../../../omp-extension/prompts/ask.md"),
             Role::Setup => include_str!("../../../omp-extension/prompts/setup.md"),
             Role::Dashboard => include_str!("../../../omp-extension/prompts/dashboard.md"),
+            Role::Trigger => include_str!("../../../omp-extension/prompts/trigger.md"),
         }
     }
 }

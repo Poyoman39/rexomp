@@ -70,6 +70,13 @@ describe("guard", () => {
 		expect(guard("write", { path: "a.ts" }, { ...scope, role: "rexomp_tab" })).toBeUndefined();
 		expect(guard("ast_edit", {}, { ...scope, role: "ask" })).toContain("cannot tell which files");
 	});
+	test("a trigger agent never writes the main checkout, but may write its PR worktree", () => {
+		const worktree = join(base, "worktrees", "pr-1");
+		const trigger = { ...scope, role: "trigger", cwd: worktree };
+		expect(guard("write", { path: join(root, "a.ts") }, trigger)).toContain("rexomp trigger: the trigger agent never writes the main checkout");
+		expect(guard("write", { path: "a.ts" }, trigger)).toBeUndefined();
+		expect(guard("write", { path: join(memory, "x.md") }, trigger)).toContain("rexomp memory put");
+	});
 	test("memory is written through rexomp memory, but a rexompTab may write its own summary", () => {
 		const summary = join(memory, "summaries", "w1.md");
 		const rexompTab = { ...scope, role: "rexomp_tab", slug: "w1" };
@@ -166,6 +173,14 @@ describe("pings and index", () => {
 		);
 		expect(pingText({ id: "01B", kind: "report", from: "ask", text: "spawn it" }, "/s/memory")).toBe(
 			"REXOMP-PING 01B report from ask: spawn it",
+		);
+	});
+	test("a trigger's messages name the trigger", () => {
+		expect(pingText({ id: "01G", kind: "report", from: "trigger:x", text: "fix ready" }, "/s/memory")).toBe(
+			"REXOMP-PING 01G report from trigger agent x: fix ready",
+		);
+		expect(pingText({ id: "01H", kind: "item", from: "trigger:x", text: "new review", ref: "https://x/pull/1" }, "/m", true)).toBe(
+			"REXOMP-PING 01H item from trigger x: new review (https://x/pull/1)",
 		);
 	});
 	test("the index is capped on a line boundary", () => {

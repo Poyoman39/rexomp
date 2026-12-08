@@ -129,7 +129,8 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	}
 	const targets = writeTargets(tool, input);
 	if (!targets) return undefined;
-	const repoGuarded = (scope.role === "master" || scope.role === "ask" || scope.role === "setup") && scope.root;
+	const repoGuarded =
+		(scope.role === "master" || scope.role === "ask" || scope.role === "trigger" || scope.role === "setup") && scope.root;
 	if (!targets.length && tool !== "generate_image" && repoGuarded) {
 		return `rexomp ${scope.role}: cannot tell which files this ${tool} writes; refused.`;
 	}
@@ -170,6 +171,8 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 			return `rexomp master: no changes in the main checkout (${inside.join(", ")}); code changes go to a rexompTab (/rx-spawn).`;
 		case "setup":
 			return `rexomp setup: never write the repository (${inside.join(", ")}); rexomp's settings live in its config dir, changed with rexomp config set and project script set.`;
+		case "trigger":
+			return `rexomp trigger: the trigger agent never writes the main checkout (${inside.join(", ")}). It edits only its PR's worktree; without one it is read-only (scratch files under /tmp).`;
 		default:
 			return `rexomp ask: no code changes in the main checkout (${inside.join(", ")}). Write scratch files under /tmp; a code change needs a rexompTab (/rx-spawn).`;
 	}
@@ -237,21 +240,28 @@ export interface InboxMessage {
 }
 
 /** The text an agent receives; recovery finds `REXOMP-PING <id>` in its transcript (§6.4). In a
- * rexompTab's inbox (`tab`), the sender is named: its parent (`from = parent:<slug>`) or a child.
- * In the masters', an ask agent (`from = ask` or `ask:<id>`) is named with its request file. */
+ * rexompTab's inbox (`tab`), the sender is named: its parent (`from = parent:<slug>`), a trigger
+ * (`from = trigger:<id>`) or a child. In the masters', an ask agent (`from = ask` or `ask:<id>`) is
+ * named with its request file, and a trigger agent's report (`from = trigger` or `trigger:<id>`) with its trigger. */
 export function pingText(message: InboxMessage, memory: string, tab = false): string {
 	const target = message.ref && (/^[a-z]+:\/\//.test(message.ref) ? message.ref : join(memory, message.ref));
 	const ref = target ? ` (${target})` : "";
 	const parent = message.from.startsWith("parent:") ? message.from.slice("parent:".length) : undefined;
+	const trigger = message.from.startsWith("trigger:") ? message.from.slice("trigger:".length) : undefined;
+	const triggerAgent = message.kind !== "report" ? undefined : message.from === "trigger" ? "" : trigger;
 	const ask = message.from === "ask" ? "" : message.from.startsWith("ask:") ? message.from.slice("ask:".length) : undefined;
 	const request = ask ? ` ${ask} (its request: ${join(dirname(memory), "asks", `${ask}.md`)})` : "";
 	const sender = tab
 		? parent
 			? ` from your parent tab ${parent}`
-			: ` from your child tab ${message.from}`
-		: ask === undefined
-			? ""
-			: ` from ask${request}`;
+			: trigger !== undefined
+				? ` from trigger ${trigger}`
+				: ` from your child tab ${message.from}`
+		: triggerAgent !== undefined
+			? ` from trigger agent${triggerAgent ? ` ${triggerAgent}` : ""}`
+			: ask === undefined
+				? ""
+				: ` from ask${request}`;
 	return `REXOMP-PING ${message.id} ${message.kind}${sender}: ${message.text}${ref}`;
 }
 

@@ -682,6 +682,7 @@ impl Scratch {
             role: None,
             slug: None,
             ask: None,
+            trigger: None,
             bin: PathBuf::from("/usr/bin/true"),
             forward: vec![("PATH".to_owned(), "/usr/bin:/bin".to_owned())],
             config_dir: self.config.clone(),

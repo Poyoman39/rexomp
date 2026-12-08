@@ -91,7 +91,7 @@ Every section and sequence diagram is checked against these.
 | P7 | **Disabled means free.** | A plugin that is not enabled is not loaded, starts no process, shows no UI and needs no config. |
 | P8 | **Zero-config first run.** | `rexomp` in any git repo inside Rex works on defaults. Setup is optional and never in the launch path (§19). |
 | P9 | **No silent half-states.** | Every multi-step operation reports its pre-PONR refusal cleanly, reports its post-PONR failures one by one, and can be resumed (Spec §8 lessons 1, 5). |
-| P10 | **Rexomp never writes repo files**, except through rexompTabs' normal coding work in their own worktrees. | Memory, dashboard definitions, user scripts, prompts, caches and state live in rexomp's config and state dirs. Rexomp never writes the repo's `.agents/`, `.zed/`, `.rexomp/` or any other tracked or untracked repo file. The repo's `.rexomp/` (shared project config and scripts, §12.3) is only read, and its scripts run only once the user trusts them. The master and ask agents are guarded from writing the main checkout (§14.4). Repo files are only read. |
+| P10 | **Rexomp never writes repo files**, except through rexompTabs' normal coding work in their own worktrees. | Memory, dashboard definitions, user scripts, prompts, caches and state live in rexomp's config and state dirs. Rexomp never writes the repo's `.agents/`, `.zed/`, `.rexomp/` or any other tracked or untracked repo file. The repo's `.rexomp/` (shared project config and scripts, §12.3) is only read, and its scripts run only once the user trusts them. The master, ask and trigger agents are guarded from writing the main checkout (§14.4). Repo files are only read. |
 | P11 | **No recompilation for user customization, ever.** | Everything a user customizes is data or a runtime-loaded process, hot-reloaded: dashboard definitions, sources, actions, CLI and omp commands, hooks, personas, project scripts, prompts. The widget set and extension points in the binary are generic enough that new panels or integrations never need a Rust change. A request that cannot be expressed is reported as a feature request; no agent ever edits rexomp's source. Only rexomp's own contributors recompile. |
 
 ---
@@ -221,15 +221,16 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 | Var | Meaning | eclips |
 |---|---|---|
 | `REX_BLOCK` | Pane identity (set by Rex) | same |
-| `REXOMP_ROLE` | `master`, `rexomp_tab`, `ask` or `dashboard` (§18.6) | `ECLIPS_ROLE` |
+| `REXOMP_ROLE` | `master`, `rexomp_tab`, `ask`, `trigger` (§16.9) or `dashboard` (§18.6) | `ECLIPS_ROLE` |
 | `REXOMP_PROJECT` | Project id (§12.4) | `ECLIPS_PROJECT` |
 | `REXOMP_STATE` | Project state dir | `ECLIPS_STATE` |
 | `REXOMP_SLUG` | rexompTab slug | `ECLIPS_SLUG` |
 | `REXOMP_MASTER_BLOCK` | Master anchor of the setup pane (`/rx-config`); its subagents and services open there | `ECLIPS_MASTER_BLOCK` |
 | `REXOMP_PARENT` | The parent's slug, child rexompTabs only (§7.7); read by the memory guard | — |
 | `REXOMP_ASK` | The ask agent's request id, the stem of its request file `asks/<id>.md`; `rexomp report` sends as `ask:<id>` (§7.7) | — |
+| `REXOMP_TRIGGER` | The trigger id of a trigger agent (§16.9); `rexomp report` sends as `trigger:<id>` (§7.7) | — |
 | `REXOMP_ANCHOR_BLOCK` | Layout anchor override | `ECLIPS_ANCHOR_BLOCK` |
-| `REXOMP_ROOT_PATH`, `REXOMP_WORKTREE_PATH` | Paths given to scripts and the ask guard | same |
+| `REXOMP_ROOT_PATH`, `REXOMP_WORKTREE_PATH` | Paths given to scripts and the ask and trigger guards | same |
 | `REXOMP_UPGRADE_TAB` | Set in the template-upgrade dashboard agent's tab: a successful `dashboard apply` with every template upgraded closes that tab (§18.6) | — |
 | `REXOMP_BIN` | Absolute path of the running binary | — (eclips used `import.meta.dir`) |
 | `REXOMP_SOCKET` | Core socket path | — |
@@ -392,6 +393,7 @@ The summary format comes from eclips `/wrap` (Spec §1.2):
   - The index is re-injected after each memory write: the extension sends a `nextTurn` custom message with `excludeFromContext: false` and `display: false`, so the prompt is not stale **[INFERENCE: check the token cost; limit the index to ~2 KB]**.
 - **rexompTab**: gets its brief. `/rx-spawn` copies the relevant memory lines into it, as in eclips, and the brief gives the memory path for on-demand reads. rexompTabs never write memory, except a parent writing its children's briefs (§7.7); their summary is their contribution.
 - **Ask**: reads only. The ask guard (§14.4) blocks writes into the memory dir as it does for the repo.
+- **Trigger agent**: reads only, under the same guard as ask (§14.4).
 - **Plugins**: `memory/read` and `memory/propose` capabilities (§16.3). A proposal reaches the master as an inbox message. Plugins never write memory directly, so the master stays the only semantic writer.
 
 ### 6.4 Flow and pings (exactly-once with several masters)
@@ -587,6 +589,11 @@ A rexompTab spawned by the master can split its work into child rexompTabs, typi
 - `rexomp report "<text>"` from an ask agent (`REXOMP_ROLE=ask`) posts to the masters' inbox (`kind: "report"`, `from = "ask:<id>"` with `<id>` from `REXOMP_ASK`, or `from = "ask"` for an ask started without it) and prints `reported to the master`. It waits there until a master delivers it, like any master ping. The ask prompt uses it when the user wants the master to act (for example spawn the change), with a self-contained message, never omp peer messaging.
 - The master's ping names the ask and its request: `REXOMP-PING <id> report from ask <ask-id> (its request: <state>/asks/<ask-id>.md): <text>` (`from ask` alone without an id). The master acts on it like a user request.
 - One-way: there is no reply route. An ask has no record in rexomp's state and its extension delivers no inbox, so a `tell` to it would need a new inbox, delivery and cleanup for agents that can close at any time; the result of the hand-off (a spawned rexompTab, the master's answer) is already visible to the user.
+
+**Trigger agents report to the master**
+
+- `rexomp report "<text>"` from a trigger agent (`REXOMP_ROLE=trigger`, §16.9) posts to the masters' inbox (`kind: "report"`, `from = "trigger:<id>"` with `<id>` from `REXOMP_TRIGGER`, or `from = "trigger"` without it) and prints `reported to the master`. The trigger prompt uses it for milestones and a final self-contained summary.
+- The master's ping is `REXOMP-PING <id> report from trigger agent <trigger-id>: <text>`. The master relays it to the user in one line, in their language, and neither acts on it nor delegates it unless the user asks.
 
 **Cascade wrap** (§8): wrapping a parent wraps its active children in the same run.
 
@@ -1109,6 +1116,7 @@ language = "English"
 master = "@rexomp"
 rexomp_tab = "@rexomp-tab"
 ask    = "@rexomp-ask"
+trigger = "@rexomp-trigger"
 
 [spawn]
 branch_template = "{slug}"
@@ -1431,7 +1439,7 @@ The extension finds the binary through `REXOMP_BIN` and the socket through `REXO
 ### 14.2 Gate and roles
 
 - The extension returns without doing anything unless `REXOMP_ROLE`, `REXOMP_STATE` and `REX_BLOCK` are set (Spec §5.2).
-- Prompts: embedded `prompts/{master,rexomp_tab,ask,dashboard}.md` are rendered by the launcher and passed as `--append-system-prompt <file>`. The ask and dashboard roles also get `--config <pkg>/ask.yml` (`tools.approvalMode: yolo`).
+- Prompts: embedded `prompts/{master,rexomp_tab,ask,trigger,dashboard}.md` are rendered by the launcher and passed as `--append-system-prompt <file>`. The ask, trigger and dashboard roles also get `--config <pkg>/ask.yml` (`tools.approvalMode: yolo`).
 - `rexomp_tab.md` also gets `{{parent}}` (the parent's slug, `none` without one), `{{brief}}` and `{{summary}}` (the tab's brief and summary paths, nested under the parent for a child, §7.7). Its `{{delivery}}` is the delivery rule of `wrap.delivery` (`pr` or `trunk`) followed by `wrap.instructions`.
 - Prompt overrides (P11): a file `$XDG_CONFIG_HOME/rexomp/prompts/<role>.md` replaces the embedded one, and `<role>.append.md` is appended to it. They are rendered with the same variables, need no rebuild, and are read at each launch.
 
@@ -1450,8 +1458,8 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 | `agent_start` | `ctx.agent.kind == "sub"`, name ≠ `advisor` | `pane.open{kind: agent, key: sessionId, label: "Subagent: " + sentenceCase(agent.id), argv: [bin, "view", file, "--done-key", sid]}`; fallback: detached `rexomp pane …` |
 | `agent_end`, `session_shutdown` | sub, viewed | `pane.done{key}` |
 | `tool_call` | `bash` with non-empty `input.name` and no existing `'<bin>' term ` | Rewrite to `env <FORWARD K='v'…> '<bin>' term --label '<name>' -- '<cmd>'`, escaping single quotes as `'\''` (Spec §5.2). FORWARD = `PATH` + the `REXOMP_*` variables + `REX_BLOCK`. |
-| `tool_call` | master or ask role (main checkout, P10), or the memory dir for any role | Write guard (§14.4) |
-| `session_start` / `agent_end` | ask | Git snapshot baseline and diff warning (Spec §5.2), both asynchronous (§14.4) |
+| `tool_call` | master, ask or trigger role (main checkout, P10), or the memory dir for any role | Write guard (§14.4) |
+| `session_start` / `agent_end` | ask, trigger | Git snapshot baseline and diff warning (Spec §5.2), both asynchronous (§14.4) |
 
 - **Core link**: the queue holds at most 100 messages, oldest dropped. `hello` is written directly on connect, so the cap never drops it.
   - When the connect fails (no core, or the stale socket of a dead core), the queue is cleared, the queued messages that have a CLI fallback (`master.register`, the rexompTab's transcript report) go to `rexomp _ext`, and the next try waits 1 s.
@@ -1465,7 +1473,7 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 
 ### 14.4 Write guards
 
-- The ask guard is kept exactly (Spec §5.2): `writeTargets` per tool, `insideRoot` with realpath and scheme rules, block messages, and the git snapshot diff with a follow-up message.
+- The ask guard is kept exactly (Spec §5.2) and also covers the trigger role, whose writes inside its PR worktree (outside the main checkout) pass: `writeTargets` per tool, `insideRoot` with realpath and scheme rules, block messages, and the git snapshot diff with a follow-up message.
   - The snapshot runs asynchronously: `git status -z` (async, 30 s deadline, no `-uall`) at session start, then again after each turn. Entries are compared by status, size and mtime, with no file reads or hashes.
   - So the warning comes a little after the turn ends. Saving a file without changing it can trigger it. A new file inside an untracked dir is seen only if it changes that dir's mtime. A write made before the starting snapshot finishes can land in it and not be reported.
 - **It now also applies to the master role** (P10). eclips relied on the master's prompt alone ("never edits code"); now a repo write by the master is blocked with `master: no changes in the main checkout; code changes go to a rexompTab (/rx-spawn)`.
@@ -1943,7 +1951,7 @@ Item links live in `rexomp_tabs[].links`, which are generic.
 
 ### 16.9 Triggers
 
-Triggers act on events on their own: opt-in built-in sources, polled by the core. A `notify` event becomes one inbox message to the master (`kind: "item"`); a `spawn` event makes the core spawn a rexompTab itself. Nothing runs until a trigger file enables a source.
+Triggers act on events on their own: opt-in built-in sources, polled by the core. A `notify` event becomes one inbox message to the master (`kind: "item"`); a `spawn` event makes the core start an agent for it itself (a trigger agent pane or a ping to the owning rexompTab for a PR, a rexompTab for a Notion ticket). Nothing runs until a trigger file enables a source.
 
 **Files**: one trigger per file, its id the file name (`[a-z0-9_-]+`), hot-reloaded and layered like dashboard definitions (§18.2):
 
@@ -1958,17 +1966,24 @@ source = "builtin:github.pr_review"         # or builtin:notion.assigned
 every = "2m"                                # default 2m
 action = "spawn"                            # notify (default) | spawn
 brief = "Address the new {kind} by {author} on PR #{number} ({url}):\n{body}"   # spawn only, required
-title = "Address review on PR #{number}"    # spawn only, optional
-type = "Fix"                                # spawn only, optional
+title = "Address review on PR #{number}"    # spawn only, optional; used by a spawned rexompTab (Notion)
+type = "Fix"                                # spawn only, optional; used by a spawned rexompTab (Notion)
 ```
 
 - Agents write them with `rexomp trigger set <id> [--project]` (TOML on stdin, validated, `v` stamped, previous version kept in `.history/`) and `rexomp trigger rm <id> [--project]`; `rexomp trigger list [--json]` shows each trigger's last run, last error and seen count, and the files that do not load. The dashboard source `builtin:triggers` serves the same listing and the `triggers` template shows it (§18.6). An unknown key, source, action or template field refuses the file. Templates fill `{field}` from the event; an unknown field is refused at load.
 - Sources and their fields:
-  - `builtin:github.pr_review`: new reviews and review or issue comments on the user's open PRs in the project repo, from one `gh pr list --author @me --state open --json number,title,url,author,reviews,comments` in the root, with the `timeouts.gh_ms` deadline. The user's own items and pending reviews are skipped. Fields `number`, `title`, `url` (the comment's, else the PR's), `pr_url`, `author`, `kind` (`review`|`comment`), `state`, `body`.
+  - `builtin:github.pr_review`: new reviews and review or issue comments on the user's open PRs in the project repo, from one `gh pr list --author @me --state open --json number,title,url,author,reviews,comments,headRefName` in the root, with the `timeouts.gh_ms` deadline. The user's own items and pending reviews are skipped. Fields `number`, `title`, `url` (the comment's, else the PR's), `pr_url`, `author`, `kind` (`review`|`comment`), `state`, `body`, `branch` (the PR's `headRefName`).
   - `builtin:notion.assigned`: new tickets in the `issues` plugin's Notion sources (`plugins.issues.notion.<id>`), fetched through the plugin the core hosts, so its token resolution applies and the token never leaves it. Event id: the page URL. Fields `id` (the ticket ref), `title`, `url`, `source`.
 - **Scheduler**: the core loads the files at start and on every change of `triggers/` (fs notify), keeps a trigger's last valid definition while its file is invalid, and polls each trigger every `every` on its own thread, skipping a round while the previous poll still runs. Triggers run only while the core does.
-- **Seen**: `$STATE/triggers/<id>.json` keeps the ids seen (≤500, the current ones first). The first successful poll only records them, so enabling a trigger never floods the inbox; later polls handle the unseen ones (post or spawn), once. A failed poll records `last_error` and changes nothing else; an event whose post or spawn failed stays unseen and is handled on the next poll. `fired` counts the events posted or spawned since the rexomp session started (`fired_since`, the latest master `started_at`); a poll in a new session restarts it at 0, and the listing shows 0 for a count from an older session. `events` keeps the last 3 fired events with their `target`: `master` for `notify`, the slug for `spawn`.
-- **Actions**: `notify`: the core posts `trigger <id> notify: <event>` with `from = "trigger:<id>"` and `ref` = the event URL; the master reports it and proposes what to do. `spawn`: no message to the master; the core spawns a rexompTab itself, with the same spawn code as `rexomp spawn` (§7), in the Rex session of the most recently active master. Its slug is `review-pr-{number}` for `builtin:github.pr_review` and the kebab-cased `id` field for `builtin:notion.assigned` (the trigger id when that is empty), with `-2`, `-3`, … when a rexompTab already has it. Its brief, in `$STATE/drafts/<slug>.md`, is the rendered `brief` template, a blank line and the event URL. Its type and title are the rendered `type` and `title` templates when set, else spawn's defaults; a Notion ticket's URL is its issue link. A refusal or error becomes the trigger's `last_error` and the event stays unseen, retried on the next poll.
+- **Seen**: `$STATE/triggers/<id>.json` keeps the ids seen (≤500, the current ones first). The first successful poll only records them, so enabling a trigger never floods the inbox; later polls handle the unseen ones (post or spawn), once. A failed poll records `last_error` and changes nothing else; an event whose post or spawn failed stays unseen and is handled on the next poll. `fired` counts the events posted or spawned since the rexomp session started (`fired_since`, the latest master `started_at`); a poll in a new session restarts it at 0, and the listing shows 0 for a count from an older session. `events` keeps the last 3 fired events with their `target`: `master` for `notify`; for `spawn`, the rexompTab slug (a PR tab pinged, or a Notion rexompTab) or `pane` (a trigger agent pane).
+- **Actions**: `notify`: the core posts `trigger <id> notify: <event>` with `from = "trigger:<id>"` and `ref` = the event URL; the master reports it and proposes what to do. `spawn` isolates the conversation (the master's omp thread stays clean), not the code, and depends on the source.
+  - `builtin:github.pr_review`: the event's `branch` field is the PR's `headRefName`; the core looks for the worktree on that branch (`git worktree list`). It never runs `git worktree add` nor spawns a rexompTab.
+    - Worktree found and owned by an active rexompTab: the core posts to that tab's inbox (`inbox/tabs/<slug>/`, §7.7) a `kind: "item"` message, `from = "trigger:<id>"`, the event message as text, `ref` = the event URL. The tab's ping reads `REXOMP-PING <id> item from trigger <trigger-id>: <text>`. Target: the slug.
+    - Worktree found, no tab owns it: the core opens a trigger agent pane in the master tab (block of the most recently active master, like an ask agent), cwd = that worktree. Target: `pane`.
+    - No worktree: the same pane on the main checkout, and the core posts to the masters' inbox a `kind: "item"` from `trigger:<id>`: `trigger <id>: no worktree for branch <branch> (PR #<n>); a read-only trigger agent opened on the main checkout`. Target: `pane`.
+    - The trigger agent runs `rexomp _run-agent trigger <request-file>`, the request in `$STATE/asks/<opid>.md`: the rendered `brief` template, then `Worktree: <path> (branch <branch>)` or `No worktree for branch <branch>: you work read-only on the main checkout.` Role `trigger` (`REXOMP_ROLE=trigger`, `REXOMP_TRIGGER=<trigger-id>`), prompt `prompts/trigger.md`, model `models.trigger` (omp role `rexomp-trigger`), `ask.yml` (no approval prompts), pane title `Trigger agent: <event title>`. Guards as ask (§14.4): no write to the main checkout nor memory. It may edit files in its worktree to prepare fixes, never commits, pushes, checks out, stashes or resets, and reports milestones and a final summary with `rexomp report` (§7.7).
+  - `builtin:notion.assigned`: no message to the master; the core spawns a rexompTab itself, with the same spawn code as `rexomp spawn` (§7), in the Rex session of the most recently active master. Its slug is the kebab-cased `id` field (the trigger id when that is empty), with `-2`, `-3`, … when a rexompTab already has it. Its brief, in `$STATE/drafts/<slug>.md`, is the rendered `brief` template, a blank line and the event URL. Its type and title are the rendered `type` and `title` templates when set, else spawn's defaults; the ticket's URL is its issue link.
+  - A refusal or error becomes the trigger's `last_error` and the event stays unseen, retried on the next poll.
 
 ---
 
