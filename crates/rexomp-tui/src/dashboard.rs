@@ -13,6 +13,7 @@ use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
 use serde_json::{Map, Value};
+use unicode_width::UnicodeWidthChar;
 
 use crate::button::{self, Compact, Face, Look, State};
 use crate::data::{Record, SourceData, lookup_record};
@@ -29,6 +30,7 @@ pub const DOUBLE_CLICK_MS: u64 = 400;
 pub const TOAST_MS: u64 = 5_000;
 /// Parsed expressions kept at most; templated ones vary with the data.
 const EXPRS_KEPT: usize = 1024;
+const FILTER_FIELD_WIDTH: usize = 9;
 
 /// What an action asks the host to do (§18.3), resolved from the row it was taken on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -710,6 +712,24 @@ impl Dashboard {
             &self.vars(None, None, now, 0),
             Theme::dim(),
         ))
+    }
+
+    fn get_filter_field(&self) -> Option<String> {
+        (self.typing || !self.filter.is_empty()).then(|| {
+            let cursor = if self.typing { "▏" } else { "" };
+            let room = FILTER_FIELD_WIDTH.saturating_sub(text::width(cursor));
+            let tail: Vec<char> = self
+                .filter
+                .chars()
+                .rev()
+                .scan(0, |used, c| {
+                    *used += UnicodeWidthChar::width(c).unwrap_or(0);
+                    (*used <= room).then_some(c)
+                })
+                .collect();
+            let shown: String = tail.into_iter().rev().collect();
+            fit(&format!("{shown}{cursor}"), FILTER_FIELD_WIDTH, false)
+        })
     }
 
     /// A style of the definition's `[styles]`.
@@ -1396,7 +1416,11 @@ impl Dashboard {
                     .filter_map(|b| match b.press {
                         Press::Fire(bound) => Some(BuiltIcon {
                             key: b.key,
-                            label: b.label,
+                            label: if bound.request == Request::StartFilter {
+                                self.get_filter_field().unwrap_or(b.label)
+                            } else {
+                                b.label
+                            },
                             kind: b.kind,
                             bound,
                         }),
@@ -2823,7 +2847,6 @@ impl Dashboard {
             }
             Request::StartFilter => {
                 self.typing = true;
-                self.filter.clear();
                 None
             }
             request => Some(request),

@@ -431,7 +431,10 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
         dash.key(c);
     }
     let screen = render(&mut dash, 80, 30);
-    assert!(screen.contains("Tasks · /xy"), "{screen}");
+    assert!(
+        screen.lines().any(|l| l.contains("Tasks") && l.contains("xy▏")),
+        "{screen}"
+    );
     assert!(screen.contains(" No task matches"), "{screen}");
     assert!(screen.contains("type to filter: xy"), "{screen}");
     dash.key("Esc");
@@ -456,7 +459,10 @@ fn the_tasks_filter_matches_a_substring_and_keeps_the_running_tasks() {
         dash.key(c);
     }
     let screen = render(&mut dash, 80, 30);
-    assert!(screen.contains("Tasks · /Vitest"), "{screen}");
+    assert!(
+        screen.lines().any(|l| l.contains("Tasks") && l.contains("Vitest▏")),
+        "{screen}"
+    );
     assert!(screen.contains(" ▸ check:vitest:all"), "{screen}");
     assert!(screen.contains(" ▸ build  running"), "{screen}");
     assert!(!screen.contains(" ▸ lint"), "{screen}");
@@ -484,8 +490,40 @@ fn clicking_the_tasks_search_button_starts_the_filter() {
     assert_eq!(dash.release(x, row as u16, NOW), None);
     dash.key("d");
     let screen = render(&mut dash, 80, 30);
-    assert!(screen.contains("Tasks · /d"), "{screen}");
+    assert!(
+        screen.lines().any(|l| l.contains("Tasks") && l.contains("d▏")),
+        "{screen}"
+    );
     assert!(screen.contains("type to filter: d"), "{screen}");
+    dash.key("Enter");
+    dash.press(x, row as u16);
+    assert_eq!(dash.release(x, row as u16, NOW), None);
+    dash.key("e");
+    let screen = render(&mut dash, 80, 30);
+    assert!(screen.contains("type to filter: de"), "{screen}");
+}
+
+#[test]
+fn the_tasks_heading_shows_the_filter_field_instead_of_the_search_button_until_esc() {
+    let mut dash = work_pane();
+    let heading = |dash: &mut Dashboard| {
+        render(dash, 80, 30)
+            .lines()
+            .find(|l| l.contains("Tasks"))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(heading(&mut dash).contains("search"));
+    dash.key("/");
+    dash.key("d");
+    let line = heading(&mut dash);
+    assert!(line.contains("d▏") && !line.contains("search"), "{line}");
+    dash.key("Enter");
+    let line = heading(&mut dash);
+    assert!(line.contains(" d ") && !line.contains("▏") && !line.contains("search"), "{line}");
+    dash.key("Esc");
+    let line = heading(&mut dash);
+    assert!(line.contains("search") && !line.contains(" d "), "{line}");
 }
 
 #[test]
