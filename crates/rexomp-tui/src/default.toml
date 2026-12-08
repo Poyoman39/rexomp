@@ -264,12 +264,13 @@ empty = " Working tree clean"
 row_action = { action = "open_editor", target = "{file}", when = "file != null" }
 
 [panels.work_tasks]
-title = "Tasks{filter| · /{filter}| · / search}"
+title = "Tasks{filter| · /{filter}}"
 icon = "\U000F040D"
 widget = "list"
 source = "builtin:rexomp_tab.tasks"
 filterable = true
 keep = "state != null"
+buttons = [{ key = "/", label = "search", action = "start_filter" }]
 height = { max = 10 }
 line = " ▸ {label}{status|  {status}}"
 style = { by = "state", map = { running = "yellow", success = "green", failed = "red" } }
