@@ -264,7 +264,7 @@ empty = " Working tree clean"
 row_action = { action = "open_editor", target = "{file}", when = "file != null" }
 
 [panels.work_tasks]
-title = "Tasks{filter| · /{filter}}"
+title = "Tasks"
 icon = "\U000F040D"
 widget = "list"
 source = "builtin:rexomp_tab.tasks"
