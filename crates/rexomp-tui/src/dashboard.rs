@@ -185,7 +185,7 @@ struct Built {
     /// Columns reserved before each row for its key: 3 for digits, 4 for a table's ` c1 `.
     key_width: u16,
     hidden: bool,
-    empty: String,
+    empty: Vec<String>,
     overflow: String,
     min: u16,
     max: u16,
@@ -205,7 +205,7 @@ impl Built {
     fn want(&self) -> u16 {
         // A panel with buttons draws no "empty" line in place of rows.
         let floor = u16::from(self.buttons.is_empty());
-        let content = (self.rows.len() as u16).max(floor);
+        let content = (self.rows.len() as u16).max(floor * self.empty.len() as u16);
         let least = self.chrome() + floor;
         if self.fill {
             return u16::MAX;
@@ -1237,7 +1237,10 @@ impl Dashboard {
             number,
             key_width,
             hidden,
-            empty: Template::render(&panel.empty, &vars),
+            empty: wrap(
+                &Template::render(&panel.empty, &vars),
+                usize::from(width.saturating_sub(3)),
+            ),
             overflow: panel.overflow.clone(),
             min: panel.height.min,
             max: max.saturating_add(
@@ -1432,10 +1435,17 @@ impl Dashboard {
             for line in sub.header.iter().chain(sub.labels.iter()) {
                 rows.push(text_row(line.clone()));
             }
-            if sub.rows.is_empty() && !sub.empty.is_empty() {
-                let mut line = Line::new();
-                line.push(sub.empty.clone(), Theme::dim());
-                rows.push(text_row(line));
+            if sub.rows.is_empty() {
+                rows.extend(
+                    sub.empty
+                        .iter()
+                        .filter(|text| !text.is_empty())
+                        .map(|text| {
+                            let mut line = Line::new();
+                            line.push(text.clone(), Theme::dim());
+                            text_row(line)
+                        }),
+                );
             }
             rows.extend(sub.rows.into_iter().map(|row| Row {
                 keyed: false,
@@ -2131,10 +2141,17 @@ impl Dashboard {
             .map(|(index, _)| index);
         let rows = self.window_sections(&built.rows, target, indent);
         if rows.is_empty() && built.buttons.is_empty() && room > 0 {
-            Line::new()
-                .push(format!("{indent}{}", built.empty), Theme::dim())
-                .draw(buf, x, y, w, Style::default());
-            y += 1;
+            let shown = built.empty.len().min(usize::from(room));
+            for text in built.empty[..shown - 1]
+                .iter()
+                .cloned()
+                .chain(std::iter::once(built.empty[shown - 1..].join(" ")))
+            {
+                Line::new()
+                    .push(format!("{indent}{text}"), Theme::dim())
+                    .draw(buf, x, y, w, Style::default());
+                y += 1;
+            }
         }
         let target = focus.and_then(|n| {
             rows.iter()
@@ -2923,14 +2940,17 @@ fn contains_ignore_case(text: &str, filter: &str) -> bool {
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
+    let mut fresh = true;
     for word in text.split(' ') {
         if !line.is_empty() && text::width(&line) + 1 + text::width(word) > width {
             out.push(std::mem::take(&mut line));
+            fresh = true;
         }
-        if !line.is_empty() {
+        if !fresh {
             line.push(' ');
         }
         line.push_str(word);
+        fresh = false;
     }
     out.push(line);
     out

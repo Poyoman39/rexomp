@@ -974,6 +974,52 @@ root = { col = ["tickets"] }
 }
 
 #[test]
+fn the_empty_text_wraps_over_the_panel_rows_and_is_cut_when_they_run_out() {
+    let screen = |max: &str| {
+        let layer = LayerText {
+            file: None,
+            text: format!(
+                r#"
+[panels.tickets]
+widget = "table"
+source = "command:tickets"
+columns = [{{ field = "title" }}]
+empty = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima"
+height = {{ min = 1, max = {max} }}
+
+[sources.tickets]
+command = ["true"]
+
+[[views.master.layouts]]
+when = "true"
+root = {{ col = ["tickets"] }}
+"#
+            ),
+        };
+        let def = Definitions::load(&[
+            LayerText {
+                file: None,
+                text: DEFAULT.to_owned(),
+            },
+            layer,
+        ])
+        .unwrap();
+        let mut dash = Dashboard::new(def, "master", "demo");
+        dash.set_data("command:tickets", records(json!([])));
+        render(&mut dash, 30, 12)
+    };
+    let tall = screen("\"rows\"");
+    assert!(tall.contains("   alpha bravo charlie delta"), "{tall}");
+    assert!(tall.contains("   india juliet kilo lima"), "{tall}");
+    assert!(!tall.contains('…'), "{tall}");
+    let short = screen("3");
+    assert!(short.contains("   alpha bravo charlie delta"), "{short}");
+    assert!(short.contains("   echo foxtrot golf hotel …"), "{short}");
+    assert!(!short.contains("lima"), "{short}");
+}
+
+
+#[test]
 fn the_buttons_stay_at_the_panel_bottom_when_a_row_button_is_hidden() {
     let tickets = LayerText {
         file: None,
