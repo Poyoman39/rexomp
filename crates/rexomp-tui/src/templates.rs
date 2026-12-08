@@ -36,7 +36,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/worktrees.toml"),
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
-        revision: 2,
+        revision: 3,
         overview: false,
         sample: include_str!("templates/worktrees.json"),
     },
@@ -311,6 +311,34 @@ mod tests {
             row("fix/login-cookie").contains("  ↳ fix/login-cookie"),
             "{text}"
         );
+        assert!(
+            row("fix/login-redirect").contains("fix/login-redirect  \u{f408} #12 · Run"),
+            "{text}"
+        );
+        assert!(
+            row("feat/csv-import").contains("feat/csv-import · Map"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_worktrees_pr_number_is_colored_by_its_state() {
+        let buf = get_template("worktrees")
+            .unwrap()
+            .render_preview(130, 60, NOW)
+            .unwrap();
+        let text = plain(&buf);
+        let fg = |branch: &str, pr: &str| {
+            let (y, line) = text
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.contains(branch))
+                .unwrap();
+            let x = line[..line.find(pr).unwrap()].chars().count() as u16;
+            buf[(x, y as u16)].fg
+        };
+        assert_eq!(fg("fix/login-redirect", "#12"), Color::Green);
+        assert_eq!(fg("feat/v2-page-mode", "#9"), Color::Magenta);
     }
 
     fn build_preview(name: &str) -> Dashboard {
@@ -460,8 +488,8 @@ mod tests {
                 .map(|template| template.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(&[("issues", 0), ("worktrees", 2)]), ["issues"]);
+        assert_eq!(names(&[("issues", 0), ("worktrees", 3)]), ["issues"]);
         assert_eq!(names(&[("issues", 3)]), ["worktrees"]);
-        assert!(names(&[("issues", 3), ("worktrees", 2), ("actions", 0)]).is_empty());
+        assert!(names(&[("issues", 3), ("worktrees", 3), ("actions", 0)]).is_empty());
     }
 }

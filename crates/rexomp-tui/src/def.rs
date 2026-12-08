@@ -229,17 +229,17 @@ impl Default for Segments {
 pub struct Segment {
     pub text: String,
     #[serde(default)]
-    pub style: Option<String>,
+    pub style: Option<StyleRule>,
 }
 
 impl Segments {
     /// Each part's template and style.
-    pub fn parts(&self) -> Vec<(&str, Option<&str>)> {
+    pub fn parts(&self) -> Vec<(&str, Option<&StyleRule>)> {
         match self {
             Segments::Text(text) => vec![(text.as_str(), None)],
             Segments::Parts(parts) => parts
                 .iter()
-                .map(|p| (p.text.as_str(), p.style.as_deref()))
+                .map(|p| (p.text.as_str(), p.style.as_ref()))
                 .collect(),
         }
     }
@@ -1110,12 +1110,7 @@ impl Definitions {
                 if let Some((text, message)) = column.parts.iter().find_map(|part| {
                     Template::check(&part.text)
                         .err()
-                        .or_else(|| {
-                            part.style
-                                .as_deref()
-                                .and_then(|style| Theme::style(style).err())
-                                .map(|token| format!("unknown style \"{token}\""))
-                        })
+                        .or_else(|| Self::style_ok(part.style.as_ref()))
                         .map(|message| (part.text.as_str(), message))
                 }) {
                     bad(text, format!("column {}: {message}", column.field));
@@ -1224,14 +1219,17 @@ impl Definitions {
                 .into_iter()
                 .flat_map(Segments::parts)
             {
-                if let Some(style) = style
-                    && let Err(token) = crate::theme::Theme::style(style)
-                {
+                if let Some(message) = match style {
+                    Some(StyleRule::By { .. }) => {
+                        Some("a header or footer part has no row to style by".to_owned())
+                    }
+                    rule => Self::style_ok(rule),
+                } {
                     out.push((
                         "views",
                         name.clone(),
                         None,
-                        format!("views.{name}: unknown style \"{token}\""),
+                        format!("views.{name}: {message}"),
                     ));
                 }
                 if let Err(e) = Template::check(text) {

@@ -12,7 +12,7 @@ row_action = [
 ]
 height = { min = 4, max = "rows", priority = 3 }
 columns = [
-  { field = "branch", style = { by = "status", map = { removing = "dark-gray" }, default = "light-green" }, parts = [{ text = "  {parent|↳ }{branch}", style = "bold" }, { text = "{task| · }", style = "dark-gray" }, { text = "{task}", style = "light-yellow" }], flex = 1, max = "content", protect = 20, min = 8 },
+  { field = "branch", style = { by = "status", map = { removing = "dark-gray" }, default = "light-green" }, parts = [{ text = "  {parent|↳ }{branch}", style = "bold" }, { text = "{pr|  \uF408 }{pr}", style = { by = "pr_state", map = { OPEN = "green", MERGED = "magenta", CLOSED = "red" }, default = "dim" } }, { text = "{task| · }", style = "dark-gray" }, { text = "{task}", style = "light-yellow" }], flex = 1, max = "content", protect = 20, min = 8 },
   { field = "files", parts = [{ text = "{files| {files}}", style = "dark-gray" }, { text = "{files| +{added}}", style = "green dim" }, { text = "{files| -{deleted}}", style = "red dim" }], drop = 2 },
 ]
 buttons = [

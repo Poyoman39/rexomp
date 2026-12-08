@@ -745,7 +745,10 @@ impl Dashboard {
         for (text, style) in segments.parts() {
             let text = Template::render(text, vars);
             if !text.is_empty() {
-                line.push(text, style.map_or(default, Theme::get));
+                line.push(
+                    text,
+                    style.map_or(default, |rule| Self::cell_style(Some(rule), &Record::new())),
+                );
             }
         }
         line
@@ -1682,8 +1685,8 @@ impl Dashboard {
                     (
                         Template::render(&part.text, &vars),
                         part.style
-                            .as_deref()
-                            .map_or(base, |style| base.patch(Theme::get(style))),
+                            .as_ref()
+                            .map_or(base, |rule| base.patch(Self::cell_style(Some(rule), row))),
                     )
                 })
                 .filter(|(text, _)| !text.is_empty())
