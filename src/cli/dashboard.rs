@@ -1793,6 +1793,12 @@ impl DashHost {
             .map_or(Value::Null, |s| Value::String(s.to_owned()))
     }
 
+    fn get_pr_number(prs: &std::collections::BTreeMap<String, String>, branch: &str) -> Value {
+        prs.get(branch)
+            .and_then(|s| s.split_whitespace().next())
+            .map_or(Value::Null, |s| Value::String(s.to_owned()))
+    }
+
     /// An init dir without a log is a project without an init script.
     fn read_init_state(&self, slug: &str) -> Option<&'static str> {
         let init = InitFiles::at(self.dir.path(), slug);
@@ -1833,7 +1839,7 @@ impl DashHost {
                 (w, json!({
                     "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.branch,
                     "parent": w.parent, "status": status, "group": group, "dot": "●",
-                    "pr": prs.get(&w.branch).and_then(|pr| pr.split_whitespace().next()),
+                    "pr": Self::get_pr_number(&prs, &w.branch),
                     "pr_state": Self::pr_state(&prs, &w.branch),
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
@@ -2029,7 +2035,7 @@ impl DashHost {
                 let wrapped = w.wrapped_at.unwrap_or(w.created_at);
                 (w, json!({
                     "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.branch,
-                    "parent": w.parent, "status": "wrapped", "dot": "●", "pr_state": Self::pr_state(&prs, &w.branch),
+                    "parent": w.parent, "status": "wrapped", "dot": "●", "pr": Self::get_pr_number(&prs, &w.branch), "pr_state": Self::pr_state(&prs, &w.branch),
                     // Wrap closes the tab.
                     "tab": "closed",
                     "result": w.result.clone(),
@@ -2120,7 +2126,7 @@ impl DashHost {
                 };
                 json!({
                     "slug": w.slug, "name": Self::name(w), "branch": w.branch,
-                    "pr": prs.get(&w.branch).and_then(|pr| pr.split_whitespace().next()),
+                    "pr": Self::get_pr_number(&prs, &w.branch),
                     "pr_state": Self::pr_state(&prs, &w.branch),
                     "status": status, "dot": "●", "report": reports.remove(&w.slug),
                     "tab": if closed { "closed" } else { "open" },
