@@ -3595,7 +3595,10 @@ mod tests {
             (
                 1,
                 1,
-                Some("Fix these unresolved review comments on the pull request: b.rs:1: fix b".to_owned())
+                Some(
+                    "Fix these unresolved review comments on the pull request: b.rs:1: fix b"
+                        .to_owned()
+                )
             )
         );
     }
