@@ -56,7 +56,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/triggers.toml"),
         panels: &["triggers"],
         since: "1.6.0",
-        revision: 5,
+        revision: 6,
         overview: true,
         sample: include_str!("templates/triggers.json"),
     },
