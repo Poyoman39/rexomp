@@ -741,7 +741,23 @@ impl Definitions {
         if !errors.is_empty() {
             return Err(errors);
         }
-        for (_, table) in &parsed {
+        for (layer, table) in &parsed {
+            errors.extend(
+                Self::find_inherited_clashes(&merged, table)
+                    .into_iter()
+                    .map(|(id, key)| DefError {
+                        file: layer.file.clone(),
+                        line: find_line(
+                            &layer.text,
+                            "panels",
+                            &id,
+                            Some(&format!("key = \"{key}\"")),
+                        ),
+                        message: format!(
+                            "panels.{id}: key \"{key}\" is already used by an inherited button"
+                        ),
+                    }),
+            );
             Self::merge(&mut merged, table.clone());
         }
         // Where each entry was last set, to locate errors.
@@ -900,11 +916,56 @@ impl Definitions {
                 {
                     base.remove(&key);
                 }
+                (_, Value::Table(over_table)) => {
+                    let mut fresh = Table::new();
+                    Self::merge(&mut fresh, over_table);
+                    base.insert(key, Value::Table(fresh));
+                }
+                (below, Value::Array(items)) if items.iter().any(is_inherited_marker) => {
+                    let inherited = below
+                        .and_then(Value::as_array_mut)
+                        .map(std::mem::take)
+                        .unwrap_or_default();
+                    let expanded = items
+                        .into_iter()
+                        .flat_map(|item| {
+                            if is_inherited_marker(&item) {
+                                inherited.clone()
+                            } else {
+                                vec![item]
+                            }
+                        })
+                        .collect();
+                    base.insert(key, Value::Array(expanded));
+                }
                 (_, value) => {
                     base.insert(key, value);
                 }
             }
         }
+    }
+
+    fn find_inherited_clashes(base: &Table, over: &Table) -> Vec<(String, String)> {
+        over.get("panels")
+            .and_then(Value::as_table)
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, panel)| Some((id, panel.get("buttons")?.as_array()?)))
+            .filter(|(_, buttons)| buttons.iter().any(is_inherited_marker))
+            .flat_map(|(id, buttons)| {
+                let inherited: Vec<&str> = base
+                    .get("panels")
+                    .and_then(|panels| panels.get(id))
+                    .and_then(|panel| panel.get("buttons"))
+                    .and_then(Value::as_array)
+                    .map(|buttons| list_button_keys(buttons).collect())
+                    .unwrap_or_default();
+                list_button_keys(buttons)
+                    .filter(|key| inherited.contains(key))
+                    .map(|key| (id.clone(), key.to_owned()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// Semantic checks: widgets, sources, expressions, templates, formats, styles, actions,
@@ -1396,6 +1457,16 @@ fn deserialize_row_actions<'de, D: serde::Deserializer<'de>>(
     .map_err(serde::de::Error::custom)
 }
 
+fn is_inherited_marker(value: &Value) -> bool {
+    value.as_str() == Some("...")
+}
+
+fn list_button_keys(buttons: &[Value]) -> impl Iterator<Item = &str> {
+    buttons
+        .iter()
+        .filter_map(|button| button.get("key")?.as_str())
+}
+
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or(text).trim()
 }
@@ -1533,6 +1604,44 @@ root = { col = ["active", "mine"] }
             "{errors:?}"
         );
         assert!(def.sources.contains_key("mine"));
+    }
+
+    #[test]
+    fn an_inherited_marker_keeps_the_lower_buttons_and_appends_after_them() {
+        let inherited = Definitions::load(&[default()]).unwrap().panels["work_buttons"]
+            .buttons
+            .clone();
+        let custom = layer(
+            "app.toml",
+            "[panels.work_buttons]\nbuttons = [\"...\", { key = \"t\", label = \"Run e2e\", action = \"send_to_agent\", target = \"{source:rexomp_tab.task/meta.block}\", text = \"Run the e2e tests\" }]\n",
+        );
+        let def = Definitions::load(&[default(), custom]).unwrap();
+        let buttons = &def.panels["work_buttons"].buttons;
+        assert_eq!(buttons[..inherited.len()], inherited[..]);
+        assert_eq!(
+            buttons[inherited.len()..]
+                .iter()
+                .map(|button| button.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Run e2e"]
+        );
+    }
+
+    #[test]
+    fn a_button_added_after_the_marker_cannot_reuse_an_inherited_key() {
+        let clash = layer(
+            "app.toml",
+            "[panels.work_buttons]\nbuttons = [\n  \"...\",\n  { key = \"w\", label = \"Ship\", action = \"quit\" },\n]\n",
+        );
+        let text: Vec<String> = Definitions::load(&[default(), clash])
+            .unwrap_err()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            text,
+            ["app.toml:4: panels.work_buttons: key \"w\" is already used by an inherited button"]
+        );
     }
 
     #[test]

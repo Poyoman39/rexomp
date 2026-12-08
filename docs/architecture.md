@@ -2115,6 +2115,7 @@ The dashboard (master panes) and the Work pane (rexompTab band) are **user-edita
 - Panels and sources merge by id. A table sets or overrides keys.
 - `remove = true` deletes an entry from lower layers.
 - `views.<v>.layouts` replaces as a whole when present (layouts are hard to merge meaningfully).
+- An array replaces the lower layers' array at its key, unless it holds the string `"..."`: each `"..."` stands for the lower layers' array (empty when there is none), in place. `buttons = ["...", { key = "t", … }]` keeps the inherited buttons and adds one after them; a button it adds whose `key` an inherited button already uses is an error, located in the layer's file.
 
 **Hot reload:**
 

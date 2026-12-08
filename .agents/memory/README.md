@@ -51,6 +51,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`worktree-existing-branch.md`](decisions/product/worktree-existing-branch.md)
   - [`worktree-groups.md`](decisions/product/worktree-groups.md)
   - [`work-pane-wrap-buttons.md`](decisions/product/work-pane-wrap-buttons.md)
+  - [`work-pane-custom-buttons.md`](decisions/product/work-pane-custom-buttons.md)
   - [`preview-cache.md`](decisions/product/preview-cache.md)
   - [`dashboard-templates.md`](decisions/product/dashboard-templates.md)
   - [`dashboard-template-upgrade.md`](decisions/product/dashboard-template-upgrade.md)
