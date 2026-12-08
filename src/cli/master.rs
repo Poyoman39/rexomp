@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
 use rexomp_client::lifecycle::master::MasterCommand;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::{Detect, DetectInput, Detected};
 use rexomp_config::SetupProgress;
 use rexomp_config::scripts::ProjectScripts;
-use rexomp_domain::ids::OpId;
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
@@ -34,8 +34,7 @@ use rexomp_core::session::Session;
 
 /// The index part of the master's prompt is capped like the extension's re-injection (§6.3).
 const INDEX_MAX: usize = 2048;
-/// `rex new` outside Rex, and `pane open` for the setup agent: short calls that return once the
-/// pane exists.
+/// `rex new` outside Rex: a short call that returns once the session exists.
 const PANE_DEADLINE: Duration = Duration::from_secs(5);
 
 pub(super) struct Launch;
@@ -604,7 +603,7 @@ impl MasterCli {
         model: Option<&str>,
         extra: &[(&str, String)],
     ) -> Result<(), Failure> {
-        let file = Self::request(ctx, text)?.display().to_string();
+        let file = AgentPane::request(ctx, text)?.display().to_string();
         let mut args = vec!["_run-agent", role.name(), &file];
         if let Some(model) = model {
             args.extend(["--model", model]);
@@ -624,88 +623,11 @@ impl MasterCli {
             .rex_block
             .clone()
             .ok_or_else(|| Failure::new(1, format!("{} runs in a Rex pane", role.name())))?;
-        Self::open_agent_pane(ctx, &block, role, label, text, model)
-    }
-
-    /// Saves the request and opens a pane stacked with the anchor, running
-    /// `_run-agent <role> <file>`.
-    pub(super) fn open_agent_pane(
-        ctx: &Ctx<'_>,
-        block: &str,
-        role: Role,
-        label: &str,
-        text: &str,
-        model: Option<&str>,
-    ) -> Result<(), Failure> {
-        let file = Self::request(ctx, text)?;
-        let argv = [
-            ctx.env.bin.display().to_string(),
-            "_run-agent".to_owned(),
-            role.name().to_owned(),
-            file.display().to_string(),
-        ]
-        .into_iter()
-        .chain(
-            model
-                .into_iter()
-                .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
-        );
-        let key = file
-            .file_stem()
-            .map(|id| format!("{}-{}", role.name(), id.to_string_lossy()))
-            .unwrap_or_default();
-        Self::open_pane(ctx, block, "ask", role.name(), &key, label, argv)
-    }
-
-    /// The request of an agent, in `asks/<id>.md`.
-    fn request(ctx: &Ctx<'_>, text: &str) -> Result<PathBuf, Failure> {
-        let id = OpId::next(ctx.now(), fastrand::u128(..), None).to_string();
-        let dir = ctx.dir.path().join("asks");
-        std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
-        let file = dir.join(format!("{id}.md"));
-        Atomic::create_new(&ctx.dir.tmp(), &file, text.as_bytes())
-            .map_err(|e| Failure::new(1, e.to_string()))?;
-        Ok(file)
-    }
-
-    pub(super) fn open_pane(
-        ctx: &Ctx<'_>,
-        block: &str,
-        kind: &str,
-        name: &str,
-        key: &str,
-        label: &str,
-        argv: impl IntoIterator<Item = String>,
-    ) -> Result<(), Failure> {
-        let bin = ctx.env.bin.display().to_string();
-        let args = [
-            "pane", "open", "--kind", kind, "--label", label, "--key", key, "--", "env",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .chain(
-            ctx.env
-                .forward
-                .iter()
-                .map(|(key, value)| format!("{key}={value}")),
-        )
-        .chain([
-            format!("REXOMP_STATE={}", ctx.dir.path().display()),
-            format!("REXOMP_ROOT_PATH={}", ctx.root.display()),
-            format!("REXOMP_MASTER_BLOCK={block}"),
-        ])
-        .chain(argv);
-        let output = System
-            .run(&Cmd::new(&bin, PANE_DEADLINE).args(args))
-            .map_err(|e| Failure::new(1, e.to_string()))?;
-        if output.success() {
-            Ok(())
-        } else {
-            Err(Failure::new(
-                1,
-                format!("could not open the {name} pane: {}", output.stderr.trim()),
-            ))
-        }
+        let args: Vec<String> = model
+            .into_iter()
+            .flat_map(|model| ["--model".to_owned(), model.to_owned()])
+            .collect();
+        AgentPane::open(ctx, &block, role.name(), label, text, &args)
     }
 
     /// An ask, setup or dashboard agent's process: omp on the main checkout with that role and

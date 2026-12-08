@@ -12,6 +12,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+fastrand.workspace = true
 json5.workspace = true
 libc.workspace = true
 rexomp-config = { path = "../rexomp-config" }

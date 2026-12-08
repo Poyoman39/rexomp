@@ -2289,6 +2289,7 @@ dependencies = [
 name = "rexomp-client"
 version = "1.28.0"
 dependencies = [
+ "fastrand",
  "json5",
  "libc",
  "rexomp-config",
