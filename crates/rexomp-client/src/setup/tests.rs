@@ -103,6 +103,7 @@ fn detects_zed_tasks_package_files_env_files_and_roles() {
             ("rexomp-ask", false),
             ("rexomp-setup", false),
             ("rexomp-dashboard", false),
+            ("rexomp-trigger", false),
         ]
     );
 }

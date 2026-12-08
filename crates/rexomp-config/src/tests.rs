@@ -132,6 +132,7 @@ fn later_layers_win_record_their_origin_and_the_repo_file_is_ignored() {
             ask: "dir".into(),
             setup: "@rexomp-setup".into(),
             dashboard: "@rexomp-dashboard".into(),
+            trigger: "@rexomp-trigger".into(),
         }
     );
     assert_eq!(origin(&loaded, &["user", "name"]), format!("{GLOBAL}:6:13"));

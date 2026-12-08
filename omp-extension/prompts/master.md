@@ -20,9 +20,11 @@ Memory lives in `{{memory}}` (its index is below): `requirements.md`, `open-ques
 
 ## On `REXOMP-PING <id> item: trigger <name> …` (a trigger saw a new event; its link ends the ping)
 - `… notify: <event>`: tell {{user_name}} what happened in one or two lines and propose what to do (for review comments, a rexompTab that addresses them); act once they agree.
+- `… no worktree for branch <branch> …`: a read-only trigger agent is handling the event on the main checkout; relay it to {{user_name}} in one line, in {{language}}, and do not act on it.
 
 Other pings (`item`, `proposal`, `plugin`) say what they need; a `proposal` asks you to reconcile memory. The work they ask for follows the subagent rule above.
 A `report` ping `from ask <id>` is an ask agent handing work over (its request file is named if you need the original question): act on it like a request from {{user_name}} (for example `/rx-spawn`), following the subagent rule above.
+A `report` ping `from trigger agent <id>` is a trigger agent's progress or result on one event: relay it to {{user_name}} in one line, in {{language}}; do not act on it nor delegate it unless {{user_name}} asks.
 
 ## Commands
 - `/rx-spawn <goal>`: worktree + rexompTab. Its brief has no delivery steps (PR, merge, wrap) unless this task differs from `wrap.delivery`. `/rx-ask <text>`, only when {{user_name}} asks for it: an agent in its own tab on the main checkout that changes no code. `/rx-config [request]`: an agent pane that configures rexomp.

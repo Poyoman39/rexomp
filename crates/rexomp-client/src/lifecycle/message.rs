@@ -11,15 +11,18 @@ use super::{Console, Ctx, Failure};
 pub struct MessageCommand;
 
 impl MessageCommand {
-    /// To whoever is above the caller: a child's parent, or the master for an ask agent.
+    /// To whoever is above the caller: a child's parent, or the master for an ask or trigger agent.
     pub fn report(ctx: &Ctx<'_>, text: &str, console: &mut dyn Console) -> Result<(), Failure> {
         match ctx.env.role.as_deref() {
-            Some("ask") => {
-                let from = ctx
-                    .env
-                    .ask
+            Some(role @ ("ask" | "trigger")) => {
+                let id = if role == "ask" {
+                    &ctx.env.ask
+                } else {
+                    &ctx.env.trigger
+                };
+                let from = id
                     .as_deref()
-                    .map_or_else(|| "ask".to_owned(), |id| format!("ask:{id}"));
+                    .map_or_else(|| role.to_owned(), |id| format!("{role}:{id}"));
                 Self::post(ctx, &InboxTarget::Masters, MessageKind::Report, from, text)?;
                 console.out("reported to the master");
                 Ok(())
@@ -39,7 +42,7 @@ impl MessageCommand {
             }
             _ => Err(Failure::new(
                 1,
-                "report runs in a child rexompTab (to its parent) or an ask agent (to the master)",
+                "report runs in a child rexompTab (to its parent), an ask agent or a trigger agent (to the master)",
             )),
         }
     }

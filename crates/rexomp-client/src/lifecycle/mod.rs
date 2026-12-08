@@ -4,6 +4,7 @@
 //! The client performs the effects itself (git, Rex) and records each one as an intent, so the
 //! lifecycle works the same whether the core is up, down or racing another core (§5.1).
 
+pub mod agent_pane;
 pub mod agent_tab;
 pub mod init;
 pub mod ls;
@@ -80,10 +81,11 @@ impl From<PortError> for Failure {
 pub struct Env {
     /// `REX_BLOCK` of the calling pane.
     pub rex_block: Option<String>,
-    /// `REXOMP_ROLE`, `REXOMP_SLUG` and `REXOMP_ASK` of the caller.
+    /// `REXOMP_ROLE`, `REXOMP_SLUG`, `REXOMP_ASK` and `REXOMP_TRIGGER` of the caller.
     pub role: Option<String>,
     pub slug: Option<String>,
     pub ask: Option<String>,
+    pub trigger: Option<String>,
     /// The binary new panes run (`REXOMP_BIN` or this executable).
     pub bin: PathBuf,
     /// Variables new panes get on top of Rex's login env (§4.3): `PATH`, XDG dirs, `REXOMP_STATE`,

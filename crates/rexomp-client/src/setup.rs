@@ -14,12 +14,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// The omp model roles rexomp uses.
-pub const MODEL_ROLES: [&str; 5] = [
+pub const MODEL_ROLES: [&str; 6] = [
     "rexomp",
     "rexomp-tab",
     "rexomp-ask",
     "rexomp-setup",
     "rexomp-dashboard",
+    "rexomp-trigger",
 ];
 
 #[derive(Serialize, Debug, PartialEq)]

@@ -475,7 +475,7 @@ export default function rexomp(pi: Api) {
 		const command = termRewrite(input, BIN, LAUNCH_ENV);
 		return command ? { input: { ...input, command } } : undefined;
 	});
-	if ((ROLE === "ask" || ROLE === "setup" || ROLE === "dashboard") && root) diffWarning(pi, root);
+	if ((ROLE === "ask" || ROLE === "trigger" || ROLE === "setup" || ROLE === "dashboard") && root) diffWarning(pi, root);
 	pluginSlashCommands(pi);
 	pi.registerMessageRenderer?.(NOTICE, message => ({
 		render: width => dimRows(String(message.content), width),

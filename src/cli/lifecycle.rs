@@ -169,6 +169,10 @@ pub enum LifecycleCommand {
         file: PathBuf,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        #[arg(long)]
+        trigger: Option<String>,
     },
     #[command(name = "_ext", hide = true)]
     Ext { method: String, params: String },
@@ -358,9 +362,21 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             pane,
             step,
         } => super::onboard::OnboardCli::run(&session, &ctx, new, dismiss, pane, step, console),
-        LifecycleCommand::RunAgent { role, file, model } => {
-            MasterCli::run_agent(&session, &ctx, &role, &file, model.as_deref())
-        }
+        LifecycleCommand::RunAgent {
+            role,
+            file,
+            model,
+            cwd,
+            trigger,
+        } => MasterCli::run_agent(
+            &session,
+            &ctx,
+            &role,
+            &file,
+            model.as_deref(),
+            cwd.as_deref(),
+            trigger.as_deref(),
+        ),
         LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),
         LifecycleCommand::ReviewLoad { target } => {

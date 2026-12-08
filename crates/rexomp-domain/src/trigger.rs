@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::time::Duration;
 
 pub const DEFAULT_EVERY: Duration = Duration::from_secs(120);
@@ -18,7 +19,7 @@ struct SourceInfo {
 const GITHUB_PR_REVIEW: SourceInfo = SourceInfo {
     name: "builtin:github.pr_review",
     fields: &[
-        "number", "title", "url", "pr_url", "author", "kind", "state", "body",
+        "number", "title", "url", "pr_url", "author", "kind", "state", "body", "branch",
     ],
 };
 
@@ -141,6 +142,14 @@ pub fn message(trigger: &Trigger, event: &Event) -> String {
     format!("trigger {} notify: {}", trigger.id, event.summary)
 }
 
+fn field<'a>(event: &'a Event, name: &str) -> &'a str {
+    event
+        .fields
+        .get(name)
+        .map(String::as_str)
+        .unwrap_or_default()
+}
+
 fn to_kebab(text: &str) -> String {
     text.to_lowercase()
         .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()))
@@ -150,19 +159,9 @@ fn to_kebab(text: &str) -> String {
 }
 
 pub fn build_slug(trigger: &Trigger, event: &Event, taken: impl Fn(&str) -> bool) -> String {
-    let field = |name: &str| {
-        event
-            .fields
-            .get(name)
-            .map(String::as_str)
-            .unwrap_or_default()
-    };
-    let base = Some(match trigger.source {
-        Source::GithubPrReview => format!("review-pr-{}", to_kebab(field("number"))),
-        Source::NotionAssigned => to_kebab(field("id")),
-    })
-    .filter(|base| !base.is_empty() && base != "review-pr-")
-    .unwrap_or_else(|| trigger.id.clone());
+    let base = Some(to_kebab(field(event, "id")))
+        .filter(|base| !base.is_empty())
+        .unwrap_or_else(|| trigger.id.clone());
     std::iter::once(base.clone())
         .chain((2..).map(|n| format!("{base}-{n}")))
         .find(|slug| !taken(slug))
@@ -176,6 +175,26 @@ pub fn build_brief(spawn: &SpawnTemplates, event: &Event) -> String {
     } else {
         format!("{brief}\n\n{}", event.url)
     }
+}
+
+pub fn build_request(spawn: &SpawnTemplates, event: &Event, worktree: Option<&Path>) -> String {
+    let branch = field(event, "branch");
+    let line = match worktree {
+        Some(path) => format!("Worktree: {} (branch {branch})", path.display()),
+        None => {
+            format!("No worktree for branch {branch}: you work read-only on the main checkout.")
+        }
+    };
+    format!("{}\n\n{line}", build_brief(spawn, event))
+}
+
+pub fn missing_worktree(trigger: &Trigger, event: &Event) -> String {
+    format!(
+        "trigger {}: no worktree for branch {} (PR #{}); a read-only trigger agent opened on the main checkout",
+        trigger.id,
+        field(event, "branch"),
+        field(event, "number")
+    )
 }
 
 #[cfg(test)]
@@ -267,12 +286,8 @@ mod tests {
     }
 
     #[test]
-    fn spawn_slugs_come_from_the_pr_number_or_the_kebab_cased_ticket_id() {
+    fn spawn_slugs_are_the_kebab_cased_ticket_id_else_the_trigger_id() {
         let free = |_: &str| false;
-        assert_eq!(
-            build_slug(&build_trigger(Source::GithubPrReview), &event("a"), free),
-            "review-pr-12"
-        );
         assert_eq!(
             build_slug(
                 &build_trigger(Source::NotionAssigned),
@@ -293,14 +308,14 @@ mod tests {
 
     #[test]
     fn a_taken_slug_gets_the_first_free_numeric_suffix() {
-        let taken = ["review-pr-12", "review-pr-12-2"];
+        let taken = ["lem-42", "lem-42-2"];
         assert_eq!(
             build_slug(
-                &build_trigger(Source::GithubPrReview),
-                &event("a"),
+                &build_trigger(Source::NotionAssigned),
+                &build_ticket("LEM-42"),
                 |slug| taken.contains(&slug)
             ),
-            "review-pr-12-3"
+            "lem-42-3"
         );
     }
 
@@ -320,6 +335,31 @@ mod tests {
             ..event("a")
         };
         assert_eq!(build_brief(&spawn, &no_url), "fix the comments on PR #12");
+    }
+
+    #[test]
+    fn a_trigger_agent_request_ends_with_its_worktree_or_the_read_only_line() {
+        let spawn = SpawnTemplates {
+            brief: "fix the comments on PR #{number}".to_owned(),
+            title: None,
+            kind: None,
+        };
+        let pr = Event {
+            fields: fields(&[("number", "12"), ("branch", "fix-login")]),
+            ..event("a")
+        };
+        assert_eq!(
+            build_request(&spawn, &pr, Some(Path::new("/w/fix-login"))),
+            "fix the comments on PR #12\n\nhttps://x/a\n\nWorktree: /w/fix-login (branch fix-login)"
+        );
+        assert_eq!(
+            build_request(&spawn, &pr, None),
+            "fix the comments on PR #12\n\nhttps://x/a\n\nNo worktree for branch fix-login: you work read-only on the main checkout."
+        );
+        assert_eq!(
+            missing_worktree(&build_trigger(Source::GithubPrReview), &pr),
+            "trigger pr-comments: no worktree for branch fix-login (PR #12); a read-only trigger agent opened on the main checkout"
+        );
     }
 
     #[test]

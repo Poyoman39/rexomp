@@ -8,6 +8,7 @@ rexomp_tab = "@rexomp-tab"
 ask = "@rexomp-ask"
 setup = "@rexomp-setup"
 dashboard = "@rexomp-dashboard"
+trigger = "@rexomp-trigger"
 
 [spawn]
 branch_template = "{slug}"

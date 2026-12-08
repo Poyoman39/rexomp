@@ -103,7 +103,7 @@ impl GhCli {
             "--limit",
             "100",
             "--json",
-            "number,title,url,author,reviews,comments",
+            "number,title,url,author,reviews,comments,headRefName",
         ])
     }
 
@@ -317,10 +317,11 @@ fn text(value: &Value) -> String {
 
 fn to_activity(pr: &Value) -> Vec<Event> {
     let number = pr["number"].as_u64().unwrap_or_default().to_string();
-    let (title, pr_url, owner) = (
+    let (title, pr_url, owner, branch) = (
         text(&pr["title"]),
         text(&pr["url"]),
         text(&pr["author"]["login"]),
+        text(&pr["headRefName"]),
     );
     let reviews = pr["reviews"]
         .as_array()
@@ -365,6 +366,7 @@ fn to_activity(pr: &Value) -> Vec<Event> {
                 ("kind", kind.to_owned()),
                 ("state", state),
                 ("body", text(&item["body"])),
+                ("branch", branch.clone()),
             ]
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
@@ -480,7 +482,7 @@ mod tests {
 
     #[test]
     fn activity_on_my_prs_skips_my_own_and_pending_items() {
-        let json = r#"[{"number":12,"title":"Fix login","url":"https://x/pull/12","author":{"login":"me"},
+        let json = r#"[{"number":12,"title":"Fix login","url":"https://x/pull/12","author":{"login":"me"},"headRefName":"fix-login",
             "reviews":[
                 {"id":"PRR_1","author":{"login":"bob"},"state":"CHANGES_REQUESTED","body":"nope"},
                 {"id":"PRR_2","author":{"login":"me"},"state":"COMMENTED","body":"reply"},
@@ -513,5 +515,6 @@ mod tests {
             ]
         );
         assert_eq!(events[1].fields["body"], "why?");
+        assert_eq!(events[1].fields["branch"], "fix-login");
     }
 }

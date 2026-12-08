@@ -1,18 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::{Console, Ctx, Env};
 use rexomp_config::triggers::TriggerFiles;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::ClientInfo;
+use rexomp_domain::state::{RexompTabStatus, State};
 use rexomp_domain::trigger::{self, Action, Event, Source, SpawnTemplates, Trigger};
 use rexomp_store::clock::{Millis, SystemClock};
-use rexomp_store::inbox::Inbox;
+use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use rexomp_store::triggers::{FIRED_EVENTS, FiredEvent, TriggerRecord};
 use serde_json::Value;
@@ -24,6 +26,8 @@ const ISSUES: &str = "issues";
 const NOTION_PREFIX: &str = "notion.";
 const DRAFTS: &str = "drafts";
 const MASTER: &str = "master";
+const PANE: &str = "pane";
+const TRIGGER: &str = "trigger";
 
 pub struct TriggerSetup {
     pub files: TriggerFiles,
@@ -244,7 +248,13 @@ impl Poller {
             Action::Notify => self.post(trigger, events, now),
             Action::Spawn(spawn) => events
                 .iter()
-                .map(|event| (event.id.clone(), self.spawn_event(trigger, spawn, event)))
+                .map(|event| {
+                    let fired = match trigger.source {
+                        Source::GithubPrReview => self.review_event(trigger, spawn, event),
+                        Source::NotionAssigned => self.spawn_event(trigger, spawn, event),
+                    };
+                    (event.id.clone(), fired)
+                })
                 .collect(),
         }
     }
@@ -263,13 +273,7 @@ impl Poller {
                 Some((event, id))
             })
             .map(|(event, id)| {
-                let message = InboxMessage {
-                    id: id.to_string(),
-                    kind: MessageKind::Item,
-                    from: format!("trigger:{}", trigger.id),
-                    text: trigger::message(trigger, event),
-                    reference: Some(event.url.clone()).filter(|url| !url.is_empty()),
-                };
+                let message = item(trigger, id, trigger::message(trigger, event), &event.url);
                 (
                     event.id.clone(),
                     Inbox::post(&self.dir, &message)
@@ -278,6 +282,74 @@ impl Poller {
                 )
             })
             .collect()
+    }
+
+    fn review_event(
+        &self,
+        trigger: &Trigger,
+        spawn: &SpawnTemplates,
+        event: &Event,
+    ) -> Result<String, String> {
+        let fail = |message: String| format!("trigger agent: {message}");
+        let ctx = self
+            .setup
+            .session
+            .ctx()
+            .map_err(|failure| fail(failure.message))?;
+        let state = ctx.state().map_err(|failure| fail(failure.message))?;
+        let branch = event
+            .fields
+            .get("branch")
+            .map(String::as_str)
+            .unwrap_or_default();
+        let worktree: Option<PathBuf> = ctx
+            .git
+            .worktrees(&ctx.root)
+            .map_err(|error| fail(error.to_string()))?
+            .into_iter()
+            .find(|entry| !entry.prunable && entry.branch.as_deref() == Some(branch))
+            .map(|entry| entry.path);
+        let owner = worktree.as_deref().and_then(|path| {
+            state.rexomp_tabs.iter().find(|tab| {
+                tab.status == RexompTabStatus::Active && Path::new(&tab.worktree) == path
+            })
+        });
+        if let Some(tab) = owner {
+            let id = OpId::next(ctx.now(), fastrand::u128(..), None);
+            let message = item(trigger, id, trigger::message(trigger, event), &event.url);
+            return Inbox::post_to(&self.dir, &InboxTarget::Tab(tab.slug.clone()), &message)
+                .map(|_| tab.slug.clone())
+                .map_err(|error| format!("inbox: {error}"));
+        }
+        let block = Self::master_block(&state)
+            .ok_or_else(|| fail("no master to open the trigger agent in".to_owned()))?;
+        let label = format!(
+            "Trigger agent: {}",
+            event.fields.get("title").map_or("", String::as_str)
+        );
+        let text = trigger::build_request(spawn, event, worktree.as_deref());
+        let args: Vec<String> = worktree
+            .iter()
+            .flat_map(|path| ["--cwd".to_owned(), path.display().to_string()])
+            .chain(["--trigger".to_owned(), trigger.id.clone()])
+            .collect();
+        AgentPane::open(&ctx, &block, TRIGGER, &label, &text, &args)
+            .map_err(|failure| fail(failure.message))?;
+        if worktree.is_none() {
+            let id = OpId::next(ctx.now(), fastrand::u128(..), None);
+            let text = trigger::missing_worktree(trigger, event);
+            let message = item(trigger, id, text, &event.url);
+            Inbox::post(&self.dir, &message).map_err(|error| format!("inbox: {error}"))?;
+        }
+        Ok(PANE.to_owned())
+    }
+
+    fn master_block(state: &State) -> Option<String> {
+        state
+            .masters
+            .iter()
+            .max_by_key(|master| master.last_active_at)
+            .map(|master| master.block.clone())
     }
 
     fn spawn_event(
@@ -297,11 +369,7 @@ impl Poller {
             state.rexomp_tabs.iter().any(|tab| tab.slug == slug)
         });
         let fail = |message: String| format!("spawn {slug}: {message}");
-        let block = state
-            .masters
-            .iter()
-            .max_by_key(|master| master.last_active_at)
-            .map(|master| master.block.clone())
+        let block = Self::master_block(&state)
             .ok_or_else(|| fail("no master to open the rexompTab in".to_owned()))?;
         let drafts = session.dir.path().join(DRAFTS);
         let brief = drafts.join(format!("{slug}.md"));
@@ -319,6 +387,7 @@ impl Poller {
                 role: None,
                 slug: None,
                 ask: None,
+                trigger: None,
                 ..base.env
             },
             ..base
@@ -331,8 +400,7 @@ impl Poller {
             .title
             .as_ref()
             .map(|title| trigger::render(title, &event.fields));
-        let issue = Some(event.url.as_str())
-            .filter(|url| trigger.source == Source::NotionAssigned && !url.is_empty());
+        let issue = Some(event.url.as_str()).filter(|url| !url.is_empty());
         session
             .spawn(
                 &ctx,
@@ -352,6 +420,16 @@ impl Poller {
             )
             .map_err(|failure| fail(failure.message))?;
         Ok(slug)
+    }
+}
+
+fn item(trigger: &Trigger, id: OpId, text: String, url: &str) -> InboxMessage {
+    InboxMessage {
+        id: id.to_string(),
+        kind: MessageKind::Item,
+        from: format!("trigger:{}", trigger.id),
+        text,
+        reference: Some(url.to_owned()).filter(|url| !url.is_empty()),
     }
 }
 

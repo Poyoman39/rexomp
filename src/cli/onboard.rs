@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use rexomp_client::editor::Editor;
+use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::Detected;
 use rexomp_config::edit::{ConfigEdit, Scope};
@@ -126,7 +127,7 @@ impl OnboardCli {
             step.into_iter()
                 .flat_map(|step| ["--step".to_owned(), step]),
         );
-        MasterCli::open_pane(
+        AgentPane::open_pane(
             ctx,
             &block,
             "onboarding",
@@ -329,7 +330,7 @@ impl OnboardingHost for Host<'_, '_, '_> {
 
     fn open_setup(&mut self) -> Result<String, String> {
         let block = get_anchor_block(self.ctx).map_err(|e| e.message)?;
-        MasterCli::open_agent_pane(self.ctx, &block, Role::Setup, "Config", "", None)
+        AgentPane::open(self.ctx, &block, Role::Setup.name(), "Config", "", &[])
             .map(|()| "the setup agent opened beside the master".to_owned())
             .map_err(|e| e.message)
     }

@@ -135,6 +135,7 @@ impl Session {
                 role: rexomp_domain::naming::role_from_env(var("REXOMP_ROLE")),
                 slug: var("REXOMP_SLUG"),
                 ask: var("REXOMP_ASK"),
+                trigger: var("REXOMP_TRIGGER"),
                 bin,
                 forward,
                 config_dir: self.config_home.join("rexomp"),

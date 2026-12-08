@@ -1,4 +1,4 @@
-# The ask, setup and dashboard agents run without approval prompts. Their write limits are
+# The ask, trigger, setup and dashboard agents run without approval prompts. Their write limits are
 # enforced by the rexomp extension (per REXOMP_ROLE), not here: approval rules cannot scope by path.
 tools:
   approvalMode: yolo
