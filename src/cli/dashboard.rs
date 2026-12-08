@@ -2614,11 +2614,32 @@ impl DashHost {
         .collect::<Vec<_>>()
         .join(" · ");
         let feedbacks = self.fetch_feedbacks(cwd, number);
+        let (threads, comments, review_message) = Self::build_review(&feedbacks);
+        let rows = Self::build_feedbacks(&feedbacks, &rexomp_tab.worktree, jiff::Timestamp::now());
+        let open = rows
+            .iter()
+            .filter(|r| r["tone"] == "open" || r["tone"] == "blocking")
+            .count();
+        let total = rows.len();
+        Ok(SourceData {
+            meta: Self::meta(json!({
+                "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
+                "summary": summary, "checks": checks, "badge": summary,
+                "threads": threads, "comments": comments, "review_message": review_message,
+                "feedbacks_open": open, "feedbacks_total": total,
+            }))
+            .meta,
+            ..Self::records(rows)
+        })
+    }
+
+    fn build_review(feedbacks: &Value) -> (usize, usize, Option<String>) {
+        let viewer = feedbacks["viewer"].as_str().unwrap_or_default();
         let threads: Vec<(String, Vec<String>)> = feedbacks["threads"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|t| t["isResolved"] != true)
+            .filter(|t| matches!(Self::classify_thread(t, viewer).1, "open" | "blocking"))
             .map(|t| {
                 let comments = Self::get_comments(t)
                     .iter()
@@ -2627,7 +2648,7 @@ impl DashHost {
                 (Self::get_place(t), comments)
             })
             .collect();
-        let comments: usize = threads.iter().map(|t| t.1.len()).sum();
+        let comments = threads.iter().map(|t| t.1.len()).sum();
         let review_message = (!threads.is_empty()).then(|| {
             let text = threads
                 .iter()
@@ -2640,22 +2661,7 @@ impl DashHost {
                 .join(" · ");
             format!("Fix these unresolved review comments on the pull request: {text}")
         });
-        let rows = Self::build_feedbacks(&feedbacks, &rexomp_tab.worktree, jiff::Timestamp::now());
-        let open = rows
-            .iter()
-            .filter(|r| r["tone"] == "open" || r["tone"] == "blocking")
-            .count();
-        let total = rows.len();
-        Ok(SourceData {
-            meta: Self::meta(json!({
-                "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
-                "summary": summary, "checks": checks, "badge": summary,
-                "threads": threads.len(), "comments": comments, "review_message": review_message,
-                "feedbacks_open": open, "feedbacks_total": total,
-            }))
-            .meta,
-            ..Self::records(rows)
-        })
+        (threads.len(), comments, review_message)
     }
 
     fn fetch_feedbacks(&self, cwd: &Path, number: u64) -> Value {
@@ -3568,6 +3574,31 @@ mod tests {
     use super::{DashHost, Tails, stage_templates};
     use crate::cli::trigger::{Broken, Listed, Listing};
     use serde_json::json;
+
+    #[test]
+    fn the_review_message_covers_only_open_threads() {
+        let thread = |path: &str, comments: &[(&str, &str)]| {
+            let nodes: Vec<_> = comments
+                .iter()
+                .map(|(login, body)| json!({"author": {"login": login}, "body": body, "pullRequestReview": {"state": "COMMENTED"}}))
+                .collect();
+            json!({"isResolved": false, "isOutdated": false, "path": path, "line": 1, "comments": {"nodes": nodes}})
+        };
+        let answered = thread("a.rs", &[("bob", "fix a"), ("me", "done")]);
+        assert_eq!(
+            DashHost::build_review(&json!({"viewer": "me", "threads": [answered.clone()]})),
+            (0, 0, None)
+        );
+        let open = thread("b.rs", &[("bob", "fix b")]);
+        assert_eq!(
+            DashHost::build_review(&json!({"viewer": "me", "threads": [answered, open]})),
+            (
+                1,
+                1,
+                Some("Fix these unresolved review comments on the pull request: b.rs:1: fix b".to_owned())
+            )
+        );
+    }
 
     #[test]
     fn a_thread_is_classified_by_resolution_review_state_badge_and_last_author() {
