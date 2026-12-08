@@ -1112,7 +1112,8 @@ impl Self_ {
         format!(
             "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
 dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
-source; a view's `layouts` replace the default's whole, and so do `panes` (`layouts` without `panes` drop the default's `panes`). Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
+source; a view's `layouts` replace the default's whole, and so do `panes` (`layouts` without `panes` drop the default's `panes`), and every other array; \
+\"...\" in an array stands for the default's array at that key, in place (`buttons = [\"...\", {{ key = \"t\", … }}]` adds a button after the inherited ones; an added key an inherited button uses is an error). Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
 [views.master|rexomp_tab] (master: the dashboard panes of the master's Rex tab; rexomp_tab: the Work pane of each rexompTab's Rex tab) header = {{ left, right }}, \
 footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused zone's keys); frame = rounded|rule; \
 keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
@@ -3301,7 +3302,7 @@ impl Host for DashHost {
                     .and_then(Value::as_str)
                     .map(str::to_owned))
             }
-            Request::Refresh(_) | Request::ToggleFilter(_) => Ok(None),
+            Request::Refresh(_) | Request::ToggleFilter(_) | Request::StartFilter => Ok(None),
         }
     }
 

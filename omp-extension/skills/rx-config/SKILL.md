@@ -1,6 +1,6 @@
 ---
 name: rx-config
-description: Read and change rexomp settings (name, language, models, worktree location, editor, timeouts, persona, plugins), triggers, and this project's init, init-cleanup and deploy scripts when the user asks. Any rexomp agent.
+description: Read and change rexomp settings (name, language, models, worktree location, editor, timeouts, persona, plugins), triggers, custom Work pane buttons, and this project's init, init-cleanup and deploy scripts when the user asks. Any rexomp agent.
 ---
 # rx-config
 
@@ -24,6 +24,14 @@ The user never edits rexomp's config or project scripts by hand; you do it for t
 - `rexomp config add <key> --json '<object>' [--project]`, `config remove <key> --match <field>=<value>|--index <n> [--project]`: one entry of a list of tables, the only way to change one (`config set` refuses them). Key: `worktree.tasks.list`, the Work pane's tasks, fields `label`, `command`, `args` (list of strings), `cwd`; for example `config add worktree.tasks.list --json '{"label":"dev","command":"bun","args":["run","dev"]}'`. To change an entry, remove it, then add the new one.
 - `rexomp config edit-history [--project]`, `config undo [--project]`.
 - `rexomp project script set <name> [--from <file>]` (or the script on stdin), `project script rm|history|undo <name>`. Scripts get +x.
+
+## Work pane buttons
+A custom Work pane button is not a config key: it lives in the dashboard definition, which only the dashboard agent writes. Hand the request to it with `rexomp dashboard edit --stdin` (as `/rx-dashboard` does, global or this project only); it adds the button after the built-in ones with `"..."`, which keeps the inherited buttons:
+```toml
+[panels.work_buttons]
+buttons = ["...", { key = "t", label = "Run e2e", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Run the e2e tests" }]
+```
+Fields and actions are those of the built-in buttons (`rexomp dashboard schema`). A key an inherited button already uses (built-in: `e`, `o`, `p`, `r`, `v`, `u`, `b`, `i`, `w`, `d`) is refused; `1`–`9` are the pinned tasks.
 
 ## Plugins
 Plugins live in `~/.config/rexomp/plugins/<name>/` (a `plugin.toml` beside its files), never in the repository. The built-ins `issues`, `personas`, `scripts`, `usage` and `zed` are plugins too; only enabled ones run, and a disabled one has no process, panel, command or hook.
