@@ -432,7 +432,9 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
     }
     let screen = render(&mut dash, 80, 30);
     assert!(
-        screen.lines().any(|l| l.contains("Tasks") && l.contains("xy▏")),
+        screen
+            .lines()
+            .any(|l| l.contains("Tasks") && l.contains("xy▏")),
         "{screen}"
     );
     assert!(screen.contains(" No task matches"), "{screen}");
@@ -460,7 +462,9 @@ fn the_tasks_filter_matches_a_substring_and_keeps_the_running_tasks() {
     }
     let screen = render(&mut dash, 80, 30);
     assert!(
-        screen.lines().any(|l| l.contains("Tasks") && l.contains("Vitest▏")),
+        screen
+            .lines()
+            .any(|l| l.contains("Tasks") && l.contains("Vitest▏")),
         "{screen}"
     );
     assert!(screen.contains(" ▸ check:vitest:all"), "{screen}");
@@ -491,7 +495,9 @@ fn clicking_the_tasks_search_button_starts_the_filter() {
     dash.key("d");
     let screen = render(&mut dash, 80, 30);
     assert!(
-        screen.lines().any(|l| l.contains("Tasks") && l.contains("d▏")),
+        screen
+            .lines()
+            .any(|l| l.contains("Tasks") && l.contains("d▏")),
         "{screen}"
     );
     assert!(screen.contains("type to filter: d"), "{screen}");
@@ -520,7 +526,10 @@ fn the_tasks_heading_shows_the_filter_field_instead_of_the_search_button_until_e
     assert!(line.contains("d▏") && !line.contains("search"), "{line}");
     dash.key("Enter");
     let line = heading(&mut dash);
-    assert!(line.contains(" d ") && !line.contains("▏") && !line.contains("search"), "{line}");
+    assert!(
+        line.contains(" d ") && !line.contains("▏") && !line.contains("search"),
+        "{line}"
+    );
     dash.key("Esc");
     let line = heading(&mut dash);
     assert!(line.contains("search") && !line.contains(" d "), "{line}");
@@ -1017,7 +1026,6 @@ root = {{ col = ["tickets"] }}
     assert!(short.contains("   echo foxtrot golf hotel …"), "{short}");
     assert!(!short.contains("lima"), "{short}");
 }
-
 
 #[test]
 fn the_buttons_stay_at_the_panel_bottom_when_a_row_button_is_hidden() {

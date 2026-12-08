@@ -682,7 +682,13 @@ impl MasterCli {
             vars.push(("REXOMP_ASK", id.to_string_lossy().into_owned()));
         }
         vars.extend(trigger.map(|id| ("REXOMP_TRIGGER", id.to_owned())));
-        Err(Launch::exec(ctx, omp, cwd.unwrap_or(&ctx.root), role, &vars))
+        Err(Launch::exec(
+            ctx,
+            omp,
+            cwd.unwrap_or(&ctx.root),
+            role,
+            &vars,
+        ))
     }
 
     /// `setup detect`: what the setup agent can offer, as JSON or a summary.
