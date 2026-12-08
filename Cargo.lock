@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "axoupdater",
  "clap",
@@ -2287,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-client"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "fastrand",
  "json5",
@@ -2308,7 +2308,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-config"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "json5",
  "rexomp-domain",
@@ -2322,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-core"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "fastrand",
  "libc",
@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-domain"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "proptest",
  "serde",
@@ -2357,7 +2357,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-exec"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "libc",
  "thiserror 2.0.21",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-gh"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "rexomp-domain",
  "rexomp-exec",
@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-git"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "rexomp-domain",
  "rexomp-exec",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-memory"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "diffy",
  "rexomp-domain",
@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-omp"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "rexomp-exec",
  "serde_json",
@@ -2401,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-plugin"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "jiff",
  "json5",
@@ -2418,7 +2418,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-proto"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-pty"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "libc",
  "rustix",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-rex"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "rexomp-domain",
  "rexomp-exec",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-store"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "fastrand",
  "rexomp-domain",
@@ -2462,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "rexomp-tui"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "jiff",
  "notify",
