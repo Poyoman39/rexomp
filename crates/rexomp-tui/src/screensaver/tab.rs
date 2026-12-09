@@ -1,9 +1,10 @@
+use crate::shell::now_ms;
 use rexomp_domain::layout::Rect;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const BEAT: Duration = Duration::from_millis(500);
 /// The pane's place, asked of Rex every 10 s: it moves only with the layout.
@@ -52,14 +53,6 @@ struct Status {
 
 pub struct Tab {
     status: Arc<Status>,
-}
-
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
-        .unwrap_or(0)
 }
 
 fn is_fresh(peer: &Peer, now_ms: u64) -> bool {

@@ -20,7 +20,7 @@ use semver::Version;
 
 use crate::button::images::Images;
 use crate::button::{self, ButtonStyle, Face, Look, State};
-use crate::dashboard::Dashboard;
+use crate::dashboard::{Dashboard, covers};
 use crate::shell::{drain_events, now_ms, show_pointer};
 use crate::templates::{PanelTemplate, TEMPLATES};
 use crate::text::{Line, clean, fit, width};
@@ -410,10 +410,6 @@ fn get_mode(seen: Option<String>, current: &str) -> Mode {
         }
         Some(_) => Mode::Rerun,
     }
-}
-
-fn has_point(area: Rect, at: Option<(u16, u16)>) -> bool {
-    at.is_some_and(|(x, y)| x >= area.x && x < area.right() && y >= area.y && y < area.bottom())
 }
 
 fn get_effective(setting: &Setting) -> Option<&str> {
@@ -903,7 +899,7 @@ impl Wizard {
             .then(|| {
                 self.button_areas
                     .iter()
-                    .find(|(area, _)| has_point(*area, self.pointer))
+                    .find(|(area, _)| covers(*area, self.pointer))
                     .map(|(_, action)| *action)
             })
             .flatten()
@@ -919,7 +915,7 @@ impl Wizard {
             || self
                 .button_areas
                 .iter()
-                .any(|(area, _)| has_point(*area, self.pointer));
+                .any(|(area, _)| covers(*area, self.pointer));
         (over != self.pointing).then(|| {
             self.pointing = over;
             over
@@ -1114,7 +1110,7 @@ impl Wizard {
             return x;
         }
         let state = State {
-            hover: has_point(rect, self.pointer),
+            hover: covers(rect, self.pointer),
             selected,
             ..State::default()
         };

@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use notify::{RecursiveMode, Watcher};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -99,6 +101,7 @@ enum Msg {
     Reload,
     Definition(Result<Definition, String>),
     Refetch(String),
+    Toast(String),
 }
 
 struct Schedule {
@@ -111,7 +114,9 @@ struct Schedule {
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 fn cache_file(dir: &Path, id: &str) -> PathBuf {
@@ -359,6 +364,10 @@ impl Loop {
                     self.data(&id, result);
                     dirty = true;
                 }
+                Msg::Toast(text) => {
+                    self.dash.toast = Some((text, now_ms() + TOAST_MS));
+                    dirty = true;
+                }
                 Msg::Look(look, warning) => {
                     dirty |= self.dash.look != look
                         || self.dash.warning != warning
@@ -540,6 +549,7 @@ impl Loop {
 
     fn request(&mut self, request: Request) {
         if let Request::Refresh(ids) = &request {
+            let ids = if ids.is_empty() { &self.plan } else { ids };
             for id in ids {
                 if let Some(schedule) = self.schedules.get_mut(id) {
                     schedule.last = None;
@@ -559,24 +569,11 @@ impl Loop {
                 Ok(None) => return,
                 Err(error) => error,
             };
-            let mut data = SourceData::default();
-            data.meta
-                .insert("text".to_owned(), serde_json::Value::String(toast));
-            let _ = tx.send(Msg::Data("toast".to_owned(), Ok(data)));
+            let _ = tx.send(Msg::Toast(toast));
         });
     }
 
     fn data(&mut self, id: &str, result: Result<SourceData, String>) {
-        if id == "toast" {
-            if let Ok(data) = result {
-                self.dash.toast = data
-                    .meta
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .map(|text| (text.to_owned(), now_ms() + TOAST_MS));
-            }
-            return;
-        }
         if let Some(schedule) = self.schedules.get_mut(id) {
             schedule.running = false;
         }
@@ -946,31 +943,10 @@ pub(crate) fn drain_events() {
 
 /// Writes `text` to the terminal's clipboard (OSC 52).
 pub fn copy(text: &str) -> io::Result<()> {
-    let encoded = base64(text.as_bytes());
+    let encoded = STANDARD.encode(text);
     let mut out = io::stdout();
     write!(out, "\u{1b}]52;c;{encoded}\u{7}")?;
     out.flush()
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -981,7 +957,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        CommandRunner, Host, Reload, SourceCache, Staged, base64, fetch, layers, render_fetched,
+        CommandRunner, Host, Reload, SourceCache, Staged, fetch, layers, render_fetched,
         text_sources,
     };
     use crate::button::Look;
@@ -1047,8 +1023,6 @@ mod tests {
                 .unwrap_err()
                 .starts_with("not JSON")
         );
-        assert_eq!(base64(b"hi!"), "aGkh");
-        assert_eq!(base64(b"hi"), "aGk=");
     }
 
     #[test]

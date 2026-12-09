@@ -12,7 +12,7 @@ use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use unicode_width::UnicodeWidthChar;
 
 use crate::button::images::Images;
@@ -92,6 +92,27 @@ struct Row {
     record: Option<RowRef>,
     icons: Vec<BuiltIcon>,
     window: Option<Arc<SectionWindow>>,
+}
+
+impl Row {
+    fn plain(line: Line) -> Row {
+        Row {
+            line,
+            bound: None,
+            keyed: false,
+            heading: false,
+            record: None,
+            icons: Vec::new(),
+            window: None,
+        }
+    }
+
+    fn heading(line: Line) -> Row {
+        Row {
+            heading: true,
+            ..Row::plain(line)
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -624,7 +645,7 @@ impl Dashboard {
                 view.keys
                     .iter()
                     .filter_map(|(key, spec)| {
-                        self.bind(spec, None, &none, now)
+                        self.bind(spec, None, &none, None, now)
                             .map(|bound| (key.clone(), bound))
                     })
                     .collect()
@@ -1123,10 +1144,10 @@ impl Dashboard {
                 rows
             }
             "list" => self.list(panel, &records, source, now, content_width, measure),
-            "kv" => self.kv(panel, &unindexed(&records), source, now),
-            "meter" => self.meters(&unindexed(&records), content_width, now),
+            "kv" => Self::kv(panel, &unindexed(&records), source, now),
+            "meter" => Self::meters(&unindexed(&records), content_width, now),
             "sparkline" => Self::sparkline(panel, &unindexed(&records), content_width),
-            "text" => Self::text(source, panel, content_width),
+            "text" => Self::text(source, content_width),
             "log" => Self::log(panel, &unindexed(&records)),
             "badges" => Self::badges(panel, &unindexed(&records), content_width),
             "sections" => self.sections(panel, content_width, now, measure),
@@ -1150,7 +1171,7 @@ impl Dashboard {
             .iter()
             .filter(|_| chrome)
             .filter_map(|(key, spec)| {
-                self.bind(spec, None, source, now)
+                self.bind(spec, None, source, panel.source.as_ref(), now)
                     .map(|bound| (key.clone(), bound))
             })
             .collect();
@@ -1180,6 +1201,7 @@ impl Dashboard {
                             },
                             None,
                             source,
+                            panel.source.as_ref(),
                             now,
                         )
                         .map(Press::Fire),
@@ -1205,7 +1227,7 @@ impl Dashboard {
                 {
                     continue;
                 }
-                if let Some(bound) = self.bind(&spec, Some(row), data, now) {
+                if let Some(bound) = self.bind(&spec, Some(row), data, panel.source.as_ref(), now) {
                     buttons.push(BuiltButton {
                         key: Template::render(&items.key, &vars),
                         label: Template::render(&items.label, &vars),
@@ -1327,6 +1349,7 @@ impl Dashboard {
         spec: &ActionSpec,
         row: Option<&Record>,
         data: &SourceData,
+        refresh: Option<&String>,
         now: u64,
     ) -> Option<Bound> {
         if !self.holds(spec, row, data, now) {
@@ -1339,7 +1362,7 @@ impl Dashboard {
                 .unwrap_or_default()
         };
         let request = match spec.action.as_str() {
-            "refresh" => Request::Refresh(Vec::new()),
+            "refresh" => Request::Refresh(refresh.into_iter().cloned().collect()),
             "jump" => Request::Jump(fill(&spec.target)),
             "open_url" => Request::OpenUrl(fill(&spec.target)),
             "run" => Request::Run {
@@ -1410,15 +1433,6 @@ impl Dashboard {
     /// The panels of `sections`, one after the other: each one's title as a heading (icon,
     /// bold light magenta), its header, then its rows or its empty text; a blank line between.
     fn sections(&self, panel: &Panel, width: u16, now: u64, measure: bool) -> Vec<Row> {
-        let text_row = |line: Line| Row {
-            line,
-            bound: None,
-            keyed: false,
-            heading: true,
-            record: None,
-            icons: Vec::new(),
-            window: None,
-        };
         let mut rows = Vec::new();
         for id in &panel.sections {
             let Some(sub) = self
@@ -1428,7 +1442,7 @@ impl Dashboard {
                 continue;
             };
             if !rows.is_empty() {
-                rows.push(text_row(Line::new()));
+                rows.push(Row::heading(Line::new()));
             }
             let mut heading = Line::new();
             let section = self.def.panels.get(id);
@@ -1456,10 +1470,10 @@ impl Dashboard {
                         Press::Open(_) => None,
                     })
                     .collect(),
-                ..text_row(heading)
+                ..Row::heading(heading)
             });
             for line in sub.header.iter().chain(sub.labels.iter()) {
-                rows.push(text_row(line.clone()));
+                rows.push(Row::heading(line.clone()));
             }
             if sub.rows.is_empty() {
                 rows.extend(
@@ -1469,7 +1483,7 @@ impl Dashboard {
                         .map(|text| {
                             let mut line = Line::new();
                             line.push(text.clone(), Theme::dim());
-                            text_row(line)
+                            Row::heading(line)
                         }),
                 );
             }
@@ -1588,15 +1602,7 @@ impl Dashboard {
                         value.clone(),
                         Theme::warn().add_modifier(ratatui::style::Modifier::BOLD),
                     );
-                    rows.push(Row {
-                        line,
-                        bound: None,
-                        keyed: false,
-                        heading: true,
-                        record: None,
-                        icons: Vec::new(),
-                        window: None,
-                    });
+                    rows.push(Row::heading(line));
                     group = Some(value);
                 }
             }
@@ -1650,7 +1656,7 @@ impl Dashboard {
             .row_action
             .iter()
             .find(|spec| self.holds(spec, Some(row), data, now))
-            .and_then(|spec| self.bind(spec, Some(row), data, now))
+            .and_then(|spec| self.bind(spec, Some(row), data, panel.source.as_ref(), now))
     }
 
     fn row_icons(
@@ -1666,7 +1672,7 @@ impl Dashboard {
             .iter()
             .filter(|_| !measure)
             .filter_map(|icon| {
-                self.bind(&icon.spec(), Some(row), data, now)
+                self.bind(&icon.spec(), Some(row), data, panel.source.as_ref(), now)
                     .map(|bound| BuiltIcon {
                         key: icon.key.clone(),
                         label: icon
@@ -1803,7 +1809,7 @@ impl Dashboard {
             .collect()
     }
 
-    fn kv(&self, panel: &Panel, records: &[&Record], data: &SourceData, now: u64) -> Vec<Row> {
+    fn kv(panel: &Panel, records: &[&Record], data: &SourceData, now: u64) -> Vec<Row> {
         let pairs: Vec<(String, String, Style)> = if records.is_empty() {
             data.meta
                 .iter()
@@ -1838,15 +1844,7 @@ impl Dashboard {
                 line.push(fit(&key, key_width, false), Theme::dim())
                     .push("  ", Style::default())
                     .push(value, style);
-                Row {
-                    line,
-                    bound: None,
-                    keyed: false,
-                    heading: false,
-                    record: None,
-                    icons: Vec::new(),
-                    window: None,
-                }
+                Row::plain(line)
             })
             .collect()
     }
@@ -1854,7 +1852,7 @@ impl Dashboard {
     /// eclips' claude meters: a `■` bar of `W − 35` (plus 13 without the reset column under 6),
     /// green under 50%, yellow under 80%, red above.
     /// eclips' meter: ` label(12) bar pct(4) reset(12) `, the bar taking the rest.
-    fn meters(&self, records: &[&Record], width: u16, now: u64) -> Vec<Row> {
+    fn meters(records: &[&Record], width: u16, now: u64) -> Vec<Row> {
         let mut bar = usize::from(width).saturating_sub(33);
         let with_reset = bar >= 6;
         if !with_reset {
@@ -1899,15 +1897,7 @@ impl Dashboard {
                 if let Some(extra) = row.get("text").filter(|v| !v.is_null()) {
                     line.push(format!("  {}", Format::text(extra)), Theme::dim());
                 }
-                Row {
-                    line,
-                    bound: None,
-                    keyed: false,
-                    heading: false,
-                    record: None,
-                    icons: Vec::new(),
-                    window: None,
-                }
+                Row::plain(line)
             })
             .collect()
     }
@@ -1940,25 +1930,16 @@ impl Dashboard {
         }
         let mut line = Line::new();
         line.push(spark, Theme::get("cyan"));
-        vec![Row {
-            line,
-            bound: None,
-            keyed: false,
-            heading: false,
-            record: None,
-            icons: Vec::new(),
-            window: None,
-        }]
+        vec![Row::plain(line)]
     }
 
     /// A markdown subset: headings bold, list items with `•`, `code` in accent; wrapped.
-    fn text(data: &SourceData, panel: &Panel, width: u16) -> Vec<Row> {
+    fn text(data: &SourceData, width: u16) -> Vec<Row> {
         let source = data
             .text
             .clone()
             .or_else(|| data.meta.get("text").map(Format::text))
             .unwrap_or_default();
-        let _ = panel;
         let mut rows = Vec::new();
         for raw in source.lines() {
             let raw = text::clean(raw);
@@ -1982,15 +1963,7 @@ impl Dashboard {
                         if i % 2 == 1 { Theme::key() } else { style },
                     );
                 }
-                rows.push(Row {
-                    line,
-                    bound: None,
-                    keyed: false,
-                    heading: false,
-                    record: None,
-                    icons: Vec::new(),
-                    window: None,
-                });
+                rows.push(Row::plain(line));
             }
         }
         rows
@@ -2012,15 +1985,7 @@ impl Dashboard {
                 };
                 let mut line = Line::new();
                 line.push(text, style);
-                Row {
-                    line,
-                    bound: None,
-                    keyed: false,
-                    heading: false,
-                    record: None,
-                    icons: Vec::new(),
-                    window: None,
-                }
+                Row::plain(line)
             })
             .collect()
     }
@@ -2034,15 +1999,7 @@ impl Dashboard {
                 Format::text(row.get("label").unwrap_or(&Value::Null))
             );
             if line.width() + text::width(&label) + 1 > usize::from(width) && line.width() > 0 {
-                rows.push(Row {
-                    line: std::mem::take(&mut line),
-                    bound: None,
-                    keyed: false,
-                    heading: false,
-                    record: None,
-                    icons: Vec::new(),
-                    window: None,
-                });
+                rows.push(Row::plain(std::mem::take(&mut line)));
             }
             if line.width() > 0 {
                 line.push(" ", Style::default());
@@ -2050,15 +2007,7 @@ impl Dashboard {
             line.push(label, Self::cell_style(panel.style.as_ref(), row));
         }
         if line.width() > 0 {
-            rows.push(Row {
-                line,
-                bound: None,
-                keyed: false,
-                heading: false,
-                record: None,
-                icons: Vec::new(),
-                window: None,
-            });
+            rows.push(Row::plain(line));
         }
         rows
     }
@@ -2101,13 +2050,8 @@ impl Dashboard {
                         Theme::dim(),
                     );
                     let row = Row {
-                        line,
-                        bound: None,
-                        keyed: false,
-                        heading: true,
-                        record: None,
-                        icons: Vec::new(),
                         window: Some(window.clone()),
+                        ..Row::heading(line)
                     };
                     (Cow::Owned(row), folded)
                 };
@@ -2399,18 +2343,17 @@ impl Dashboard {
                 .draw(buf, x, y, w, Style::default());
         }
         let none = SourceData::default();
-        let data = self
-            .def
-            .panels
-            .get(&built.id)
+        let panel = self.def.panels.get(&built.id);
+        let data = panel
             .and_then(|panel| self.panel_data(panel))
             .unwrap_or(&none);
+        let refresh = panel.and_then(|panel| panel.source.as_ref());
         let focused = focused.and_then(|at| self.data.get(&*at.source)?.items.get(at.index));
         let buttons: Vec<BuiltButton> = built
             .buttons
             .iter()
             .filter_map(|b| match &b.row {
-                Some(button) => self.bind_row_button(b, button, focused, data, now),
+                Some(button) => self.bind_row_button(b, button, focused, data, refresh, now),
                 None => Some(b.clone()),
             })
             .collect();
@@ -2428,11 +2371,6 @@ impl Dashboard {
         let y = top + u16::from(footer.is_some());
         if !buttons.is_empty() && y < bottom {
             let area = button::get_bar_area(Rect::new(x, y, w, bottom - y + trim));
-            let inside = |rect: Rect, at: Option<(u16, u16)>| {
-                at.is_some_and(|(px, py)| {
-                    px >= rect.x && px < rect.right() && py >= rect.y && py < rect.bottom()
-                })
-            };
             let placed = button::place(area, built.look, &faces);
             button::draw_separators(buf, built.look, &placed);
             for ((b, face), rect) in buttons.iter().zip(&faces).zip(placed) {
@@ -2440,9 +2378,9 @@ impl Dashboard {
                 let index = self.focusable.len();
                 let firing = matches!(b.press, Press::Fire(_));
                 let state = State {
-                    hover: b.enabled && inside(rect, self.hover),
+                    hover: b.enabled && covers(rect, self.hover),
                     selected: b.enabled && firing && !self.in_rows && self.focus == Some(index),
-                    pressed: b.enabled && inside(rect, self.pressed),
+                    pressed: b.enabled && covers(rect, self.pressed),
                     disabled: !b.enabled,
                 };
                 button::paint(buf, rect, face, built.look, state, self.images.as_mut());
@@ -2466,22 +2404,7 @@ impl Dashboard {
                 }
             }
         }
-        for (key, bound) in &built.keys {
-            let bound = match &bound.request {
-                Request::Refresh(_) => Bound {
-                    request: Request::Refresh(vec![
-                        self.def
-                            .panels
-                            .get(&built.id)
-                            .and_then(|p| p.source.clone())
-                            .unwrap_or_default(),
-                    ]),
-                    confirm: None,
-                },
-                _ => bound.clone(),
-            };
-            self.bindings.insert(key.clone(), bound);
-        }
+        self.bindings.extend(built.keys.iter().cloned());
     }
 
     fn bind_row_button(
@@ -2490,6 +2413,7 @@ impl Dashboard {
         button: &Button,
         row: Option<&Record>,
         data: &SourceData,
+        refresh: Option<&String>,
         now: u64,
     ) -> Option<BuiltButton> {
         let vars = self.vars(Some(data), row, now, 0);
@@ -2505,7 +2429,7 @@ impl Dashboard {
                 when: None,
                 ..button.spec()
             };
-            row.and_then(|row| self.bind(&spec, Some(row), data, now))
+            row.and_then(|row| self.bind(&spec, Some(row), data, refresh, now))
                 .map_or(inactive, |bound| BuiltButton {
                     label: Template::render(&button.label, &vars),
                     press: Press::Fire(bound),
@@ -2862,12 +2786,7 @@ impl Dashboard {
         let zone = self
             .hits
             .iter()
-            .find(|hit| {
-                x >= hit.area.x
-                    && x < hit.area.x + hit.area.width
-                    && y >= hit.area.y
-                    && y < hit.area.y + hit.area.height
-            })?
+            .find(|hit| covers(hit.area, Some((x, y))))?
             .clone();
         match zone.row {
             Some(row) => self.select_row(row, zone.bound, now),
@@ -2966,7 +2885,7 @@ impl Dashboard {
 }
 
 pub(crate) fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
-    at.is_some_and(|(x, y)| x >= area.x && x < area.right() && y >= area.y && y < area.bottom())
+    at.is_some_and(|point| area.contains(point.into()))
 }
 
 type Shown<'r> = (Cow<'r, Row>, &'r [Row]);
@@ -3232,16 +3151,6 @@ impl Vars for PanelVars<'_> {
 
     fn now(&self) -> u64 {
         self.now
-    }
-}
-
-impl Vars for Map<String, Value> {
-    fn value(&self, path: &str) -> Value {
-        lookup_record(self, path).map_or(Value::Null, Cow::into_owned)
-    }
-
-    fn now(&self) -> u64 {
-        0
     }
 }
 

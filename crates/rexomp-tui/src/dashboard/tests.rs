@@ -976,6 +976,48 @@ root = { col = ["tickets"] }
 }
 
 #[test]
+fn a_refresh_button_row_action_or_view_key_refreshes_its_source() {
+    let tickets = LayerText {
+        file: None,
+        text: r#"
+[panels.tickets]
+widget = "table"
+source = "command:tickets"
+row_action = { action = "refresh" }
+row_keys = "digits"
+columns = [{ field = "title" }]
+buttons = [{ key = "r", label = "Refresh", action = "refresh" }]
+
+[sources.tickets]
+command = ["true"]
+
+[views.master]
+keys = { R = { action = "refresh" } }
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["tickets"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        tickets,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data("command:tickets", records(json!([{"title": "first"}])));
+    render(&mut dash, 60, 14);
+    let tickets = Some(Request::Refresh(vec!["command:tickets".to_owned()]));
+    assert_eq!(dash.key("r"), tickets);
+    assert_eq!(dash.key("1"), tickets);
+    assert_eq!(dash.key("R"), Some(Request::Refresh(Vec::new())));
+}
+
+#[test]
 fn the_empty_text_wraps_over_the_panel_rows_and_is_cut_when_they_run_out() {
     let screen = |max: &str| {
         let layer = LayerText {

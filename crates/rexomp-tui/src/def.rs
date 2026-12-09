@@ -390,7 +390,7 @@ pub struct Panel {
     pub groups: Vec<String>,
     #[serde(default)]
     pub buttons: Vec<Button>,
-    /// `meter`, `sparkline`: the numeric field.
+    /// `sparkline`: the numeric field. `meter` always reads `pct`.
     #[serde(default)]
     pub field: Option<String>,
     /// `log`: lines kept; `sparkline`: points.
