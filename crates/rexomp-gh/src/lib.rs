@@ -11,6 +11,7 @@ use rexomp_exec::{Cmd, ExecError, Runner, System};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+#[derive(Clone)]
 pub struct GhCli {
     runner: Arc<dyn Runner>,
     deadline: Duration,
@@ -65,6 +66,16 @@ comments(first: 100) { nodes { author { login } body createdAt } } } } } } }";
 const REPLY_MUTATION: &str = "mutation($thread: ID!, $body: String!) { \
 addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) \
 { comment { id } } }";
+
+const FEEDBACKS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+viewer { login } repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+reviewThreads(first: 100) { nodes { isResolved isOutdated path line \
+comments(first: 100) { nodes { author { login } body createdAt url pullRequestReview { state } } } } } \
+reviews(first: 100) { nodes { author { login } body state createdAt url } } } } }";
+
+const FEEDBACKS_JQ: &str = "{viewer: .data.viewer.login, \
+threads: .data.repository.pullRequest.reviewThreads.nodes, \
+reviews: .data.repository.pullRequest.reviews.nodes}";
 
 impl GhCli {
     /// §12.1.
@@ -159,6 +170,28 @@ impl GhCli {
             .gh(repo)
             .args(["pr", "view", url, "--json"])
             .arg("id,number,title,url,author,headRefName,baseRefName,headRefOid,baseRefOid");
+        self.json(&cmd)
+    }
+
+    pub fn pr_checks(&self, repo: &Path, branch: &str) -> PortResult<Value> {
+        let cmd = self
+            .gh(repo)
+            .args(["pr", "view", branch, "--json"])
+            .arg("number,url,state,isDraft,reviewDecision,statusCheckRollup,title");
+        self.json(&cmd)
+    }
+
+    pub fn pr_feedbacks(&self, repo: &Path, number: u64) -> PortResult<Value> {
+        let cmd = self.graphql(repo, FEEDBACKS_QUERY).args([
+            "-F".to_owned(),
+            "owner={owner}".to_owned(),
+            "-F".to_owned(),
+            "name={repo}".to_owned(),
+            "-F".to_owned(),
+            format!("number={number}"),
+            "--jq".to_owned(),
+            FEEDBACKS_JQ.to_owned(),
+        ]);
         self.json(&cmd)
     }
 

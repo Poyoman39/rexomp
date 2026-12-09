@@ -34,6 +34,7 @@ impl Default for GitDeadlines {
     }
 }
 
+#[derive(Clone)]
 pub struct GitCli {
     runner: Arc<dyn Runner>,
     deadlines: GitDeadlines,
@@ -63,6 +64,29 @@ impl GitCli {
     pub fn merge_base(&self, repo: &Path, rev: &str, other: &str) -> PortResult<String> {
         let cmd = self.local(repo, ["merge-base", rev, other]);
         Ok(self.ok(&cmd)?.trim().to_owned())
+    }
+
+    pub fn rev_parse(&self, repo: &Path, revs: &[&str]) -> PortResult<String> {
+        self.ok(&self.local(repo, ["rev-parse"]).args(revs))
+    }
+
+    pub fn log_range(&self, repo: &Path, range: &str) -> PortResult<String> {
+        self.ok(&self.local(repo, ["log", "--oneline", range]))
+    }
+
+    pub fn shortstat(&self, repo: &Path, rev: &str) -> PortResult<String> {
+        self.ok(&self.local(repo, Self::DIFF).args(["--shortstat", rev]))
+    }
+
+    pub fn rev_list_count(&self, repo: &Path, range: &str) -> PortResult<u64> {
+        let cmd = self.local(repo, ["rev-list", "--count", range]);
+        self.ok(&cmd)?
+            .trim()
+            .parse()
+            .map_err(|error: std::num::ParseIntError| PortError::Parse {
+                cmd: cmd.to_string(),
+                reason: error.to_string(),
+            })
     }
 
     pub fn diff(&self, repo: &Path, rev: &str) -> PortResult<String> {

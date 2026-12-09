@@ -26,10 +26,11 @@ use rexomp_config::SetupProgress;
 use rexomp_config::history::Versioned;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
-use rexomp_domain::ports::{Rex, WorktreeEntry};
+use rexomp_domain::ports::{Git, PortError, Rex, WorktreeEntry};
 use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus, State};
 use rexomp_exec::{Cmd, Detached, Runner, System};
-use rexomp_git::parse::Parse;
+use rexomp_gh::GhCli;
+use rexomp_git::GitCli;
 use rexomp_memory::Kit;
 use rexomp_plugin::api::{Consent, DataList};
 use rexomp_plugin::builtin::zed::Zed;
@@ -1131,7 +1132,8 @@ struct DashHost {
     loader: std::sync::Mutex<rexomp_config::Loader>,
     /// `editor.command` resolved, or why it cannot run.
     editor: Result<rexomp_client::editor::Editor, String>,
-    gh_deadline: Duration,
+    git: GitCli,
+    gh: GhCli,
     tasks_config: TasksConfig,
     ask: bool,
     /// Per transcript: tokens and dollars so far.
@@ -1342,7 +1344,8 @@ impl DashHost {
             git_deadline: timeouts.git,
             loader: std::sync::Mutex::new(rexomp_config::Loader::default()),
             editor: rexomp_client::editor::Editor::from_config(&session.config),
-            gh_deadline: timeouts.gh,
+            git: session.git.clone(),
+            gh: session.gh.clone(),
             tasks_config: TasksConfig::from(&session.config),
             ask: session.config.ask_enabled(),
             usage: Tails::new(u64::MAX),
@@ -1556,9 +1559,7 @@ impl DashHost {
     }
 
     fn worktree_entries(&self) -> Vec<WorktreeEntry> {
-        self.git(&self.root, &["worktree", "list", "--porcelain"])
-            .map(|out| Parse::worktrees(&out))
-            .unwrap_or_default()
+        self.git.worktrees(&self.root).unwrap_or_default()
     }
 
     fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, String> {
@@ -1896,13 +1897,15 @@ impl DashHost {
         let cwd = Path::new(&rexomp_tab.worktree);
         let base = &rexomp_tab.base;
         let (stat, behind) = self
-            .git(cwd, &["rev-parse", "HEAD", base])
+            .git
+            .rev_parse(cwd, &["HEAD", base])
             .and_then(|heads| {
                 self.stats
                     .get(cwd.to_owned(), format!("{base}\n{heads}"), || {
                         let stat = self
-                            .git(cwd, &["merge-base", "HEAD", base])
-                            .and_then(|fork| self.git(cwd, &["diff", "--shortstat", fork.trim()]))
+                            .git
+                            .merge_base(cwd, "HEAD", base)
+                            .and_then(|fork| self.git.shortstat(cwd, &fork))
                             .unwrap_or_default();
                         Ok(Arc::new((stat, self.behind(cwd, base))))
                     })
@@ -2418,12 +2421,19 @@ impl DashHost {
     /// [`Branch`] of a worktree, computed again only when HEAD or the base moved.
     fn branch(&self, worktree: &str, base: &str) -> Result<Arc<Branch>, String> {
         let cwd = Path::new(worktree);
-        let heads = self.git(cwd, &["rev-parse", "HEAD", base])?;
+        let heads = self
+            .git
+            .rev_parse(cwd, &["HEAD", base])
+            .map_err(|e| e.to_string())?;
         self.branches
             .get(PathBuf::from(worktree), format!("{base}\n{heads}"), || {
-                let log = self.git(cwd, &["log", "--oneline", &format!("{base}..HEAD")])?;
+                let log = self
+                    .git
+                    .log_range(cwd, &format!("{base}..HEAD"))
+                    .map_err(|e| e.to_string())?;
                 let stat = self
-                    .git(cwd, &["diff", "--shortstat", &format!("{base}...HEAD")])
+                    .git
+                    .shortstat(cwd, &format!("{base}...HEAD"))
                     .unwrap_or_default();
                 Ok(Arc::new(Branch {
                     log,
@@ -2435,9 +2445,8 @@ impl DashHost {
 
     /// Commits on `base` that HEAD lacks.
     fn behind(&self, cwd: &Path, base: &str) -> u64 {
-        self.git(cwd, &["rev-list", "--count", &format!("HEAD..{base}")])
-            .ok()
-            .and_then(|n| n.trim().parse::<u64>().ok())
+        self.git
+            .rev_list_count(cwd, &format!("HEAD..{base}"))
             .unwrap_or(0)
     }
 
@@ -2470,22 +2479,16 @@ impl DashHost {
     fn rexomp_tab_pr(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let cwd = Path::new(&rexomp_tab.worktree);
-        let out = System
-            .run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
-                "pr",
-                "view",
-                rexomp_tab.current_branch(&self.worktree_entries()),
-                "--json",
-                "number,url,state,isDraft,reviewDecision,statusCheckRollup,title",
-            ]))
-            .map_err(|e| e.to_string())?;
-        if !out.success() {
-            if out.stderr.contains("no pull requests found") {
+        let pr = match self
+            .gh
+            .pr_checks(cwd, rexomp_tab.current_branch(&self.worktree_entries()))
+        {
+            Ok(pr) => pr,
+            Err(PortError::Failed { stderr, .. }) if stderr.contains("no pull requests found") => {
                 return Ok(Self::meta(json!({"checked": true, "badge": "no PR"})));
             }
-            return Err(format!("gh pr view: {}", out.stderr.trim()));
-        }
-        let pr: Value = serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
+            Err(e) => return Err(e.to_string()),
+        };
         let number = pr["number"].as_u64().unwrap_or(0);
         let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
         let results: Vec<String> = pr["statusCheckRollup"]
@@ -2588,27 +2591,7 @@ impl DashHost {
     }
 
     fn fetch_feedbacks(&self, cwd: &Path, number: u64) -> Value {
-        const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved isOutdated path line comments(first: 100) { nodes { author { login } body createdAt url pullRequestReview { state } } } } } reviews(first: 100) { nodes { author { login } body state createdAt url } } } } }";
-        const JQ: &str = "{viewer: .data.viewer.login, threads: .data.repository.pullRequest.reviewThreads.nodes, reviews: .data.repository.pullRequest.reviews.nodes}";
-        let number = format!("number={number}");
-        let query = format!("query={QUERY}");
-        let Ok(out) = System.run(&Cmd::new("gh", self.gh_deadline).cwd(cwd).args([
-            "api",
-            "graphql",
-            "-F",
-            "owner={owner}",
-            "-F",
-            "name={repo}",
-            "-F",
-            &number,
-            "-f",
-            &query,
-            "--jq",
-            JQ,
-        ])) else {
-            return Value::Null;
-        };
-        serde_json::from_str(&out.stdout).unwrap_or_default()
+        self.gh.pr_feedbacks(cwd, number).unwrap_or_default()
     }
 
     fn get_comments(thread: &Value) -> &[Value] {
