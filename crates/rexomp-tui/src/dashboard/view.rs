@@ -1,0 +1,261 @@
+use std::collections::HashMap;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
+use unicode_width::UnicodeWidthChar;
+
+use super::scope::PanelVars;
+use super::{Bound, Built, Dashboard, FILTER_FIELD_WIDTH};
+use crate::data::{Record, SourceData};
+use crate::def::{Header, Segments};
+use crate::format::Template;
+use crate::text::{self, Line, fit};
+use crate::theme::Theme;
+
+impl Dashboard {
+    /// Draws the whole view into `area` and remembers what each key and click does.
+    pub fn render(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
+        self.bindings.clear();
+        self.hits.clear();
+        self.lists.clear();
+        self.wheel_focus = self.wheel_focus.filter(|&at| self.row_focus == Some(at));
+        self.menus.clear();
+        self.focusable.clear();
+        self.inert.clear();
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        self.selectable.clear();
+        let body = self.draw_header_and_footer(area, buf, now);
+        let keys: Vec<(String, Bound)> = self
+            .def
+            .views
+            .get(&self.view)
+            .map(|view| {
+                let none = SourceData::default();
+                view.keys
+                    .iter()
+                    .filter_map(|(key, spec)| {
+                        self.bind(spec, None, &none, None, now)
+                            .map(|bound| (key.clone(), bound))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.bindings.extend(keys);
+        let mut placed: Vec<(Built, Rect)> = Vec::new();
+        if let Some(root) = self.root(area.width, area.height) {
+            self.place(root, body, now, &mut placed);
+        }
+        let mut number = 0usize;
+        let mut lettered = HashMap::new();
+        let placed: Vec<(Built, Rect)> = placed
+            .into_iter()
+            .enumerate()
+            .map(|(index, (built, rect))| {
+                let border = built.border.or_else(|| Some(Theme::panel_border(index)));
+                (Built { border, ..built }, rect)
+            })
+            .collect();
+        for (built, rect) in &placed {
+            self.draw_panel(built, *rect, buf, &mut number, &mut lettered, now);
+        }
+        self.draw_overlay(area, buf, now);
+    }
+
+    fn draw_header_and_footer(&self, area: Rect, buf: &mut Buffer, now: u64) -> Rect {
+        let header = self.header(now);
+        let top = u16::from(header.is_some());
+        if let Some((left, right)) = header {
+            let rw = u16::try_from(right.width())
+                .unwrap_or(u16::MAX)
+                .min(area.width);
+            right.draw(buf, area.x + area.width - rw, area.y, rw, Style::default());
+            left.draw(
+                buf,
+                area.x,
+                area.y,
+                area.width.saturating_sub(rw + u16::from(rw > 0)),
+                Style::default(),
+            );
+        }
+        let footer = self.footer(now);
+        let body = Rect::new(
+            area.x,
+            area.y + top,
+            area.width,
+            area.height
+                .saturating_sub(top + u16::from(footer.is_some())),
+        );
+        if let Some(footer) = footer {
+            footer.draw(
+                buf,
+                area.x,
+                area.y + area.height - 1,
+                area.width,
+                Style::default(),
+            );
+        }
+        body
+    }
+
+    fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
+        if let Some(confirm) = &self.confirm {
+            self.choices = Self::draw_confirm(
+                &confirm.question,
+                self.get_look(),
+                self.hover,
+                area,
+                buf,
+                self.images.as_mut(),
+            );
+        } else if let Some(dropdown) = self.dropdown.as_mut() {
+            let data = self.data.get(dropdown.source());
+            dropdown.draw(data, area, self.look.icons, buf);
+        } else if self.help {
+            let keys: Vec<String> = {
+                let mut keys: Vec<&String> = self.bindings.keys().collect();
+                keys.sort();
+                keys.into_iter().map(|k| k.to_string()).collect()
+            };
+            let keys = format!("keys: {}", keys.join(" "));
+            Self::modal(
+                &[keys.as_str(), "e edit the dashboard · ? close"],
+                area,
+                buf,
+            );
+        } else if let Some((toast, _)) = self.toast.as_ref().filter(|(_, until)| now < *until) {
+            let mut line = Line::new();
+            line.push(
+                format!(" {toast} "),
+                Style::default().fg(Color::Black).bg(Color::Yellow),
+            );
+            let y = area.y + area.height - 1;
+            line.draw(buf, area.x, y, area.width, Style::default());
+        }
+    }
+
+    /// The view's header line: left (title style by default) and right (dim), with the corner
+    /// warning first on the right; none when the view defines no header and nothing is wrong.
+    /// Isolated panels draw only the warning.
+    fn header(&self, now: u64) -> Option<(Line, Line)> {
+        let none = Header::default();
+        let view = self
+            .def
+            .views
+            .get(&self.view)
+            .filter(|_| self.solo.is_none())
+            .map_or(&none, |view| &view.header);
+        let badge = self.badge.as_ref().or(self.warning.as_ref());
+        let defined = [&view.left, &view.right]
+            .into_iter()
+            .flat_map(Segments::parts)
+            .any(|(text, _)| !text.is_empty());
+        if !defined && badge.is_none() {
+            return None;
+        }
+        let vars = self.vars(None, None, now, 0);
+        let left = Self::segments(&view.left, &vars, Theme::title());
+        let mut right = Line::new();
+        if let Some(badge) = badge {
+            right.push(format!("⚠ {badge}  "), Theme::warn());
+        }
+        right
+            .spans
+            .extend(Self::segments(&view.right, &vars, Theme::dim()).spans);
+        Some((left, right))
+    }
+
+    /// The view's last line, when it has one; typing a filter shows how to end it instead.
+    fn footer(&self, now: u64) -> Option<Line> {
+        let view = self
+            .def
+            .views
+            .get(&self.view)
+            .filter(|_| self.solo.is_none())?;
+        let footer = view.footer.as_ref()?;
+        if self.typing {
+            let mut line = Line::new();
+            line.push(
+                format!("type to filter: {}▏ · ⏎ keep · Esc clear", self.filter),
+                Theme::dim(),
+            );
+            return Some(line);
+        }
+        Some(Self::segments(
+            footer,
+            &self.vars(None, None, now, 0),
+            Theme::dim(),
+        ))
+    }
+
+    pub(super) fn get_filter_field(&self) -> Option<String> {
+        (self.typing || !self.filter.is_empty()).then(|| {
+            let cursor = if self.typing { "▏" } else { "" };
+            let room = FILTER_FIELD_WIDTH.saturating_sub(text::width(cursor));
+            let tail: Vec<char> = self
+                .filter
+                .chars()
+                .rev()
+                .scan(0, |used, c| {
+                    *used += UnicodeWidthChar::width(c).unwrap_or(0);
+                    (*used <= room).then_some(c)
+                })
+                .collect();
+            let shown: String = tail.into_iter().rev().collect();
+            fit(&format!("{shown}{cursor}"), FILTER_FIELD_WIDTH, false)
+        })
+    }
+
+    /// A style of the definition's `[styles]`.
+    pub(super) fn named_style(&self, name: &str) -> Style {
+        self.def
+            .styles
+            .get(name)
+            .map_or_else(Style::default, |spec| Theme::get(spec))
+    }
+
+    fn segments(segments: &Segments, vars: &PanelVars<'_>, default: Style) -> Line {
+        let mut line = Line::new();
+        for (text, style) in segments.parts() {
+            let text = Template::render(text, vars);
+            if !text.is_empty() {
+                line.push(
+                    text,
+                    style.map_or(default, |rule| Self::cell_style(Some(rule), &Record::new())),
+                );
+            }
+        }
+        line
+    }
+
+    /// What the keys of the focused zone do (`{keys}` in a view's footer, as in rexomp 0.x).
+    fn zone_keys(&self) -> &'static str {
+        if self.in_rows {
+            "↑↓ move · ⏎ open · Tab next"
+        } else {
+            "←→ choose · ⏎ press · Tab next"
+        }
+    }
+
+    pub(super) fn vars<'a>(
+        &'a self,
+        panel: Option<&'a SourceData>,
+        row: Option<&'a Record>,
+        now: u64,
+        width: u16,
+    ) -> PanelVars<'a> {
+        PanelVars {
+            all: &self.data,
+            panel,
+            row,
+            project: &self.project,
+            now,
+            width,
+            hidden: 0,
+            filter: &self.filter,
+            keys: self.zone_keys(),
+        }
+    }
+}

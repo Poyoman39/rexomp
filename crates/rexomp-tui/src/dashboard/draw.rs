@@ -1,0 +1,666 @@
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
+
+use super::scope::Either;
+use super::{
+    Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, covers,
+    fill_overflow, filled, get_bounds, get_section_offset, get_window, wrap,
+};
+use crate::button::images::Images;
+use crate::button::{self, Compact, Face, Look, State};
+use crate::data::{Record, SourceData};
+use crate::def::{ActionSpec, Button};
+use crate::dropdown::Dropdown;
+use crate::format::Template;
+use crate::text::{self, Line, fit};
+use crate::theme::Theme;
+
+impl Dashboard {
+    fn window_sections<'r>(
+        &mut self,
+        rows: &'r [Row],
+        target: Option<usize>,
+        indent: &str,
+    ) -> Vec<Shown<'r>> {
+        let groups = rows
+            .chunk_by(|a, b| a.window == b.window)
+            .scan(0, |start, group| {
+                let at = *start;
+                *start += group.len();
+                Some((at, group))
+            });
+        groups
+            .flat_map(|(start, group)| {
+                let unfolded =
+                    |rows: &'r [Row]| rows.iter().map(|row| (Cow::Borrowed(row), &[][..]));
+                let Some(window) = group[0].window.clone() else {
+                    return unfolded(group).collect::<Vec<_>>();
+                };
+                let kept = self.scroll.get(&window.id).copied().unwrap_or(0);
+                let index = target
+                    .and_then(|target| target.checked_sub(start))
+                    .filter(|&index| index < group.len());
+                let (offset, show) = if group.len() <= window.cap {
+                    (0, group.len())
+                } else {
+                    let offset = get_section_offset(group.len(), window.cap, kept, index);
+                    (offset, window.cap)
+                };
+                self.scroll.insert(window.id.clone(), offset);
+                let marker = |folded: &'r [Row]| {
+                    let mut line = Line::new();
+                    line.push(
+                        format!("{indent}{}", fill_overflow(&window.overflow, folded.len())),
+                        Theme::dim(),
+                    );
+                    let row = Row {
+                        window: Some(window.clone()),
+                        ..Row::heading(line)
+                    };
+                    (Cow::Owned(row), folded)
+                };
+                let (above, rest) = group.split_at(offset);
+                let (shown, below) = rest.split_at(show);
+                (!above.is_empty())
+                    .then(|| marker(above))
+                    .into_iter()
+                    .chain(unfolded(shown))
+                    .chain((!below.is_empty()).then(|| marker(below)))
+                    .collect()
+            })
+            .collect()
+    }
+
+    pub(super) fn draw_panel(
+        &mut self,
+        built: &Built,
+        rect: Rect,
+        buf: &mut Buffer,
+        number: &mut usize,
+        lettered: &mut HashMap<char, usize>,
+        now: u64,
+    ) {
+        let (mut x, mut w) = (rect.x, rect.width);
+        let mut y = rect.y + built.gap;
+        let mut bottom = rect.y + rect.height;
+        let mut footer = built.footer.as_ref();
+        if built.frame && rect.height >= 2 && rect.width >= 4 {
+            Self::frame(built, rect, buf);
+            (x, w, bottom, footer) = (x + 1, w - 2, bottom - 1, None);
+            y += 1;
+        } else if !built.bare {
+            built.title.draw(buf, x, y, w, Style::default());
+            y += 1;
+        }
+        if let Some(header) = &built.header
+            && y < bottom
+        {
+            header.draw(buf, x, y, w, Style::default());
+            y += 1;
+        }
+        if let Some(labels) = &built.labels
+            && y < bottom
+        {
+            labels.draw(buf, x, y, w, Self::labels_style());
+            y += 1;
+        }
+        let indent = "   ";
+        let tail = u16::from(footer.is_some()) + built.button_height;
+        let room = bottom.saturating_sub(y).saturating_sub(tail);
+        self.lists
+            .push((Rect::new(x, y, w, room), built.id.clone()));
+        let still = self.wheel_focus.is_some();
+        let first = self.selectable.len();
+        let focus = self.row_focus.and_then(|focus| focus.checked_sub(first));
+        let target = focus
+            .and_then(|n| {
+                built
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.bound.is_some())
+                    .nth(n)
+            })
+            .map(|(index, _)| index);
+        let rows = self.window_sections(&built.rows, target.filter(|_| !still), indent);
+        let overflowing: HashSet<&str> = rows
+            .iter()
+            .filter(|(_, folded)| !folded.is_empty())
+            .filter_map(|(row, _)| row.window.as_ref())
+            .map(|window| window.id.as_str())
+            .collect();
+        if rows.is_empty() && built.buttons.is_empty() && room > 0 {
+            let shown = built.empty.len().min(usize::from(room));
+            for text in built.empty[..shown - 1]
+                .iter()
+                .cloned()
+                .chain(std::iter::once(built.empty[shown - 1..].join(" ")))
+            {
+                Line::new()
+                    .push(format!("{indent}{text}"), Theme::dim())
+                    .draw(buf, x, y, w, Style::default());
+                y += 1;
+            }
+        }
+        let target = focus.and_then(|n| {
+            rows.iter()
+                .enumerate()
+                .flat_map(|(index, shown)| get_bounds(shown).map(move |_| index))
+                .nth(n)
+        });
+        let kept = self.scroll.get(&built.id).copied().unwrap_or(0);
+        let (offset, show) = get_window(
+            rows.len(),
+            usize::from(room),
+            kept,
+            target.filter(|_| !still),
+        );
+        self.scroll.insert(built.id.clone(), offset);
+        let marker = |hidden: usize| format!("{indent}{}", fill_overflow(&built.overflow, hidden));
+        let focused = target
+            .and_then(|index| rows.get(index))
+            .and_then(|(row, _)| row.record.as_ref());
+        if offset > 0 && y < bottom.saturating_sub(tail) {
+            Line::new()
+                .push(marker(offset), Theme::dim())
+                .draw(buf, x, y, w, Style::default());
+            y += 1;
+        }
+        self.selectable
+            .extend(rows[..offset].iter().flat_map(get_bounds).cloned());
+        for (row, folded) in rows.iter().skip(offset).take(show) {
+            if let Some(window) = row
+                .window
+                .as_ref()
+                .filter(|window| overflowing.contains(window.id.as_str()))
+            {
+                self.lists.push((Rect::new(x, y, w, 1), window.id.clone()));
+            }
+            self.selectable
+                .extend(folded.iter().filter_map(|row| row.bound.clone()));
+            self.draw_row(built, row, Rect::new(x, y, w, 1), buf, number, lettered);
+            y += 1;
+        }
+        self.selectable
+            .extend(rows[offset + show..].iter().flat_map(get_bounds).cloned());
+        if offset + show < rows.len() && y < bottom.saturating_sub(tail) {
+            Line::new()
+                .push(marker(rows.len() - offset - show), Theme::dim())
+                .draw(buf, x, y, w, Style::default());
+        }
+        let inner = Rect {
+            x,
+            y: rect.y,
+            width: w,
+            height: bottom - rect.y,
+        };
+        self.draw_buttons(built, focused, footer, inner, buf, now);
+        self.bindings.extend(built.keys.iter().cloned());
+    }
+
+    fn draw_row(
+        &mut self,
+        built: &Built,
+        row: &Row,
+        area: Rect,
+        buf: &mut Buffer,
+        number: &mut usize,
+        lettered: &mut HashMap<char, usize>,
+    ) {
+        let (x, y, w) = (area.x, area.y, area.width);
+        let mut line = self.row_key_line(built, row, number, lettered);
+        line.spans.extend(row.line.spans.iter().cloned());
+        let compact = Look {
+            compact: Compact::Always,
+            ..self.get_look()
+        };
+        let icons = self.icon_texts(row, compact);
+        let room = usize::from(w)
+            .saturating_sub(icons.iter().map(|(glyph, _, _)| text::width(glyph)).sum());
+        let mut line = if !icons.is_empty() && line.width() > room {
+            line.fit(room, false, Style::default())
+        } else {
+            line
+        };
+        let text_end = x.saturating_add(u16::try_from(line.width()).unwrap_or(u16::MAX));
+        let icon_areas: Vec<(Rect, &BuiltIcon)> = icons
+            .iter()
+            .scan(text_end, |at, (glyph, _, icon)| {
+                let width = u16::try_from(text::width(glyph)).unwrap_or(u16::MAX);
+                let area = if icon.label.is_empty() {
+                    Rect::new(*at, y, width, 1)
+                } else {
+                    Rect::new(at.saturating_add(1), y, width.saturating_sub(1), 1)
+                };
+                *at = at.saturating_add(width);
+                Some((area, *icon))
+            })
+            .collect();
+        line.spans.extend(
+            icons
+                .iter()
+                .map(|(glyph, style, _)| (glyph.clone(), *style)),
+        );
+        line.draw(buf, x, y, w, Style::default());
+        let covered = self.covered();
+        let field = self.typing || !self.filter.is_empty();
+        icon_areas
+            .iter()
+            .filter(|(_, icon)| !icon.label.is_empty())
+            .for_each(|(area, icon)| {
+                if field && icon.bound.request == Request::StartFilter {
+                    button::draw_field(buf, *area, &icon.face(), compact);
+                    return;
+                }
+                let state = State {
+                    hover: !covered && covers(*area, self.hover),
+                    pressed: covers(*area, self.pressed),
+                    ..State::default()
+                };
+                button::paint(
+                    buf,
+                    *area,
+                    &icon.face(),
+                    compact,
+                    state,
+                    self.images.as_mut(),
+                );
+            });
+        let hovered_icon = icon_areas
+            .iter()
+            .filter(|(_, icon)| icon.label.is_empty())
+            .map(|(area, _)| *area)
+            .find(|area| !self.covered() && covers(*area, self.hover));
+        if row.bound.is_some() && self.row_focus == Some(self.selectable.len()) {
+            self.bindings.extend(
+                row.icons
+                    .iter()
+                    .map(|icon| (icon.key.clone(), icon.bound.clone())),
+            );
+        }
+        self.hits.extend(icon_areas.iter().map(|(area, icon)| Hit {
+            area: *area,
+            bound: icon.bound.clone(),
+            row: None,
+        }));
+        if let Some(bound) = &row.bound {
+            let area = Rect::new(x, y, w, 1);
+            let name = if self.row_focus == Some(self.selectable.len()) {
+                Some(if self.in_rows {
+                    "selected"
+                } else {
+                    "selected_inactive"
+                })
+            } else {
+                (!self.covered() && covers(area, self.hover) && hovered_icon.is_none())
+                    .then_some("hovered")
+            };
+            if let Some(name) = name {
+                buf.set_style(area, self.named_style(name));
+            }
+            self.hits.push(Hit {
+                area,
+                bound: bound.clone(),
+                row: Some(self.selectable.len()),
+            });
+            self.selectable.push(bound.clone());
+        }
+        if let Some(area) = hovered_icon {
+            buf.set_style(area, self.named_style("hovered"));
+        }
+    }
+
+    fn row_key_line(
+        &mut self,
+        built: &Built,
+        row: &Row,
+        number: &mut usize,
+        lettered: &mut HashMap<char, usize>,
+    ) -> Line {
+        let mut line = Line::new();
+        let letter = Self::key_letter(&built.row_keys);
+        if built.number || letter.is_some() {
+            let key = if row.keyed && !row.heading {
+                match letter {
+                    Some(letter) if row.bound.is_some() => {
+                        let n = lettered.entry(letter).or_default();
+                        *n += 1;
+                        (*n <= 9).then(|| format!("{letter}{n}"))
+                    }
+                    Some(_) => None,
+                    None => {
+                        *number += 1;
+                        (*number <= 9).then(|| number.to_string())
+                    }
+                }
+            } else {
+                None
+            };
+            match letter {
+                // eclips: ` d1 ` before a deploy todo, nothing before other lines.
+                Some(_) if built.key_width == 0 => {
+                    if let Some(key) = &key {
+                        line.push(format!(" {key} "), Theme::get("cyan"));
+                    }
+                }
+                Some(_) => {
+                    let label = key.as_deref().unwrap_or_default();
+                    line.push(format!(" {label:<2} "), Theme::get("cyan"));
+                }
+                None => {
+                    let label = key.clone().unwrap_or_default();
+                    line.push(fit(&label, 2, true), Theme::dim())
+                        .push(" ", Style::default());
+                }
+            }
+            if let (Some(key), Some(bound)) = (key, &row.bound) {
+                self.bindings.insert(key, bound.clone());
+            }
+        }
+        line
+    }
+
+    fn icon_texts<'r>(&self, row: &'r Row, compact: Look) -> Vec<(String, Style, &'r BuiltIcon)> {
+        let icons: Vec<(String, Style, &BuiltIcon)> = row
+            .icons
+            .iter()
+            .map(|icon| {
+                let face = icon.face();
+                let (red, green, blue) = icon.kind.rgb;
+                let text = if icon.label.is_empty() {
+                    format!(" {} ", face.glyph(self.look))
+                } else {
+                    let width = button::place(Rect::new(0, 0, u16::MAX, 1), compact, &[face])[0]
+                        .map_or(0, |rect| rect.width);
+                    " ".repeat(usize::from(width) + 1)
+                };
+                (
+                    text,
+                    Style::default().fg(Color::Rgb(red, green, blue)),
+                    icon,
+                )
+            })
+            .collect();
+        icons
+    }
+
+    fn draw_buttons(
+        &mut self,
+        built: &Built,
+        focused: Option<&RowRef>,
+        footer: Option<&Line>,
+        inner: Rect,
+        buf: &mut Buffer,
+        now: u64,
+    ) {
+        let (x, w, bottom) = (inner.x, inner.width, inner.bottom());
+        let none = SourceData::default();
+        let panel = self.def.panels.get(&built.id);
+        let data = panel
+            .and_then(|panel| self.panel_data(panel))
+            .unwrap_or(&none);
+        let refresh = panel.and_then(|panel| panel.source.as_ref());
+        let focused = focused.and_then(|at| self.data.get(&*at.source)?.items.get(at.index));
+        let buttons: Vec<BuiltButton> = built
+            .buttons
+            .iter()
+            .filter_map(|b| match &b.row {
+                Some(button) => self.bind_row_button(b, button, focused, data, refresh, now),
+                None => Some(b.clone()),
+            })
+            .collect();
+        let faces: Vec<Face<'_>> = buttons.iter().map(BuiltButton::face).collect();
+        let trim = u16::from(built.flush);
+        let top = bottom.saturating_sub(
+            u16::from(footer.is_some())
+                + button::get_bar_height(w, built.look, &faces).saturating_sub(trim),
+        );
+        if let Some(footer) = footer
+            && top < bottom
+        {
+            footer.draw(buf, x, top, w, Style::default());
+        }
+        let y = top + u16::from(footer.is_some());
+        if !buttons.is_empty() && y < bottom {
+            let area = button::get_bar_area(Rect::new(x, y, w, bottom - y + trim));
+            let placed = button::place(area, built.look, &faces);
+            button::draw_separators(buf, built.look, &placed);
+            for ((b, face), rect) in buttons.iter().zip(&faces).zip(placed) {
+                let Some(rect) = rect else { continue };
+                let index = self.focusable.len();
+                let firing = matches!(b.press, Press::Fire(_));
+                let state = State {
+                    hover: b.enabled && covers(rect, self.hover),
+                    selected: b.enabled && firing && !self.in_rows && self.focus == Some(index),
+                    pressed: b.enabled && covers(rect, self.pressed),
+                    disabled: !b.enabled,
+                };
+                button::paint(buf, rect, face, built.look, state, self.images.as_mut());
+                if !b.enabled {
+                    self.inert.push(b.key.clone());
+                }
+                match (&b.press, b.enabled) {
+                    (Press::Fire(bound), true) => {
+                        self.focusable.push(bound.clone());
+                        self.hits.push(Hit {
+                            area: rect,
+                            bound: bound.clone(),
+                            row: None,
+                        });
+                        self.bindings.insert(b.key.clone(), bound.clone());
+                    }
+                    (Press::Open(source), true) => self
+                        .menus
+                        .push((b.key.clone(), Dropdown::new(source, &b.label, rect))),
+                    (_, false) => {}
+                }
+            }
+        }
+    }
+
+    fn bind_row_button(
+        &self,
+        built: &BuiltButton,
+        button: &Button,
+        row: Option<&Record>,
+        data: &SourceData,
+        refresh: Option<&String>,
+        now: u64,
+    ) -> Option<BuiltButton> {
+        let vars = self.vars(Some(data), row, now, 0);
+        let holds = |expr: Option<&str>| {
+            expr.is_none_or(|e| self.holds_expr(&filled(e, &vars), &Either { row, data }))
+        };
+        let inactive = BuiltButton {
+            enabled: false,
+            ..built.clone()
+        };
+        holds(button.when.as_deref()).then(|| {
+            let spec = ActionSpec {
+                when: None,
+                ..button.spec()
+            };
+            row.and_then(|row| self.bind(&spec, Some(row), data, refresh, now))
+                .map_or(inactive, |bound| BuiltButton {
+                    label: Template::render(&button.label, &vars),
+                    press: Press::Fire(bound),
+                    enabled: holds(button.enabled.as_deref()),
+                    ..built.clone()
+                })
+        })
+    }
+
+    /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯` (eclips).
+    fn frame(built: &Built, rect: Rect, buf: &mut Buffer) {
+        let border = built.border.unwrap_or_else(Theme::border);
+        let (x, w) = (rect.x, usize::from(rect.width));
+        let last_y = rect.y + rect.height - 1;
+        let title = text::cut(&built.title_text, w.saturating_sub(4));
+        let mut top = Line::new();
+        top.push("╭─", border)
+            .push(format!("{title} "), built.title_style)
+            .push(
+                format!(
+                    "{}╮",
+                    "─".repeat(w.saturating_sub(3 + text::width(&title) + 1))
+                ),
+                border,
+            );
+        top.draw(buf, x, rect.y, rect.width, Style::default());
+        for y in rect.y + 1..last_y {
+            Line::new()
+                .push("│", border)
+                .draw(buf, x, y, 1, Style::default());
+            Line::new()
+                .push("│", border)
+                .draw(buf, x + rect.width - 1, y, 1, Style::default());
+        }
+        let hint = built
+            .hint
+            .as_deref()
+            .filter(|h| built.last && !h.is_empty());
+        let footer = built
+            .footer
+            .as_ref()
+            .map(|f| f.plain().trim().to_owned())
+            .filter(|f| !f.is_empty());
+        let mut bottom = Line::new();
+        bottom.push("╰─", border);
+        let room = w.saturating_sub(5);
+        let mut used = 0;
+        if hint.is_some() || footer.is_some() {
+            bottom.push(" ", Theme::dim());
+            if let Some(hint) = hint {
+                let hint = text::cut(hint, room);
+                used += text::width(&hint);
+                bottom.push(hint, Theme::get("cyan"));
+            }
+            if let Some(footer) = footer {
+                let sep = if used > 0 { " " } else { "" };
+                let footer = text::cut(&format!("{sep}{footer}"), room.saturating_sub(used));
+                used += text::width(&footer);
+                bottom.push(footer, Theme::dim());
+            }
+            bottom.push(" ", Theme::dim());
+            used += 2;
+        }
+        bottom.push(
+            format!("{}╯", "─".repeat(w.saturating_sub(3 + used))),
+            border,
+        );
+        bottom.draw(buf, x, last_y, rect.width, Style::default());
+    }
+
+    pub(super) fn draw_confirm(
+        question: &str,
+        look: Look,
+        hover: Option<(u16, u16)>,
+        area: Rect,
+        buf: &mut Buffer,
+        mut images: Option<&mut Images>,
+    ) -> [Rect; 2] {
+        let [column] = Layout::horizontal([Constraint::Percentage(80)])
+            .flex(Flex::Center)
+            .areas(area);
+        let text_width = usize::from(column.width.saturating_sub(4).max(1));
+        let text_rows =
+            u16::try_from(question.chars().count().div_ceil(text_width).max(1)).unwrap_or(u16::MAX);
+        let choices = [(0, "y", "Yes", "finish"), (1, "n", "No", "close")];
+        let faces = choices.map(|(_, key, label, kind)| Face {
+            key,
+            label,
+            kind: Theme::button_kind(kind).unwrap_or(crate::theme::BUTTON_KINDS[0].1),
+        });
+        let bar_height = button::get_bar_height(column.width.saturating_sub(2), look, &faces);
+        let [modal] = Layout::vertical([Constraint::Length(
+            text_rows.saturating_add(bar_height).saturating_add(3),
+        )])
+        .flex(Flex::Center)
+        .areas(column);
+        Clear.render(modal, buf);
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Theme::warn())
+            .title(" Confirm ");
+        let inner = block.inner(modal);
+        block.render(modal, buf);
+        Paragraph::new(question)
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true })
+            .render(
+                Rect {
+                    x: inner.x.saturating_add(1),
+                    y: inner.y.saturating_add(1),
+                    width: inner.width.saturating_sub(2),
+                    height: inner.height.saturating_sub(1),
+                },
+                buf,
+            );
+        let bar = button::get_bar_area(Rect {
+            y: inner.bottom().saturating_sub(bar_height).max(inner.y),
+            height: inner.height.min(bar_height),
+            ..inner
+        });
+        let placed = button::place(bar, look, &faces);
+        let rects = match (
+            placed.first().copied().flatten(),
+            placed.get(1).copied().flatten(),
+        ) {
+            (Some(yes), Some(no)) if yes.y == no.y => {
+                let free = bar.width.saturating_sub(yes.width.saturating_add(no.width));
+                let yes = Rect {
+                    x: bar.x.saturating_add(free / 4),
+                    ..yes
+                };
+                [
+                    Some(yes),
+                    Some(Rect {
+                        x: yes.right().saturating_add(free / 2),
+                        ..no
+                    }),
+                ]
+            }
+            (yes, no) => [yes, no],
+        };
+        choices.map(|(index, ..)| {
+            let rect = rects.get(index).copied().flatten().unwrap_or_default();
+            let state = State {
+                hover: covers(rect, hover),
+                ..State::default()
+            };
+            if !rect.is_empty() {
+                button::paint(buf, rect, &faces[index], look, state, images.as_deref_mut());
+            }
+            rect
+        })
+    }
+
+    /// A centered box; long lines wrap to the area's width.
+    pub(super) fn modal(lines: &[&str], area: Rect, buf: &mut Buffer) {
+        let room = usize::from(area.width.saturating_sub(4)).max(1);
+        let wrapped: Vec<String> = lines.iter().flat_map(|line| wrap(line, room)).collect();
+        let inner = wrapped.iter().map(|l| text::width(l)).max().unwrap_or(0);
+        let width = (inner + 4).min(usize::from(area.width)) as u16;
+        let x = area.x + (area.width - width) / 2;
+        let top = area.y + area.height.saturating_sub(wrapped.len() as u16 + 2) / 2;
+        let style = Style::default().fg(Color::Black).bg(Color::Yellow);
+        for (i, line) in std::iter::once(String::new())
+            .chain(wrapped)
+            .chain(std::iter::once(String::new()))
+            .enumerate()
+        {
+            let y = top + i as u16;
+            if y >= area.y + area.height {
+                break;
+            }
+            Line::new()
+                .push(format!("  {line}"), style)
+                .draw(buf, x, y, width, style);
+        }
+    }
+}
