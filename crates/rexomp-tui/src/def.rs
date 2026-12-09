@@ -529,6 +529,8 @@ pub struct ActionSpec {
     /// Shown only when this expression holds (buttons).
     #[serde(default)]
     pub when: Option<String>,
+    #[serde(default)]
+    pub quit: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -549,6 +551,8 @@ pub struct Button {
     pub confirm: Option<Value>,
     #[serde(default)]
     pub when: Option<String>,
+    #[serde(default)]
+    pub quit: bool,
     /// Its color and icon (`editor`, `pr`, `remove`, …); `action` by default.
     #[serde(default)]
     pub kind: Option<String>,
@@ -582,6 +586,8 @@ pub struct RowIcon {
     pub confirm: Option<Value>,
     #[serde(default)]
     pub when: Option<String>,
+    #[serde(default)]
+    pub quit: bool,
 }
 
 impl RowIcon {
@@ -594,6 +600,7 @@ impl RowIcon {
             pane: self.pane,
             confirm: self.confirm.clone(),
             when: self.when.clone(),
+            quit: self.quit,
         }
     }
 }
@@ -620,6 +627,8 @@ pub struct ButtonItems {
     pub pane: bool,
     #[serde(default)]
     pub confirm: Option<Value>,
+    #[serde(default)]
+    pub quit: bool,
 }
 
 impl ButtonItems {
@@ -632,6 +641,7 @@ impl ButtonItems {
             pane: self.pane,
             confirm: self.confirm.clone(),
             when: None,
+            quit: self.quit,
         }
     }
 }
@@ -646,6 +656,7 @@ impl Button {
             pane: self.pane,
             confirm: self.confirm.clone(),
             when: self.when.clone(),
+            quit: self.quit,
         }
     }
 }

@@ -9,8 +9,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use axoupdater::{AxoUpdater, AxoupdateError, UpdateRequest};
+use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::restart::RestartCommand;
-use rexomp_client::lifecycle::{Console, Failure};
+use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::updates::{self, AutoUpdate, LaunchEnv, Launched, UpdateFiles, UpdateLock};
 use rexomp_config::{Config, SetupProgress, Sources};
 use rexomp_domain::ports::{PortError, PortResult};
@@ -343,7 +344,7 @@ impl UpdateCli {
             Some(seen) => Some(Self::new_features(seen).len())
                 .filter(|count| *count > 0)
                 .map(|count| format!(
-                    "rexomp {VERSION}: {count} new since {seen}. The dashboard's what's new panel lists them (o goes through them, x dismisses)."
+                    "rexomp {VERSION}: {count} new since {seen}. n in the dashboard's Overview opens what's new (o goes through them, x dismisses)."
                 )),
         };
         Self::at_launch(config).into_iter().chain(news).collect()
@@ -355,7 +356,15 @@ impl UpdateCli {
 
     /// `rexomp whats-new`: what is new since the last version gone through, for a terminal. It
     /// marks nothing: `x` in the panel or `rexomp onboard --dismiss` does.
-    pub fn whats_new() -> ExitCode {
+    pub fn whats_new(pane: bool) -> ExitCode {
+        if pane {
+            return Shared::session()
+                .and_then(|session| Self::open_pane(&session.ctx()?, &mut Terminal))
+                .unwrap_or_else(|error| {
+                    eprintln!("rexomp: {}", error.message);
+                    ExitCode::from(error.code)
+                });
+        }
         let Some(sources) = Sources::from_process(None) else {
             eprintln!("rexomp: no home directory");
             return ExitCode::FAILURE;
@@ -364,6 +373,32 @@ impl UpdateCli {
         let features = seen.as_deref().map(Self::new_features).unwrap_or_default();
         println!("{}", Self::whats_new_text(seen.as_deref(), &features));
         ExitCode::SUCCESS
+    }
+
+    fn open_pane(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<ExitCode, Failure> {
+        let block = super::onboard::get_anchor_block(ctx)?;
+        let argv = [
+            format!("REXOMP_ANCHOR_BLOCK={block}"),
+            ctx.env.bin.display().to_string(),
+            "dashboard".to_owned(),
+            "run".to_owned(),
+            "--view".to_owned(),
+            "whats_new".to_owned(),
+        ];
+        let pane = AgentPane::open_pane(
+            ctx,
+            &block,
+            "onboarding",
+            "what's new",
+            "whats_new",
+            "What's new",
+            argv,
+        )?;
+        ctx.rex
+            .block_zoom(&pane)
+            .map_err(|e| Failure::new(1, e.to_string()))?;
+        console.out("What's new opened beside the master");
+        Ok(ExitCode::SUCCESS)
     }
 
     fn whats_new_text(seen: Option<&str>, features: &[Feature]) -> String {

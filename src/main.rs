@@ -42,7 +42,13 @@ enum Command {
     Restart(cli::update::RestartArgs),
     /// What changed in this version (and since rexomp 0.x)
     #[command(name = "whats-new")]
-    WhatsNew,
+    WhatsNew {
+        #[arg(
+            long,
+            help = "Open it full screen in a pane beside the master and return at once."
+        )]
+        pane: bool,
+    },
     /// `rexomp <plugin> <command>`: a command an enabled plugin contributes.
     #[command(external_subcommand)]
     External(Vec<String>),
@@ -79,7 +85,7 @@ fn main() -> ExitCode {
         Command::Panes(command) => cli::panes::run(command),
         Command::Update(args) => cli::update::UpdateCli::run(args),
         Command::Restart(args) => cli::update::UpdateCli::restart(args),
-        Command::WhatsNew => cli::update::UpdateCli::whats_new(),
+        Command::WhatsNew { pane } => cli::update::UpdateCli::whats_new(pane),
         Command::External(args) => cli::plugin::PluginCli::external(args),
     }
 }
