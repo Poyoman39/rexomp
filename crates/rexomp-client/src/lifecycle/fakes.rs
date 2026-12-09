@@ -336,6 +336,10 @@ impl Rex for FakeRex {
             .push((block.to_owned(), label.to_owned()));
         Ok(())
     }
+    fn block_zoom(&self, _block: &str) -> PortResult<()> {
+        Ok(())
+    }
+
     fn block_close(&self, block: &str) -> PortResult<()> {
         if self.blocks.lock().unwrap().remove(block) {
             let _ = self.in_window(block, |sim| sim.close(block));

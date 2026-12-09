@@ -30,18 +30,20 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(super) struct OnboardCli;
 
 impl OnboardCli {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run(
         session: &Session,
         ctx: &Ctx<'_>,
         new: bool,
         dismiss: bool,
         pane: bool,
+        zoom: bool,
         step: Option<String>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         match (dismiss, pane) {
             (true, _) => Self::dismiss(session, console),
-            (false, true) => Self::open_pane(ctx, new, step, console),
+            (false, true) => Self::open_pane(ctx, new, zoom, step, console),
             (false, false) => Self::show(session, ctx, new, step).map(|_| ExitCode::SUCCESS),
         }
     }
@@ -107,6 +109,7 @@ impl OnboardCli {
     fn open_pane(
         ctx: &Ctx<'_>,
         new: bool,
+        zoom: bool,
         step: Option<String>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
@@ -127,7 +130,7 @@ impl OnboardCli {
             step.into_iter()
                 .flat_map(|step| ["--step".to_owned(), step]),
         );
-        AgentPane::open_pane(
+        let pane = AgentPane::open_pane(
             ctx,
             &block,
             "onboarding",
@@ -136,6 +139,11 @@ impl OnboardCli {
             label,
             argv,
         )?;
+        if zoom {
+            ctx.rex
+                .block_zoom(&pane)
+                .map_err(|e| Failure::new(1, e.to_string()))?;
+        }
         console.out(&format!("{label} opened beside the master"));
         Ok(ExitCode::SUCCESS)
     }

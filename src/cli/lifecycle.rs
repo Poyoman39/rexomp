@@ -158,6 +158,12 @@ pub enum LifecycleCommand {
         pane: bool,
         #[arg(
             long,
+            requires = "pane",
+            help = "Zoom the pane to fill its Rex window."
+        )]
+        zoom: bool,
+        #[arg(
+            long,
             value_parser = ["settings", "templates", "theme"],
             conflicts_with = "dismiss",
             help = "Open on this step, even when it is done."
@@ -361,8 +367,11 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             new,
             dismiss,
             pane,
+            zoom,
             step,
-        } => super::onboard::OnboardCli::run(&session, &ctx, new, dismiss, pane, step, console),
+        } => {
+            super::onboard::OnboardCli::run(&session, &ctx, new, dismiss, pane, zoom, step, console)
+        }
         LifecycleCommand::RunAgent {
             role,
             file,
