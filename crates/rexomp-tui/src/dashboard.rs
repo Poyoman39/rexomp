@@ -261,6 +261,7 @@ pub struct Dashboard {
     /// The rows with an action of the last frame, in drawing order.
     selectable: Vec<Bound>,
     scroll: HashMap<String, usize>,
+    wheel_focus: Option<usize>,
     /// The `/` filter of the filterable panels, and whether keys type into it.
     filter: String,
     typing: bool,
@@ -270,6 +271,7 @@ pub struct Dashboard {
     inert: Vec<String>,
     bindings: HashMap<String, Bound>,
     hits: Vec<Hit>,
+    lists: Vec<(Rect, String)>,
     choices: [Rect; 2],
     dropdown: Option<Dropdown>,
     menus: Vec<(String, Dropdown)>,
@@ -303,12 +305,14 @@ impl Dashboard {
             last_click: None,
             selectable: Vec::new(),
             scroll: HashMap::new(),
+            wheel_focus: None,
             filter: String::new(),
             typing: false,
             pending: None,
             inert: Vec::new(),
             bindings: HashMap::new(),
             hits: Vec::new(),
+            lists: Vec::new(),
             choices: [Rect::default(); 2],
             dropdown: None,
             menus: Vec::new(),
@@ -570,6 +574,8 @@ impl Dashboard {
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
         self.bindings.clear();
         self.hits.clear();
+        self.lists.clear();
+        self.wheel_focus = self.wheel_focus.filter(|&at| self.row_focus == Some(at));
         self.menus.clear();
         self.focusable.clear();
         self.inert.clear();
@@ -2153,6 +2159,8 @@ impl Dashboard {
         let indent = "   ";
         let tail = u16::from(footer.is_some()) + built.button_height;
         let room = bottom.saturating_sub(y).saturating_sub(tail);
+        self.lists.push((Rect::new(x, y, w, room), built.id.clone()));
+        let still = self.wheel_focus.is_some();
         let first = self.selectable.len();
         let focus = self.row_focus.and_then(|focus| focus.checked_sub(first));
         let target = focus
@@ -2165,7 +2173,13 @@ impl Dashboard {
                     .nth(n)
             })
             .map(|(index, _)| index);
-        let rows = self.window_sections(&built.rows, target, indent);
+        let rows = self.window_sections(&built.rows, target.filter(|_| !still), indent);
+        let overflowing: HashSet<&str> = rows
+            .iter()
+            .filter(|(_, folded)| !folded.is_empty())
+            .filter_map(|(row, _)| row.window.as_ref())
+            .map(|window| window.id.as_str())
+            .collect();
         if rows.is_empty() && built.buttons.is_empty() && room > 0 {
             let shown = built.empty.len().min(usize::from(room));
             for text in built.empty[..shown - 1]
@@ -2186,7 +2200,8 @@ impl Dashboard {
                 .nth(n)
         });
         let kept = self.scroll.get(&built.id).copied().unwrap_or(0);
-        let (offset, show) = get_window(rows.len(), usize::from(room), kept, target);
+        let (offset, show) =
+            get_window(rows.len(), usize::from(room), kept, target.filter(|_| !still));
         self.scroll.insert(built.id.clone(), offset);
         let marker = |hidden: usize| format!("{indent}{}", fill_overflow(&built.overflow, hidden));
         let focused = target
@@ -2201,6 +2216,13 @@ impl Dashboard {
         self.selectable
             .extend(rows[..offset].iter().flat_map(get_bounds).cloned());
         for (row, folded) in rows.iter().skip(offset).take(show) {
+            if let Some(window) = row
+                .window
+                .as_ref()
+                .filter(|window| overflowing.contains(window.id.as_str()))
+            {
+                self.lists.push((Rect::new(x, y, w, 1), window.id.clone()));
+            }
             self.selectable
                 .extend(folded.iter().filter_map(|row| row.bound.clone()));
             let mut line = Line::new();
@@ -2851,6 +2873,21 @@ impl Dashboard {
         self.row_focus = Some(row);
         self.last_click = (!twice).then_some((now, row));
         twice.then(|| self.fire(bound)).flatten()
+    }
+
+    pub fn scroll(&mut self, column: u16, row: u16, step: isize) {
+        let Some(id) = self
+            .lists
+            .iter()
+            .rev()
+            .find(|(area, _)| !self.covered() && covers(*area, Some((column, row))))
+            .map(|(_, id)| id.clone())
+        else {
+            return;
+        };
+        let offset = self.scroll.entry(id).or_default();
+        *offset = offset.saturating_add_signed(step);
+        self.wheel_focus = self.row_focus;
     }
 
     fn covered(&self) -> bool {

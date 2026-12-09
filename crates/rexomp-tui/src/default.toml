@@ -272,6 +272,7 @@ line = "{text}"
 style = { by = "kind", map = { heading = "bold", staged = "green", unstaged = "yellow", untracked = "dark-gray" } }
 empty = " Working tree clean"
 row_action = { action = "open_editor", target = "{file}", when = "file != null" }
+height = { max = 10 }
 
 [panels.work_tasks]
 title = "Tasks"
