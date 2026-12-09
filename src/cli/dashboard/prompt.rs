@@ -38,7 +38,7 @@ overflow, header, footer, hint (templates), group_by + groups, frame = rounded|r
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
 filterable = true (`/` fuzzy-filters rows; `{{filter}}`), keep = <expr> (rows always shown, past the `/` filter and a section's height.max row cap), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row }}] \
 (label, kind, when and enabled are templates over the panel's source; row = true: the button acts on the focused row, its templates and \
-when see that row's fields, a false `when` hides it (two buttons may share a key with exclusive `when`s), and it is inactive while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
+when see that row's fields, a false `when` hides it (two buttons may share a key with exclusive `when`s), and it is hidden while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
 start, rebase, finish, close, review, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
 Widgets: {widgets}.\n  table: columns = [{{ field, format, style, flex, max = N|\"content\", min, width, protect, drop, hide_below, align = left|right, icons, \
 parts = [{{ text = \"<template over the row>\", style }}] (one cell of differently styled parts, e.g. \"{{task|· }}\" then \"{{task}}\") }}]\n  \

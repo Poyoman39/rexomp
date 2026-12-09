@@ -552,7 +552,7 @@ pub struct Button {
     /// Its color and icon (`editor`, `pr`, `remove`, …); `action` by default.
     #[serde(default)]
     pub kind: Option<String>,
-    /// Drawn but inactive while this expression does not hold.
+    /// Hidden while this expression does not hold; its key does nothing.
     #[serde(default)]
     pub enabled: Option<String>,
     #[serde(default)]

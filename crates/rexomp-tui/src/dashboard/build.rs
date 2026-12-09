@@ -104,7 +104,11 @@ impl Dashboard {
         if let Some(items) = panel.button_items.as_ref().filter(|_| chrome) {
             buttons.extend(self.item_buttons(items, panel, width, now));
         }
-        let faces: Vec<Face<'_>> = buttons.iter().map(BuiltButton::face).collect();
+        let faces: Vec<Face<'_>> = buttons
+            .iter()
+            .filter(|b| b.enabled || b.row.is_some())
+            .map(BuiltButton::face)
+            .collect();
         let flush = match &self.solo {
             Some(Node::Panel(solo)) => solo == id,
             Some(Node::Col { col, .. }) => {
