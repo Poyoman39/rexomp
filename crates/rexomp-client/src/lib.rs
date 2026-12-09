@@ -33,6 +33,3 @@ pub mod term;
 pub mod updates;
 /// `rexomp view`: a subagent's transcript, streamed (§15.4).
 pub mod view;
-
-/// Effects run by the client: worktrees, Rex and hooks (§7.4).
-pub mod effects {}

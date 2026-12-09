@@ -4,7 +4,6 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
 use rexomp_domain::update::{LaunchDecision, LaunchInput, SelfUpdate, Skip, Updater, Version};
@@ -122,13 +121,10 @@ impl UpdateLock {
             .truncate(false)
             .write(true)
             .open(files.lock_path())?;
-        // SAFETY: flock on a descriptor we own; it is released when the file closes.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(UpdateLock { _file: file }));
-        }
-        match io::Error::last_os_error() {
-            error if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
-            error => Err(error),
+        match file.try_lock() {
+            Ok(()) => Ok(Some(UpdateLock { _file: file })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
         }
     }
 

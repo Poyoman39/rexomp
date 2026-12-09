@@ -23,6 +23,7 @@ use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
 use serde_json::Value;
 
+use crate::lifecycle::hash_bytes;
 use crate::memory::MemoryClient;
 
 /// Connecting to the core gives up after this; past it, the plugin runs here.
@@ -251,12 +252,7 @@ impl LocalServices {
         reference: Option<&str>,
     ) -> Result<(), String> {
         let now = rexomp_store::clock::SystemClock.millis();
-        let random = text
-            .bytes()
-            .chain(plugin.bytes())
-            .fold(u128::from(now) ^ 0xcbf2_9ce4_8422_2325, |hash, byte| {
-                (hash ^ u128::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
+        let random = hash_bytes(u128::from(now), text.bytes().chain(plugin.bytes()));
         let message = InboxMessage {
             id: OpId::next(now, random, None).to_string(),
             kind: match kind {

@@ -7,7 +7,6 @@ mod tests;
 
 use std::cell::OnceCell;
 use std::fs::{self, File, OpenOptions};
-use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
@@ -472,8 +471,7 @@ impl LayoutLock {
         };
         let start = Instant::now();
         loop {
-            // SAFETY: flock(2) on a descriptor this function owns.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            if file.try_lock().is_ok() {
                 return LayoutLock(Some(file));
             }
             if start.elapsed() >= Self::WAIT {

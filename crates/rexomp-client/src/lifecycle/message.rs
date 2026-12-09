@@ -6,7 +6,7 @@ use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
 use rexomp_store::inbox::{Inbox, InboxTarget};
 
-use super::{Console, Ctx, Failure};
+use super::{Console, Ctx, Failure, hash_bytes};
 
 pub struct MessageCommand;
 
@@ -108,12 +108,7 @@ impl MessageCommand {
             return Err(Failure::new(1, "nothing to send: pass the text"));
         }
         let now = ctx.now();
-        let random = text
-            .bytes()
-            .chain(from.bytes())
-            .fold(u128::from(now) ^ 0xcbf2_9ce4_8422_2325, |hash, byte| {
-                (hash ^ u128::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
+        let random = hash_bytes(u128::from(now), text.bytes().chain(from.bytes()));
         let message = InboxMessage {
             id: OpId::next(now, random, None).to_string(),
             kind,

@@ -131,8 +131,7 @@ impl Ctx<'_> {
     }
 
     pub fn today(&self) -> String {
-        let utc = Utc::from_millis(self.now());
-        format!("{:04}-{:02}-{:02}", utc.year, utc.month, utc.day)
+        format_date(self.now())
     }
 
     /// The registry entry of `slug`, from the overlay.
@@ -226,6 +225,17 @@ impl TabFiles {
 }
 
 /// Whether `path` exists; a path the OS cannot stat counts as present, so nothing overwrites it.
+pub fn format_date(millis: u64) -> String {
+    let utc = Utc::from_millis(millis);
+    format!("{:04}-{:02}-{:02}", utc.year, utc.month, utc.day)
+}
+
+pub(crate) fn hash_bytes(seed: u128, bytes: impl Iterator<Item = u8>) -> u128 {
+    bytes.fold(seed ^ 0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u128::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 pub fn exists(path: &Path) -> bool {
     path.try_exists().unwrap_or(true)
 }

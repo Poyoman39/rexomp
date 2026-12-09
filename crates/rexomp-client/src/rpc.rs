@@ -55,11 +55,6 @@ impl CoreLink {
         .and_then(|(link, major, _)| (major == Version::CURRENT.major).then_some(link))
     }
 
-    pub fn connect_at(socket: &Path, client: ClientHello) -> Option<CoreLink> {
-        Self::hello_at(socket, client)
-            .and_then(|(link, major, _)| (major == Version::CURRENT.major).then_some(link))
-    }
-
     fn hello_at(socket: &Path, client: ClientHello) -> Option<(CoreLink, u32, String)> {
         let stream = UnixStream::connect(socket).ok()?;
         stream.set_write_timeout(Some(CONNECT)).ok()?;
@@ -202,11 +197,6 @@ impl Core {
     pub fn register_master(dir: &StateDir, register: MasterRegister) -> bool {
         CoreLink::connect(dir, Self::hello("ext"))
             .is_some_and(|mut link| link.notify(method::MASTER_REGISTER, register))
-    }
-
-    pub fn report(dir: &StateDir, report: AgentReport) -> bool {
-        CoreLink::connect(dir, Self::hello("ext"))
-            .is_some_and(|mut link| link.notify(method::AGENT_REPORT, report))
     }
 }
 

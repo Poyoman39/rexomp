@@ -18,7 +18,7 @@ use rexomp_memory::format::Summary;
 use rexomp_store::inbox::Inbox;
 
 use super::init::InitFiles;
-use super::{Console, Ctx, Failure, TabFiles, exists, rexomp_tab_json};
+use super::{Console, Ctx, Failure, TabFiles, exists, format_date, hash_bytes, rexomp_tab_json};
 use rexomp_plugin::manifest::Hook;
 
 pub struct WrapArgs<'a> {
@@ -469,8 +469,7 @@ impl WrapCommand {
                 at: committed_at,
             })?,
             WrapStep::DoneLog => {
-                let utc = Utc::from_millis(committed_at);
-                let date = format!("{:04}-{:02}-{:02}", utc.year, utc.month, utc.day);
+                let date = format_date(committed_at);
                 ctx.queue(Op::DoneLogged {
                     week: Utc::iso_week(committed_at),
                     slug: slug.clone(),
@@ -553,12 +552,7 @@ impl WrapCommand {
         result: WrapResult,
         committed_at: u64,
     ) -> Result<(), Failure> {
-        let random = rexomp_tab
-            .slug
-            .bytes()
-            .fold(0xcbf2_9ce4_8422_2325u128, |hash, byte| {
-                (hash ^ u128::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
+        let random = hash_bytes(0, rexomp_tab.slug.bytes());
         let id = OpId::next(committed_at, random, None).to_string();
         let message = InboxMessage {
             id,
