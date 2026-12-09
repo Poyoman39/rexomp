@@ -3,7 +3,6 @@
 //! keys, so a key reaches the screen within a frame.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
 use std::iter;
 use std::path::{Path, PathBuf};
@@ -26,13 +25,19 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::layout::Rect;
-use rexomp_exec::{Cmd, ExecError, Runner, System};
 
 use crate::button::Look;
 use crate::button::images::Images;
 use crate::dashboard::{Dashboard, Request, StackPane, TOAST_MS};
 use crate::data::SourceData;
 use crate::def::{CommandSource, Definition, Definitions};
+
+mod render_text;
+mod sources;
+
+pub use render_text::{Fetched, fetch, render_fetched, render_text, text_sources};
+pub use sources::CommandRunner;
+use sources::{Reload, SourceCache};
 
 /// At most this many fetches at once (§18.4).
 const CONCURRENT: usize = 4;
@@ -369,29 +374,10 @@ impl Loop {
                     self.dash.toast = Some((text, now_ms() + TOAST_MS));
                     dirty = true;
                 }
-                Msg::Look(look, warning) => {
-                    dirty |= self.dash.look != look
-                        || self.dash.warning != warning
-                        || self.dash.images.is_some();
-                    (self.dash.look, self.dash.warning) = (look, warning);
-                    if let Some(images) = self.dash.images.as_mut() {
-                        images.clear();
-                    }
-                }
+                Msg::Look(look, warning) => dirty |= self.apply_look(look, warning),
                 Msg::Reload => self.reload.event(Instant::now()),
                 Msg::Definition(result) => {
-                    self.reload.done(Instant::now());
-                    match result {
-                        Ok(def) => {
-                            if def != *self.dash.definition() {
-                                self.dash.set_definition(def);
-                                self.plan();
-                            }
-                            self.dash.badge = None;
-                        }
-                        // Keep the last good definition, and say why the new one was not taken.
-                        Err(error) => self.dash.badge = Some(error),
-                    }
+                    self.apply_definition(result);
                     dirty = true;
                 }
                 // A source the view does not show is fetched when it shows again.
@@ -402,6 +388,31 @@ impl Loop {
                     }
                 }
             }
+        }
+    }
+
+    fn apply_look(&mut self, look: Look, warning: Option<String>) -> bool {
+        let dirty =
+            self.dash.look != look || self.dash.warning != warning || self.dash.images.is_some();
+        (self.dash.look, self.dash.warning) = (look, warning);
+        if let Some(images) = self.dash.images.as_mut() {
+            images.clear();
+        }
+        dirty
+    }
+
+    fn apply_definition(&mut self, result: Result<Definition, String>) {
+        self.reload.done(Instant::now());
+        match result {
+            Ok(def) => {
+                if def != *self.dash.definition() {
+                    self.dash.set_definition(def);
+                    self.plan();
+                }
+                self.dash.badge = None;
+            }
+            // Keep the last good definition, and say why the new one was not taken.
+            Err(error) => self.dash.badge = Some(error),
         }
     }
 
@@ -646,262 +657,6 @@ impl Loop {
     }
 }
 
-/// The last data of each source on disk, for the next start's first frame. Written from the
-/// fetch threads, when the data changed or the copy is [`SourceCache::REFRESH`] old.
-struct SourceCache {
-    dir: PathBuf,
-    /// A hash of each source's last written content (all but `fetched_at`), and when.
-    saved: Mutex<HashMap<String, (u64, Instant)>>,
-}
-
-impl SourceCache {
-    const REFRESH: Duration = Duration::from_secs(30);
-
-    fn new(dir: PathBuf) -> SourceCache {
-        SourceCache {
-            dir,
-            saved: Mutex::new(HashMap::new()),
-        }
-    }
-
-    fn save(&self, id: &str, data: &SourceData, now: Instant) {
-        let Ok(content) =
-            serde_json::to_string(&(&data.items, &data.meta, &data.text, &data.error))
-        else {
-            return;
-        };
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
-        if !self.due(id, hasher.finish(), now) {
-            return;
-        }
-        if let Ok(text) = serde_json::to_string(data) {
-            let _ = std::fs::write(cache_file(&self.dir, id), text);
-        }
-    }
-
-    /// Whether content with this hash is worth writing now; records it when it is.
-    fn due(&self, id: &str, hash: u64, now: Instant) -> bool {
-        let Ok(mut saved) = self.saved.lock() else {
-            return true;
-        };
-        let fresh = saved.get(id).is_some_and(|(last, at)| {
-            *last == hash && now.saturating_duration_since(*at) < Self::REFRESH
-        });
-        if !fresh {
-            saved.insert(id.to_owned(), (hash, now));
-        }
-        !fresh
-    }
-}
-
-/// Coalesces a burst of watcher events into one definition load, and never runs two at once.
-#[derive(Default)]
-struct Reload {
-    due: Option<Instant>,
-    loading: bool,
-    /// An event came during the load: load once more after it.
-    again: bool,
-}
-
-impl Reload {
-    const QUIET: Duration = Duration::from_millis(200);
-
-    fn event(&mut self, now: Instant) {
-        if self.loading {
-            self.again = true;
-        } else {
-            self.due.get_or_insert(now + Self::QUIET);
-        }
-    }
-
-    /// `true` when a load starts now.
-    fn start(&mut self, now: Instant) -> bool {
-        if self.due.is_none_or(|due| now < due) {
-            return false;
-        }
-        self.due = None;
-        self.loading = true;
-        true
-    }
-
-    fn done(&mut self, now: Instant) {
-        self.loading = false;
-        if std::mem::take(&mut self.again) {
-            self.due = Some(now + Self::QUIET);
-        }
-    }
-
-    fn deadline(&self) -> Option<Instant> {
-        self.due
-    }
-}
-
-/// Runs a command source (§18.4): argv without a shell, an env allowlist, a timeout.
-pub struct CommandRunner;
-
-impl CommandRunner {
-    pub fn run(source: &CommandSource, host: &dyn Host) -> Result<SourceData, String> {
-        let timeout = source
-            .timeout
-            .as_deref()
-            .and_then(rexomp_domain::duration::parse)
-            .unwrap_or(DEFAULT_TIMEOUT)
-            .min(HARD_TIMEOUT);
-        let output = Self::output(source, host, timeout)?;
-        SourceData::parse(&output, source.shape.as_deref() == Some("lines"))
-    }
-
-    pub fn output(
-        source: &CommandSource,
-        host: &dyn Host,
-        timeout: Duration,
-    ) -> Result<String, String> {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let expand = |arg: &String| match arg.strip_prefix("~/") {
-            Some(rest) => format!("{home}/{rest}"),
-            None => arg.clone(),
-        };
-        let (program, args) = source.command.split_first().ok_or("empty command")?;
-        let cmd = ["PATH", "HOME", "LANG", "USER", "TMPDIR"]
-            .iter()
-            .map(|key| (*key).to_owned())
-            .chain(source.env.iter().cloned())
-            .filter_map(|key| std::env::var(&key).ok().map(|value| (key, value)))
-            .chain(host.source_env())
-            .fold(
-                Cmd::new(expand(program), timeout)
-                    .args(args.iter().map(expand))
-                    .cwd(host.cwd(source.cwd.as_deref().unwrap_or("root")))
-                    .env_clear(),
-                |cmd, (key, value)| cmd.env(key, value),
-            );
-        let output = System.run(&cmd).map_err(|error| match error {
-            ExecError::Spawn { source: error, .. } => format!("{program}: {error}"),
-            ExecError::Timeout { after, .. } => format!("timed out after {} s", after.as_secs()),
-        })?;
-        if !output.success() {
-            return Err(format!("exited with {}", output.code));
-        }
-        Ok(output.stdout)
-    }
-}
-
-/// Source results by id, as `render_text` fetches them.
-pub type Fetched = HashMap<String, Result<SourceData, String>>;
-
-fn text_dashboard(mut def: Definition, view: &str, project: &str, host: &dyn Host) -> Dashboard {
-    def.retain_plugins(&host.plugins());
-    let mut dash = Dashboard::new(def, view, project);
-    (dash.look, dash.warning) = host.look();
-    dash
-}
-
-/// The source ids a view shows at any of these sizes.
-pub fn text_sources(
-    def: Definition,
-    view: &str,
-    project: &str,
-    host: &dyn Host,
-    sizes: &[(u16, u16)],
-) -> Vec<String> {
-    let dash = text_dashboard(def, view, project, host);
-    let mut ids = Vec::new();
-    for &(width, height) in sizes {
-        for id in dash.sources(width, height) {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-    }
-    ids
-}
-
-/// Fetches sources synchronously, all at once.
-pub fn fetch(def: &Definition, ids: &[String], host: &dyn Host) -> Fetched {
-    let fetch_one = |id: &str| {
-        let result = match id.strip_prefix("command:") {
-            Some(name) => match def.sources.get(name) {
-                Some(source) => CommandRunner::run(source, host),
-                None => Err("no such source".to_owned()),
-            },
-            None => host.builtin(id.strip_prefix("builtin:").unwrap_or(id)),
-        };
-        result.map(|mut data| {
-            data.fetched_at = Some(now_ms());
-            data
-        })
-    };
-    thread::scope(|scope| {
-        let handles: Vec<_> = ids
-            .iter()
-            .map(|id| (id, scope.spawn(|| fetch_one(id))))
-            .collect();
-        handles
-            .into_iter()
-            .map(|(id, handle)| {
-                let result = handle
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-                (id.clone(), result)
-            })
-            .collect()
-    })
-}
-
-/// Renders a view once to plain text from fetched sources.
-pub fn render_fetched(
-    def: Definition,
-    view: &str,
-    project: &str,
-    host: &dyn Host,
-    fetched: &Fetched,
-    width: u16,
-    height: u16,
-) -> String {
-    draw_text(
-        text_dashboard(def, view, project, host),
-        fetched,
-        width,
-        height,
-    )
-}
-
-/// Renders a view once to plain text, sources fetched synchronously: `dashboard render` uses it.
-pub fn render_text(
-    def: Definition,
-    view: &str,
-    project: &str,
-    host: &dyn Host,
-    width: u16,
-    height: u16,
-) -> String {
-    let dash = text_dashboard(def, view, project, host);
-    let fetched = fetch(dash.definition(), &dash.sources(width, height), host);
-    draw_text(dash, &fetched, width, height)
-}
-
-fn draw_text(mut dash: Dashboard, fetched: &Fetched, width: u16, height: u16) -> String {
-    for id in dash.sources(width, height) {
-        let Some(result) = fetched.get(&id) else {
-            continue;
-        };
-        let data = match result {
-            Ok(data) => data.clone(),
-            Err(error) => SourceData {
-                stale: true,
-                error: Some(error.clone()),
-                ..SourceData::default()
-            },
-        };
-        dash.set_data(&id, data);
-    }
-    let area = ratatui::layout::Rect::new(0, 0, width, height);
-    let mut buf = ratatui::buffer::Buffer::empty(area);
-    dash.render(area, &mut buf, now_ms());
-    crate::text::plain(&buf)
-}
-
 pub(crate) fn show_pointer(over: bool) -> io::Result<()> {
     let shape = if over { "pointer" } else { "default" };
     let mut out = io::stdout();
@@ -929,184 +684,4 @@ pub fn copy(text: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-    use std::path::PathBuf;
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-
-    use super::{
-        CommandRunner, Host, Reload, SourceCache, Staged, fetch, layers, render_fetched,
-        text_sources,
-    };
-    use crate::button::Look;
-    use crate::dashboard::Request;
-    use crate::data::SourceData;
-    use crate::def::{CommandSource, Definitions};
-
-    struct NoHost(PathBuf);
-
-    impl Host for NoHost {
-        fn builtin(&self, _: &str) -> Result<SourceData, String> {
-            Err("none".to_owned())
-        }
-        fn every(&self, _: &str) -> Duration {
-            Duration::from_secs(60)
-        }
-        fn request(&self, _: &Request) -> Result<Option<String>, String> {
-            Ok(None)
-        }
-        fn source_env(&self) -> Vec<(String, String)> {
-            vec![("REXOMP_PROJECT".to_owned(), "demo".to_owned())]
-        }
-        fn cwd(&self, _: &str) -> PathBuf {
-            self.0.clone()
-        }
-        fn look(&self) -> (Look, Option<String>) {
-            (Look::default(), None)
-        }
-        fn plugins(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn watch(&self, _: Box<dyn Fn(String) + Send + Sync>) {}
-    }
-
-    fn source(script: &str) -> CommandSource {
-        CommandSource {
-            command: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
-            cwd: None,
-            every: None,
-            on: Vec::new(),
-            timeout: Some("5s".to_owned()),
-            env: Vec::new(),
-            shape: None,
-            remove: false,
-        }
-    }
-
-    #[test]
-    fn command_sources_get_the_project_env_and_report_failures() {
-        let host = NoHost(std::env::temp_dir());
-        let data = CommandRunner::run(
-            &source(r#"printf '[{"p": "%s"}]' "$REXOMP_PROJECT""#),
-            &host,
-        )
-        .unwrap();
-        assert_eq!(data.items[0]["p"], "demo");
-        assert_eq!(
-            CommandRunner::run(&source("exit 3"), &host).unwrap_err(),
-            "exited with 3"
-        );
-        assert!(
-            CommandRunner::run(&source("echo nope"), &host)
-                .unwrap_err()
-                .starts_with("not JSON")
-        );
-    }
-
-    #[test]
-    fn reload_coalesces_a_burst_and_never_overlaps_loads() {
-        let t0 = Instant::now();
-        let ms = |n| t0 + Duration::from_millis(n);
-        let mut reload = Reload::default();
-        assert!(!reload.start(ms(0)));
-        reload.event(ms(0));
-        reload.event(ms(50));
-        reload.event(ms(150));
-        assert_eq!(reload.deadline(), Some(ms(200)));
-        assert!(!reload.start(ms(199)));
-        assert!(reload.start(ms(200)));
-        assert!(!reload.start(ms(500)));
-        // Saves during the load: one more load after it, none during it.
-        reload.event(ms(300));
-        reload.event(ms(350));
-        assert_eq!(reload.deadline(), None);
-        reload.done(ms(400));
-        assert_eq!(reload.deadline(), Some(ms(600)));
-        assert!(reload.start(ms(600)));
-        reload.done(ms(700));
-        assert_eq!(reload.deadline(), None);
-    }
-
-    #[test]
-    fn a_staged_run_follows_the_staging_dir_and_falls_back_to_the_live_files() {
-        let root = tempfile::tempdir().unwrap();
-        let live = vec![root.path().join("dashboard.toml")];
-        let staged = Staged {
-            dir: root.path().join(".staging"),
-            files: vec![root.path().join(".staging/dashboard.toml")],
-        };
-        assert_eq!(layers(&live, None), live.as_slice());
-        assert_eq!(layers(&live, Some(&staged)), live.as_slice());
-        std::fs::create_dir(&staged.dir).unwrap();
-        assert_eq!(layers(&live, Some(&staged)), staged.files.as_slice());
-        std::fs::remove_dir(&staged.dir).unwrap();
-        assert_eq!(layers(&live, Some(&staged)), live.as_slice());
-    }
-
-    #[test]
-    fn the_source_cache_skips_unchanged_data_for_a_while() {
-        let cache = SourceCache::new(std::env::temp_dir());
-        let t0 = Instant::now();
-        assert!(cache.due("a", 1, t0));
-        assert!(!cache.due("a", 1, t0 + Duration::from_secs(29)));
-        assert!(cache.due("b", 1, t0));
-        assert!(cache.due("a", 2, t0 + Duration::from_secs(29)));
-        assert!(!cache.due("a", 2, t0 + Duration::from_secs(58)));
-        assert!(cache.due("a", 2, t0 + Duration::from_secs(59)));
-    }
-
-    struct CountingHost(Mutex<HashMap<String, usize>>);
-
-    impl Host for CountingHost {
-        fn builtin(&self, id: &str) -> Result<SourceData, String> {
-            *self.0.lock().unwrap().entry(id.to_owned()).or_default() += 1;
-            Ok(SourceData::default())
-        }
-        fn every(&self, _: &str) -> Duration {
-            Duration::from_secs(60)
-        }
-        fn request(&self, _: &Request) -> Result<Option<String>, String> {
-            Ok(None)
-        }
-        fn source_env(&self) -> Vec<(String, String)> {
-            Vec::new()
-        }
-        fn cwd(&self, _: &str) -> PathBuf {
-            std::env::temp_dir()
-        }
-        fn look(&self) -> (Look, Option<String>) {
-            (Look::default(), None)
-        }
-        fn plugins(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn watch(&self, _: Box<dyn Fn(String) + Send + Sync>) {}
-    }
-
-    #[test]
-    fn renders_share_one_fetch_per_source() {
-        let def = Definitions::layers(&[])
-            .and_then(|layers| Definitions::load(&layers))
-            .unwrap();
-        let host = CountingHost(Mutex::default());
-        let sizes = [(80, 24), (130, 24), (200, 24)];
-        let ids = text_sources(def.clone(), "master", "demo", &host, &sizes);
-        assert!(!ids.is_empty());
-        let fetched = fetch(&def, &ids, &host);
-        for (width, height) in sizes {
-            render_fetched(
-                def.clone(),
-                "master",
-                "demo",
-                &host,
-                &fetched,
-                width,
-                height,
-            );
-        }
-        let counts = host.0.lock().unwrap();
-        assert_eq!(counts.len(), ids.len());
-        assert!(counts.values().all(|&n| n == 1));
-    }
-}
+mod tests;
