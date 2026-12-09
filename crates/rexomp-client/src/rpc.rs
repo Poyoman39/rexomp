@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rexomp_proto::rpc::{
-    AgentReport, ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe,
-    Version, method,
+    ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe, Version,
+    method,
 };
 use rexomp_store::clock::SystemClock;
 use rexomp_store::paths::StateDir;
