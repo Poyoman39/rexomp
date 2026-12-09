@@ -81,7 +81,6 @@ pub struct ShellConfig {
     pub cache: PathBuf,
     /// The screensaver starts after this many idle minutes; 0 never.
     pub idle_minutes: u64,
-    #[cfg(feature = "screensaver")]
     pub tab: Option<crate::screensaver::tab::TabLink>,
 }
 
@@ -288,7 +287,6 @@ impl Loop {
         terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
         rx: &Receiver<Msg>,
     ) -> io::Result<()> {
-        #[cfg(feature = "screensaver")]
         let mut idle =
             crate::screensaver::Idle::new(self.config.idle_minutes, self.config.tab.take());
         let mut dirty = true;
@@ -301,8 +299,6 @@ impl Loop {
             if self.reload.start(Instant::now()) {
                 self.load();
             }
-            #[cfg(feature = "screensaver")]
-            {
                 dirty |= idle.sync();
                 if idle.running() {
                     if idle.frame_due() {
@@ -314,10 +310,7 @@ impl Loop {
                     dirty = false;
                 }
             }
-            #[cfg(feature = "screensaver")]
             let saver = idle.running();
-            #[cfg(not(feature = "screensaver"))]
-            let saver = false;
             let pending = (dirty && !saver).then(|| rx.try_recv().ok()).flatten();
             let motion_pending = matches!(
                 &pending,
@@ -335,10 +328,7 @@ impl Loop {
                 .reload
                 .deadline()
                 .map_or(next_tick, |d| d.min(next_tick));
-            #[cfg(feature = "screensaver")]
             let wait = idle.wait(deadline);
-            #[cfg(not(feature = "screensaver"))]
-            let wait = deadline.saturating_duration_since(Instant::now());
             let msg = match pending.map_or_else(|| rx.recv_timeout(wait), Ok) {
                 Ok(msg) => msg,
                 Err(RecvTimeoutError::Timeout) => {
@@ -352,8 +342,6 @@ impl Loop {
             };
             match msg {
                 Msg::Input(event) => {
-                    #[cfg(feature = "screensaver")]
-                    {
                         if matches!(event, Event::Resize(..)) {
                             idle.stop();
                         } else if idle.input() {
@@ -424,7 +412,6 @@ impl Loop {
         Ok(completed.area)
     }
 
-    #[cfg(feature = "screensaver")]
     fn get_text_screen(&mut self, area: Rect) -> ratatui::buffer::Buffer {
         let images = self.dash.images.take();
         let mut screen = ratatui::buffer::Buffer::empty(area);

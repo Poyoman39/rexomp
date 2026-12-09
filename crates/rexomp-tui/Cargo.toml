@@ -11,11 +11,6 @@ license.workspace = true
 [lints]
 workspace = true
 
-[features]
-default = ["screensaver"]
-# Pistache, from rexomp 0.x (§17.5).
-screensaver = []
-
 [dependencies]
 base64.workspace = true
 fastrand.workspace = true
