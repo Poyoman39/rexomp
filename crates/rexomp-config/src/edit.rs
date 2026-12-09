@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value as Json;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TomlValue};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value as TomlValue};
 
 use crate::history::Versioned;
 use crate::load::{Files, RealFiles, Sources, build};
@@ -371,7 +371,15 @@ impl<'a> ConfigEdit<'a> {
                 Some(TomlValue::Array(array)) if array.iter().all(TomlValue::is_str) => {
                     Ok(TomlValue::Array(array))
                 }
-                _ => Ok(TomlValue::Array(Array::from_iter([raw]))),
+                _ => Ok(TomlValue::Array(
+                    raw.trim()
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .split(',')
+                        .map(|s| s.trim().trim_matches('"'))
+                        .filter(|s| !s.is_empty())
+                        .collect(),
+                )),
             },
             Kind::Table(_) | Kind::Plugins => {
                 Err(bad("is a table; set one of its keys".to_owned()))
@@ -534,12 +542,17 @@ mod tests {
         assert!(!edit.file().exists());
         edit.set("models.rexomp_tab", "sonnet").unwrap();
         assert!(edit.file().ends_with("projects/demo/config.toml"));
-        edit.set("plugins.enabled", r#"["scripts", "zed"]"#)
-            .unwrap();
+        edit.set("plugins.enabled", "scripts, zed").unwrap();
         assert!(
             fs::read_to_string(edit.file())
                 .unwrap()
                 .contains("enabled = [\"scripts\", \"zed\"]")
+        );
+        edit.set("plugins.enabled", r#"["a, b", "c"]"#).unwrap();
+        assert!(
+            fs::read_to_string(edit.file())
+                .unwrap()
+                .contains("enabled = [\"a, b\", \"c\"]")
         );
 
         // A file that already has an error stays as it is: the result would not pass check.
