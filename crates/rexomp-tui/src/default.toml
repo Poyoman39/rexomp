@@ -13,16 +13,16 @@ hovered = "bg:#22252e"
 frame = "rounded"
 # Pings held when the master opened (inbox.on_open = "hold"): i hands them over now.
 keys = { i = { action = "run", command = ["rexomp", "dashboard", "deliver-inbox"] } }
-panes = [["status", "whats_new", "deploy", "usage"], "active", "done"]
+panes = [["status", "version", "whats_new", "deploy", "usage"], "active", "done"]
 
 [[views.master.layouts]]
 when = "width >= 130"
-root = { row = [ { col = ["status", "active", "whats_new", "done", "deploy"], size = "fill" },
+root = { row = [ { col = ["status", "version", "active", "whats_new", "done", "deploy"], size = "fill" },
                  { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
 
 [[views.master.layouts]]
 when = "true"
-root = { col = ["status", "active", "whats_new", "done", "deploy", "usage"] }
+root = { col = ["status", "version", "active", "whats_new", "done", "deploy", "usage"] }
 
 [panels.status]
 widget = "table"
@@ -30,8 +30,21 @@ source = "builtin:core.health"
 frame = "none"
 height = { min = 1, max = 1, priority = 5 }
 columns = [
-  { field = "online", parts = [{ text = " rexomp · {project}", style = "bold" }], flex = 1 },
-  { field = "held", parts = [{ text = "{banner}{banner|  }{held|{held} pending · i deliver  }{source:rexomp_tabs.active|count} active ", style = "dim" }], align = "right", max = "content" },
+  { field = "online", parts = [{ text = " {project}", style = "bold" }], flex = 1 },
+  { field = "held", parts = [{ text = "{banner}{banner|  }{held|{held} pending · i deliver  }{source:rexomp_tabs.active|count} active · CPU {source:system.stats/meta.cpu}% · RAM {source:system.stats/meta.ram}% · SSD {source:system.stats/meta.ssd}% ", style = "dim" }], align = "right", max = "content" },
+]
+
+[panels.version]
+widget = "table"
+source = "builtin:core.health"
+frame = "none"
+height = { min = 1, max = 1, priority = 5 }
+columns = [
+  { field = "version", parts = [{ text = " {restart_waiting|Restarting: waiting for {restart_waiting} rexomps to finish |{latest|New rexomp version: v{version} → |Rexomp: v{version}}}", style = "dim" }], max = "content" },
+]
+row_icons = [
+  { key = "u", label = "v{latest}", kind = "start", action = "run", command = ["rexomp", "restart"], when = "latest != null && restart_waiting == null" },
+  { key = "r", label = "Restart anyway", kind = "start", action = "run", command = ["rexomp", "restart", "--now"], when = "restart_waiting != null" },
 ]
 
 [panels.active]

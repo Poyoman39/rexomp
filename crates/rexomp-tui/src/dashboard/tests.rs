@@ -56,7 +56,11 @@ fn master() -> Dashboard {
     );
     dash.set_data(
         "builtin:core.health",
-        records(json!([{"online": true, "pending": 0, "banner": "", "held": 0}])),
+        records(json!([{"online": true, "pending": 0, "banner": "", "held": 0, "version": "1.29.0", "latest": null}])),
+    );
+    dash.set_data(
+        "builtin:system.stats",
+        serde_json::from_value(json!({"meta": {"cpu": 12, "ram": 34, "ssd": 56}})).unwrap(),
     );
     dash
 }
@@ -82,11 +86,15 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     let mut dash = master();
     let narrow = render(&mut dash, 80, 22);
     let lines: Vec<&str> = narrow.lines().collect();
-    assert!(lines[0].starts_with(" rexomp · demo"), "{narrow}");
-    assert!(lines[0].ends_with("2 active"), "{narrow}");
+    assert!(lines[0].starts_with(" demo"), "{narrow}");
+    assert!(
+        lines[0].ends_with("2 active · CPU 12% · RAM 34% · SSD 56%"),
+        "{narrow}"
+    );
+    assert!(lines[1].starts_with(" Rexomp: v1.29.0"), "{narrow}");
     // eclips' btop boxes: every framed line is exactly the pane width, right border included.
     assert_eq!(
-        lines[1..=7],
+        lines[2..=8],
         [
             "╭─¹ active ────────────────────────────────────────────────────────────────────╮",
             "│     rexompTab  pr   tab      age model      activity                         │",
@@ -99,7 +107,7 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
         "{narrow}"
     );
     assert_eq!(
-        lines[9..=11],
+        lines[10..=12],
         [
             "│     rexompTab                           pr     result  tab      age model    │",
             "│ 3 ● bump-deps                           merged success         1h00 opus-4-5 │",
@@ -108,7 +116,7 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
         "{narrow}"
     );
     assert_eq!(
-        [lines[13], lines[15], lines[16]],
+        [lines[14], lines[16], lines[17]],
         [
             "│ jo… · max · 1 reset available                                                │",
             "│ Week all     ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  87%              │",
@@ -118,12 +126,12 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     );
     // The reset time is local, so only its place is pinned.
     assert!(
-        lines[14]
+        lines[15]
             .starts_with("│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ ")
-            && lines[14].ends_with("      │"),
+            && lines[15].ends_with("      │"),
         "{narrow}"
     );
-    for line in &lines[1..=16] {
+    for line in &lines[2..=17] {
         assert_eq!(text::width(line), 80, "{line:?}");
     }
     // No deploy.sh: its panel is hidden.
@@ -133,14 +141,15 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
     // goes to the last left panel.
     let wide = render(&mut dash, 140, 14);
     let lines: Vec<&str> = wide.lines().collect();
-    assert!(lines[0].starts_with(" rexomp · demo"), "{wide}");
-    assert!(lines[1].starts_with("╭─¹ active ─"), "{wide}");
+    assert!(lines[0].starts_with(" demo"), "{wide}");
+    assert!(lines[1].starts_with(" Rexomp: v1.29.0"), "{wide}");
+    assert!(lines[2].starts_with("╭─¹ active ─"), "{wide}");
     let claude_at = lines[0].find("╭─³ claude").unwrap();
     // eclips: claude takes 38% of 140 = 53 columns.
     assert_eq!(text::width(&lines[0][..claude_at]), 87, "{wide}");
     assert!(lines[0].ends_with('╮'), "{wide}");
     assert_eq!(text::width(lines[0]), 140, "{wide}");
-    assert!(lines[11].starts_with("╰─ ¹⁻⁹ jump ─"), "{wide}");
+    assert!(lines[12].starts_with("╰─ ¹⁻⁹ jump ─"), "{wide}");
 }
 
 fn isolated(panels: &[&str]) -> Dashboard {
@@ -151,13 +160,13 @@ fn isolated(panels: &[&str]) -> Dashboard {
 
 #[test]
 fn each_master_pane_is_measured_and_draws_its_panels_bare_with_the_view_keys() {
-    let overview = ["status", "whats_new", "deploy", "usage"];
+    let overview = ["status", "version", "whats_new", "deploy", "usage"];
     assert_eq!(
         master().get_panes(80, 40),
         [overview.to_vec(), vec!["active"], vec!["done"]]
     );
     let group = isolated(&overview).measure_pane(80, NOW).unwrap();
-    assert_eq!((group.label.as_str(), group.rows), ("Overview", Some(6)));
+    assert_eq!((group.label.as_str(), group.rows), ("Overview", Some(7)));
     let active = isolated(&["active"]).measure_pane(80, NOW).unwrap();
     assert_eq!((active.label.as_str(), active.rows), ("¹ active", None));
     assert_eq!(isolated(&["deploy"]).measure_pane(80, NOW), None);
@@ -167,7 +176,7 @@ fn each_master_pane_is_measured_and_draws_its_panels_bare_with_the_view_keys() {
     let lines: Vec<&str> = screen.lines().collect();
     assert!(lines[0].starts_with("     rexompTab"), "{screen}");
     assert!(
-        !screen.contains('╭') && !screen.contains("rexomp · demo"),
+        !screen.contains('╭') && !screen.contains("demo"),
         "{screen}"
     );
     assert!(
@@ -187,9 +196,9 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     // A done rexompTab's tab is closed: its row has no jump.
     assert_eq!(dash.key("3"), None);
     assert_eq!(dash.key("9"), None);
-    assert_eq!(dash.click(10, 6, NOW), None);
+    assert_eq!(dash.click(10, 7, NOW), None);
     assert_eq!(
-        dash.click(10, 6, NOW + 100),
+        dash.click(10, 7, NOW + 100),
         Some(Request::Jump("session:s|window:2".to_owned()))
     );
     assert_eq!(
@@ -217,21 +226,21 @@ fn a_click_selects_a_row_and_a_double_click_on_it_runs_its_action() {
     let mut dash = master();
     render(&mut dash, 80, 22);
     let second = Some(Request::Jump("session:s|window:2".to_owned()));
-    dash.press(10, 6);
-    assert_eq!(dash.release(10, 6, NOW), None, "one click only selects");
+    dash.press(10, 7);
+    assert_eq!(dash.release(10, 7, NOW), None, "one click only selects");
     render(&mut dash, 80, 22);
     assert_eq!(dash.key("Enter"), second);
-    dash.press(10, 6);
-    assert_eq!(dash.release(10, 6, NOW + super::DOUBLE_CLICK_MS), None);
-    dash.press(10, 4);
+    dash.press(10, 7);
+    assert_eq!(dash.release(10, 7, NOW + super::DOUBLE_CLICK_MS), None);
+    dash.press(10, 5);
     assert_eq!(
-        dash.release(10, 4, NOW + super::DOUBLE_CLICK_MS + 100),
+        dash.release(10, 5, NOW + super::DOUBLE_CLICK_MS + 100),
         None
     );
-    dash.press(10, 6);
-    assert_eq!(dash.release(10, 6, NOW + 2000), None);
-    dash.press(10, 6);
-    assert_eq!(dash.release(10, 6, NOW + 2100), second);
+    dash.press(10, 7);
+    assert_eq!(dash.release(10, 7, NOW + 2000), None);
+    dash.press(10, 7);
+    assert_eq!(dash.release(10, 7, NOW + 2100), second);
     dash.key("Up");
     assert_eq!(
         dash.key("Enter"),
@@ -811,8 +820,8 @@ fn nothing_is_selected_until_a_key_or_click_and_esc_clears_the_selection() {
 
     let mut dash = master();
     let fresh = draw(&mut dash);
-    dash.press(10, 6);
-    assert_eq!(dash.release(10, 6, NOW), None);
+    dash.press(10, 7);
+    assert_eq!(dash.release(10, 7, NOW), None);
     assert_ne!(draw(&mut dash), fresh, "the clicked row is highlighted");
     assert_eq!(dash.key("Esc"), None);
     assert_eq!(draw(&mut dash), fresh, "Esc leaves no row highlighted");
@@ -927,7 +936,7 @@ fn a_rexomp_tab_being_removed_says_so_and_ignores_actions() {
     let screen = render(&mut dash, 80, 22);
     assert!(screen.contains("removing…"), "{screen}");
     assert_eq!(dash.key("1"), None);
-    assert_eq!(dash.click(10, 4, NOW), None);
+    assert_eq!(dash.click(10, 5, NOW), None);
 }
 
 #[test]

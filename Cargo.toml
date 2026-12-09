@@ -28,6 +28,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
 signal-hook = "0.3.18"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.48.0", default-features = false, features = ["rt"] }
@@ -80,6 +81,7 @@ rexomp-tui = { path = "crates/rexomp-tui" }
 serde.workspace = true
 serde_json.workspace = true
 signal-hook.workspace = true
+sysinfo.workspace = true
 toml_edit.workspace = true
 tokio.workspace = true
 tracing-subscriber.workspace = true

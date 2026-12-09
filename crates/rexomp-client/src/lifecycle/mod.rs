@@ -12,6 +12,7 @@ pub mod master;
 pub mod message;
 pub mod rename;
 pub mod respawn;
+pub mod restart;
 pub mod spawn;
 pub mod sync_main;
 pub mod wrap;

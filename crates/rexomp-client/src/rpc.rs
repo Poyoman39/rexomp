@@ -183,6 +183,20 @@ impl Core {
         CoreLink::connect(dir, Self::hello("cli"))?.call(method::AGENT_STATUS, ())
     }
 
+    pub fn get_agent_state(agents: &serde_json::Value, block: &str) -> &'static str {
+        let agent = agents["reports"][block]["state"].as_str().unwrap_or_default();
+        let rex = agents["statuses"][block]["record"]["state"]
+            .as_str()
+            .unwrap_or_default();
+        if agent == "waiting" || rex == "blocked" || rex == "question" {
+            "waiting"
+        } else if agent == "working" || rex == "working" {
+            "working"
+        } else {
+            "idle"
+        }
+    }
+
     pub fn register_master(dir: &StateDir, register: MasterRegister) -> bool {
         CoreLink::connect(dir, Self::hello("ext"))
             .is_some_and(|mut link| link.notify(method::MASTER_REGISTER, register))

@@ -1646,7 +1646,13 @@ impl Dashboard {
                 self.bind(&icon.spec(), Some(row), data, now)
                     .map(|bound| BuiltIcon {
                         key: icon.key.clone(),
-                        label: String::new(),
+                        label: icon
+                            .label
+                            .as_ref()
+                            .map(|label| {
+                                Template::render(label, &self.vars(Some(data), Some(row), now, 0))
+                            })
+                            .unwrap_or_default(),
                         kind: icon
                             .kind
                             .as_deref()
