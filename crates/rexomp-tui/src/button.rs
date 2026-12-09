@@ -1,9 +1,13 @@
-//! Buttons (§17.3): three designs, the one in use set by `ui.button_style`. `two-tone` and
+//! Buttons (§17.3): four designs, the one in use set by `ui.button_style`. `two-tone` and
 //! `outline` draw as Johan's rexomp 0.x buttons (`src/button.rs`); `left-bar` is a rounded outline
-//! with a colored left bar. Every design is 3 rows tall, or one row when compact
-//! (`ui.button_compact`): a two-tone pill without its caps, or plain `icon key label` text for the
-//! other two. The whole drawn box is the mouse hit-box.
+//! with a colored left bar; `marker` is a felt-tip doodle. Every design is 3 rows tall, or one row
+//! when compact (`ui.button_compact`): a two-tone pill without its caps, a marker row between its
+//! side strokes, or plain `icon key label` text for the other two. The whole drawn box is the
+//! mouse hit-box.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use fastrand::Rng;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -24,6 +28,10 @@ const TEXT: Color = Color::Rgb(200, 202, 208);
 const MUTED: Color = Color::Rgb(110, 112, 120);
 const GREY: (u8, u8, u8) = (88, 88, 96);
 const DISABLED: (u8, u8, u8) = (60, 62, 68);
+const WHITE_RGB: (u8, u8, u8) = (255, 255, 255);
+const BLACK: (u8, u8, u8) = (0, 0, 0);
+const MARKER_STROKES: [&str; 5] = ["━", "━", "━", "─", "╍"];
+const MARKER_CORNERS: [&str; 3] = ["╋", "┿", "╂"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonStyle {
@@ -31,13 +39,15 @@ pub enum ButtonStyle {
     TwoTone,
     LeftBar,
     Outline,
+    Marker,
 }
 
 impl ButtonStyle {
-    pub const ALL: [ButtonStyle; 3] = [
+    pub const ALL: [ButtonStyle; 4] = [
         ButtonStyle::TwoTone,
         ButtonStyle::LeftBar,
         ButtonStyle::Outline,
+        ButtonStyle::Marker,
     ];
 
     pub fn name(self) -> &'static str {
@@ -45,6 +55,7 @@ impl ButtonStyle {
             ButtonStyle::TwoTone => "two-tone",
             ButtonStyle::LeftBar => "left-bar",
             ButtonStyle::Outline => "outline",
+            ButtonStyle::Marker => "marker",
         }
     }
 
@@ -58,6 +69,9 @@ impl ButtonStyle {
             ButtonStyle::LeftBar => "thin rounded outline with a colored bar on the left edge",
             ButtonStyle::Outline => {
                 "colored outline + icon inside, key on the border, fills on hover"
+            }
+            ButtonStyle::Marker => {
+                "felt-tip doodle: heavy uneven strokes, crossing corners, streaky kind-colored fill"
             }
         }
     }
@@ -260,7 +274,7 @@ pub fn place(area: Rect, look: Look, faces: &[Face<'_>]) -> Vec<Option<Rect>> {
     let compact = is_compact(look, area.width, &full);
     match (compact, look.style) {
         (false, _) => flow(area, &full, HEIGHT, 1),
-        (true, ButtonStyle::TwoTone) => flow(area, &full, 1, 1),
+        (true, ButtonStyle::TwoTone | ButtonStyle::Marker) => flow(area, &full, 1, 1),
         (true, ButtonStyle::LeftBar) if look.has_images() => flow(area, &full, 1, 1),
         (true, ButtonStyle::LeftBar | ButtonStyle::Outline) => {
             let widths: Vec<u16> = faces
@@ -333,7 +347,7 @@ pub fn draw_separators(buf: &mut Buffer, look: Look, rects: &[Option<Rect>]) {
 
 pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
     let compact = area.height < HEIGHT;
-    let plain = compact && look.style != ButtonStyle::TwoTone;
+    let plain = compact && matches!(look.style, ButtonStyle::LeftBar | ButtonStyle::Outline);
     if area.is_empty() || (area.width < 8 && !plain) {
         return;
     }
@@ -344,6 +358,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         (false, ButtonStyle::TwoTone) => two_tone(buf, area, face, look, state),
         (false, ButtonStyle::LeftBar) => left_bar(buf, area, face, look, state),
         (false, ButtonStyle::Outline) => outline(buf, area, face, look, state),
+        (false, ButtonStyle::Marker) => marker(buf, area, face, look, state),
     }
     clear_edge_backgrounds(buf, area);
 }
@@ -414,6 +429,31 @@ fn scale((red, green, blue): (u8, u8, u8), factor: f32) -> (u8, u8, u8) {
 fn shade(rgb: (u8, u8, u8), factor: f32) -> Color {
     let (red, green, blue) = scale(rgb, factor);
     Color::Rgb(red, green, blue)
+}
+
+fn mix((red, green, blue): (u8, u8, u8), target: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
+    let channel = |from: u8, to: u8| {
+        (f32::from(from) + (f32::from(to) - f32::from(from)) * amount).round() as u8
+    };
+    (
+        channel(red, target.0),
+        channel(green, target.1),
+        channel(blue, target.2),
+    )
+}
+
+fn lighten(rgb: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
+    mix(rgb, WHITE_RGB, amount)
+}
+
+fn darken(rgb: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
+    mix(rgb, BLACK, amount)
+}
+
+fn get_rng(face: &Face<'_>, variation: impl Hash) -> Rng {
+    let mut hasher = DefaultHasher::new();
+    (face.key, face.label, face.kind.rgb, variation).hash(&mut hasher);
+    Rng::with_seed(hasher.finish())
 }
 
 fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, style: Style) {
@@ -661,6 +701,90 @@ fn outline(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: Sta
             (face.label.to_owned(), label),
         ],
     );
+}
+
+fn marker(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
+    let mut rng = get_rng(face, ());
+    let rgb = face.base(state);
+    let bright = state.selected || (state.hover && !state.pressed);
+    let edge = Style::new()
+        .fg(if state.disabled {
+            shade(DISABLED, 1.0)
+        } else {
+            shade(lighten(rgb, if bright { 0.5 } else { 0.3 }), 1.0)
+        })
+        .add_modifier(Modifier::BOLD);
+    let (body, streak) = if state.pressed {
+        (rgb, darken(rgb, 0.12))
+    } else if state.hover {
+        (darken(rgb, 0.3), lighten(rgb, 0.1))
+    } else {
+        (darken(rgb, 0.55), darken(rgb, 0.4))
+    };
+    if area.height >= HEIGHT {
+        for y in [area.y, area.bottom() - 1] {
+            put(
+                buf,
+                area.x,
+                y,
+                &get_marker_stroke(&mut rng, area.width),
+                edge,
+            );
+        }
+    }
+    let y = area.y + area.height / 2;
+    for x in area.x + 1..area.right() - 1 {
+        buf[(x, y)].set_bg(shade(if rng.bool() { body } else { streak }, 1.0));
+    }
+    put(buf, area.x, y, "┃", edge);
+    put(buf, area.right() - 1, y, "┃", edge);
+    let ink = if state.disabled { MUTED } else { WHITE };
+    let bold = Style::new().fg(ink).add_modifier(Modifier::BOLD);
+    put(buf, area.x + 2, y, &face.glyph(look), bold);
+    let label = (
+        face.label.to_owned(),
+        if state.selected {
+            bold.add_modifier(Modifier::UNDERLINED)
+                .underline_color(CYAN)
+        } else {
+            bold
+        },
+    );
+    let spans = if look.icons {
+        vec![
+            label,
+            (" ".to_owned(), Style::new()),
+            (
+                face.key(),
+                Style::new()
+                    .fg(if state.disabled {
+                        MUTED
+                    } else {
+                        shade(lighten(rgb, 0.6), 1.0)
+                    })
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]
+    } else {
+        vec![label]
+    };
+    centered(
+        buf,
+        Rect::new(area.x + 4, y, area.width.saturating_sub(5), 1),
+        &spans,
+    );
+}
+
+fn get_marker_stroke(rng: &mut Rng, width: u16) -> String {
+    (0..width)
+        .map(|column| {
+            if column == 0 || column + 1 == width {
+                MARKER_CORNERS[rng.usize(..MARKER_CORNERS.len())]
+            } else {
+                MARKER_STROKES[rng.usize(..MARKER_STROKES.len())]
+            }
+        })
+        .collect()
 }
 
 /// `rexomp dashboard demo buttons`: every design in every state, side by side.

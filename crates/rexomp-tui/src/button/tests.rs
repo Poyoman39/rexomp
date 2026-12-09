@@ -307,6 +307,26 @@ fn a_compact_two_tone_button_is_its_full_size_middle_row() {
 }
 
 #[test]
+fn a_marker_button_keeps_the_label_width_and_puts_its_text_between_side_strokes() {
+    let look = Look {
+        style: ButtonStyle::Marker,
+        compact: Compact::Always,
+        images: false,
+        ..Look::default()
+    };
+    assert_eq!(
+        place(Rect::new(0, 0, 40, 1), look, &faces()),
+        [Some(Rect::new(0, 0, 14, 1)), Some(Rect::new(15, 0, 11, 1))]
+    );
+    let full = plain(&button(ButtonStyle::Marker, true, State::default()));
+    assert_eq!(
+        full.lines().nth(1),
+        Some("┃ \u{f408}   Open PR p  ┃"),
+        "{full}"
+    );
+}
+
+#[test]
 fn outline_fills_with_its_kind_color_on_hover() {
     let color = super::shade(Theme::button_kind("pr").unwrap().rgb, 1.25);
     let hover = button(ButtonStyle::Outline, true, State::named("hover"));

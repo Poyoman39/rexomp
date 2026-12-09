@@ -2749,6 +2749,7 @@ name = "rexomp-tui"
 version = "1.31.0"
 dependencies = [
  "base64 0.22.1",
+ "fastrand",
  "jiff",
  "notify",
  "ratatui",
