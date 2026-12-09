@@ -413,12 +413,8 @@ impl Dashboard {
                 None => Some(b.clone()),
             })
             .collect();
-        self.inert.extend(
-            buttons
-                .iter()
-                .filter(|b| !b.enabled)
-                .map(|b| b.key.clone()),
-        );
+        self.inert
+            .extend(buttons.iter().filter(|b| !b.enabled).map(|b| b.key.clone()));
         let buttons: Vec<&BuiltButton> = buttons.iter().filter(|b| b.enabled).collect();
         let faces: Vec<Face<'_>> = buttons.iter().map(|b| b.face()).collect();
         let trim = u16::from(built.flush);

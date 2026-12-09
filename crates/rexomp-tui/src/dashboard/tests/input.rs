@@ -450,11 +450,7 @@ root = { col = ["issues"] }
     let (y, x) = screen
         .lines()
         .enumerate()
-        .find_map(|(y, line)| {
-            line.chars()
-                .position(|c| c == '\u{f070}')
-                .map(|x| (y, x))
-        })
+        .find_map(|(y, line)| line.chars().position(|c| c == '\u{f070}').map(|x| (y, x)))
         .unwrap();
     let (column, row) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
     dash.press(column, row);

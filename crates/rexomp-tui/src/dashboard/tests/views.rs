@@ -373,9 +373,11 @@ fn without_an_editor_the_button_opens_the_settings() {
     assert_eq!(
         dash.key("e"),
         Some(Request::Run {
-            argv: ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"]
-                .map(String::from)
-                .to_vec(),
+            argv: [
+                "rexomp", "onboard", "--pane", "--step", "settings", "--zoom"
+            ]
+            .map(String::from)
+            .to_vec(),
             pane: false,
             label: None,
         })
