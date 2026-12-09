@@ -2539,7 +2539,10 @@ impl DashHost {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-        let feedbacks = self.fetch_feedbacks(cwd, number);
+        let feedbacks = self
+            .gh
+            .pr_feedbacks(cwd, number)
+            .map_err(|e| e.to_string())?;
         let (threads, comments, review_message) = Self::build_review(&feedbacks);
         let rows = Self::build_feedbacks(&feedbacks, &rexomp_tab.worktree, jiff::Timestamp::now());
         let open = rows
@@ -2588,10 +2591,6 @@ impl DashHost {
             format!("Fix these unresolved review comments on the pull request: {text}")
         });
         (threads.len(), comments, review_message)
-    }
-
-    fn fetch_feedbacks(&self, cwd: &Path, number: u64) -> Value {
-        self.gh.pr_feedbacks(cwd, number).unwrap_or_default()
     }
 
     fn get_comments(thread: &Value) -> &[Value] {
