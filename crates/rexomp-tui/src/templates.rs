@@ -89,8 +89,11 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "children",
         since: "1.17.0",
-        revision: 1,
-        changes: &[],
+        revision: 2,
+        changes: &[(
+            2,
+            "Without an editor, the `e` button Set editor.command is shown again and opens the onboarding's settings step (`rexomp onboard --pane --step settings --zoom`) instead of being hidden",
+        )],
     },
     BuiltinPanel {
         id: "pr_feedbacks",
