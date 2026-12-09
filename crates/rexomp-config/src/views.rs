@@ -1,4 +1,4 @@
-//! Typed views of the merged config, for phases 1–2. Values are validated, so views cannot fail.
+//! Typed views of the merged config. Values are validated, so views cannot fail.
 
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;

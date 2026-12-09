@@ -17,6 +17,7 @@ use rexomp_domain::state::State;
 use crate::atomic::Atomic;
 use crate::clock::Millis;
 use crate::error::{At, Result};
+use crate::inbox::Inbox;
 use crate::paths::StateDir;
 
 const HISTORY: &str = ".history";
@@ -210,11 +211,8 @@ impl MemoryFiles {
             ),
             reference: Some(relative),
         };
-        let inbox = dir.inbox_new();
-        Self::create_dir(&inbox)?;
-        let file = inbox.join(format!("{id}.json"));
-        let bytes = serde_json::to_vec_pretty(&message).at(&file)?;
-        Self::create_new(dir, &file, &bytes)
+        Inbox::post(dir, &message)?;
+        Ok(())
     }
 
     fn save_version(
@@ -269,5 +267,36 @@ impl MemoryFiles {
             .mode(0o700)
             .create(path)
             .at(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rexomp_domain::ids::OpId;
+    use rexomp_domain::memory::MemoryConflict;
+
+    use super::MemoryFiles;
+    use crate::inbox::{Inbox, InboxTarget};
+    use crate::paths::StateDir;
+
+    #[test]
+    fn a_retried_conflict_does_not_ping_again_once_delivered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("s"));
+        dir.create().unwrap();
+        let id = OpId::next(1, 2, None);
+        let conflict = MemoryConflict {
+            path: "decisions/a.md".to_owned(),
+            content: "queued".to_owned(),
+        };
+        MemoryFiles::keep_conflict(&dir, id, &conflict).unwrap();
+        let ping = id.to_string();
+        let masters = InboxTarget::Masters;
+        Inbox::claim_in(&dir, &masters, "m1", &ping)
+            .unwrap()
+            .unwrap();
+        Inbox::done_in(&dir, &masters, "m1", &ping).unwrap();
+        MemoryFiles::keep_conflict(&dir, id, &conflict).unwrap();
+        assert!(Inbox::pending(&dir).unwrap().is_empty());
     }
 }

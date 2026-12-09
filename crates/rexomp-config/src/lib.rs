@@ -1,9 +1,9 @@
 //! Layered configuration of rexomp (architecture §12.3).
 //!
-//! Layers merge in order, later wins: defaults, the global file, its `[projects."<root>"]` tables,
-//! the project dir file, then `REXOMP_*__*` variables. Nothing is read from the repo. The loader only reads; `config set` and `project script set` write the user's own
-//! files through [`edit`] and [`scripts`], keeping history. The global file is shared with rexomp
-//! 0.x, whose own settings are ignored with a note and kept by every edit.
+//! Layers merge in order, later wins: defaults, the repo's `.rexomp/config.toml`, the global file,
+//! its `[projects."<root>"]` tables, the project dir file, then `REXOMP_*__*` variables. The loader
+//! only reads; `config set` and `project script set` write the user's own files through [`edit`]
+//! and [`scripts`], keeping history. The global file is shared with rexomp 0.x, whose own settings are ignored with a note and kept by every edit.
 
 pub mod edit;
 pub mod history;

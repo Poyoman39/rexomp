@@ -208,11 +208,11 @@ mod tests {
     use crate::migrate::Step;
     use crate::paths::StateDir;
 
-    fn wrap_notes(_: Doc, mut value: Value) -> Result<Value, String> {
+    fn wrap_notes(_: Doc, mut value: Value) -> Value {
         if let Some(notes) = value.get_mut("notes_v1").map(Value::take) {
             value["notes"] = notes;
         }
-        Ok(value)
+        value
     }
 
     #[test]

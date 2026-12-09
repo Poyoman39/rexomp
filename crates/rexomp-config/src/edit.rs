@@ -53,12 +53,7 @@ impl<'a> ConfigEdit<'a> {
     pub fn new(sources: &'a Sources, scope: Scope) -> Option<ConfigEdit<'a>> {
         let file = match scope {
             Scope::Global => sources.global_file(),
-            Scope::Project => sources
-                .config_home
-                .join("rexomp")
-                .join("projects")
-                .join(&sources.project.as_ref()?.name)
-                .join("config.toml"),
+            Scope::Project => sources.project_dir()?.join("config.toml"),
         };
         Some(ConfigEdit {
             sources,
@@ -77,27 +72,25 @@ impl<'a> ConfigEdit<'a> {
         }
     }
 
-    fn document(&self) -> Result<(String, DocumentMut), EditError> {
+    fn document(&self) -> Result<DocumentMut, EditError> {
         let text = self
             .file
             .read()
             .map_err(|e| self.io(e))?
             .unwrap_or_default();
         let text = migrate::upgrade(&text).unwrap_or(text);
-        let doc = text
-            .parse::<DocumentMut>()
+        text.parse::<DocumentMut>()
             .map_err(|e| EditError::Unparsable {
                 file: self.file.file().to_path_buf(),
                 reason: e.message().to_owned(),
-            })?;
-        Ok((text, doc))
+            })
     }
 
     /// Sets `key` (dotted) to `raw`, typed by the schema. Returns the new file text.
     pub fn set(&self, key: &str, raw: &str) -> Result<String, EditError> {
         let path: Vec<&str> = key.split('.').collect();
         let value = Self::value(key, &path, raw)?;
-        let (_, mut doc) = self.document()?;
+        let mut doc = self.document()?;
         let (last, table) = self.parent(&mut doc, key, &path)?;
         match table.get_mut(last).and_then(Item::as_value_mut) {
             // Keeps the comment and spacing around an existing value.
@@ -118,7 +111,7 @@ impl<'a> ConfigEdit<'a> {
         let path: Vec<&str> = key.split('.').collect();
         let fields = Self::table_list(key, &path)?;
         let entry = Self::entry(key, fields, json)?;
-        let (_, mut doc) = self.document()?;
+        let mut doc = self.document()?;
         let (last, table) = self.parent(&mut doc, key, &path)?;
         match table.get_mut(last) {
             None => {
@@ -144,7 +137,7 @@ impl<'a> ConfigEdit<'a> {
     pub fn remove_entry(&self, key: &str, selector: &Selector) -> Result<String, EditError> {
         let path: Vec<&str> = key.split('.').collect();
         Self::table_list(key, &path)?;
-        let (_, mut doc) = self.document()?;
+        let mut doc = self.document()?;
         let (last, table) = self.parent(&mut doc, key, &path)?;
         let no_match = |reason: String| EditError::NoMatch {
             key: key.to_owned(),
@@ -264,7 +257,7 @@ impl<'a> ConfigEdit<'a> {
 
     pub fn unset(&self, key: &str) -> Result<String, EditError> {
         let path: Vec<&str> = key.split('.').collect();
-        let (_, mut doc) = self.document()?;
+        let mut doc = self.document()?;
         if !Self::remove(doc.as_table_mut(), &path) {
             return Err(EditError::NotSet(key.to_owned()));
         }
@@ -348,14 +341,16 @@ impl<'a> ConfigEdit<'a> {
             reason,
         };
         let free_form = path.len() >= 3 && path[0] == "plugins";
+        let parsed = || {
+            format!("v = {raw}")
+                .parse::<DocumentMut>()
+                .ok()
+                .and_then(|doc| doc.get("v").and_then(Item::as_value).cloned())
+        };
         let kind = match schema::kind_at(&owned) {
             Some(kind) => kind,
             None if free_form => {
-                return Ok(format!("v = {raw}")
-                    .parse::<DocumentMut>()
-                    .ok()
-                    .and_then(|doc| doc.get("v").and_then(Item::as_value).cloned())
-                    .unwrap_or_else(|| raw.into()));
+                return Ok(parsed().unwrap_or_else(|| raw.into()));
             }
             None => return Err(EditError::UnknownKey(key.to_owned())),
         };
@@ -372,18 +367,12 @@ impl<'a> ConfigEdit<'a> {
             },
             Kind::Enum(options) if options.contains(&raw) => Ok(raw.into()),
             Kind::Enum(options) => Err(bad(format!("expected one of {}", options.join(", ")))),
-            Kind::StrList => {
-                let items = raw.trim().trim_start_matches('[').trim_end_matches(']');
-                let mut array = Array::new();
-                for item in items
-                    .split(',')
-                    .map(|s| s.trim().trim_matches('"'))
-                    .filter(|s| !s.is_empty())
-                {
-                    array.push(item);
+            Kind::StrList => match parsed() {
+                Some(TomlValue::Array(array)) if array.iter().all(TomlValue::is_str) => {
+                    Ok(TomlValue::Array(array))
                 }
-                Ok(TomlValue::Array(array))
-            }
+                _ => Ok(TomlValue::Array(Array::from_iter([raw]))),
+            },
             Kind::Table(_) | Kind::Plugins => {
                 Err(bad("is a table; set one of its keys".to_owned()))
             }
@@ -545,7 +534,8 @@ mod tests {
         assert!(!edit.file().exists());
         edit.set("models.rexomp_tab", "sonnet").unwrap();
         assert!(edit.file().ends_with("projects/demo/config.toml"));
-        edit.set("plugins.enabled", "scripts, zed").unwrap();
+        edit.set("plugins.enabled", r#"["scripts", "zed"]"#)
+            .unwrap();
         assert!(
             fs::read_to_string(edit.file())
                 .unwrap()

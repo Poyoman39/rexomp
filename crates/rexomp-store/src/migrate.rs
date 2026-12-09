@@ -25,7 +25,7 @@ const OP_TYPES: &[(&str, &str)] = &[
 ];
 
 /// Upgrades one file's JSON from the schema at its index + 1 to the next.
-pub type Step = fn(Doc, Value) -> Result<Value, String>;
+pub type Step = fn(Doc, Value) -> Value;
 
 pub struct Migrate;
 
@@ -40,7 +40,7 @@ impl Migrate {
     pub fn upgrade(doc: Doc, mut value: Value, from: u64, steps: &[Step]) -> Result<Value, String> {
         let start = usize::try_from(from.max(1) - 1).map_err(|e| e.to_string())?;
         for (index, step) in steps.iter().enumerate().skip(start) {
-            value = step(doc, value)?;
+            value = step(doc, value);
             let Value::Object(fields) = &mut value else {
                 return Err("a migration step returned a non-object".to_owned());
             };
@@ -49,7 +49,7 @@ impl Migrate {
         Ok(value)
     }
 
-    fn rexomp_tabs_key(doc: Doc, mut value: Value) -> Result<Value, String> {
+    fn rexomp_tabs_key(doc: Doc, mut value: Value) -> Value {
         if matches!(doc, Doc::RexompTabs)
             && let Some(tabs) = value
                 .as_object_mut()
@@ -57,7 +57,7 @@ impl Migrate {
         {
             value["rexomp_tabs"] = tabs;
         }
-        Ok(value)
+        value
     }
 
     pub fn state_dir(dir: &StateDir) -> Result<()> {
@@ -194,16 +194,16 @@ mod tests {
 
     use super::{Migrate, Step};
 
-    fn rename_title(_: Doc, mut value: Value) -> Result<Value, String> {
+    fn rename_title(_: Doc, mut value: Value) -> Value {
         if let Some(text) = value.as_object_mut().and_then(|v| v.remove("note")) {
             value["notes"] = json!({ "old": text });
         }
-        Ok(value)
+        value
     }
 
-    fn add_marker(_: Doc, mut value: Value) -> Result<Value, String> {
+    fn add_marker(_: Doc, mut value: Value) -> Value {
         value["marker"] = json!(true);
-        Ok(value)
+        value
     }
 
     const STEPS: &[Step] = &[rename_title, add_marker];

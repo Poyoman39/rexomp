@@ -79,6 +79,16 @@ impl Sources {
         self.config_home.join("rexomp").join("config.toml")
     }
 
+    pub fn project_dir(&self) -> Option<PathBuf> {
+        let project = self.project.as_ref()?;
+        Some(
+            self.config_home
+                .join("rexomp")
+                .join("projects")
+                .join(&project.name),
+        )
+    }
+
     /// The file layers, in merge order; the global per-project tables live in the global file.
     pub fn file_layers(&self) -> Vec<Layer> {
         let mut layers: Vec<Layer> = self
@@ -87,14 +97,8 @@ impl Sources {
             .map(|project| Layer::Repo(project.root.join(".rexomp").join("config.toml")))
             .collect();
         layers.push(Layer::Global(self.global_file()));
-        if let Some(project) = &self.project {
-            layers.push(Layer::ProjectDir(
-                self.config_home
-                    .join("rexomp")
-                    .join("projects")
-                    .join(&project.name)
-                    .join("config.toml"),
-            ));
+        if let Some(dir) = self.project_dir() {
+            layers.push(Layer::ProjectDir(dir.join("config.toml")));
         }
         layers
     }

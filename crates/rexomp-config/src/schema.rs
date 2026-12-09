@@ -608,14 +608,14 @@ pub(crate) struct Check<'a> {
 }
 
 impl Check<'_> {
-    pub fn origin(&self, offset: Option<usize>) -> Origin {
+    pub(crate) fn origin(&self, offset: Option<usize>) -> Origin {
         Origin {
             layer: self.layer.clone(),
             at: offset.map(|offset| line_col(self.text, offset)),
         }
     }
 
-    pub fn report(&mut self, severity: Severity, offset: Option<usize>, message: String) {
+    pub(crate) fn report(&mut self, severity: Severity, offset: Option<usize>, message: String) {
         let origin = Some(self.origin(offset));
         self.diagnostics.push(Diagnostic {
             severity,
@@ -630,7 +630,7 @@ impl Check<'_> {
 
     /// Validates a table against `fields`; unknown keys warn, invalid values are dropped with an error.
     /// `projects` at the root is left to the caller.
-    pub fn table(&mut self, table: &DeTable<'_>, fields: Fields, path: &str) -> Tree {
+    pub(crate) fn table(&mut self, table: &DeTable<'_>, fields: Fields, path: &str) -> Tree {
         let mut tree = Tree::new();
         for (key, value) in in_file_order(table) {
             let name = key.get_ref().as_ref();
@@ -660,7 +660,12 @@ impl Check<'_> {
         tree
     }
 
-    pub fn value(&mut self, value: &Spanned<DeValue<'_>>, kind: &Kind, path: &str) -> Option<Node> {
+    pub(crate) fn value(
+        &mut self,
+        value: &Spanned<DeValue<'_>>,
+        kind: &Kind,
+        path: &str,
+    ) -> Option<Node> {
         let at = self.offset(value);
         let checked = match (kind, value.get_ref()) {
             (Kind::Str, DeValue::String(text)) => Ok(Value::String(text.to_string())),
