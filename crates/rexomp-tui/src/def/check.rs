@@ -496,10 +496,7 @@ impl Definitions {
 
     fn dropdown_ok(button: &Button) -> Result<(), String> {
         match (button.action.as_str(), button.source.as_deref()) {
-            ("dropdown", Some("plugin:zed/tasks")) => Ok(()),
-            ("dropdown", Some(source)) => Err(format!(
-                "dropdown source \"{source}\": only plugin:zed/tasks"
-            )),
+            ("dropdown", Some(_)) => Ok(()),
             ("dropdown", None) => Err("action dropdown needs a source".to_owned()),
             (_, Some(_)) => Err(format!(
                 "source is only for action dropdown, not \"{}\"",

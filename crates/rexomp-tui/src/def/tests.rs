@@ -180,7 +180,7 @@ fn errors_name_the_file_line_and_problem() {
 }
 
 #[test]
-fn a_dropdown_button_takes_only_the_zed_tasks_source() {
+fn a_dropdown_button_takes_any_source_and_other_actions_none() {
     let buttons = layer(
         "dashboard.toml",
         "[panels.b]\nwidget = \"buttons\"\nbuttons = [\n  { key = \"t\", label = \"T\", action = \"dropdown\", source = \"plugin:zed/x\" },\n  { key = \"u\", label = \"U\", action = \"quit\", source = \"plugin:zed/tasks\" },\n]\n",
@@ -188,8 +188,7 @@ fn a_dropdown_button_takes_only_the_zed_tasks_source() {
     let errors = Definitions::load(&[default(), buttons]).unwrap_err();
     let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
     assert!(
-        text.iter()
-            .any(|e| e.contains("dropdown source \"plugin:zed/x\": only plugin:zed/tasks")),
+        !text.iter().any(|e| e.contains("plugin:zed/x")),
         "{text:#?}"
     );
     assert!(
