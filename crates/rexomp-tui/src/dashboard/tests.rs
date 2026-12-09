@@ -263,7 +263,7 @@ fn a_definition_problem_shows_in_the_corner_while_the_last_good_one_renders() {
     ])
     .unwrap_err();
     dash.badge = Some(broken[0].to_string());
-    let screen = render(&mut dash, 120, 17);
+    let screen = render(&mut dash, 120, 18);
     assert!(
         screen
             .lines()
@@ -750,7 +750,7 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
 #[test]
 fn table_columns_drop_by_order_before_the_name_falls_under_its_protection() {
     let mut dash = master();
-    let narrow = render(&mut dash, 40, 16);
+    let narrow = render(&mut dash, 40, 17);
     let row = narrow.lines().find(|l| l.contains("fix-login")).unwrap();
     // Model (drop 1) and tab (drop 2) went; the name is whole.
     assert!(!row.contains("opus"), "{narrow}");

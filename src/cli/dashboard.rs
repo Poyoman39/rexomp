@@ -3903,6 +3903,7 @@ mod tests {
             ),
             [
                 "status",
+                "version",
                 "whats_new",
                 "deploy",
                 "usage",
