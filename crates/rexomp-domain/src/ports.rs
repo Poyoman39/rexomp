@@ -134,6 +134,16 @@ pub enum PrState {
     Merged,
 }
 
+impl PrState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PrState::Open => "OPEN",
+            PrState::Closed => "CLOSED",
+            PrState::Merged => "MERGED",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Pr {
     pub number: u64,

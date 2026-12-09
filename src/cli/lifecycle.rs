@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
-use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
+use rexomp_client::lifecycle::ls::{CachedPr, LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::rename::RenameCommand;
 use rexomp_client::lifecycle::respawn::RespawnCommand;
@@ -17,7 +17,6 @@ use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_core::session::{Session, Spawn};
 use rexomp_domain::state::RexompTabStatus;
 use rexomp_domain::wrap::WrapResult;
-use rexomp_exec::Detached;
 use rexomp_omp::prompt::Role;
 
 use super::master::{Launch, MasterCli};
@@ -412,19 +411,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
 
 /// Cached PRs, refreshed in the background when older than a minute so `ls` never waits on gh.
 fn ls(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<ExitCode, Failure> {
-    let (prs, age) = PrCache::read(ctx.dir);
-    if age.is_none_or(|age| age > PrCache::MAX_AGE_MS) {
-        ctx.dir.create()?;
-        let log = ctx.dir.logs().join("pr-refresh.log");
-        let state = ctx.dir.path().as_os_str();
-        let _ = Detached::spawn(
-            &ctx.env.bin,
-            ["_pr-refresh"],
-            &[("REXOMP_STATE", state)],
-            &ctx.root,
-            &log,
-        );
-    }
+    let prs = PrCache::read_or_refresh(ctx.dir, &ctx.env.bin, &ctx.root);
     LsCommand::run(ctx, &prs, console)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -454,7 +441,10 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
             match pr {
                 Some(pr) => prs.insert(
                     (*branch).to_owned(),
-                    format!("#{} {:?}", pr.number, pr.state).to_uppercase(),
+                    CachedPr {
+                        number: pr.number,
+                        state: pr.state,
+                    },
                 ),
                 None => prs.remove(*branch),
             };

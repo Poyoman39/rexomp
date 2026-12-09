@@ -3,16 +3,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use rexomp_domain::ports::PrState;
 use rexomp_domain::state::RexompTabStatus;
+use rexomp_exec::Detached;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::paths::StateDir;
+use serde::{Deserialize, Serialize};
 
 use super::{Console, Ctx, Failure, TabFiles};
 
-/// `cache/pr.json`: branch → `#N STATE`, refreshed in the background so `ls` never waits on gh.
+/// `cache/pr.json`: branch → PR, refreshed in the background so `ls` never waits on gh.
 pub struct PrCache;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct CachedPr {
+    pub number: u64,
+    pub state: PrState,
+}
+
+impl CachedPr {
+    pub fn label(&self) -> String {
+        format!("#{} {}", self.number, self.state.as_str())
+    }
+}
 
 impl PrCache {
     pub const MAX_AGE_MS: u64 = 60_000;
@@ -21,12 +36,14 @@ impl PrCache {
         dir.path().join("cache").join("pr.json")
     }
 
-    pub fn read(dir: &StateDir) -> (BTreeMap<String, String>, Option<u64>) {
+    pub fn read(dir: &StateDir) -> (BTreeMap<String, CachedPr>, Option<u64>) {
         let path = Self::path(dir);
-        let entries = fs::read(&path)
+        let Some(entries) = fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        else {
+            return (BTreeMap::new(), None);
+        };
         let age = fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .ok()
@@ -35,7 +52,21 @@ impl PrCache {
         (entries, age)
     }
 
-    pub fn write(dir: &StateDir, entries: &BTreeMap<String, String>) -> Result<(), Failure> {
+    pub fn read_or_refresh(dir: &StateDir, bin: &Path, root: &Path) -> BTreeMap<String, CachedPr> {
+        let (prs, age) = Self::read(dir);
+        if age.is_none_or(|age| age > Self::MAX_AGE_MS) && dir.create().is_ok() {
+            let _ = Detached::spawn(
+                bin,
+                ["_pr-refresh"],
+                &[("REXOMP_STATE", dir.path().as_os_str())],
+                root,
+                &dir.logs().join("pr-refresh.log"),
+            );
+        }
+        prs
+    }
+
+    pub fn write(dir: &StateDir, entries: &BTreeMap<String, CachedPr>) -> Result<(), Failure> {
         let path = Self::path(dir);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| Failure::new(1, e.to_string()))?;
@@ -69,7 +100,7 @@ pub struct LsCommand;
 impl LsCommand {
     pub fn run(
         ctx: &Ctx<'_>,
-        prs: &BTreeMap<String, String>,
+        prs: &BTreeMap<String, CachedPr>,
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         let state = ctx.state()?;
@@ -131,8 +162,7 @@ impl LsCommand {
                 status.to_owned(),
                 pane,
                 prs.get(rexomp_tab.current_branch(&worktrees))
-                    .cloned()
-                    .unwrap_or_else(|| "-".to_owned()),
+                    .map_or_else(|| "-".to_owned(), CachedPr::label),
                 rexomp_tab.worktree.clone(),
             ]);
         }
@@ -169,5 +199,28 @@ mod tests {
         assert!(PrCache::refresh_lock(&dir).unwrap().is_none());
         drop(running);
         assert!(PrCache::refresh_lock(&dir).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_cache_in_the_old_string_format_is_empty_and_stale() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("state"));
+        let path = PrCache::path(&dir);
+        dir.create().unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, r##"{"feat/x": "#12 OPEN"}"##).unwrap();
+        assert_eq!(PrCache::read(&dir), (BTreeMap::new(), None));
+        let prs = BTreeMap::from([(
+            "feat/x".to_owned(),
+            CachedPr {
+                number: 12,
+                state: PrState::Open,
+            },
+        )]);
+        PrCache::write(&dir, &prs).unwrap();
+        let (read, age) = PrCache::read(&dir);
+        assert_eq!(read, prs);
+        assert!(age.is_some());
+        assert_eq!(read["feat/x"].label(), "#12 OPEN");
     }
 }

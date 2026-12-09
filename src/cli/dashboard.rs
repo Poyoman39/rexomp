@@ -2,7 +2,7 @@
 //! `/rx-dashboard` agent edits them with. Built-in sources and action effects live here; the
 //! renderer in `rexomp-tui` knows only definitions.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::hash::Hash;
 use std::io::{Read, Seek, SeekFrom};
@@ -15,6 +15,7 @@ use clap::Subcommand;
 use rexomp_client::health::CoreHealth;
 use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::init::InitFiles;
+use rexomp_client::lifecycle::ls::{CachedPr, PrCache};
 use rexomp_client::lifecycle::restart::RestartCommand;
 use rexomp_client::lifecycle::{Console, Failure, TabFiles};
 use rexomp_client::pane::PaneSpec;
@@ -26,9 +27,9 @@ use rexomp_config::SetupProgress;
 use rexomp_config::history::Versioned;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
-use rexomp_domain::ports::{Git, PortError, Rex, WorktreeEntry};
+use rexomp_domain::ports::{Git, PortError, PrState, Rex, WorktreeEntry};
 use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus, State};
-use rexomp_exec::{Cmd, Detached, Runner, System};
+use rexomp_exec::{Cmd, Runner, System};
 use rexomp_gh::GhCli;
 use rexomp_git::GitCli;
 use rexomp_memory::Kit;
@@ -1702,31 +1703,18 @@ impl DashHost {
         used.saturating_mul(100).checked_div(total).unwrap_or(0)
     }
 
-    fn prs(&self) -> std::collections::BTreeMap<String, String> {
-        let (prs, age) = rexomp_client::lifecycle::ls::PrCache::read(&self.dir);
-        if age.is_none_or(|age| age > rexomp_client::lifecycle::ls::PrCache::MAX_AGE_MS) {
-            let _ = Detached::spawn(
-                &self.bin,
-                ["_pr-refresh"],
-                &[("REXOMP_STATE", self.dir.path().as_os_str())],
-                &self.root,
-                &self.dir.logs().join("pr-refresh.log"),
-            );
-        }
-        prs
+    fn prs(&self) -> BTreeMap<String, CachedPr> {
+        PrCache::read_or_refresh(&self.dir, &self.bin, &self.root)
     }
 
-    /// `#12 OPEN` from the PR cache → `OPEN`.
-    fn pr_state(prs: &std::collections::BTreeMap<String, String>, branch: &str) -> Value {
+    fn pr_state(prs: &BTreeMap<String, CachedPr>, branch: &str) -> Value {
         prs.get(branch)
-            .and_then(|s| s.split_whitespace().nth(1))
-            .map_or(Value::Null, |s| Value::String(s.to_owned()))
+            .map_or(Value::Null, |pr| Value::from(pr.state.as_str()))
     }
 
-    fn get_pr_number(prs: &std::collections::BTreeMap<String, String>, branch: &str) -> Value {
+    fn get_pr_number(prs: &BTreeMap<String, CachedPr>, branch: &str) -> Value {
         prs.get(branch)
-            .and_then(|s| s.split_whitespace().next())
-            .map_or(Value::Null, |s| Value::String(s.to_owned()))
+            .map_or(Value::Null, |pr| Value::from(format!("#{}", pr.number)))
     }
 
     /// An init dir without a log is a project without an init script.
@@ -2944,10 +2932,10 @@ impl Host for DashHost {
             "rexomp_tabs.done_week" => self.rexomp_tabs_done(),
             "prs" => {
                 let prs = self.prs();
-                let open = prs.values().filter(|s| s.ends_with("OPEN")).count();
+                let open = prs.values().filter(|pr| pr.state == PrState::Open).count();
                 let items = prs
                     .iter()
-                    .map(|(branch, pr)| json!({"branch": branch, "pr": pr}))
+                    .map(|(branch, pr)| json!({"branch": branch, "pr": pr.label()}))
                     .collect();
                 let mut data = Self::records(items);
                 data.meta.insert("open".to_owned(), Value::from(open));
