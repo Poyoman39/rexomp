@@ -8,7 +8,7 @@ use crate::data::{Record, SourceData};
 use crate::def::{Column, Panel, StyleRule};
 use crate::format::{Format, Template};
 use crate::text::{self, Line, fit};
-use crate::theme::{BUTTON_KINDS, Theme};
+use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
 
 impl Dashboard {
     pub(super) fn cell_style(rule: Option<&StyleRule>, row: &Record) -> Style {
@@ -80,6 +80,22 @@ impl Dashboard {
                         }),
                         Press::Open(_) => None,
                     })
+                    .chain(section.and_then(|p| p.filter.as_ref()).map(|_| BuiltIcon {
+                        key: String::new(),
+                        label: String::new(),
+                        kind: ButtonKind {
+                            icon: if self.filters_off.contains(id) {
+                                '\u{f06e}'
+                            } else {
+                                '\u{f070}'
+                            },
+                            rgb: (88, 88, 96),
+                        },
+                        bound: Bound {
+                            request: Request::ToggleFilter(id.clone()),
+                            confirm: None,
+                        },
+                    }))
                     .collect(),
                 ..Row::heading(heading)
             });

@@ -386,7 +386,7 @@ fn the_open_dropdown_draws_under_its_button_and_a_click_outside_closes_it() {
 }
 
 #[test]
-fn a_toggle_filter_button_on_the_parent_shows_and_hides_a_sections_filtered_rows() {
+fn the_heading_eye_icon_and_a_keys_binding_show_and_hide_a_sections_filtered_rows() {
     let issues = LayerText {
         file: None,
         text: r#"
@@ -394,7 +394,7 @@ fn a_toggle_filter_button_on_the_parent_shows_and_hides_a_sections_filtered_rows
 title = "Issues"
 widget = "sections"
 sections = ["issues_stories"]
-buttons = [{ key = "h", label = "Toggle hidden", action = "toggle_filter", target = "issues_stories" }]
+keys = { h = { action = "toggle_filter", target = "issues_stories" } }
 
 [panels.issues_stories]
 title = "Stories"
@@ -427,15 +427,37 @@ root = { col = ["issues"] }
     );
     let screen = render(&mut dash, 60, 12);
     assert!(
-        screen.contains("Ready story") && !screen.contains("Backlog story"),
+        screen.contains("Ready story")
+            && !screen.contains("Backlog story")
+            && screen.contains('\u{f070}'),
         "{screen}"
     );
     assert_eq!(dash.key("h"), None);
     let screen = render(&mut dash, 60, 12);
     assert!(
-        screen.contains("Ready story") && screen.contains("Backlog story"),
+        screen.contains("Ready story")
+            && screen.contains("Backlog story")
+            && screen.contains('\u{f06e}')
+            && !screen.contains('\u{f070}'),
         "{screen}"
     );
     assert_eq!(dash.key("h"), None);
-    assert!(!render(&mut dash, 60, 12).contains("Backlog story"));
+    let screen = render(&mut dash, 60, 12);
+    assert!(
+        !screen.contains("Backlog story") && screen.contains('\u{f070}'),
+        "{screen}"
+    );
+    let (y, x) = screen
+        .lines()
+        .enumerate()
+        .find_map(|(y, line)| {
+            line.chars()
+                .position(|c| c == '\u{f070}')
+                .map(|x| (y, x))
+        })
+        .unwrap();
+    let (column, row) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
+    dash.press(column, row);
+    assert_eq!(dash.release(column, row, NOW), None);
+    assert!(render(&mut dash, 60, 12).contains("Backlog story"));
 }
