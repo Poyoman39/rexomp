@@ -1172,7 +1172,11 @@ impl Definitions {
                     bad(&button.action, message);
                 }
             }
-            for label in panel.row_icons.iter().filter_map(|icon| icon.label.as_ref()) {
+            for label in panel
+                .row_icons
+                .iter()
+                .filter_map(|icon| icon.label.as_ref())
+            {
                 if let Err(e) = Template::check(label) {
                     bad(label, e);
                 }

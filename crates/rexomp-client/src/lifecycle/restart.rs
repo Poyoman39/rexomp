@@ -112,7 +112,11 @@ impl RestartCommand {
         .find(|busy| match busy {
             Ok(count) if *count > 0 && !now_file.exists() => {
                 let waiting = json!({"waiting": count, "pid": std::process::id()});
-                let _ = Atomic::write(&ctx.dir.tmp(), &waiting_file, waiting.to_string().as_bytes());
+                let _ = Atomic::write(
+                    &ctx.dir.tmp(),
+                    &waiting_file,
+                    waiting.to_string().as_bytes(),
+                );
                 (ctx.pause)(Self::POLL);
                 false
             }
@@ -190,7 +194,10 @@ impl RestartCommand {
         let created = ctx.rex.window_new(&master.rex_session, &terminal)?;
         let (Some(window), Some(block)) = (created.window_id, created.block_ids.into_iter().next())
         else {
-            return Err(Failure::new(1, "rex window new returned no window or block"));
+            return Err(Failure::new(
+                1,
+                "rex window new returned no window or block",
+            ));
         };
         let _ = ctx
             .rex
@@ -206,7 +213,9 @@ impl RestartCommand {
             })?;
             console.out(&format!("restarted the master in {window}"));
         } else {
-            console.warn(&format!("rexomp: restart: the master in {window} did not start"));
+            console.warn(&format!(
+                "rexomp: restart: the master in {window} did not start"
+            ));
         }
         let _ = ctx.rex.window_close(&master.rex_session, &master.window);
         Ok(())

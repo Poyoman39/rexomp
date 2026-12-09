@@ -184,7 +184,9 @@ impl Core {
     }
 
     pub fn get_agent_state(agents: &serde_json::Value, block: &str) -> &'static str {
-        let agent = agents["reports"][block]["state"].as_str().unwrap_or_default();
+        let agent = agents["reports"][block]["state"]
+            .as_str()
+            .unwrap_or_default();
         let rex = agents["statuses"][block]["record"]["state"]
             .as_str()
             .unwrap_or_default();

@@ -2159,7 +2159,8 @@ impl Dashboard {
         let indent = "   ";
         let tail = u16::from(footer.is_some()) + built.button_height;
         let room = bottom.saturating_sub(y).saturating_sub(tail);
-        self.lists.push((Rect::new(x, y, w, room), built.id.clone()));
+        self.lists
+            .push((Rect::new(x, y, w, room), built.id.clone()));
         let still = self.wheel_focus.is_some();
         let first = self.selectable.len();
         let focus = self.row_focus.and_then(|focus| focus.checked_sub(first));
@@ -2200,8 +2201,12 @@ impl Dashboard {
                 .nth(n)
         });
         let kept = self.scroll.get(&built.id).copied().unwrap_or(0);
-        let (offset, show) =
-            get_window(rows.len(), usize::from(room), kept, target.filter(|_| !still));
+        let (offset, show) = get_window(
+            rows.len(),
+            usize::from(room),
+            kept,
+            target.filter(|_| !still),
+        );
         self.scroll.insert(built.id.clone(), offset);
         let marker = |hidden: usize| format!("{indent}{}", fill_overflow(&built.overflow, hidden));
         let focused = target
