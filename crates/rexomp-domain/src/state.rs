@@ -1,10 +1,12 @@
 //! Project state as committed by the core and folded by every reader (§12.5). Times are Unix ms.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ids::OpId;
+use crate::ports::WorktreeEntry;
 use crate::wrap::{WrapResult, WrapStep};
 
 /// Everything the reducer may change. Each field is one state file ([`Doc`]).
@@ -167,6 +169,16 @@ pub struct RexompTab {
     /// The rexompTab that spawned this one; `None` for a tab spawned by the master.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+}
+
+impl RexompTab {
+    pub fn current_branch<'a>(&'a self, worktrees: &'a [WorktreeEntry]) -> &'a str {
+        worktrees
+            .iter()
+            .find(|entry| !entry.prunable && entry.path == Path::new(&self.worktree))
+            .and_then(|entry| entry.branch.as_deref())
+            .unwrap_or(&self.branch)
+    }
 }
 
 /// A wrap in progress (§8): its result, and the steps done after the point of no return.

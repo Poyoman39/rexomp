@@ -1,6 +1,7 @@
 //! `rexomp spawn|wrap|respawn|ls|rename|init-wait|reinit|sync-main` (§7–§9) and the pane
 //! commands they open (`_run rexomp_tab`, `_init-run`), hidden from help.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -430,16 +431,23 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
     PrCache::write(ctx.dir, &prs)?;
     let state = ctx.state()?;
     let since = ctx.now().saturating_sub(7 * 24 * 3_600_000);
-    for rexomp_tab in state.rexomp_tabs.iter().filter(|w| {
-        w.status != RexompTabStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= since)
-    }) {
-        if let Ok(pr) = ctx.gh.pr_for_branch(&ctx.root, &rexomp_tab.branch) {
+    let worktrees = ctx.git.worktrees(&ctx.root).unwrap_or_default();
+    let branches: BTreeSet<&str> = state
+        .rexomp_tabs
+        .iter()
+        .filter(|w| {
+            w.status != RexompTabStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= since)
+        })
+        .map(|w| w.current_branch(&worktrees))
+        .collect();
+    for branch in &branches {
+        if let Ok(pr) = ctx.gh.pr_for_branch(&ctx.root, branch) {
             match pr {
                 Some(pr) => prs.insert(
-                    rexomp_tab.branch.clone(),
+                    (*branch).to_owned(),
                     format!("#{} {:?}", pr.number, pr.state).to_uppercase(),
                 ),
-                None => prs.remove(&rexomp_tab.branch),
+                None => prs.remove(*branch),
             };
         }
     }

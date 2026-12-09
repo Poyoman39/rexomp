@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rexomp_domain::ports::{Gh, PortError, PortResult, Pr};
+use rexomp_domain::ports::{Gh, PortError, PortResult, Pr, PrState};
 use rexomp_domain::trigger::Event;
 use rexomp_exec::{Cmd, ExecError, Runner, System};
 use serde_json::Value;
@@ -87,7 +87,7 @@ impl GhCli {
         Ok(self
             .gh(repo)
             .args([
-                "pr", "list", "--head", branch, "--state", "all", "--limit", "1",
+                "pr", "list", "--head", branch, "--state", "all", "--limit", "30",
             ])
             .args(["--json", "number,state,url,title"]))
     }
@@ -155,7 +155,11 @@ impl GhCli {
             cmd: cmd.to_owned(),
             reason: error.to_string(),
         })?;
-        Ok(prs.into_iter().next())
+        let preferred = [PrState::Open, PrState::Merged]
+            .iter()
+            .find_map(|state| prs.iter().position(|pr| pr.state == *state))
+            .unwrap_or(0);
+        Ok(prs.into_iter().nth(preferred))
     }
 
     pub fn pr_view(&self, repo: &Path, url: &str) -> PortResult<Value> {
@@ -433,10 +437,28 @@ mod tests {
         assert_eq!((pr.number, pr.state), (12, PrState::Merged));
         assert_eq!(
             runner.seen.lock().unwrap()[0],
-            "gh pr list --head feat/x --state all --limit 1 --json number,state,url,title"
+            "gh pr list --head feat/x --state all --limit 30 --json number,state,url,title"
         );
         let (none, _) = scripted(|_| stdout("[]"));
         assert_eq!(none.pr_for_branch(Path::new("/repo"), "b").unwrap(), None);
+    }
+
+    #[test]
+    fn prefers_open_then_most_recent_merged() {
+        let open = GhCli::parse(
+            "gh",
+            r#"[{"number":3,"state":"MERGED"},{"number":2,"state":"OPEN"}]"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(open.number, 2);
+        let merged = GhCli::parse(
+            "gh",
+            r#"[{"number":5,"state":"CLOSED"},{"number":4,"state":"MERGED"},{"number":1,"state":"MERGED"}]"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(merged.number, 4);
     }
 
     #[test]

@@ -248,8 +248,10 @@ impl WrapCommand {
             .collect();
         Wrap::check_children_cited(text, &children).map_err(refuse)?;
 
+        let worktrees = ctx.git.worktrees(&ctx.root).unwrap_or_default();
         let pr: PortResult<Option<Pr>> = if result == WrapResult::Success {
-            ctx.gh.pr_for_branch(&ctx.root, &rexomp_tab.branch)
+            ctx.gh
+                .pr_for_branch(&ctx.root, rexomp_tab.current_branch(&worktrees))
         } else {
             Ok(None)
         };
@@ -299,7 +301,10 @@ impl WrapCommand {
             Some(pr) => Ok(pr
                 .as_ref()
                 .is_some_and(|pr| pr.state == rexomp_domain::ports::PrState::Merged)),
-            None => Wrap::merged(ctx.gh.pr_for_branch(&ctx.root, &rexomp_tab.branch)),
+            None => Wrap::merged(
+                ctx.gh
+                    .pr_for_branch(&ctx.root, rexomp_tab.current_branch(&worktrees)),
+            ),
         })
         .map_err(refuse)?;
 
