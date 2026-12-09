@@ -270,6 +270,7 @@ fn plain_compact_buttons_show_icon_key_and_label_with_a_dim_dot_between() {
             style: ButtonStyle::LeftBar,
             icons,
             compact: Compact::Always,
+            images: false,
         };
         let mut buf = Buffer::empty(Rect::new(0, 0, 40, 1));
         let placed = place(buf.area, look, &faces);
@@ -345,20 +346,32 @@ fn a_left_bar_paints_its_bar_in_the_kind_color_and_disabled_buttons_dim_it() {
 fn styles_come_from_the_config_and_an_unknown_one_warns_and_falls_back() {
     for style in ButtonStyle::ALL {
         assert_eq!(
-            Look::from_config(Some(style.name()), None, None).0.style,
+            Look::from_config(Some(style.name()), None, None, None)
+                .0
+                .style,
             style
         );
     }
     // rexomp 0.x's default.
-    assert_eq!(Look::from_config(None, None, None), (Look::default(), None));
+    assert_eq!(
+        Look::from_config(None, None, None, None),
+        (
+            Look {
+                images: true,
+                ..Look::default()
+            },
+            None
+        )
+    );
     assert_eq!(Look::default().style, ButtonStyle::TwoTone);
-    let (look, warning) = Look::from_config(Some("rounded"), Some(false), None);
+    let (look, warning) = Look::from_config(Some("rounded"), Some(false), None, None);
     assert_eq!(
         look,
         Look {
             style: ButtonStyle::TwoTone,
             icons: false,
             compact: Compact::Auto,
+            images: true,
         }
     );
     assert!(warning.is_some_and(|w| w.contains("\"rounded\"") && w.contains("left-bar")));
@@ -368,16 +381,19 @@ fn styles_come_from_the_config_and_an_unknown_one_warns_and_falls_back() {
 fn compact_comes_from_the_config_and_an_unknown_value_warns_and_falls_back_to_auto() {
     for compact in Compact::ALL {
         assert_eq!(
-            Look::from_config(None, None, Some(compact.name()))
+            Look::from_config(None, None, Some(compact.name()), None)
                 .0
                 .compact,
             compact
         );
     }
     assert_eq!(
-        Look::from_config(None, None, Some("tiny")),
+        Look::from_config(None, None, Some("tiny"), None),
         (
-            Look::default(),
+            Look {
+                images: true,
+                ..Look::default()
+            },
             Some(
                 "unknown ui.button_compact \"tiny\": using auto (one of auto, always, never)"
                     .to_owned()

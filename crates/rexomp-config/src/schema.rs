@@ -36,6 +36,7 @@ const V1_10_0: &str = "1.10.0";
 const V1_25_0: &str = "1.25.0";
 const V1_26_0: &str = "1.26.0";
 const V1_29_0: &str = "1.29.0";
+const V1_31_0: &str = "1.31.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -375,6 +376,13 @@ pub(crate) const ROOT: Fields = &[
                 V1_25_0,
                 true,
                 "One-row compact buttons: auto (when a bar does not fit on one line), always or never; defaults to auto.",
+            ),
+            (
+                "button_images",
+                Kind::Bool,
+                V1_31_0,
+                true,
+                "Buttons drawn as images in terminals with kitty graphics (Rex, Ghostty, kitty), two-tone and left-bar designs; false keeps text buttons; defaults to true.",
             ),
             (
                 "icons",

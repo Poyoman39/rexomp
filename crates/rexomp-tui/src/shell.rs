@@ -24,8 +24,10 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
+use ratatui::layout::Rect;
 
 use crate::button::Look;
+use crate::button::images::Images;
 use crate::dashboard::{Dashboard, Request, StackPane, TOAST_MS};
 use crate::data::SourceData;
 use crate::def::{CommandSource, Definition, Definitions};
@@ -192,6 +194,7 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
     (dash.look, dash.warning) = host.look();
     // The first frame comes from the caches.
     read_caches(&mut dash, &config.cache);
+    dash.images = dash.look.images.then(Images::detect).flatten();
 
     let (tx, rx) = mpsc::channel();
     let refetch = Mutex::new(tx.clone());
@@ -227,7 +230,7 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     terminal.hide_cursor()?;
-    let result = Loop {
+    let mut app = Loop {
         dash,
         host,
         config,
@@ -237,8 +240,12 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
         size: (0, 0),
         reload: Reload::default(),
         cache,
+    };
+    let result = app.run(&mut terminal, &rx);
+    if let Some(images) = app.dash.images.as_mut() {
+        images.clear();
+        let _ = images.flush();
     }
-    .run(&mut terminal, &rx);
     let _ = show_pointer(false);
     let _ = execute!(
         terminal.backend_mut(),
@@ -291,10 +298,8 @@ impl Loop {
                         terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
                     }
                 } else if idle.due() {
-                    let completed = terminal.draw(|frame| {
-                        self.dash.render(frame.area(), frame.buffer_mut(), now_ms());
-                    })?;
-                    idle.start(completed.buffer.clone());
+                    let area = self.draw(terminal)?;
+                    idle.start(self.get_text_screen(area));
                     dirty = false;
                 }
             }
@@ -309,8 +314,7 @@ impl Loop {
                     if matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Drag(MouseButton::Left))
             );
             if dirty && !saver && !motion_pending {
-                terminal
-                    .draw(|frame| self.dash.render(frame.area(), frame.buffer_mut(), now_ms()))?;
+                self.draw(terminal)?;
                 dirty = false;
                 if let Some(over) = self.dash.track_pointer() {
                     let _ = show_pointer(over);
@@ -356,8 +360,13 @@ impl Loop {
                     dirty = true;
                 }
                 Msg::Look(look, warning) => {
-                    dirty |= self.dash.look != look || self.dash.warning != warning;
+                    dirty |= self.dash.look != look
+                        || self.dash.warning != warning
+                        || self.dash.images.is_some();
                     (self.dash.look, self.dash.warning) = (look, warning);
+                    if let Some(images) = self.dash.images.as_mut() {
+                        images.clear();
+                    }
                 }
                 Msg::Reload => self.reload.event(Instant::now()),
                 Msg::Definition(result) => {
@@ -384,6 +393,23 @@ impl Loop {
                 }
             }
         }
+    }
+
+    fn draw(&mut self, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<Rect> {
+        let completed = terminal.try_draw(|frame| {
+            self.dash.render(frame.area(), frame.buffer_mut(), now_ms());
+            self.dash.images.as_mut().map_or(Ok(()), Images::flush)
+        })?;
+        Ok(completed.area)
+    }
+
+    #[cfg(feature = "screensaver")]
+    fn get_text_screen(&mut self, area: Rect) -> ratatui::buffer::Buffer {
+        let images = self.dash.images.take();
+        let mut screen = ratatui::buffer::Buffer::empty(area);
+        self.dash.render(area, &mut screen, now_ms());
+        self.dash.images = images;
+        screen
     }
 
     /// A frame is due each second only while something on screen moves with the clock.
@@ -488,6 +514,9 @@ impl Loop {
             },
             Event::Resize(width, height) => {
                 self.size = (width, height);
+                if let Some(images) = self.dash.images.as_mut() {
+                    images.resize();
+                }
                 self.plan();
                 None
             }

@@ -3402,8 +3402,8 @@ impl Host for DashHost {
             Some(rexomp_config::Value::String(style)) => Some(style.as_str()),
             _ => None,
         };
-        let icons = match rexomp_config::get(tree, &["ui", "icons"]).map(|n| &n.value) {
-            Some(rexomp_config::Value::Boolean(icons)) => Some(*icons),
+        let get_bool = |key: &str| match rexomp_config::get(tree, &["ui", key]).map(|n| &n.value) {
+            Some(rexomp_config::Value::Boolean(flag)) => Some(*flag),
             _ => None,
         };
         let get_string = |key: &str| match rexomp_config::get(tree, &["ui", key]).map(|n| &n.value)
@@ -3412,16 +3412,26 @@ impl Host for DashHost {
             _ => None,
         };
         Theme::apply_config(get_string("color_theme"), get_string("panel_colors"));
-        let (look, warning) = Look::from_config(style, icons, get_string("button_compact"));
+        let (look, warning) = Look::from_config(
+            style,
+            get_bool("icons"),
+            get_string("button_compact"),
+            get_bool("button_images"),
+        );
         // The loader drops a value its schema refuses: say so rather than silently use the default.
         let refused = loaded
             .diagnostics
             .iter()
             .find(|d| {
                 d.severity != rexomp_config::Severity::Note
-                    && ["button_style", "button_compact", "ui.icons"]
-                        .iter()
-                        .any(|key| d.message.contains(key))
+                    && [
+                        "button_style",
+                        "button_compact",
+                        "ui.icons",
+                        "button_images",
+                    ]
+                    .iter()
+                    .any(|key| d.message.contains(key))
             })
             .map(|d| format!("{}; buttons use {}", d.message, look.style.name()));
         (look, warning.or(refused))

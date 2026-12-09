@@ -224,6 +224,7 @@ fn get_look(session: &Session) -> Look {
         style.as_deref(),
         icons,
         get_current(session, "ui.button_compact").as_deref(),
+        get_current(session, "ui.button_images").and_then(|raw| raw.parse().ok()),
     )
     .0
 }

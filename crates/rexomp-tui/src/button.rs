@@ -12,6 +12,10 @@ use ratatui::widgets::{Clear, Widget};
 use crate::text;
 use crate::theme::{ButtonKind, Theme};
 
+pub mod images;
+
+use images::Images;
+
 pub const HEIGHT: u16 = 3;
 const MARGIN: u16 = 1;
 const CYAN: Color = Color::Rgb(86, 196, 220);
@@ -90,6 +94,7 @@ pub struct Look {
     pub style: ButtonStyle,
     pub icons: bool,
     pub compact: Compact,
+    pub images: bool,
 }
 
 impl Default for Look {
@@ -98,6 +103,7 @@ impl Default for Look {
             style: ButtonStyle::default(),
             icons: true,
             compact: Compact::default(),
+            images: false,
         }
     }
 }
@@ -109,6 +115,7 @@ impl Look {
         style: Option<&str>,
         icons: Option<bool>,
         compact: Option<&str>,
+        images: Option<bool>,
     ) -> (Look, Option<String>) {
         let warnings: Vec<String> = [
             unknown(
@@ -131,8 +138,13 @@ impl Look {
             style: style.and_then(ButtonStyle::parse).unwrap_or_default(),
             icons: icons.unwrap_or(true),
             compact: compact.and_then(Compact::parse).unwrap_or_default(),
+            images: images.unwrap_or(true),
         };
         (look, (!warnings.is_empty()).then(|| warnings.join("; ")))
+    }
+
+    pub fn has_images(self) -> bool {
+        self.images && self.style != ButtonStyle::Outline
     }
 }
 
@@ -249,6 +261,7 @@ pub fn place(area: Rect, look: Look, faces: &[Face<'_>]) -> Vec<Option<Rect>> {
     match (compact, look.style) {
         (false, _) => flow(area, &full, HEIGHT, 1),
         (true, ButtonStyle::TwoTone) => flow(area, &full, 1, 1),
+        (true, ButtonStyle::LeftBar) if look.has_images() => flow(area, &full, 1, 1),
         (true, ButtonStyle::LeftBar | ButtonStyle::Outline) => {
             let widths: Vec<u16> = faces
                 .iter()
@@ -310,7 +323,10 @@ pub fn draw_separators(buf: &mut Buffer, look: Look, rects: &[Option<Rect>]) {
         .flatten()
         .zip(rects.iter().flatten().skip(1))
         .filter(|(left, right)| {
-            look.style != ButtonStyle::TwoTone && left.height == 1 && left.y == right.y
+            look.style != ButtonStyle::TwoTone
+                && !look.has_images()
+                && left.height == 1
+                && left.y == right.y
         })
         .for_each(|(left, _)| put(buf, left.right(), left.y, " · ", Theme::dim()));
 }
@@ -330,6 +346,20 @@ pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         (false, ButtonStyle::Outline) => outline(buf, area, face, look, state),
     }
     clear_edge_backgrounds(buf, area);
+}
+
+pub fn paint(
+    buf: &mut Buffer,
+    area: Rect,
+    face: &Face<'_>,
+    look: Look,
+    state: State,
+    images: Option<&mut Images>,
+) {
+    match images.filter(|_| look.has_images()) {
+        Some(images) => images.draw(buf, area, face, look, state),
+        None => draw(buf, area, face, look, state),
+    }
 }
 
 fn plain_spans(face: &Face<'_>, look: Look, state: State) -> Vec<(String, Style)> {
@@ -696,6 +726,7 @@ pub fn demo(icons: bool, current: Option<ButtonStyle>) -> Buffer {
             style,
             icons,
             compact: Compact::Always,
+            images: false,
         };
         let mut x = 1;
         for (face, (w, state)) in shown.iter().zip(widths.iter().zip(State::NAMES)) {
