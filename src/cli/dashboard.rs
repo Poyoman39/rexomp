@@ -47,7 +47,7 @@ use rexomp_tui::data::SourceData;
 use rexomp_tui::def::{self, BUILTINS, Definitions};
 use rexomp_tui::screensaver::tab::{Place, TabLink};
 use rexomp_tui::shell::{self, CommandRunner, Host, ShellConfig};
-use rexomp_tui::templates::{self, PanelTemplate};
+use rexomp_tui::templates::{self, BuiltinPanel, PanelTemplate};
 use rexomp_tui::theme::Theme;
 use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
@@ -158,7 +158,7 @@ pub enum DashboardCommand {
     #[command(name = "deliver-inbox", hide = true)]
     DeliverInbox,
     #[command(name = "upgrade-failed", hide = true)]
-    UpgradeFailed { template: String, reason: String },
+    UpgradeFailed { name: String, reason: String },
 }
 
 /// The definition files of a project (§18.2), live or staged.
@@ -569,12 +569,12 @@ pub(super) fn run(
             print!("{text}");
             Ok(ExitCode::SUCCESS)
         }
-        DashboardCommand::UpgradeFailed { template, reason } => {
+        DashboardCommand::UpgradeFailed { name, reason } => {
             let message = InboxMessage {
                 id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
                 kind: MessageKind::Item,
                 from: "dashboard".to_owned(),
-                text: format!("Dashboard template {template} was not upgraded: {reason}"),
+                text: format!("Dashboard upgrade of {name} failed: {reason}"),
                 reference: None,
             };
             Inbox::post(&session.dir, &message).map_err(|e| Failure::new(1, e.to_string()))?;
@@ -733,24 +733,30 @@ pub(super) fn apply_templates(
 }
 
 pub(super) fn get_installed(session: &Session) -> Vec<String> {
-    let files = Files::new(session);
+    get_effective(session)
+        .map(|def| get_installed_in(&def))
+        .unwrap_or_default()
+}
+
+fn get_effective(session: &Session) -> Option<def::Definition> {
     Definitions::load(&Definitions::layers(&Self_::with_fragments(
         session,
-        files.live(),
+        Files::new(session).live(),
     )))
-    .map(|def| {
-        templates::TEMPLATES
-            .iter()
-            .filter(|template| {
-                template
-                    .panels
-                    .iter()
-                    .all(|id| def.panels.contains_key(*id))
-            })
-            .map(|template| template.name.to_owned())
-            .collect()
-    })
-    .unwrap_or_default()
+    .ok()
+}
+
+fn get_installed_in(def: &def::Definition) -> Vec<String> {
+    templates::TEMPLATES
+        .iter()
+        .filter(|template| {
+            template
+                .panels
+                .iter()
+                .all(|id| def.panels.contains_key(*id))
+        })
+        .map(|template| template.name.to_owned())
+        .collect()
 }
 
 fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, String> {
@@ -813,11 +819,11 @@ fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, St
     Ok(doc.to_string())
 }
 
-fn get_recorded(text: &str) -> HashMap<String, u32> {
+fn get_recorded(text: &str, table: &str) -> HashMap<String, u32> {
     text.parse::<DocumentMut>()
         .ok()
         .and_then(|doc| {
-            doc.get("templates")?.as_table().map(|table| {
+            doc.get(table)?.as_table().map(|table| {
                 table
                     .iter()
                     .filter_map(|(name, item)| {
@@ -830,8 +836,8 @@ fn get_recorded(text: &str) -> HashMap<String, u32> {
 }
 
 fn get_upgraded(before: &str, after: &str) -> Vec<String> {
-    let old = get_recorded(before);
-    let new = get_recorded(after);
+    let old = get_recorded(before, "templates");
+    let new = get_recorded(after, "templates");
     let panels = before
         .parse::<DocumentMut>()
         .ok()
@@ -858,33 +864,168 @@ fn get_upgraded(before: &str, after: &str) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn get_upgrade_request(session: &Session) -> Option<(Vec<String>, String)> {
-    let recorded = get_recorded(
-        &fs::read_to_string(Files::new(session).dir.join("dashboard.toml")).unwrap_or_default(),
-    );
-    let outdated = templates::get_outdated(&get_installed(session), &recorded);
-    (!outdated.is_empty()).then(|| {
-        let names = outdated
+const FIRST_VERSION: &str = "1.0.0-rc.1";
+
+fn get_missing_panels(
+    user: &[DocumentMut],
+    master: &def::View,
+    recorded: &HashMap<String, u32>,
+) -> Vec<&'static BuiltinPanel> {
+    let custom_master = user.iter().any(|doc| {
+        doc.get("views")
+            .and_then(|views| views.get("master"))
+            .is_some_and(|view| view.get("panes").is_some() || view.get("layouts").is_some())
+    });
+    let original = Definitions::load(&Definitions::layers(&[])).ok();
+    let original_master = original.as_ref().and_then(|def| def.views.get("master"));
+    templates::BUILTIN_PANELS
+        .iter()
+        .filter(|_| custom_master)
+        .filter(|panel| {
+            rexomp_tui::onboarding::is_new(
+                panel.since,
+                Some(FIRST_VERSION),
+                env!("CARGO_PKG_VERSION"),
+            )
+        })
+        .filter(|panel| !recorded.contains_key(panel.id))
+        .filter(|panel| original_master.is_some_and(|view| has_view_panel(view, panel.id)))
+        .filter(|panel| !has_view_panel(master, panel.id))
+        .collect()
+}
+
+fn has_view_panel(view: &def::View, id: &str) -> bool {
+    view.panes
+        .iter()
+        .any(|group| group.panels().iter().any(|panel| panel == id))
+        || view
+            .layouts
             .iter()
-            .map(|template| template.name.to_owned())
-            .collect();
-        let list = outdated
-            .iter()
-            .map(|template| {
-                format!(
-                    "- {}: installed revision {}, new revision {}",
-                    template.name,
-                    recorded
-                        .get(template.name)
-                        .map_or_else(|| "none".to_owned(), u32::to_string),
-                    template.revision
-                )
+            .any(|layout| has_layout_panel(&layout.root, id))
+}
+
+fn has_layout_panel(node: &def::Node, id: &str) -> bool {
+    match node {
+        def::Node::Panel(panel) => panel == id,
+        def::Node::Row { row: nodes, .. } | def::Node::Col { col: nodes, .. } => {
+            nodes.iter().any(|node| has_layout_panel(node, id))
+        }
+    }
+}
+
+fn get_customized_panels(
+    user: &[DocumentMut],
+    recorded: &HashMap<String, u32>,
+) -> Vec<&'static BuiltinPanel> {
+    templates::BUILTIN_PANELS
+        .iter()
+        .filter(|panel| {
+            user.iter().any(|doc| {
+                doc.get("panels")
+                    .and_then(|panels| panels.get(panel.id))
+                    .is_some()
             })
+        })
+        .filter(|panel| recorded.get(panel.id).copied().unwrap_or(1) < panel.revision)
+        .collect()
+}
+
+fn to_change_notes(changes: &[(u32, &str)], installed: u32) -> String {
+    changes
+        .iter()
+        .filter(|(revision, _)| *revision > installed)
+        .map(|(revision, note)| format!("\n  - revision {revision}: {note}"))
+        .collect()
+}
+
+pub(super) struct UpgradeRequest {
+    pub(super) templates: Vec<&'static str>,
+    pub(super) panels: Vec<&'static str>,
+    pub(super) text: String,
+}
+
+pub(super) fn get_upgrade_request(session: &Session) -> Option<UpgradeRequest> {
+    let files = Files::new(session);
+    let global = fs::read_to_string(files.dir.join("dashboard.toml")).unwrap_or_default();
+    let recorded = get_recorded(&global, "templates");
+    let builtins = get_recorded(&global, "builtins");
+    let user = files
+        .live()
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok()?.parse::<DocumentMut>().ok())
+        .collect::<Vec<_>>();
+    let effective = get_effective(session);
+    let outdated = templates::get_outdated(
+        &effective.as_ref().map(get_installed_in).unwrap_or_default(),
+        &recorded,
+    );
+    let missing = effective
+        .as_ref()
+        .and_then(|def| def.views.get("master"))
+        .map_or_else(Vec::new, |master| {
+            get_missing_panels(&user, master, &builtins)
+        });
+    let customized = get_customized_panels(&user, &builtins);
+    (!outdated.is_empty() || !missing.is_empty() || !customized.is_empty()).then(|| {
+        let template_steps = (!outdated.is_empty()).then(|| {
+            let list = outdated
+                .iter()
+                .map(|template| {
+                    let installed = recorded.get(template.name).copied();
+                    format!(
+                        "- {}: installed revision {}, new revision {}{}",
+                        template.name,
+                        installed.map_or_else(|| "none".to_owned(), |revision| revision.to_string()),
+                        template.revision,
+                        to_change_notes(template.changes, installed.unwrap_or(0))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "Built-in templates:\n\n{list}\n\nFor each template:\n1. Print its new fragment with `rexomp dashboard templates <name>`.\n2. Merge it into the staged `dashboard.toml` (its panels, sources and styles), keeping the user's own customizations, so that each change note listed under it is ported.\n3. Set `[templates] <name> = <new revision>` in the staged `dashboard.toml`."
+            )
+        });
+        let missing_steps = (!missing.is_empty()).then(|| {
+            let list = missing
+                .iter()
+                .map(|panel| format!("- {}: revision {}, new since {}", panel.id, panel.revision, panel.since))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "Built-in panels missing from the user's master view:\n\n{list}\n\nFor each missing panel:\n1. Add its id to `views.master.panes` and to the root of every `views.master.layouts` entry, in each staged file that sets them, where the built-in default places it.\n2. Set `[builtins] <id> = <revision>` in the staged `dashboard.toml`."
+            )
+        });
+        let customized_steps = (!customized.is_empty()).then(|| {
+            let list = customized
+                .iter()
+                .map(|panel| {
+                    let installed = builtins.get(panel.id).copied().unwrap_or(1);
+                    format!(
+                        "- {}: installed revision {installed}, new revision {}{}",
+                        panel.id,
+                        panel.revision,
+                        to_change_notes(panel.changes, installed)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "Built-in panels the user customized:\n\n{list}\n\nFor each customized panel:\n1. Read the built-in panel in the built-in default and port each change note listed under it into the user's `[panels.<id>]`, keeping the user's own customizations.\n2. Set `[builtins] <id> = <new revision>` in the staged `dashboard.toml`."
+            )
+        });
+        let steps = [template_steps, missing_steps, customized_steps]
+            .into_iter()
+            .flatten()
             .collect::<Vec<_>>()
-            .join("\n");
-        (names, format!(
-            "Upgrade these built-in dashboard templates to their new revision. Never ask the user any question.\n\n{list}\n\nFor each template:\n1. Print its new fragment with `rexomp dashboard templates <name>`.\n2. Merge it into the staged `dashboard.toml` (its panels, sources and styles), keeping the user's own customizations.\n3. Set `[templates] <name> = <new revision>` in the staged `dashboard.toml`.\n\nIf a template cannot be upgraded, leave it out of the apply and run `rexomp dashboard upgrade-failed <name> '<reason>'` before applying.\n\nThen run `rexomp dashboard check`, then `rexomp dashboard apply` (apply keeps the previous file in `.history/`, `rexomp dashboard undo` restores it). A successful apply with every template upgraded closes this tab."
-        ))
+            .join("\n\n");
+        UpgradeRequest {
+            templates: outdated.iter().map(|template| template.name).collect(),
+            panels: missing.iter().chain(&customized).map(|panel| panel.id).collect(),
+            text: format!(
+                "Upgrade these built-in dashboard templates and panels to their new revision. Never ask the user any question.\n\n{steps}\n\nWhen a change note needs fields that a panel's custom `command:` source does not provide, adapt its script under `~/.config/rexomp/sources/` to provide them.\n\nIf a template or panel cannot be upgraded, or one of its change notes cannot be ported (for example when a `command:` script cannot provide the fields it needs), leave it out of the apply and run `rexomp dashboard upgrade-failed <name> '<reason>'` before applying.\n\nThen run `rexomp dashboard check`, then `rexomp dashboard apply` (apply keeps the previous file in `.history/`, `rexomp dashboard undo` restores it). A successful apply with every template and panel upgraded closes this tab."
+            ),
+        }
     })
 }
 
@@ -3635,7 +3776,9 @@ mod tests {
     use rexomp_tui::templates::get_template;
     use toml_edit::{DocumentMut, Item};
 
-    use super::{DashHost, Tails, stage_templates};
+    use std::collections::HashMap;
+
+    use super::{DashHost, Tails, get_missing_panels, stage_templates};
     use crate::cli::trigger::{Broken, Listed, Listing};
     use serde_json::json;
 
@@ -3997,6 +4140,37 @@ mod tests {
             Some(i64::from(issues.revision))
         );
         assert_eq!(doc["templates"]["worktrees"].as_integer(), Some(1));
+    }
+
+    #[test]
+    fn a_customized_master_view_misses_the_unrecorded_panels_newer_than_the_first_release() {
+        let user = "[views.master]\npanes = [\"status\", \"active\", \"done\"]\n\n[[views.master.layouts]]\nwhen = \"true\"\nroot = { col = [\"status\", \"active\", \"done\"] }\n";
+        let def = Definitions::load(&[
+            LayerText {
+                file: None,
+                text: DEFAULT.to_owned(),
+            },
+            LayerText {
+                file: None,
+                text: user.to_owned(),
+            },
+        ])
+        .unwrap();
+        let docs = [user.parse::<DocumentMut>().unwrap()];
+        let ids = |recorded: &[(&str, u32)]| {
+            let recorded = recorded
+                .iter()
+                .map(|(id, revision)| ((*id).to_owned(), *revision))
+                .collect::<HashMap<_, _>>();
+            get_missing_panels(&docs, &def.views["master"], &recorded)
+                .iter()
+                .map(|panel| panel.id)
+                .collect::<Vec<_>>()
+        };
+        assert!(ids(&[]).contains(&"version"));
+        assert!(!ids(&[("version", 1)]).contains(&"version"));
+        assert!(!ids(&[]).contains(&"deploy"));
+        assert!(!ids(&[]).contains(&"children"));
     }
 
     #[test]

@@ -402,7 +402,7 @@ impl MasterCli {
             ))
             .for_each(|failure| eprintln!("rexomp: warning: {failure}"));
         let seen = SetupProgress::load(&session.config_home).seen;
-        let upgrading = super::dashboard::get_upgrade_request(session).and_then(|(names, text)| {
+        let upgrading = super::dashboard::get_upgrade_request(session).and_then(|request| {
             let version = env!("CARGO_PKG_VERSION");
             let label = match seen.as_deref() {
                 Some(from) if from != version => {
@@ -415,21 +415,29 @@ impl MasterCli {
                 Role::Dashboard,
                 &label,
                 false,
-                &text,
+                &request.text,
                 None,
                 &[("REXOMP_UPGRADE_TAB", "1".to_owned())],
             )
             .map_err(|failure| eprintln!("rexomp: warning: {}", failure.message))
             .ok()
-            .map(|()| names)
+            .map(|()| request)
         });
         // Display-only lines for the master (§20.3): a receipt warning, what's new.
         let notices = UpdateCli::notices(&session.config, &session.config_home)
             .into_iter()
-            .chain(upgrading.map(|names| {
+            .chain(upgrading.map(|request| {
+                let items = [
+                    (request.templates, "template(s)"),
+                    (request.panels, "built-in panel(s)"),
+                ]
+                .into_iter()
+                .filter(|(names, _)| !names.is_empty())
+                .map(|(names, kind)| format!("the {} {kind}", names.join(", ")))
+                .collect::<Vec<_>>()
+                .join(" and ");
                 format!(
-                    "Dashboard update: rexomp is upgrading the {} template(s) in its own tab, automatically; nothing to do. `rexomp dashboard undo` restores the previous version.",
-                    names.join(", ")
+                    "Dashboard update: rexomp is upgrading {items} in its own tab, automatically; nothing to do. `rexomp dashboard undo` restores the previous version."
                 )
             }))
             .collect::<Vec<_>>()

@@ -15,9 +15,122 @@ pub struct PanelTemplate {
     pub panels: &'static [&'static str],
     pub since: &'static str,
     pub revision: u32,
+    pub changes: &'static [(u32, &'static str)],
     pub overview: bool,
     sample: &'static str,
 }
+
+pub struct BuiltinPanel {
+    pub id: &'static str,
+    pub since: &'static str,
+    pub revision: u32,
+    pub changes: &'static [(u32, &'static str)],
+}
+
+pub const BUILTIN_PANELS: [BuiltinPanel; 17] = [
+    BuiltinPanel {
+        id: "status",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "version",
+        since: "1.30.0",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "active",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "whats_new",
+        since: "1.0.0-rc.2",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "done",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "deploy",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "usage",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work_buttons",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "children",
+        since: "1.17.0",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "pr_feedbacks",
+        since: "1.23.0",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work_task",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work_progress",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work_screenshots",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work_done",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work_changes",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+    BuiltinPanel {
+        id: "work_tasks",
+        since: "1.0.0-rc.1",
+        revision: 1,
+        changes: &[],
+    },
+];
 
 pub const TEMPLATES: [PanelTemplate; 4] = [
     PanelTemplate {
@@ -27,6 +140,16 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["issues"],
         since: "1.0.0",
         revision: 3,
+        changes: &[
+            (
+                2,
+                "Each row shows how many days the issue or PR has been open (a `days` column, `{}d`)",
+            ),
+            (
+                3,
+                "The `w` row button is labeled Create tab instead of Start work",
+            ),
+        ],
         overview: false,
         sample: include_str!("templates/issues.json"),
     },
@@ -37,6 +160,16 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
         revision: 3,
+        changes: &[
+            (
+                2,
+                "A child rexompTab shows `↳ ` before its branch (`{parent|↳ }`), and rows are no longer sorted by `created_at`, so children follow their parent",
+            ),
+            (
+                3,
+                "Each row shows its PR after the branch (`{pr|  \u{f408} }{pr}`), colored by `pr_state`: OPEN green, MERGED magenta, CLOSED red",
+            ),
+        ],
         overview: false,
         sample: include_str!("templates/worktrees.json"),
     },
@@ -47,6 +180,16 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["actions"],
         since: "1.0.0-rc.2",
         revision: 3,
+        changes: &[
+            (
+                2,
+                "The Customize button is removed, and the Settings button runs `rexomp onboard --pane --step settings` instead of sending /rx-config",
+            ),
+            (
+                3,
+                "The Settings button opens the onboarding pane zoomed (`--zoom`)",
+            ),
+        ],
         overview: true,
         sample: include_str!("templates/actions.json"),
     },
@@ -57,6 +200,25 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         panels: &["triggers"],
         since: "1.6.0",
         revision: 6,
+        changes: &[
+            (
+                2,
+                "Each row shows the next run countdown and the fired count, and `→ {action}` replaces `{source} → {action}`",
+            ),
+            (
+                3,
+                "The last run and seen columns are removed, leaving next run and fired as the only droppable columns",
+            ),
+            (
+                4,
+                "Each trigger lists the events it fired under it: time → master · event title",
+            ),
+            (
+                5,
+                "A fired event shows its target (`event_target`) instead of always master",
+            ),
+            (6, "The empty hint has no leading space"),
+        ],
         overview: true,
         sample: include_str!("templates/triggers.json"),
     },
