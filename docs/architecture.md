@@ -2055,7 +2055,7 @@ The **default definition** (§18.5) reproduces Spec §7.2. Everything below is d
   - `c` usage refresh, `p` deploy refresh, `d`+digit marks a todo done;
   - `?` help; `e` opens the dashboard agent (`/rx-dashboard`) in its own tab (§18.6);
   - **no quit key** (the band is permanent; closing it is a Rex action, matching eclips).
-  - Mouse: click a row to select it, double-click it (400 ms) to jump, buttons replay keys; hovering a row with an action tints it (`[styles] hovered = "bg:#22252e"`, the selection wins) and the pointer turns into a hand over rows and buttons with OSC 22 (rexomp).
+  - Mouse: click a row to select it, double-click it (400 ms) to jump, buttons replay keys, the wheel scrolls the list under the pointer without moving the selection; hovering a row with an action tints it (`[styles] hovered = "bg:#22252e"`, the selection wins) and the pointer turns into a hand over rows and buttons with OSC 22 (rexomp).
 
 ### 17.3 Work pane (rexompTab band)
 
