@@ -3,7 +3,7 @@
 //! with backoff after a crash or a hang, and broken after 5 crashes in 10 minutes.
 
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rexomp_domain::clock::Clock;
-use rexomp_exec::Process;
+use rexomp_exec::{Process, open_capped_log};
 use serde_json::{Value, json};
 
 use crate::api::{PluginError, PostKind, Services, Status, method};
@@ -22,7 +22,7 @@ use crate::manifest::{Manifest, MemoryAccess};
 use crate::supervise::{Start, Supervisor};
 
 /// Calls in flight per plugin.
-pub const MAX_IN_FLIGHT: usize = 4;
+const MAX_IN_FLIGHT: usize = 4;
 /// After TERM, a process has this long before KILL.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// The variables every plugin gets, on top of its manifest's `env`.
@@ -74,7 +74,7 @@ impl Spawner for ProcessSpawner {
         if let Some(parent) = log.parent() {
             fs::create_dir_all(parent)?;
         }
-        let stderr = OpenOptions::new().create(true).append(true).open(log)?;
+        let stderr = open_capped_log(log)?;
         let mut child = Command::new(program)
             .args(args)
             .current_dir(&dir)
@@ -636,10 +636,6 @@ impl crate::api::Plugin for External {
     fn start(&self) -> Result<(), PluginError> {
         self.slot(Instant::now() + self.manifest.timeouts.initialize())
             .map(drop)
-    }
-
-    fn pid(&self) -> Option<u32> {
-        self.shared.lock().live.as_ref().and_then(|l| l.pid)
     }
 
     fn status(&self) -> Status {

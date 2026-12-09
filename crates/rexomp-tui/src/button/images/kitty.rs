@@ -308,7 +308,7 @@ pub(super) const DIACRITICS: [char; 297] = [
     '\u{1D244}',
 ];
 
-pub fn get_transmission(id: u32, png: &[u8], cols: u16, rows: u16) -> String {
+pub(crate) fn get_transmission(id: u32, png: &[u8], cols: u16, rows: u16) -> String {
     let encoded = STANDARD.encode(png);
     let chunks: Vec<_> = encoded
         .as_bytes()
@@ -331,11 +331,11 @@ pub fn get_transmission(id: u32, png: &[u8], cols: u16, rows: u16) -> String {
     format!("{transmission}\x1b_Ga=p,U=1,i={id},c={cols},r={rows},q=2\x1b\\")
 }
 
-pub fn get_deletion(id: u32) -> String {
+pub(crate) fn get_deletion(id: u32) -> String {
     format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\")
 }
 
-pub fn draw(buf: &mut Buffer, area: Rect, id: u32) {
+pub(crate) fn draw(buf: &mut Buffer, area: Rect, id: u32) {
     let [_, red, green, blue] = id.to_be_bytes();
     let color = Color::Rgb(red, green, blue);
     area.positions().for_each(|position| {

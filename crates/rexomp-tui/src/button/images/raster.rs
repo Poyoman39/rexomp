@@ -10,14 +10,14 @@ const NERD_FONT: &str = "/Applications/Rex.app/Contents/Resources/swift-ghostty_
 const SYSTEM_MONOSPACE: &str = ".SF NS Mono";
 const MONOSPACE: &str = "Menlo";
 
-pub struct Raster {
+pub(crate) struct Raster {
     resolver: FontdbResolver,
     options: Options,
     pub family: String,
 }
 
 impl Raster {
-    pub fn new() -> Raster {
+    pub(crate) fn new() -> Raster {
         let mut db = Database::new();
         db.load_system_fonts();
         let _ = db.load_font_file(NERD_FONT);
@@ -44,7 +44,7 @@ impl Raster {
         }
     }
 
-    pub fn render(&self, svg: &str) -> io::Result<Vec<u8>> {
+    pub(crate) fn render(&self, svg: &str) -> io::Result<Vec<u8>> {
         let resolvers = Resolvers {
             font: &self.resolver,
             ..Resolvers::default()

@@ -348,6 +348,14 @@ impl Rex for FakeRex {
             Err(Self::missing(block))
         }
     }
+    fn block_send(&self, block: &str, _: &str, _: Option<&str>) -> PortResult<()> {
+        self.up()?;
+        if self.alive(block) {
+            Ok(())
+        } else {
+            Err(Self::missing(block))
+        }
+    }
     fn block_size(&self, block: &str) -> PortResult<BlockSize> {
         self.up()?;
         if *self.unshown.lock().unwrap() {

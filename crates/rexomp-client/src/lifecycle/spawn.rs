@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{FetchOutcome, Terminal, WorktreeStart};
 use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
@@ -42,7 +43,7 @@ impl SpawnCommand {
     /// its own children (§7.1).
     fn parent<'a>(ctx: &'a Ctx<'_>, args: &SpawnArgs<'_>) -> Result<Option<&'a str>, Failure> {
         let caller = match (ctx.env.role.as_deref(), ctx.env.slug.as_deref()) {
-            (Some("rexomp_tab"), Some(slug)) => Some(slug),
+            (Some(ROLE_REXOMP_TAB), Some(slug)) => Some(slug),
             _ => None,
         };
         match (args.parent, caller) {
@@ -226,6 +227,16 @@ impl SpawnCommand {
             )),
             WorktreeStart::New { .. } => {}
         }
+        let leftover = |failure: Failure| {
+            Failure::new(
+                failure.code,
+                format!(
+                    "{}; the worktree {} is left over: remove it with `git worktree remove`",
+                    failure.message,
+                    worktree.display()
+                ),
+            )
+        };
 
         if state.project.is_none() {
             ctx.queue(Op::ProjectCreated {
@@ -241,14 +252,16 @@ impl SpawnCommand {
                     created_at: ctx.now(),
                     imported_from: None,
                 },
-            })?;
+            })
+            .map_err(leftover)?;
         }
         if state.memory.get(&brief_path) != Some(&brief) {
             ctx.queue(Op::MemoryPut {
                 base: state.memory.get(&brief_path).cloned(),
                 path: brief_path,
                 content: brief,
-            })?;
+            })
+            .map_err(leftover)?;
         }
         let rexomp_tab = RexompTab {
             slug: plan.slug.clone(),
@@ -286,7 +299,8 @@ impl SpawnCommand {
         };
         ctx.queue(Op::RexompTabSpawned {
             rexomp_tab: Box::new(rexomp_tab.clone()),
-        })?;
+        })
+        .map_err(leftover)?;
 
         let opened = Self::open_tab(ctx, &rexomp_tab, &session, false);
         let from = match &start {
@@ -305,10 +319,11 @@ impl SpawnCommand {
         match opened {
             Ok(block) => {
                 console.out(&summary);
-                InitFiles::new(ctx, &plan.slug)
-                    .reset()
-                    .map_err(|e| Failure::new(1, e.to_string()))?;
-                if let Err(error) = Init::open(ctx, &rexomp_tab, &block, "Init") {
+                if let Err(error) = InitFiles::new(ctx, &plan.slug).reset() {
+                    console.warn(&format!(
+                        "rexomp: could not prepare the init files: {error}"
+                    ));
+                } else if let Err(error) = Init::open(ctx, &rexomp_tab, &block, "Init") {
                     console.warn(&format!("rexomp: could not open the Init pane: {error}"));
                 }
                 ctx.hooks(Hook::PostSpawn, &rexomp_tab_json(&rexomp_tab), console);
@@ -331,7 +346,7 @@ impl SpawnCommand {
         session: &str,
         respawn: bool,
     ) -> Result<String, Failure> {
-        let mut args = vec!["_run", "rexomp_tab", rexomp_tab.slug.as_str()];
+        let mut args = vec!["_run", ROLE_REXOMP_TAB, rexomp_tab.slug.as_str()];
         if let Some(model) = rexomp_tab.model.as_deref() {
             args.extend(["--model", model]);
         }

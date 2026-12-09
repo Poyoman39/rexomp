@@ -29,7 +29,7 @@ const NOTION_DEADLINE: Duration = Duration::from_secs(20);
 const GH_DEADLINE: Duration = Duration::from_secs(15);
 
 struct NotionSource {
-    database: String,
+    database: Option<String>,
     filter: Value,
     fields: Vec<String>,
     hide: Vec<String>,
@@ -51,11 +51,11 @@ impl Issues {
             .into_iter()
             .flatten()
             .filter(|(id, _)| is_source_id(id))
-            .filter_map(|(id, table)| {
-                Some((
+            .map(|(id, table)| {
+                (
                     id.clone(),
                     NotionSource {
-                        database: table["database"].as_str()?.to_owned(),
+                        database: table["database"].as_str().map(str::to_owned),
                         filter: table["filter"].clone(),
                         fields: table["fields"]
                             .as_array()
@@ -70,7 +70,7 @@ impl Issues {
                             .filter_map(|value| value.as_str().map(str::to_owned))
                             .collect(),
                     },
-                ))
+                )
             })
             .collect();
         Issues {
@@ -121,11 +121,14 @@ impl Issues {
         let Some(source) = self.notion.get(id) else {
             return Ok(to_off());
         };
+        let database = source.database.as_deref().ok_or(format!(
+            "notion: plugins.issues.notion.{id} has no database"
+        ))?;
         let token =
             token.ok_or("notion: no token (NOTION_TOKEN or plugins.issues.notion_token)")?;
         let body = json!({ "filter": source.filter }).to_string();
         let cmd = Cmd::new("bash", NOTION_DEADLINE)
-            .args(["-c", NOTION_QUERY, &source.database, &body])
+            .args(["-c", NOTION_QUERY, database, &body])
             .env("NOTION_TOKEN", token);
         let out = runner.run(&cmd).map_err(|e| format!("notion: {e}"))?;
         if !out.success() {
@@ -165,7 +168,7 @@ impl Issues {
         if !self.github {
             return Ok(to_off());
         }
-        let repo = self.get_repo(runner).ok_or("gh: no GitHub repo here")?;
+        let repo = self.get_repo(runner)?;
         let issues = self.run_gh(
             runner,
             &[
@@ -197,7 +200,7 @@ impl Issues {
     }
 
     fn fetch_reviews(&self, runner: &dyn Runner, now: Timestamp) -> Result<Value, String> {
-        let Some(repo) = self.get_repo(runner) else {
+        let Ok(repo) = self.get_repo(runner) else {
             return Ok(to_off());
         };
         let pulls = self.run_gh(
@@ -230,22 +233,26 @@ impl Issues {
     }
 
     fn run_gh(&self, runner: &dyn Runner, args: &[&str]) -> Result<Vec<Value>, String> {
+        serde_json::from_str(&self.gh_stdout(runner, args)?).map_err(|e| format!("gh: {e}"))
+    }
+
+    fn gh_stdout(&self, runner: &dyn Runner, args: &[&str]) -> Result<String, String> {
         let out = runner
-            .run(&Cmd::new("gh", GH_DEADLINE).args(args).cwd(&self.root))
+            .run(&Cmd::gh(GH_DEADLINE).args(args).cwd(&self.root))
             .map_err(|e| format!("gh: {e}"))?;
         if !out.success() {
             return Err(format!("gh: {}", out.stderr.trim()));
         }
-        serde_json::from_str(&out.stdout).map_err(|e| format!("gh: {e}"))
+        Ok(out.stdout)
     }
 
     /// `owner/name` from the origin remote, else from `gh` (a remote not on github.com); kept
     /// once found.
-    fn get_repo(&self, runner: &dyn Runner) -> Option<String> {
+    fn get_repo(&self, runner: &dyn Runner) -> Result<String, String> {
         if let Some(repo) = self.repo.get() {
-            return Some(repo.clone());
+            return Ok(repo.clone());
         }
-        let repo = runner
+        let from_origin = runner
             .run(
                 &Cmd::git(GH_DEADLINE)
                     .args(["remote", "get-url", "origin"])
@@ -253,27 +260,29 @@ impl Issues {
             )
             .ok()
             .filter(|out| out.success())
-            .and_then(|out| parse_github_remote(&out.stdout))
-            .or_else(|| {
-                runner
-                    .run(
-                        &Cmd::new("gh", GH_DEADLINE)
-                            .args([
-                                "repo",
-                                "view",
-                                "--json",
-                                "nameWithOwner",
-                                "-q",
-                                ".nameWithOwner",
-                            ])
-                            .cwd(&self.root),
-                    )
-                    .ok()
-                    .filter(|out| out.success())
-                    .map(|out| out.stdout.trim().to_owned())
-                    .filter(|name| !name.is_empty())
-            })?;
-        Some(self.repo.get_or_init(|| repo).clone())
+            .and_then(|out| parse_github_remote(&out.stdout));
+        let repo = match from_origin {
+            Some(repo) => repo,
+            None => {
+                let name = self.gh_stdout(
+                    runner,
+                    &[
+                        "repo",
+                        "view",
+                        "--json",
+                        "nameWithOwner",
+                        "-q",
+                        ".nameWithOwner",
+                    ],
+                )?;
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err("gh: no GitHub repo here".to_owned());
+                }
+                name.to_owned()
+            }
+        };
+        Ok(self.repo.get_or_init(|| repo).clone())
     }
 }
 

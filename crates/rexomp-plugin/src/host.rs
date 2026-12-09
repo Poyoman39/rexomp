@@ -301,7 +301,7 @@ impl Plugins {
         )
     }
 
-    pub fn actions(&self, name: &str) -> Result<Vec<ActionSpec>, PluginError> {
+    fn actions(&self, name: &str) -> Result<Vec<ActionSpec>, PluginError> {
         let plugin = self.contributing(name, Contribution::Action)?;
         let value = plugin.call(
             method::ACTION_LIST,
@@ -377,7 +377,7 @@ impl Plugins {
                         report.veto = Some((name.clone(), reason, guide));
                         return report;
                     }
-                    Verdict::Continue { notes, .. } => {
+                    Verdict::Continue { notes } => {
                         report
                             .notes
                             .extend(notes.into_iter().map(|n| format!("{name}: {n}")));

@@ -39,14 +39,18 @@ struct Hosted {
     cache: Mutex<HashMap<(String, String), (Instant, Value)>>,
 }
 
-pub struct Hosting {
+pub(crate) struct Hosting {
     current: Mutex<Option<Arc<Hosted>>>,
     make: Option<Box<MakePlugins>>,
     services: Arc<CoreServices>,
 }
 
 impl Hosting {
-    pub fn new(hub: Arc<Hub>, dir: StateDir, make: Option<Box<MakePlugins>>) -> Arc<Hosting> {
+    pub(crate) fn new(
+        hub: Arc<Hub>,
+        dir: StateDir,
+        make: Option<Box<MakePlugins>>,
+    ) -> Arc<Hosting> {
         Arc::new_cyclic(|hosting| Hosting {
             current: Mutex::new(None),
             make,
@@ -60,7 +64,7 @@ impl Hosting {
 
     /// (Re)builds the plugins from the config; the old processes stop in the background, and
     /// plugins with a hook or a source start now (§16.6).
-    pub fn reload(&self) {
+    pub(crate) fn reload(&self) {
         let Some(make) = &self.make else { return };
         let fresh = Arc::new(Hosted {
             plugins: make(Arc::clone(&self.services) as Arc<dyn Services>),
@@ -90,39 +94,27 @@ impl Hosting {
         self.lock().clone()
     }
 
-    pub fn shutdown(&self) {
+    pub(crate) fn shutdown(&self) {
         if let Some(hosted) = self.lock().take() {
             hosted.plugins.shutdown(SHUTDOWN_GRACE);
         }
     }
 
-    /// Whether a plugin listens to memory: the core then works out which files changed.
-    pub fn wants_memory(&self) -> bool {
-        self.hosted().is_some_and(|h| {
-            h.plugins.names().iter().any(|name| {
-                h.plugins.get(name).is_ok_and(|p| {
-                    p.manifest()
-                        .contributes(rexomp_plugin::manifest::Contribution::Memory)
-                })
-            })
-        })
-    }
-
     /// `hook/masterStart`, in the background: nothing waits on it.
-    pub fn master_started(&self, master: &Value) {
+    pub(crate) fn master_started(&self, master: &Value) {
         if let Some(hosted) = self.hosted() {
             let master = master.clone();
             thread::spawn(move || hosted.plugins.hooks(Hook::MasterStart, &master));
         }
     }
 
-    pub fn memory_changed(&self, path: &str, rev: &str) {
+    pub(crate) fn memory_changed(&self, path: &str, rev: &str) {
         if let Some(hosted) = self.hosted() {
             hosted.plugins.memory_changed(path, rev);
         }
     }
 
-    pub fn sources(&self, plugin: &str) -> Result<Vec<String>, String> {
+    pub(crate) fn sources(&self, plugin: &str) -> Result<Vec<String>, String> {
         let hosted = self.hosted().ok_or("plugins are not loaded")?;
         hosted
             .plugins
@@ -131,7 +123,7 @@ impl Hosting {
             .map_err(|error| error.to_string())
     }
 
-    pub fn fetch(&self, plugin: &str, source: &str) -> Result<Value, String> {
+    pub(crate) fn fetch(&self, plugin: &str, source: &str) -> Result<Value, String> {
         let hosted = self.hosted().ok_or("plugins are not loaded")?;
         hosted
             .plugins
@@ -150,7 +142,7 @@ impl Hosting {
     }
 
     /// The `plugin.*` socket methods; `None` for any other method.
-    pub fn handle(&self, message: &Message) -> Option<Option<Message>> {
+    pub(crate) fn handle(&self, message: &Message) -> Option<Option<Message>> {
         let id = message.id?;
         let answer = match message.method.as_deref()? {
             method::PLUGIN_CALL => match message.params::<PluginCall>() {

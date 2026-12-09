@@ -64,6 +64,18 @@ struct RawSession {
 }
 
 #[derive(Deserialize)]
+struct RawWindowId {
+    window_id: String,
+}
+
+#[derive(Deserialize)]
+struct RawNewSession {
+    session_id: String,
+    #[serde(default)]
+    initial_windows: Vec<RawWindowId>,
+}
+
+#[derive(Deserialize)]
 struct RawCreated {
     window_id: Option<String>,
     #[serde(default)]
@@ -161,6 +173,17 @@ impl Parse {
                 })
                 .collect(),
         })
+    }
+
+    pub fn new_session(text: &str) -> Result<(String, String), String> {
+        let raw: RawNewSession = Self::from(text)?;
+        let window = raw
+            .initial_windows
+            .into_iter()
+            .next()
+            .map(|window| window.window_id)
+            .unwrap_or_default();
+        Ok((raw.session_id, window))
     }
 
     pub fn created(text: &str) -> Result<Created, String> {

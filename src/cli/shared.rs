@@ -4,15 +4,18 @@ use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
 use rexomp_client::lifecycle::Failure;
-use rexomp_config::{Loader, Sources, Timeouts};
+use rexomp_client::lifecycle::message::MessageCommand;
+use rexomp_config::{Config, Loader, Sources, Timeouts};
 use rexomp_core::session::Session;
-use rexomp_domain::ids::OpId;
-use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::inbox::MessageKind;
 use rexomp_domain::ops::{ClientInfo, ClientKind};
+use rexomp_domain::ports::Rex;
 use rexomp_exec::{Cmd, Runner, System};
 use rexomp_store::clock::{Millis, SystemClock};
-use rexomp_store::inbox::Inbox;
+use rexomp_store::inbox::InboxTarget;
 use rexomp_store::paths::{Project, StateDir};
+use rexomp_tui::button::Look;
+use rexomp_tui::theme::Theme;
 
 pub struct Shared;
 
@@ -47,17 +50,21 @@ impl Shared {
         match Sources::from_process(project) {
             Some(sources) => Loader::default().load(&sources, deadline).config.timeouts(),
             // No home directory, so no config files: the §12.1 values.
-            None => Timeouts {
-                rex: Duration::from_secs(3),
-                git: Duration::from_secs(5),
-                git_worktree: Duration::from_secs(60),
-                fetch_interactive: Duration::from_secs(3),
-                fetch_background: Duration::from_secs(30),
-                gh: Duration::from_secs(5),
-                omp_config: Duration::from_secs(5),
-                omp_usage: Duration::from_secs(20),
-            },
+            None => Config::defaults().timeouts(),
         }
+    }
+
+    pub fn look(config: &Config) -> (Look, Option<String>) {
+        Theme::apply_config(
+            config.color_theme().as_deref(),
+            config.panel_colors().as_deref(),
+        );
+        Look::from_config(
+            Some(&config.button_style()),
+            Some(config.icons()),
+            Some(&config.button_compact()),
+            Some(config.button_images()),
+        )
     }
 
     pub fn client() -> ClientInfo {
@@ -117,45 +124,50 @@ impl Shared {
             .join(" ")
     }
 
-    pub fn post_to_master(dir: &StateDir, from: String, text: String) -> Result<(), String> {
-        let message = InboxMessage {
-            id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
-            kind: MessageKind::Plugin,
-            from,
-            text,
-            reference: None,
+    pub fn collapse_whitespace(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    pub fn open_url(url: &str) -> Result<(), String> {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
         };
-        Inbox::post(dir, &message)
-            .map(|_| ())
+        System
+            .run(&Cmd::new(opener, Duration::from_secs(5)).arg(url))
+            .map(drop)
             .map_err(|e| e.to_string())
     }
 
     pub fn send_to_agent(
+        rex: &dyn Rex,
         dir: &StateDir,
         from: &str,
         slug: Option<&str>,
         block: &str,
         text: &str,
     ) -> Result<Option<String>, String> {
-        let deadline = Duration::from_secs(5);
-        let sent = !block.is_empty()
-            && System
-                .run(&Cmd::new("rex", deadline).args(["block", "send", "-b", block, text]))
-                .is_ok_and(|out| out.success());
-        if sent {
-            let _ = System
-                .run(&Cmd::new("rex", deadline).args(["block", "send-key", "-b", block, "Enter"]));
-            return Ok(None);
+        if !block.is_empty() {
+            match rex.block_send(block, text, Some("Enter")) {
+                Ok(()) => return Ok(None),
+                Err(error) if rex.block_inspect(block).is_ok() => return Err(error.to_string()),
+                Err(_) => {}
+            }
         }
         let slug = slug.ok_or("no agent pane")?;
-        Self::post_to_master(
+        MessageCommand::post(
             dir,
+            SystemClock.millis(),
+            &InboxTarget::Masters,
+            MessageKind::Plugin,
             from.to_owned(),
-            format!(
+            &format!(
                 "The agent pane of rexompTab {slug} is gone and the user asked it to run `{text}`: \
                  respawn it with /rx-respawn {slug}, then have it run `{text}`."
             ),
-        )?;
+        )
+        .map_err(|e| e.message)?;
         Ok(Some(format!(
             "{slug}'s agent is gone: asked the master to respawn it and run {text}"
         )))

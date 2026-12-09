@@ -78,8 +78,7 @@ impl InboxDebug {
                     let claimed = Inbox::claimed_by(&dir, &master).unwrap_or_default().len();
                     println!("claimed  {claimed}  {master}");
                 }
-                let done =
-                    std::fs::read_dir(dir.path().join("inbox/done")).map_or(0, Iterator::count);
+                let done = Inbox::done_count(&dir).unwrap_or_default();
                 println!("done     {done}");
                 ExitCode::SUCCESS
             }
@@ -151,7 +150,10 @@ impl InboxDebug {
                     Ok(Some(message))
                         if message.method.as_deref() == Some(notification::INBOX_AVAILABLE) => {}
                     Ok(_) => {}
-                    Err(()) => break,
+                    Err(error) => {
+                        eprintln!("core link: {error}");
+                        break;
+                    }
                 }
             }
         }

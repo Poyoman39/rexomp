@@ -88,7 +88,7 @@ struct Trip {
     end: i32,
 }
 
-pub struct Saver {
+pub(crate) struct Saver {
     width: u16,
     height: u16,
     tick: u32,
@@ -234,7 +234,7 @@ fn mound(width: u16) -> Vec<Vec<(String, Color)>> {
 }
 
 impl Saver {
-    pub fn new(width: u16, height: u16, seed: u32) -> Saver {
+    pub(crate) fn new(width: u16, height: u16, seed: u32) -> Saver {
         Saver {
             width,
             height,
@@ -265,7 +265,7 @@ impl Saver {
         }
     }
 
-    pub fn get_tick(&self) -> u32 {
+    pub(crate) fn get_tick(&self) -> u32 {
         self.tick
     }
 
@@ -480,7 +480,7 @@ impl Saver {
         });
     }
 
-    pub fn step(&mut self, screen: &Buffer) {
+    pub(crate) fn step(&mut self, screen: &Buffer) {
         self.tick += 1;
         self.speech = self
             .speech
@@ -831,7 +831,7 @@ impl Saver {
         });
     }
 
-    pub fn draw(&self, buffer: &mut Buffer) {
+    pub(crate) fn draw(&self, buffer: &mut Buffer) {
         let (width, height) = (self.width, self.height);
         (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))

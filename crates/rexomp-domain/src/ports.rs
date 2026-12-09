@@ -134,6 +134,16 @@ pub enum PrState {
     Merged,
 }
 
+impl PrState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PrState::Open => "OPEN",
+            PrState::Closed => "CLOSED",
+            PrState::Merged => "MERGED",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Pr {
     pub number: u64,
@@ -269,6 +279,7 @@ pub trait Rex {
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()>;
     fn block_close(&self, block: &str) -> PortResult<()>;
     fn block_zoom(&self, block: &str) -> PortResult<()>;
+    fn block_send(&self, block: &str, text: &str, submit: Option<&str>) -> PortResult<()>;
     fn block_size(&self, block: &str) -> PortResult<BlockSize>;
     fn apps(&self) -> PortResult<Vec<AppClient>>;
     /// Show `window` of `session` in the app `client` (`do session.select`).

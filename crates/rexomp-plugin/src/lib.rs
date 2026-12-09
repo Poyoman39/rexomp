@@ -8,4 +8,4 @@ pub mod catalog;
 pub mod external;
 pub mod host;
 pub mod manifest;
-pub mod supervise;
+mod supervise;

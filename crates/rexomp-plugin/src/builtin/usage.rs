@@ -16,7 +16,7 @@ description = "Claude usage meters from omp usage"
 contributes = ["data"]
 "#;
 
-/// `timeouts.omp_usage_ms` by default.
+/// Used unless `plugins.usage.timeout_ms` is set.
 const OMP_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct Usage {

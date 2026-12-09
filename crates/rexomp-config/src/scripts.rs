@@ -54,13 +54,8 @@ pub struct ProjectScripts {
 impl ProjectScripts {
     /// `None` outside a project.
     pub fn new(sources: &Sources) -> Option<ProjectScripts> {
-        let project = sources.project.as_ref()?;
         Some(ProjectScripts {
-            dir: sources
-                .config_home
-                .join("rexomp")
-                .join("projects")
-                .join(&project.name),
+            dir: sources.project_dir()?,
         })
     }
 

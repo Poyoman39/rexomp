@@ -6,6 +6,7 @@ use std::path::Path;
 
 use rexomp_domain::clock::Clock;
 use rexomp_domain::memory::MemoryKit;
+use rexomp_domain::naming::Naming;
 use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Git, PortError};
 use rexomp_domain::state::{Link, RexompTab, RexompTabStatus, State};
@@ -16,7 +17,6 @@ use crate::overlay::Overlay;
 use crate::paths::StateDir;
 
 const KEYS: &str = r"^branch\..*\.(rexomp-[a-z]+|description)$";
-const TYPES: [&str; 7] = ["Feat", "Fix", "Chore", "Refactor", "Docs", "Test", "Perf"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Rexomp09Error {
@@ -148,8 +148,8 @@ impl Rexomp09Import {
             .collect();
         RexompTab {
             slug: slug.to_owned(),
-            kind: Self::kind(branch).to_owned(),
-            title: Self::title(slug),
+            kind: Naming::type_from_branch(branch).to_owned(),
+            title: Naming::title(None, slug),
             branch: branch.to_owned(),
             base,
             worktree: worktree.display().to_string(),
@@ -194,28 +194,6 @@ impl Rexomp09Import {
         } else {
             slug.to_owned()
         }
-    }
-
-    /// The canonical type of the branch prefix, else `Chore` (§7.2).
-    pub fn kind(branch: &str) -> &'static str {
-        let prefix = branch.split_once('/').map_or("", |(prefix, _)| prefix);
-        TYPES
-            .into_iter()
-            .find(|kind| kind.eq_ignore_ascii_case(prefix))
-            .unwrap_or("Chore")
-    }
-
-    /// The slug with `-_.` as spaces and its first letter upper-cased (§7.2).
-    pub fn title(slug: &str) -> String {
-        let words: String = slug
-            .chars()
-            .map(|c| if "-_.".contains(c) { ' ' } else { c })
-            .collect();
-        let mut chars = words.chars();
-        chars
-            .next()
-            .map(|first| first.to_uppercase().chain(chars).collect())
-            .unwrap_or_default()
     }
 }
 
@@ -399,12 +377,9 @@ mod tests {
     }
 
     #[test]
-    fn slugs_types_and_titles_follow_the_spawn_rules() {
+    fn slugs_follow_the_spawn_rules() {
         assert_eq!(Rexomp09Import::slug("feat/Ünï code"), "n--code");
         assert_eq!(Rexomp09Import::slug("refactor/.hidden"), "hidden");
-        assert_eq!(Rexomp09Import::kind("PERF/x"), "Perf");
-        assert_eq!(Rexomp09Import::kind("wip/x"), "Chore");
-        assert_eq!(Rexomp09Import::title("a_b.c-d"), "A b c d");
     }
 
     #[test]

@@ -47,11 +47,10 @@ pub fn wait_exit(pid: u32) {
         let mut events = Vec::with_capacity(1);
         // SAFETY: the change list names a process, not a file descriptor.
         match unsafe { kevent(&queue, &changes, spare_capacity(&mut events), None) } {
-            Err(rustix::io::Errno::INTR) => changes.clear(),
+            Ok(_) if !events.is_empty() => return,
+            Err(rustix::io::Errno::INTR) | Ok(_) => changes.clear(),
             // ESRCH: already gone.
             Err(_) => return,
-            Ok(_) if events.is_empty() => changes.clear(),
-            Ok(_) => return,
         }
     }
 }

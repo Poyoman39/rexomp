@@ -16,5 +16,4 @@ pub mod text;
 pub mod theme;
 
 /// Pistache, from rexomp 0.x (§17.5): an overlay after idle minutes.
-#[cfg(feature = "screensaver")]
 pub mod screensaver;

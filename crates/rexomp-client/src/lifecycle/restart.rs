@@ -91,13 +91,13 @@ impl RestartCommand {
     }
 
     fn count_busy(ctx: &Ctx<'_>, targets: &Targets) -> u64 {
-        let agents = Core::agent_status(ctx.dir).unwrap_or(Value::Null);
+        let agents = Core::agent_status(ctx.dir).unwrap_or_default();
         let busy = targets
             .masters
             .iter()
             .map(|master| master.block.as_str())
             .chain(targets.tabs.iter().filter_map(|tab| tab.block.as_deref()))
-            .filter(|block| Core::get_agent_state(&agents, block) == "working")
+            .filter(|block| agents.get_state(block) == "working")
             .count();
         u64::try_from(busy).unwrap_or(u64::MAX)
     }

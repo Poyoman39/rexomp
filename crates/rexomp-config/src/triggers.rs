@@ -101,6 +101,7 @@ impl TriggerFiles {
     }
 
     pub fn remove(&self, id: &str, project: bool) -> Result<Option<PathBuf>, String> {
+        check_id(id)?;
         let file = self.file(id, project);
         Versioned::new(&file)
             .remove()
@@ -119,11 +120,7 @@ fn toml_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
 }
 
 pub fn parse(id: &str, text: &str) -> Result<Trigger, String> {
-    if !is_id(id) {
-        return Err(format!(
-            "trigger id {id:?}: use lowercase letters, digits, `-` and `_`"
-        ));
-    }
+    check_id(id)?;
     let table = text
         .parse::<Table>()
         .map_err(|error| format!("invalid TOML: {}", error.message().trim()))?;
@@ -206,6 +203,16 @@ fn text_of(table: &Table, key: &str) -> Result<Option<String>, String> {
         None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
         Some(_) => Err(format!("`{key}` must be a string")),
+    }
+}
+
+fn check_id(id: &str) -> Result<(), String> {
+    if is_id(id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "trigger id {id:?}: use lowercase letters, digits, `-` and `_`"
+        ))
     }
 }
 
@@ -335,5 +342,16 @@ type = "Fix"
             Some(files.file("tickets", false))
         );
         assert_eq!(files.remove("tickets", false).unwrap(), None);
+    }
+
+    #[test]
+    fn removing_an_id_that_leaves_the_triggers_dir_is_refused() {
+        let config = tempfile::tempdir().unwrap();
+        let files = TriggerFiles::new(config.path(), "app");
+        let outside = config.path().join("config.toml");
+        std::fs::write(&outside, "v = 1").unwrap();
+        let error = files.remove("../config", false).unwrap_err();
+        assert!(error.contains("trigger id"));
+        assert!(outside.exists());
     }
 }

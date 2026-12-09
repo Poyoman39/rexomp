@@ -100,7 +100,7 @@ pub struct Node {
 pub type Tree = BTreeMap<String, Node>;
 
 /// Deep merge: tables merge key by key, scalars and arrays replace (§12.3).
-pub fn merge(base: &mut Tree, over: Tree) {
+pub(crate) fn merge(base: &mut Tree, over: Tree) {
     for (key, node) in over {
         match (base.get_mut(&key), node) {
             (

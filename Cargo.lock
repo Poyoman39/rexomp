@@ -2542,7 +2542,6 @@ dependencies = [
  "diffy",
  "fastrand",
  "jiff",
- "json5",
  "rexomp-client",
  "rexomp-config",
  "rexomp-core",
@@ -2580,8 +2579,10 @@ dependencies = [
  "rexomp-domain",
  "rexomp-exec",
  "rexomp-memory",
+ "rexomp-omp",
  "rexomp-plugin",
  "rexomp-proto",
+ "rexomp-pty",
  "rexomp-store",
  "serde",
  "serde_json",
@@ -2634,6 +2635,7 @@ name = "rexomp-domain"
 version = "1.32.0"
 dependencies = [
  "proptest",
+ "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2653,6 +2655,7 @@ version = "1.32.0"
 dependencies = [
  "rexomp-domain",
  "rexomp-exec",
+ "serde",
  "serde_json",
 ]
 
@@ -2713,6 +2716,7 @@ name = "rexomp-pty"
 version = "1.32.0"
 dependencies = [
  "libc",
+ "rexomp-exec",
  "rustix",
  "signal-hook",
  "tempfile",
@@ -2726,6 +2730,7 @@ dependencies = [
  "rexomp-exec",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -2756,12 +2761,12 @@ dependencies = [
  "resvg",
  "rexomp-config",
  "rexomp-domain",
+ "rexomp-exec",
  "rustix",
  "semver",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "toml",
  "toml_edit",
  "unicode-width 0.2.3",

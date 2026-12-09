@@ -116,6 +116,73 @@ impl Inbox {
         Self::ids(&target.root(dir)?.join("new"))
     }
 
+    pub fn read_pending(dir: &StateDir) -> Result<Vec<InboxMessage>> {
+        let new = InboxTarget::Masters.root(dir)?.join("new");
+        Ok(Self::pending(dir)?
+            .iter()
+            .filter_map(|id| Self::read_message(&new.join(Self::file(id))))
+            .collect())
+    }
+
+    pub fn newest_in(
+        dir: &StateDir,
+        target: &InboxTarget,
+    ) -> Result<impl Iterator<Item = InboxMessage>> {
+        let root = target.root(dir)?;
+        let mut folders = vec![root.join("new"), root.join("done")];
+        for kind in ["claimed", "held"] {
+            let parent = root.join(kind);
+            folders.extend(
+                Self::names(&parent)?
+                    .into_iter()
+                    .map(|owner| parent.join(owner)),
+            );
+        }
+        let mut files = Vec::new();
+        for folder in &folders {
+            files.extend(
+                Self::ids(folder)?
+                    .iter()
+                    .map(|id| folder.join(Self::file(id))),
+            );
+        }
+        files.sort_unstable_by(|a, b| b.file_name().cmp(&a.file_name()));
+        Ok(files
+            .into_iter()
+            .filter_map(|path| Self::read_message(&path)))
+    }
+
+    fn read_message(path: &Path) -> Option<InboxMessage> {
+        let bytes = fs::read(path).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn done_count(dir: &StateDir) -> Result<usize> {
+        Ok(Self::ids(&InboxTarget::Masters.root(dir)?.join("done"))?.len())
+    }
+
+    pub fn held_count(dir: &StateDir) -> Result<usize> {
+        let held = InboxTarget::Masters.root(dir)?.join("held");
+        Self::names(&held)?
+            .iter()
+            .map(|owner| Ok(Self::ids(&held.join(owner))?.len()))
+            .sum()
+    }
+
+    pub fn request_delivery(dir: &StateDir) -> Result<usize> {
+        let held = InboxTarget::Masters.root(dir)?.join("held");
+        let waiting: Vec<PathBuf> = Self::names(&held)?
+            .into_iter()
+            .map(|owner| held.join(owner))
+            .filter(|folder| Self::ids(folder).is_ok_and(|ids| !ids.is_empty()))
+            .collect();
+        for folder in &waiting {
+            let flag = folder.join(".deliver");
+            fs::write(&flag, "").at(&flag)?;
+        }
+        Ok(waiting.len())
+    }
+
     pub fn claimed_by(dir: &StateDir, master: &str) -> Result<Vec<String>> {
         Self::claimed_by_in(dir, &InboxTarget::Masters, master)
     }

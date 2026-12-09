@@ -215,8 +215,6 @@ pub struct Preset {
     pub title: &'static str,
     pub panel_title: &'static str,
     pub section_title: &'static str,
-    pub selected: &'static str,
-    pub selected_inactive: &'static str,
     pub rainbow: &'static [&'static str],
 }
 
@@ -253,8 +251,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold",
         panel_title: "bold cyan",
         section_title: "bold light-magenta",
-        selected: "bold bg:#282c38",
-        selected_inactive: "bold",
         rainbow: &["cyan", "magenta", "green", "yellow", "blue", "red"],
     },
     Preset {
@@ -264,8 +260,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold light-magenta",
         panel_title: "bold light-magenta",
         section_title: "bold yellow",
-        selected: "bold bg:#282c38",
-        selected_inactive: "bold",
         rainbow: &["cyan", "light-magenta", "yellow", "light-green"],
     },
     Preset {
@@ -289,8 +283,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold white",
         panel_title: "bold blue",
         section_title: "bold magenta",
-        selected: "bold bg:#283457",
-        selected_inactive: "bold bg:#1f2335",
         rainbow: &["blue", "magenta", "cyan", "green", "light-yellow", "red"],
     },
     Preset {
@@ -314,8 +306,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold white",
         panel_title: "bold magenta",
         section_title: "bold light-magenta",
-        selected: "bold bg:#313244",
-        selected_inactive: "bold bg:#181825",
         rainbow: &[
             "magenta",
             "blue",
@@ -346,8 +336,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold white",
         panel_title: "bold yellow",
         section_title: "bold light-yellow",
-        selected: "bold bg:#3c3836",
-        selected_inactive: "bold bg:#32302f",
         rainbow: &["yellow", "green", "cyan", "blue", "magenta", "light-yellow"],
     },
     Preset {
@@ -371,8 +359,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold white",
         panel_title: "bold cyan",
         section_title: "bold blue",
-        selected: "bold bg:#3b4252",
-        selected_inactive: "bold bg:#2e3440",
         rainbow: &["cyan", "blue", "light-green", "magenta", "yellow"],
     },
     Preset {
@@ -396,8 +382,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold white",
         panel_title: "bold cyan",
         section_title: "bold white",
-        selected: "bold bg:#303030",
-        selected_inactive: "bold bg:#262626",
         rainbow: &["cyan", "white", "gray", "light-cyan"],
     },
     Preset {
@@ -421,8 +405,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold light-green",
         panel_title: "bold green",
         section_title: "bold light-green",
-        selected: "bold bg:#0f3318",
-        selected_inactive: "bold bg:#0a2010",
         rainbow: &["green", "light-green", "cyan", "blue"],
     },
     Preset {
@@ -446,8 +428,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold green",
         panel_title: "bold green",
         section_title: "bold light-magenta",
-        selected: "bold bg:#2e2a48",
-        selected_inactive: "bold bg:#221f36",
         rainbow: &["green", "light-magenta", "yellow", "light-cyan"],
     },
     Preset {
@@ -471,8 +451,6 @@ pub const PRESETS: [Preset; COLOR_THEMES.len()] = [
         title: "bold white",
         panel_title: "bold blue",
         section_title: "bold light-magenta",
-        selected: "bold bg:#eee8d5",
-        selected_inactive: "bold bg:#f5efdc",
         rainbow: &["blue", "magenta", "cyan", "green", "light-yellow", "red"],
     },
 ];

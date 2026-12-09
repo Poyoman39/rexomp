@@ -23,9 +23,7 @@ impl ModelRoles {
             return (!configured.is_empty()).then(|| configured.to_owned());
         };
         let roles = cache.get().or_else(|| {
-            let cmd = Cmd::new("omp", deadline).args(["config", "get", "modelRoles", "--json"]);
-            let output = runner.run(&cmd).ok().filter(|output| output.success())?;
-            let roles = Self::roles(&output.stdout)?;
+            let roles = Self::known(runner, deadline)?;
             cache.put(&roles);
             Some(roles)
         })?;
@@ -33,6 +31,12 @@ impl ModelRoles {
             .iter()
             .any(|known| known == role)
             .then(|| configured.to_owned())
+    }
+
+    pub fn known(runner: &dyn Runner, deadline: Duration) -> Option<Vec<String>> {
+        let cmd = Cmd::new("omp", deadline).args(["config", "get", "modelRoles", "--json"]);
+        let output = runner.run(&cmd).ok().filter(|output| output.success())?;
+        Self::roles(&output.stdout)
     }
 
     /// The roles set to a model, `None` when the output is not JSON.

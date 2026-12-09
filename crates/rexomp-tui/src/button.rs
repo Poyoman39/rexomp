@@ -552,7 +552,13 @@ pub fn draw_field(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look) {
         .fg(key_color(face, State::default()))
         .add_modifier(Modifier::BOLD);
     put(buf, area.x + 1, area.y, &face.glyph(look), key);
-    put(buf, area.x + 3, area.y, face.label, label_style(State::default()));
+    put(
+        buf,
+        area.x + 3,
+        area.y,
+        face.label,
+        label_style(State::default()),
+    );
     if look.icons {
         put(buf, area.right() - 2, area.y, &face.key(), key);
     }

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rexomp_domain::clock::Clock;
-use rexomp_domain::update::Version;
+use rexomp_domain::update::parse_version;
 use rexomp_exec::{Detached, Process};
 use rexomp_store::StoreError;
 use rexomp_store::clock::Millis;
@@ -102,7 +102,7 @@ impl CoreProcess {
         let Some(pid) = Self::running(dir) else {
             return Ok(Stopped::NotRunning);
         };
-        Process::terminate(pid).map_err(|source| CoreError::Io {
+        Process::signal(pid, libc::SIGTERM).map_err(|source| CoreError::Io {
             what: "stopping the core",
             source,
         })?;
@@ -127,8 +127,8 @@ impl CoreProcess {
     pub fn is_older(protocol_major: u32, core_version: &str) -> bool {
         protocol_major < rexomp_proto::rpc::Version::CURRENT.major
             || (protocol_major == rexomp_proto::rpc::Version::CURRENT.major
-                && Version::parse(core_version)
-                    .zip(Version::parse(env!("CARGO_PKG_VERSION")))
+                && parse_version(core_version)
+                    .zip(parse_version(env!("CARGO_PKG_VERSION")))
                     .is_some_and(|(core, ours)| core < ours))
     }
 }

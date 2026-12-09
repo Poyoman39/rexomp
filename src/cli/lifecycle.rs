@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
-use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
+use rexomp_client::lifecycle::ls::{CachedPr, LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::rename::RenameCommand;
 use rexomp_client::lifecycle::respawn::RespawnCommand;
@@ -17,7 +17,6 @@ use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_core::session::{Session, Spawn};
 use rexomp_domain::state::RexompTabStatus;
 use rexomp_domain::wrap::WrapResult;
-use rexomp_exec::Detached;
 use rexomp_omp::prompt::Role;
 
 use super::master::{Launch, MasterCli};
@@ -412,19 +411,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
 
 /// Cached PRs, refreshed in the background when older than a minute so `ls` never waits on gh.
 fn ls(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<ExitCode, Failure> {
-    let (prs, age) = PrCache::read(ctx.dir);
-    if age.is_none_or(|age| age > PrCache::MAX_AGE_MS) {
-        ctx.dir.create()?;
-        let log = ctx.dir.logs().join("pr-refresh.log");
-        let state = ctx.dir.path().as_os_str();
-        let _ = Detached::spawn(
-            &ctx.env.bin,
-            ["_pr-refresh"],
-            &[("REXOMP_STATE", state)],
-            &ctx.root,
-            &log,
-        );
-    }
+    let prs = PrCache::read_or_refresh(ctx.dir, &ctx.env.bin, &ctx.root);
     LsCommand::run(ctx, &prs, console)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -454,7 +441,10 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
             match pr {
                 Some(pr) => prs.insert(
                     (*branch).to_owned(),
-                    format!("#{} {:?}", pr.number, pr.state).to_uppercase(),
+                    CachedPr {
+                        number: pr.number,
+                        state: pr.state,
+                    },
                 ),
                 None => prs.remove(*branch),
             };
@@ -496,25 +486,15 @@ fn run_rexomp_tab(
         .omp_session_file
         .as_deref()
         .filter(|file| respawn && Path::new(file).is_file());
-    let silent = !matches!(
-        rexomp_config::get(session.config.tree(), &["rexomp_tab", "respawn_note"]).map(|n| &n.value),
-        Some(rexomp_config::Value::String(note)) if note == "message"
-    );
-    let (args, quiet_note) = RexompTabStart::args(&brief, resume, respawn, silent);
+    let silent = session.config.respawn_note() != "message";
+    let (args, quiet_note) = start_args(&brief, resume, respawn, silent);
     omp.extend(args);
-    let work_band = !matches!(
-        rexomp_config::get(session.config.tree(), &["ui", "work_band"]).map(|n| &n.value),
-        Some(rexomp_config::Value::Boolean(false))
-    );
+    let work_band = session.config.work_band();
     if let (true, Some(block)) = (work_band, ctx.env.rex_block.as_deref()) {
         Launch::band(ctx, block, &["--view", "rexomp_tab", "--slug", slug]);
     }
     // A tab delivers its own inbox (§7.7) like a master: same `inbox.on_open`.
-    let on_open =
-        match rexomp_config::get(session.config.tree(), &["inbox", "on_open"]).map(|n| &n.value) {
-            Some(rexomp_config::Value::String(mode)) => mode.clone(),
-            _ => "hold".to_owned(),
-        };
+    let on_open = session.config.inbox_on_open();
     let mut vars = vec![
         ("REXOMP_SLUG", slug.to_owned()),
         ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
@@ -535,42 +515,40 @@ fn run_rexomp_tab(
     ))
 }
 
+const RESPAWN_NOTE: &str =
+    "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
+
 /// How a rexompTab's omp starts: a spawn sends the brief (that is the task); a respawn resumes its
 /// session without a first message, the note joining its context silently
 /// (`rexomp_tab.respawn_note = "message"` sends it instead, which starts a turn).
-struct RexompTabStart;
-
-impl RexompTabStart {
-    const NOTE: &str = "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
-
-    /// omp's trailing arguments, and the note for the extension to add as silent context.
-    fn args(
-        brief: &str,
-        resume: Option<&str>,
-        respawn: bool,
-        silent: bool,
-    ) -> (Vec<String>, Option<String>) {
-        match (respawn, resume) {
-            (true, Some(file)) if silent => (
-                vec!["--resume".to_owned(), file.to_owned()],
-                Some(Self::NOTE.to_owned()),
-            ),
-            (true, Some(file)) => (
-                vec![
-                    "--resume".to_owned(),
-                    file.to_owned(),
-                    "--".to_owned(),
-                    Self::NOTE.to_owned(),
-                ],
-                None,
-            ),
-            // No session to resume: the agent starts over from its brief.
-            (true, None) => (
-                vec!["--".to_owned(), format!("{brief}\n\n{}", Self::NOTE)],
-                None,
-            ),
-            (false, _) => (vec!["--".to_owned(), brief.to_owned()], None),
-        }
+///
+/// omp's trailing arguments, and the note for the extension to add as silent context.
+fn start_args(
+    brief: &str,
+    resume: Option<&str>,
+    respawn: bool,
+    silent: bool,
+) -> (Vec<String>, Option<String>) {
+    match (respawn, resume) {
+        (true, Some(file)) if silent => (
+            vec!["--resume".to_owned(), file.to_owned()],
+            Some(RESPAWN_NOTE.to_owned()),
+        ),
+        (true, Some(file)) => (
+            vec![
+                "--resume".to_owned(),
+                file.to_owned(),
+                "--".to_owned(),
+                RESPAWN_NOTE.to_owned(),
+            ],
+            None,
+        ),
+        // No session to resume: the agent starts over from its brief.
+        (true, None) => (
+            vec!["--".to_owned(), format!("{brief}\n\n{RESPAWN_NOTE}")],
+            None,
+        ),
+        (false, _) => (vec!["--".to_owned(), brief.to_owned()], None),
     }
 }
 
@@ -583,37 +561,32 @@ fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
         return Err(Failure::new(1, format!("no init for {}", ctx.project)));
     }
     let env = Init::env(ctx, &rexomp_tab);
-    InitRunner::run(
-        &files,
-        Path::new(&rexomp_tab.worktree),
-        &env,
-        &super::panes::PtyPort,
-    )
-    .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
+    InitRunner::run(&files, Path::new(&rexomp_tab.worktree), &env)
+        .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
     Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::RexompTabStart;
+    use super::{RESPAWN_NOTE, start_args};
 
     #[test]
     fn a_respawn_resumes_without_a_first_message_unless_configured() {
-        let (args, note) = RexompTabStart::args("brief", Some("/s.jsonl"), true, true);
+        let (args, note) = start_args("brief", Some("/s.jsonl"), true, true);
         assert_eq!(args, ["--resume", "/s.jsonl"]);
-        assert_eq!(note.as_deref(), Some(RexompTabStart::NOTE));
-        let (args, note) = RexompTabStart::args("brief", Some("/s.jsonl"), true, false);
-        assert_eq!(args, ["--resume", "/s.jsonl", "--", RexompTabStart::NOTE]);
+        assert_eq!(note.as_deref(), Some(RESPAWN_NOTE));
+        let (args, note) = start_args("brief", Some("/s.jsonl"), true, false);
+        assert_eq!(args, ["--resume", "/s.jsonl", "--", RESPAWN_NOTE]);
         assert_eq!(note, None);
     }
 
     #[test]
     fn a_spawn_sends_the_brief_and_a_respawn_without_a_session_starts_over_from_it() {
         assert_eq!(
-            RexompTabStart::args("brief", None, false, true),
+            start_args("brief", None, false, true),
             (vec!["--".to_owned(), "brief".to_owned()], None)
         );
-        let (args, note) = RexompTabStart::args("brief", None, true, true);
+        let (args, note) = start_args("brief", None, true, true);
         assert_eq!(args[0], "--");
         assert!(args[1].starts_with("brief\n\nrexomp: your tab was reopened"));
         assert_eq!(note, None);

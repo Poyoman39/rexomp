@@ -4,17 +4,18 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
-use rexomp_domain::update::{LaunchDecision, LaunchInput, SelfUpdate, Skip, Updater, Version};
+use rexomp_domain::update::{
+    LaunchDecision, LaunchInput, SelfUpdate, Skip, Updater, Version, parse_version,
+};
 use rexomp_store::atomic::Atomic;
 
 /// The version of this build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn running() -> Version {
-    Version::parse(VERSION).unwrap_or(Version::release(0, 0, 0))
+    parse_version(VERSION).unwrap_or(Version::new(0, 0, 0))
 }
 
 /// `$XDG_STATE_HOME/rexomp/` (else `~/.local/state/rexomp/`): `updates/` is ours, the rest of the
@@ -77,7 +78,7 @@ impl UpdateFiles {
     }
 
     pub fn latest(&self) -> Option<Version> {
-        Version::parse(&self.read("latest")?)
+        parse_version(&self.read("latest")?)
     }
 
     pub fn write_latest(&self, version: &Version) -> io::Result<()> {
@@ -122,13 +123,10 @@ impl UpdateLock {
             .truncate(false)
             .write(true)
             .open(files.lock_path())?;
-        // SAFETY: flock on a descriptor we own; it is released when the file closes.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(UpdateLock { _file: file }));
-        }
-        match io::Error::last_os_error() {
-            error if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
-            error => Err(error),
+        match file.try_lock() {
+            Ok(()) => Ok(Some(UpdateLock { _file: file })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
         }
     }
 
@@ -330,7 +328,7 @@ mod tests {
             panic!("{first:?}")
         };
         assert!(line.contains("/opt/rx"));
-        if running().is_prerelease() {
+        if !running().pre.is_empty() {
             assert!(line.contains(&format!("/download/v{VERSION}/")));
         }
         let second = AutoUpdate::at_launch(&files, &mut other, ENV, NOW, &mut start);

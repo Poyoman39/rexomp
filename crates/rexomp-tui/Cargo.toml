@@ -11,11 +11,6 @@ license.workspace = true
 [lints]
 workspace = true
 
-[features]
-default = ["screensaver"]
-# Pistache, from rexomp 0.x (§17.5).
-screensaver = []
-
 [dependencies]
 base64.workspace = true
 fastrand.workspace = true
@@ -25,11 +20,11 @@ ratatui.workspace = true
 resvg.workspace = true
 rexomp-config = { path = "../rexomp-config" }
 rexomp-domain = { path = "../rexomp-domain" }
+rexomp-exec = { path = "../rexomp-exec" }
 rustix.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 unicode-width.workspace = true

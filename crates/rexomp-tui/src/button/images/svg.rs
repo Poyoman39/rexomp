@@ -15,7 +15,7 @@ const FOCUS: &str = "#56c4dc";
 const BLOCK_COLUMNS: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Pose {
+pub(crate) enum Pose {
     Rest,
     Hover,
     Pressed,
@@ -23,7 +23,7 @@ pub enum Pose {
     Disabled,
 }
 
-pub struct Canvas {
+pub(crate) struct Canvas {
     pub cell: (u16, u16),
     pub scale: u16,
     pub cols: u16,
@@ -70,7 +70,7 @@ struct Label<'a> {
     key_fill: &'a str,
 }
 
-pub fn draw(
+pub(crate) fn draw(
     style: ButtonStyle,
     face: &Face<'_>,
     look: Look,

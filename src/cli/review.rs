@@ -3,14 +3,13 @@ use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_config::Config;
 use rexomp_domain::ports::PortResult;
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
-use rexomp_exec::{Cmd, Detached, Runner, System};
+use rexomp_exec::Detached;
 use rexomp_gh::{DraftThread, GhCli, PrRef};
 use rexomp_git::GitCli;
 use rexomp_store::paths::StateDir;
@@ -222,14 +221,7 @@ fn open_fallback(ctx: &Ctx<'_>, config: &Config, target: &Target) -> Result<Stri
             Ok(editor.name)
         }
         Target::Pr(pr) => {
-            let opener = if cfg!(target_os = "macos") {
-                "open"
-            } else {
-                "xdg-open"
-            };
-            System
-                .run(&Cmd::new(opener, Duration::from_secs(5)).arg(format!("{}/files", pr.url())))
-                .map_err(|e| Failure::new(1, e.to_string()))?;
+            Shared::open_url(&format!("{}/files", pr.url())).map_err(|e| Failure::new(1, e))?;
             Ok("the browser".to_owned())
         }
     }
@@ -499,6 +491,7 @@ fn send_comments(
         .ok_or_else(|| Failure::new(1, format!("no rexompTab owns {}", worktree.display())))?;
     let block = owner.block.as_deref().unwrap_or_default();
     let notice = Shared::send_to_agent(
+        ctx.rex,
         ctx.dir,
         "dinoculus",
         Some(&owner.slug),
@@ -560,13 +553,9 @@ fn format_entry(comment: &DraftComment) -> String {
     };
     format!(
         "{place} `{}` {}",
-        collapse_whitespace(&comment.quote),
-        collapse_whitespace(&comment.body)
+        Shared::collapse_whitespace(&comment.quote),
+        Shared::collapse_whitespace(&comment.body)
     )
-}
-
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn canonical(path: &Path) -> PathBuf {

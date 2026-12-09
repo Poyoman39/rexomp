@@ -5,7 +5,6 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
@@ -18,7 +17,7 @@ use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
 use rexomp_domain::state::{Master, RexompTabStatus, State};
-use rexomp_exec::{Cmd, Runner, System};
+use rexomp_exec::System;
 use rexomp_memory::Kit;
 use rexomp_omp::agent::AgentCommand;
 use rexomp_omp::package::LaunchPackage;
@@ -29,13 +28,12 @@ use rexomp_rex::RexCli;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::clock::Millis;
 
+use super::shared::Shared;
 use super::update::UpdateCli;
 use rexomp_core::session::Session;
 
 /// The index part of the master's prompt is capped like the extension's re-injection (§6.3).
 const INDEX_MAX: usize = 2048;
-/// `rex new` outside Rex: a short call that returns once the session exists.
-const PANE_DEADLINE: Duration = Duration::from_secs(5);
 
 pub(super) struct Launch;
 
@@ -279,66 +277,41 @@ impl MasterCli {
         if ctx.env.rex_block.is_some() {
             return Self::master(session, ctx, resume, model);
         }
-        Self::open_session(ctx, resume, model, console)
+        let rex = RexCli::new(session.config.timeouts().rex);
+        Self::open_session(&rex, ctx, resume, model, console)
     }
 
     /// Outside Rex: a new session for the project whose pane runs `master` (or `resume`), then
     /// shown in the app.
     fn open_session(
+        rex: &RexCli,
         ctx: &Ctx<'_>,
         resume: bool,
         model: Option<&str>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
-        let mut args = vec![
-            "new".to_owned(),
-            ctx.project.clone(),
-            "-c".to_owned(),
-            ctx.root.display().to_string(),
-            "--json".to_owned(),
-            "--".to_owned(),
-            "env".to_owned(),
-        ];
-        args.extend(
+        let mut argv = vec!["env".to_owned()];
+        argv.extend(
             ctx.env
                 .forward
                 .iter()
                 .map(|(key, value)| format!("{key}={value}")),
         );
-        args.push(format!("REXOMP_STATE={}", ctx.dir.path().display()));
-        args.extend([
+        argv.push(format!("REXOMP_STATE={}", ctx.dir.path().display()));
+        argv.extend([
             ctx.env.bin.display().to_string(),
             if resume { "resume" } else { "master" }.to_owned(),
         ]);
-        args.extend(
+        argv.extend(
             model
                 .map(|m| ["--model".to_owned(), m.to_owned()])
                 .into_iter()
                 .flatten(),
         );
-        let cmd = Cmd::new("rex", PANE_DEADLINE).args(args);
-        let output = System
-            .run(&cmd)
-            .map_err(|e| Failure::new(1, e.to_string()))?;
-        if !output.success() {
-            return Err(Failure::new(
-                1,
-                format!("rex new failed: {}", output.stderr.trim()),
-            ));
-        }
-        let created: serde_json::Value = serde_json::from_str(&output.stdout)
-            .map_err(|e| Failure::new(1, format!("rex new: {e}")))?;
-        let session = created["session_id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let window = created["initial_windows"][0]["window_id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let apps = ctx.rex.apps()?;
+        let (session, window) = rex.session_new(&ctx.project, &ctx.root, &argv)?;
+        let apps = rex.apps()?;
         match apps.first() {
-            Some(app) => match ctx.rex.select(&app.client_id, &session, &window) {
+            Some(app) => match rex.select(&app.client_id, &session, &window) {
                 Ok(()) => console.out(&format!(
                     "rexomp: opened {} in a new Rex session",
                     ctx.project
@@ -389,12 +362,7 @@ impl MasterCli {
         if let Some(file) = resume {
             omp.extend(["--resume".to_owned(), file]);
         }
-        let on_open = match rexomp_config::get(session.config.tree(), &["inbox", "on_open"])
-            .map(|n| &n.value)
-        {
-            Some(rexomp_config::Value::String(mode)) => mode.clone(),
-            _ => "hold".to_owned(),
-        };
+        let on_open = session.config.inbox_on_open();
         rexomp_config::migrate::write_all(&session.config_home)
             .into_iter()
             .chain(rexomp_tui::migrate::write_all(
@@ -597,7 +565,7 @@ impl MasterCli {
     }
 
     fn label(prefix: &str, text: &str) -> String {
-        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let flat = Shared::collapse_whitespace(text);
         match flat.char_indices().nth(39) {
             Some((at, _)) => format!("{prefix}: {}…", &flat[..at]),
             None => format!("{prefix}: {flat}"),

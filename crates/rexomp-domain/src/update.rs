@@ -1,128 +1,18 @@
 //! Self-update (§20.3): the policy, pure, behind the [`Updater`] port. Only the
 //! binary wires the real updater (axoupdater and the dist install receipt).
 
-use std::cmp::Ordering;
-use std::fmt;
+pub use semver::Version;
 
 use crate::ports::PortResult;
 
 const REPO: &str = "https://github.com/Poyoman39/rexomp";
 
-/// A semver version, ordered by semver precedence (build metadata ignored).
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Version {
-    pub major: u64,
-    pub minor: u64,
-    pub patch: u64,
-    pre: Vec<Ident>,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum Ident {
-    Num(u64),
-    Alpha(String),
-}
-
-impl Version {
-    pub const fn release(major: u64, minor: u64, patch: u64) -> Version {
-        Version {
-            major,
-            minor,
-            patch,
-            pre: Vec::new(),
-        }
-    }
-
-    /// `1.2.3`, `v1.2.3`, `1.0.0-rc.1`, `1.0.0+build`; `None` otherwise.
-    pub fn parse(text: &str) -> Option<Version> {
-        let text = text.trim();
-        let text = text.strip_prefix('v').unwrap_or(text);
-        let text = text.split_once('+').map_or(text, |(version, _)| version);
-        let (core, pre) = match text.split_once('-') {
-            Some((core, pre)) => (core, Some(pre)),
-            None => (text, None),
-        };
-        let mut numbers = core.split('.').map(|n| {
-            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| n.parse().ok())
-                .flatten()
-        });
-        let (Some(Some(major)), Some(Some(minor)), Some(Some(patch)), None) = (
-            numbers.next(),
-            numbers.next(),
-            numbers.next(),
-            numbers.next(),
-        ) else {
-            return None;
-        };
-        let pre = match pre {
-            None => Vec::new(),
-            Some(pre) => pre
-                .split('.')
-                .map(|part| match part.parse() {
-                    _ if part.is_empty() => None,
-                    Ok(n) if part.bytes().all(|b| b.is_ascii_digit()) => Some(Ident::Num(n)),
-                    _ => Some(Ident::Alpha(part.to_owned())),
-                })
-                .collect::<Option<_>>()?,
-        };
-        Some(Version {
-            major,
-            minor,
-            patch,
-            pre,
-        })
-    }
-
-    pub fn is_prerelease(&self) -> bool {
-        !self.pre.is_empty()
-    }
-}
-
-impl Ord for Version {
-    fn cmp(&self, other: &Version) -> Ordering {
-        let core =
-            (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch));
-        core.then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
-            (true, true) => Ordering::Equal,
-            (true, false) => Ordering::Greater,
-            (false, true) => Ordering::Less,
-            (false, false) => {
-                for (a, b) in self.pre.iter().zip(&other.pre) {
-                    let order = match (a, b) {
-                        (Ident::Num(a), Ident::Num(b)) => a.cmp(b),
-                        (Ident::Num(_), Ident::Alpha(_)) => Ordering::Less,
-                        (Ident::Alpha(_), Ident::Num(_)) => Ordering::Greater,
-                        (Ident::Alpha(a), Ident::Alpha(b)) => a.cmp(b),
-                    };
-                    if order != Ordering::Equal {
-                        return order;
-                    }
-                }
-                self.pre.len().cmp(&other.pre.len())
-            }
-        })
-    }
-}
-
-impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Version) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl fmt::Display for Version {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
-        for (i, ident) in self.pre.iter().enumerate() {
-            f.write_str(if i == 0 { "-" } else { "." })?;
-            match ident {
-                Ident::Num(n) => write!(f, "{n}")?,
-                Ident::Alpha(s) => f.write_str(s)?,
-            }
-        }
-        Ok(())
-    }
+/// `1.2.3`, `v1.2.3`, `1.0.0-rc.1`, `1.0.0+build`; `None` otherwise.
+pub fn parse_version(text: &str) -> Option<Version> {
+    let text = text.trim();
+    let text = text.strip_prefix('v').unwrap_or(text);
+    let text = text.split_once('+').map_or(text, |(version, _)| version);
+    Version::parse(text).ok()
 }
 
 /// Which releases a running version follows.
@@ -136,10 +26,10 @@ pub enum Channel {
 
 impl Channel {
     pub fn of(running: &Version) -> Channel {
-        if running.is_prerelease() {
-            Channel::Prerelease
-        } else {
+        if running.pre.is_empty() {
             Channel::Stable
+        } else {
+            Channel::Prerelease
         }
     }
 }
@@ -274,7 +164,7 @@ impl SelfUpdate {
     /// The installer of the running version's channel: a pre-release names its own tag, since
     /// GitHub's `latest` never points at a pre-release.
     pub fn installer_url(running: &Version) -> String {
-        if running.is_prerelease() {
+        if !running.pre.is_empty() {
             format!("{REPO}/releases/download/v{running}/rexomp-installer.sh")
         } else {
             format!("{REPO}/releases/latest/download/rexomp-installer.sh")
@@ -295,7 +185,7 @@ mod tests {
     use crate::ports::PortError;
 
     fn v(text: &str) -> Version {
-        Version::parse(text).unwrap()
+        parse_version(text).unwrap()
     }
 
     #[test]
@@ -316,7 +206,7 @@ mod tests {
         assert_eq!(v("v1.0.0+build.5"), v("1.0.0"));
         assert_eq!(v("1.0.0-rc.1").to_string(), "1.0.0-rc.1");
         for bad in ["", "1.0", "1.0.0.0", "1.x.0", "1.0.0-", "1.0.0-rc..1"] {
-            assert_eq!(Version::parse(bad), None, "{bad}");
+            assert_eq!(parse_version(bad), None, "{bad}");
         }
     }
 

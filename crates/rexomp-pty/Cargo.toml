@@ -12,6 +12,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+rexomp-exec = { path = "../rexomp-exec" }
 libc.workspace = true
 rustix.workspace = true
 signal-hook.workspace = true

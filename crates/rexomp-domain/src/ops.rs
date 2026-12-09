@@ -320,43 +320,37 @@ impl Reducer {
                 else {
                     return Err(Rejection::new(format!("no rexompTab {slug}")));
                 };
-                let fields = (
-                    Some(rex_session.clone()),
-                    Some(block.clone()),
-                    Some(window.clone()),
-                    Some(tab.clone()),
-                );
-                let mut current = (
-                    rexomp_tab.rex_session.take(),
-                    rexomp_tab.block.take(),
-                    rexomp_tab.window.take(),
-                    rexomp_tab.tab.take(),
-                );
-                let effect = Self::set(&mut current, fields);
-                (
-                    rexomp_tab.rex_session,
-                    rexomp_tab.block,
-                    rexomp_tab.window,
-                    rexomp_tab.tab,
-                ) = current;
-                Ok(effect)
+                if rexomp_tab.rex_session.as_ref() == Some(rex_session)
+                    && rexomp_tab.block.as_ref() == Some(block)
+                    && rexomp_tab.window.as_ref() == Some(window)
+                    && rexomp_tab.tab.as_ref() == Some(tab)
+                {
+                    return Ok(Effect::Unchanged);
+                }
+                rexomp_tab.rex_session = Some(rex_session.clone());
+                rexomp_tab.block = Some(block.clone());
+                rexomp_tab.window = Some(window.clone());
+                rexomp_tab.tab = Some(tab.clone());
+                Ok(Effect::Changed)
             }
             Op::RexompTabRenamed { slug, kind, title } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
-                let mut current = (
-                    std::mem::take(&mut rexomp_tab.kind),
-                    std::mem::take(&mut rexomp_tab.title),
-                );
-                let effect = Self::set(&mut current, (kind.clone(), title.clone()));
-                (rexomp_tab.kind, rexomp_tab.title) = current;
-                Ok(effect)
+                if &rexomp_tab.kind == kind && &rexomp_tab.title == title {
+                    return Ok(Effect::Unchanged);
+                }
+                rexomp_tab.kind.clone_from(kind);
+                rexomp_tab.title.clone_from(title);
+                Ok(Effect::Changed)
             }
             Op::RexompTabRexTabClosed { slug, block } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
                 if rexomp_tab.block.as_ref() != Some(block) {
                     return Ok(Effect::Unchanged);
                 }
-                Ok(Self::set(&mut rexomp_tab.tab, Some("closed".to_owned())))
+                Ok(Self::set(
+                    &mut rexomp_tab.tab,
+                    Some(RexompTab::TAB_CLOSED.to_owned()),
+                ))
             }
             Op::RexompTabTranscript { slug, file } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
@@ -387,26 +381,19 @@ impl Reducer {
                 if rexomp_tab.status == RexompTabStatus::Wrapped {
                     return Ok(Effect::Unchanged);
                 }
-                let previous = rexomp_tab.wrap.take();
+                let previous = rexomp_tab.wrap.as_ref();
                 let next = WrapProgress {
                     result: previous
-                        .as_ref()
                         .filter(|wrap| wrap.committed_at.is_some())
                         .map_or(*result, |wrap| wrap.result),
-                    started_at: previous.as_ref().map_or(*at, |wrap| wrap.started_at),
-                    committed_at: Some(
-                        previous
-                            .as_ref()
-                            .and_then(|wrap| wrap.committed_at)
-                            .unwrap_or(*at),
-                    ),
+                    started_at: previous.map_or(*at, |wrap| wrap.started_at),
+                    committed_at: Some(previous.and_then(|wrap| wrap.committed_at).unwrap_or(*at)),
                     steps_done: previous
-                        .as_ref()
                         .map(|wrap| wrap.steps_done.clone())
                         .unwrap_or_default(),
                 };
-                let changed = previous.as_ref() != Some(&next)
-                    || rexomp_tab.status != RexompTabStatus::Wrapping;
+                let changed =
+                    previous != Some(&next) || rexomp_tab.status != RexompTabStatus::Wrapping;
                 rexomp_tab.wrap = Some(next);
                 rexomp_tab.status = RexompTabStatus::Wrapping;
                 Ok(if changed {
@@ -434,19 +421,17 @@ impl Reducer {
             }
             Op::RexompTabWrapped { slug, result, at } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
-                let next = (
-                    RexompTabStatus::Wrapped,
-                    Some(rexomp_tab.wrapped_at.unwrap_or(*at)),
-                    Some(result.as_str().to_owned()),
-                );
-                let mut current = (
-                    rexomp_tab.status,
-                    rexomp_tab.wrapped_at,
-                    rexomp_tab.result.take(),
-                );
-                let effect = Self::set(&mut current, next);
-                (rexomp_tab.status, rexomp_tab.wrapped_at, rexomp_tab.result) = current;
-                Ok(effect)
+                let wrapped_at = Some(rexomp_tab.wrapped_at.unwrap_or(*at));
+                if rexomp_tab.status == RexompTabStatus::Wrapped
+                    && rexomp_tab.wrapped_at == wrapped_at
+                    && rexomp_tab.result == Some(*result)
+                {
+                    return Ok(Effect::Unchanged);
+                }
+                rexomp_tab.status = RexompTabStatus::Wrapped;
+                rexomp_tab.wrapped_at = wrapped_at;
+                rexomp_tab.result = Some(*result);
+                Ok(Effect::Changed)
             }
             Op::RexompTabsPruned { wrapped_before } => {
                 let wrapped = |tab: &RexompTab| tab.status == RexompTabStatus::Wrapped;
@@ -482,10 +467,12 @@ impl Reducer {
                 let Some(pane) = state.panes.iter_mut().find(|p| &p.pane_id == pane_id) else {
                     return Ok(Effect::Unchanged);
                 };
-                let mut current = (pane.state, pane.done_at);
-                let effect = Self::set(&mut current, (*pane_state, *done_at));
-                (pane.state, pane.done_at) = current;
-                Ok(effect)
+                if pane.state == *pane_state && pane.done_at == *done_at {
+                    return Ok(Effect::Unchanged);
+                }
+                pane.state = *pane_state;
+                pane.done_at = *done_at;
+                Ok(Effect::Changed)
             }
             Op::PaneClosed { pane_id } => {
                 Ok(Self::remove(&mut state.panes, |p| &p.pane_id == pane_id))

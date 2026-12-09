@@ -97,7 +97,7 @@ impl Idle {
         Idle {
             after,
             last_input: Instant::now(),
-            input_ms: tab::now_ms(),
+            input_ms: crate::shell::now_ms(),
             stage: None,
             screen: None,
             next_frame: Instant::now(),
@@ -142,7 +142,7 @@ impl Idle {
 
     pub fn input(&mut self) -> bool {
         self.last_input = Instant::now();
-        self.input_ms = tab::now_ms();
+        self.input_ms = crate::shell::now_ms();
         if let Some(tab) = &self.tab {
             tab.raise(self.input_ms);
         }
@@ -174,7 +174,7 @@ impl Idle {
             }
             None => (
                 Scene {
-                    start_ms: tab::now_ms(),
+                    start_ms: crate::shell::now_ms(),
                     seed,
                     width: screen.area.width,
                     height: screen.area.height,
@@ -190,7 +190,7 @@ impl Idle {
 
     fn propose(&self, screen: &Buffer, (rect, area): (Rect, Rect), seed: u32) -> Scene {
         let scene = Scene {
-            start_ms: tab::now_ms(),
+            start_ms: crate::shell::now_ms(),
             seed,
             width: to_world_size(screen.area.width, rect.w / area.w),
             height: to_world_size(screen.area.height + CHROME_ROWS, rect.h / area.h),
@@ -225,7 +225,7 @@ impl Idle {
     pub fn animate(&mut self, buffer: &mut Buffer) {
         self.next_frame = Instant::now() + FRAME;
         if let (Some(stage), Some(screen)) = (self.stage.as_mut(), self.screen.as_ref()) {
-            let elapsed = tab::now_ms().saturating_sub(stage.scene.start_ms);
+            let elapsed = crate::shell::now_ms().saturating_sub(stage.scene.start_ms);
             let ticks = u64::try_from(FRAME.as_millis()).map_or(0, |frame| elapsed / frame);
             let target = u32::try_from(ticks).unwrap_or(u32::MAX);
             let (x, y) = stage.offset;

@@ -1,7 +1,6 @@
 //! The core's Unix socket (§12.7): JSON-RPC 2.0, one message per line, peers of this uid only.
 //! Every handler is short; nothing here gates a client, which can always fall back to intents.
 
-use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -11,16 +10,16 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use rexomp_domain::naming::role_from_env;
+use rexomp_domain::naming::{ROLE_CORE, ROLE_MASTER, ROLE_REXOMP_TAB, role_from_env};
 use rexomp_domain::ops::{ClientInfo, ClientKind, Op};
 use rexomp_domain::state::Master;
 use rexomp_proto::rpc::{
-    AgentReport, CoreStatus, Hello, HelloResult, INVALID_PARAMS, METHOD_NOT_FOUND, MasterRegister,
-    Message, Subscribe, Version, method,
+    AgentReport, AgentStatus, CoreStatus, Hello, HelloResult, INVALID_PARAMS, METHOD_NOT_FOUND,
+    MasterRegister, Message, Subscribe, Version, method,
 };
-use rexomp_store::clock::SystemClock;
+use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::intents::Intents;
 use rexomp_store::paths::StateDir;
 use rexomp_store::status::CoreStatus as DiskStatus;
@@ -28,8 +27,12 @@ use serde_json::{Value, json};
 
 use crate::actor::Event;
 
+/// How long a write to a subscriber may block before the subscriber is dropped.
+const SUBSCRIBER_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// A connection that asked for notifications.
 struct Subscriber {
+    connection: u64,
     topics: Vec<String>,
     master: Option<String>,
     /// The rexompTab slug a tab's extension subscribed for, to hear of its own inbox.
@@ -41,13 +44,12 @@ struct Subscriber {
 struct Inner {
     next: u64,
     subscribers: Vec<Subscriber>,
-    reports: BTreeMap<String, AgentReport>,
-    statuses: BTreeMap<String, Value>,
+    agents: AgentStatus,
 }
 
 /// What the core keeps in memory: subscribers and the agents' last reports. Disk has the rest.
 #[derive(Default)]
-pub struct Hub {
+pub(crate) struct Hub {
     inner: Mutex<Inner>,
 }
 
@@ -59,7 +61,7 @@ impl Hub {
     }
 
     /// Sends to every subscriber of `topic`; a subscriber that cannot take it is dropped.
-    pub fn broadcast(&self, topic: &str, method: &str, params: Value) {
+    pub(crate) fn broadcast(&self, topic: &str, method: &str, params: Value) {
         let line = Message::notification(method, params).line();
         self.lock().subscribers.retain_mut(|sub| {
             !sub.topics.iter().any(|t| t == topic) || sub.stream.write_all(line.as_bytes()).is_ok()
@@ -67,12 +69,12 @@ impl Hub {
     }
 
     /// Sends to the subscribers registered as `master`.
-    pub fn send_to_master(&self, master: &str, method: &str, params: Value) -> bool {
+    pub(crate) fn send_to_master(&self, master: &str, method: &str, params: Value) -> bool {
         self.send_to(|sub| sub.master.as_deref() == Some(master), method, params)
     }
 
     /// Sends to the subscribers registered for the rexompTab `slug`.
-    pub fn send_to_tab(&self, slug: &str, method: &str, params: Value) -> bool {
+    pub(crate) fn send_to_tab(&self, slug: &str, method: &str, params: Value) -> bool {
         self.send_to(|sub| sub.tab.as_deref() == Some(slug), method, params)
     }
 
@@ -92,55 +94,49 @@ impl Hub {
     }
 
     /// Masters with a live subscription.
-    pub fn masters(&self) -> Vec<String> {
+    pub(crate) fn masters(&self) -> Vec<String> {
         let mut masters: Vec<String> = self
             .lock()
             .subscribers
             .iter()
             .filter_map(|s| s.master.clone())
             .collect();
+        masters.sort_unstable();
         masters.dedup();
         masters
     }
 
-    pub fn listens(&self, topic: &str) -> bool {
-        self.lock()
-            .subscribers
-            .iter()
-            .any(|sub| sub.topics.iter().any(|t| t == topic))
-    }
-
-    pub fn subscribers(&self) -> usize {
+    pub(crate) fn subscribers(&self) -> usize {
         self.lock().subscribers.len()
     }
 
-    pub fn set_status(&self, block: &str, status: Value) {
-        self.lock().statuses.insert(block.to_owned(), status);
+    pub(crate) fn set_status(&self, block: &str, status: Value) {
+        self.lock().agents.statuses.insert(block.to_owned(), status);
     }
 
-    pub fn forget_block(&self, block: &str) {
+    pub(crate) fn forget_block(&self, block: &str) {
         let mut inner = self.lock();
-        inner.statuses.remove(block);
-        inner.reports.remove(block);
+        inner.agents.statuses.remove(block);
+        inner.agents.reports.remove(block);
     }
 }
 
 /// Block → (Rex session, window).
-pub type Locate = dyn Fn(&str) -> Option<(String, String)> + Send + Sync;
+pub(crate) type Locate = dyn Fn(&str) -> Option<(String, String)> + Send + Sync;
 
-pub struct Server {
-    pub dir: StateDir,
-    pub hub: Arc<Hub>,
-    pub events: Sender<Event>,
+pub(crate) struct Server {
+    pub(crate) dir: StateDir,
+    pub(crate) hub: Arc<Hub>,
+    pub(crate) events: Sender<Event>,
     /// A block's Rex session and window, when Rex knows it.
-    pub locate: Box<Locate>,
-    pub plugins: Arc<crate::plugins::Hosting>,
+    pub(crate) locate: Box<Locate>,
+    pub(crate) plugins: Arc<crate::plugins::Hosting>,
 }
 
 impl Server {
     /// Binds the socket (the caller is the leader, so a socket file there is stale) and serves
     /// connections on threads.
-    pub fn start(self: Arc<Self>) -> io::Result<PathBuf> {
+    pub(crate) fn start(self: Arc<Self>) -> io::Result<PathBuf> {
         let path = self.dir.socket();
         if let Some(parent) = path.parent().filter(|parent| *parent != self.dir.path()) {
             DirBuilder::new()
@@ -207,6 +203,11 @@ impl Server {
         let Ok(reader) = stream.try_clone() else {
             return;
         };
+        let connection = {
+            let mut inner = self.hub.lock();
+            inner.next += 1;
+            inner.next
+        };
         let mut writer = stream;
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else {
@@ -215,15 +216,19 @@ impl Server {
             let Ok(message) = serde_json::from_str::<Message>(&line) else {
                 continue;
             };
-            if let Some(reply) = self.handle(&message, &writer)
+            if let Some(reply) = self.handle(&message, &writer, connection)
                 && writer.write_all(reply.line().as_bytes()).is_err()
             {
                 break;
             }
         }
+        self.hub
+            .lock()
+            .subscribers
+            .retain(|sub| sub.connection != connection);
     }
 
-    fn handle(&self, message: &Message, stream: &UnixStream) -> Option<Message> {
+    fn handle(&self, message: &Message, stream: &UnixStream, connection: u64) -> Option<Message> {
         if let Some(answer) = self.plugins.handle(message) {
             return answer;
         }
@@ -257,20 +262,23 @@ impl Server {
                 let Ok(stream) = stream.try_clone() else {
                     return invalid();
                 };
-                let mut inner = self.hub.lock();
-                inner.next += 1;
-                let sub_id = inner.next;
-                inner.subscribers.push(Subscriber {
+                if stream
+                    .set_write_timeout(Some(SUBSCRIBER_WRITE_TIMEOUT))
+                    .is_err()
+                {
+                    return invalid();
+                }
+                self.hub.lock().subscribers.push(Subscriber {
+                    connection,
                     topics: subscribe.topics,
                     master: subscribe.master.clone(),
                     tab: subscribe.tab.clone(),
                     stream,
                 });
-                drop(inner);
                 if subscribe.master.is_some() || subscribe.tab.is_some() {
                     let _ = self.events.send(Event::InboxChanged);
                 }
-                reply(json!({ "subscription": sub_id }))
+                reply(Value::Null)
             }
             method::MASTER_REGISTER => {
                 let Some(register) = message.params::<MasterRegister>() else {
@@ -286,19 +294,14 @@ impl Server {
                 self.report(report);
                 reply(Value::Null)
             }
-            method::AGENT_STATUS => {
-                let inner = self.hub.lock();
-                reply(json!({ "reports": inner.reports, "statuses": inner.statuses }))
-            }
+            method::AGENT_STATUS => id.map(|id| Message::reply(id, &self.hub.lock().agents)),
             _ => id.map(|id| Message::failure(id, METHOD_NOT_FOUND, format!("no method {method}"))),
         }
     }
 
     fn status(&self) -> CoreStatus {
         let disk = DiskStatus::read(&self.dir).ok();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
+        let now = SystemClock.millis();
         CoreStatus {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             pid: std::process::id(),
@@ -317,9 +320,7 @@ impl Server {
     /// A master's extension is up: record it (an intent, like any other write) and apply now.
     fn register(&self, register: MasterRegister) {
         let session = (self.locate)(&register.block).unwrap_or_default();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
+        let now = SystemClock.millis();
         let master = Master {
             id: register.block.clone(),
             block: register.block,
@@ -341,7 +342,7 @@ impl Server {
             role: role_from_env(report.role),
             ..report
         };
-        if let (Some(slug), Some(file), Some("rexomp_tab")) =
+        if let (Some(slug), Some(file), Some(ROLE_REXOMP_TAB)) =
             (&report.slug, &report.transcript, report.role.as_deref())
         {
             self.queue(Op::RexompTabTranscript {
@@ -349,17 +350,19 @@ impl Server {
                 file: file.clone(),
             });
         }
-        if report.role.as_deref() == Some("master") && report.state.is_some() {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64);
+        if report.role.as_deref() == Some(ROLE_MASTER) && report.state.is_some() {
+            let now = SystemClock.millis();
             self.queue(Op::MasterActive {
                 id: report.block.clone(),
                 at: now,
             });
         }
         let mut inner = self.hub.lock();
-        let entry = inner.reports.entry(report.block.clone()).or_default();
+        let entry = inner
+            .agents
+            .reports
+            .entry(report.block.clone())
+            .or_default();
         entry.block.clone_from(&report.block);
         for (slot, value) in [
             (&mut entry.role, report.role),
@@ -377,11 +380,11 @@ impl Server {
         }
     }
 
-    pub fn queue(&self, op: Op) {
+    pub(crate) fn queue(&self, op: Op) {
         let client = ClientInfo {
             kind: ClientKind::Ext,
             pid: std::process::id(),
-            role: Some("core".to_owned()),
+            role: Some(ROLE_CORE.to_owned()),
             block: None,
         };
         match Intents::append(&self.dir, &SystemClock, client, op) {
@@ -394,7 +397,7 @@ impl Server {
 }
 
 /// Removes the socket on drop, so a stopped core leaves no stale file behind.
-pub struct SocketFile(pub PathBuf);
+pub(crate) struct SocketFile(pub(crate) PathBuf);
 
 impl Drop for SocketFile {
     fn drop(&mut self) {
@@ -408,6 +411,7 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
     use std::sync::mpsc;
+    use std::thread;
     use std::time::Duration;
 
     use rexomp_proto::rpc::{
@@ -496,12 +500,51 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_connection_drops_its_subscribers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("s"));
+        dir.create().unwrap();
+        let (events, _received) = mpsc::channel();
+        let hub = Arc::new(Hub::default());
+        let server = Arc::new(Server {
+            dir: dir.clone(),
+            hub: Arc::clone(&hub),
+            events,
+            locate: Box::new(|_| None),
+            plugins: crate::plugins::Hosting::new(Arc::clone(&hub), dir, None),
+        });
+        let (mut client, served) = UnixStream::pair().unwrap();
+        let serving = thread::spawn(move || server.serve(served));
+        for master in ["b", "a", "b"] {
+            let subscribe = Subscribe {
+                topics: vec![topic::STATE.to_owned()],
+                master: Some(master.to_owned()),
+                tab: None,
+            };
+            client
+                .write_all(
+                    Message::request(1, method::SUBSCRIBE, subscribe)
+                        .line()
+                        .as_bytes(),
+                )
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(&client).read_line(&mut line).unwrap();
+        }
+        assert_eq!(hub.masters(), ["a", "b"]);
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        serving.join().unwrap();
+        assert_eq!(hub.subscribers(), 0);
+    }
+
+    #[test]
     fn a_tab_subscriber_hears_only_its_own_inbox() {
         let hub = Hub::default();
         let (ours, mut reader) = UnixStream::pair().unwrap();
         let (theirs, _keep) = UnixStream::pair().unwrap();
         for (tab, stream) in [("p", ours), ("q", theirs)] {
             hub.lock().subscribers.push(Subscriber {
+                connection: 0,
                 topics: vec![topic::INBOX.to_owned()],
                 master: None,
                 tab: Some(tab.to_owned()),

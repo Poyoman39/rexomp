@@ -26,28 +26,28 @@ const BIN: &str = "rexomp";
 /// A new crate needs a row here, so no tracker crate can slip in (P6).
 const RULES: &[(&str, &[&str])] = &[
     (DOMAIN, &[]),
-    (PROTO, &[DOMAIN]),
+    (PROTO, &[]),
     (EXEC, &[]),
-    (PTY, &[DOMAIN, EXEC]),
+    (PTY, &[EXEC]),
     (REX, &[DOMAIN, EXEC]),
     (GIT, &[DOMAIN, EXEC]),
     (GH, &[DOMAIN, EXEC]),
-    (OMP, &[DOMAIN, EXEC]),
-    (STORE, &[DOMAIN, PROTO]),
-    (MEMORY, &[DOMAIN, PROTO]),
-    (CONFIG, &[DOMAIN, PROTO]),
+    (OMP, &[EXEC]),
+    (STORE, &[DOMAIN]),
+    (MEMORY, &[DOMAIN]),
+    (CONFIG, &[DOMAIN]),
     (PLUGIN, &[DOMAIN, PROTO, EXEC]),
     (
         CORE,
         &[
-            DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, PTY, REX, GIT, GH, OMP, PLUGIN, CLIENT,
+            DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, REX, GIT, GH, PLUGIN, CLIENT,
         ],
     ),
     (
         CLIENT,
-        &[STORE, MEMORY, PROTO, REX, GIT, EXEC, CONFIG, DOMAIN, PLUGIN],
+        &[DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, PTY, OMP, PLUGIN],
     ),
-    (TUI, &[CLIENT, CONFIG, DOMAIN, PROTO]),
+    (TUI, &[DOMAIN, CONFIG, EXEC]),
     (
         BIN,
         &[
@@ -59,8 +59,8 @@ const RULES: &[(&str, &[&str])] = &[
 
 /// The only external crates the pure layers may use: no IO, no async runtime.
 const PURE_EXTERNAL: &[(&str, &[&str])] = &[
-    (DOMAIN, &["serde", "thiserror"]),
-    (PROTO, &["serde", "serde_json", "thiserror"]),
+    (DOMAIN, &["semver", "serde", "thiserror"]),
+    (PROTO, &["serde", "serde_json"]),
 ];
 
 const UI_CRATES: &[&str] = &["ratatui", "crossterm", "ratatui-crossterm"];

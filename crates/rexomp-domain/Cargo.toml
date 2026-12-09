@@ -1,6 +1,6 @@
 [package]
 name = "rexomp-domain"
-description = "Pure core of rexomp: types, the Op reducer, the layout planner, spawn and wrap state machines, naming rules and view-models."
+description = "Pure core of rexomp: types, the Op reducer, the layout planner, spawn and wrap state machines, and naming rules."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+semver.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

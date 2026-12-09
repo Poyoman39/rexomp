@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use rexomp_config::Config;
 use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_exec::{Cmd, Process, Runner};
+use rexomp_omp::roles::ModelRoles;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -228,16 +229,13 @@ impl Detect {
     }
 
     fn roles(runner: &dyn Runner, deadline: Duration) -> Option<Vec<RoleState>> {
-        let cmd = Cmd::new("omp", deadline).args(["config", "get", "modelRoles", "--json"]);
-        let output = runner.run(&cmd).ok().filter(|out| out.success())?;
-        let value: Value = serde_json::from_str(&output.stdout).ok()?;
-        let roles = value.get("value")?;
+        let known = ModelRoles::known(runner, deadline)?;
         Some(
             MODEL_ROLES
                 .into_iter()
                 .map(|role| RoleState {
                     role,
-                    present: roles.get(role).is_some_and(|model| !model.is_null()),
+                    present: known.iter().any(|name| name == role),
                 })
                 .collect(),
         )

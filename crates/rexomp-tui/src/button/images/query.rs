@@ -9,7 +9,7 @@ const KITTY_OK: &str = "\x1b_Gi=31;OK";
 const CELL_REPLY: &str = "\x1b[6;";
 const TIMEOUT: Duration = Duration::from_millis(1000);
 
-pub fn get_cell() -> Option<(u16, u16)> {
+pub(crate) fn get_cell() -> Option<(u16, u16)> {
     enable_raw_mode().ok()?;
     let mut stdout = io::stdout();
     stdout.write_all(QUERY.as_bytes()).ok()?;

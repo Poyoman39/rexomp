@@ -14,4 +14,5 @@ workspace = true
 [dependencies]
 rexomp-domain = { path = "../rexomp-domain" }
 rexomp-exec = { path = "../rexomp-exec" }
+serde.workspace = true
 serde_json.workspace = true

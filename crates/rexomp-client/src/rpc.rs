@@ -2,13 +2,13 @@
 //! is down, slow or of another protocol major is treated as absent, and the caller goes on with
 //! intents and the overlay.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rexomp_proto::rpc::{
-    AgentReport, ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe,
+    AgentStatus, ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe,
     Version, method,
 };
 use rexomp_store::clock::SystemClock;
@@ -53,11 +53,6 @@ impl CoreLink {
         .find(|(_, major, version)| !CoreProcess::is_older(*major, version))
         .or_else(|| Self::hello_at(&socket, client))
         .and_then(|(link, major, _)| (major == Version::CURRENT.major).then_some(link))
-    }
-
-    pub fn connect_at(socket: &Path, client: ClientHello) -> Option<CoreLink> {
-        Self::hello_at(socket, client)
-            .and_then(|(link, major, _)| (major == Version::CURRENT.major).then_some(link))
     }
 
     fn hello_at(socket: &Path, client: ClientHello) -> Option<(CoreLink, u32, String)> {
@@ -113,25 +108,25 @@ impl CoreLink {
         }
     }
 
-    /// The next message within `timeout`: `Ok(None)` on timeout, `Err(())` once the core is gone.
-    #[allow(clippy::result_unit_err)]
-    pub fn next(&mut self, timeout: Duration) -> Result<Option<Message>, ()> {
-        self.stream
-            .set_read_timeout(Some(timeout))
-            .map_err(|_| ())?;
+    /// The next message within `timeout`: `Ok(None)` on timeout, an error once the core is gone.
+    pub fn next(&mut self, timeout: Duration) -> io::Result<Option<Message>> {
+        self.stream.set_read_timeout(Some(timeout))?;
         let mut line = String::new();
         match self.reader.read_line(&mut line) {
-            Ok(0) => Err(()),
+            Ok(0) => Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the core closed the connection",
+            )),
             Ok(_) => Ok(serde_json::from_str(&line).ok()),
             Err(error)
                 if matches!(
                     error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
                 Ok(None)
             }
-            Err(_) => Err(()),
+            Err(error) => Err(error),
         }
     }
 
@@ -179,34 +174,13 @@ impl Core {
     }
 
     /// The agents' last reports and Rex program states, by block (`agent.status`).
-    pub fn agent_status(dir: &StateDir) -> Option<serde_json::Value> {
+    pub fn agent_status(dir: &StateDir) -> Option<AgentStatus> {
         CoreLink::connect(dir, Self::hello("cli"))?.call(method::AGENT_STATUS, ())
-    }
-
-    pub fn get_agent_state(agents: &serde_json::Value, block: &str) -> &'static str {
-        let agent = agents["reports"][block]["state"]
-            .as_str()
-            .unwrap_or_default();
-        let rex = agents["statuses"][block]["record"]["state"]
-            .as_str()
-            .unwrap_or_default();
-        if agent == "waiting" || rex == "blocked" || rex == "question" {
-            "waiting"
-        } else if agent == "working" || rex == "working" {
-            "working"
-        } else {
-            "idle"
-        }
     }
 
     pub fn register_master(dir: &StateDir, register: MasterRegister) -> bool {
         CoreLink::connect(dir, Self::hello("ext"))
             .is_some_and(|mut link| link.notify(method::MASTER_REGISTER, register))
-    }
-
-    pub fn report(dir: &StateDir, report: AgentReport) -> bool {
-        CoreLink::connect(dir, Self::hello("ext"))
-            .is_some_and(|mut link| link.notify(method::AGENT_REPORT, report))
     }
 }
 

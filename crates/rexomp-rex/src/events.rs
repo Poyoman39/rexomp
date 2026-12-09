@@ -36,8 +36,17 @@ impl RexEvents {
             .args(["events", "-s", session, "--json"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
+        if let Some(stderr) = child.stderr.take() {
+            let session = session.to_owned();
+            thread::spawn(move || {
+                let last = BufReader::new(stderr).lines().map_while(Result::ok).last();
+                if let Some(last) = last {
+                    tracing::warn!("rex events -s {session}: {last}");
+                }
+            });
+        }
         let stdout = child.stdout.take();
         thread::spawn(move || {
             let Some(stdout) = stdout else {
