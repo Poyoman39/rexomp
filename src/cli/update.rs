@@ -9,8 +9,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use axoupdater::{AxoUpdater, AxoupdateError, UpdateRequest};
-use rexomp_client::lifecycle::restart::RestartCommand;
 use rexomp_client::lifecycle::agent_pane::AgentPane;
+use rexomp_client::lifecycle::restart::RestartCommand;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::updates::{self, AutoUpdate, LaunchEnv, Launched, UpdateFiles, UpdateLock};
 use rexomp_config::{Config, SetupProgress, Sources};

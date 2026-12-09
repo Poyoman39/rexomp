@@ -524,6 +524,19 @@ impl Definitions {
         if name == "run" && action.command.is_empty() {
             return Err("action run needs a command".to_owned());
         }
+        if action.quit
+            && [
+                "refresh",
+                "quit",
+                "dropdown",
+                "toggle_filter",
+                "start_filter",
+                "none",
+            ]
+            .contains(&name)
+        {
+            return Err(format!("quit = true does not apply to action {name}"));
+        }
         if name == "toggle_filter" {
             let target = action.target.as_deref().unwrap_or_default();
             if !def.panels.contains_key(target) {
