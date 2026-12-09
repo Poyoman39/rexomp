@@ -96,7 +96,7 @@ impl Session {
             gh: GhCli::new(timeouts.gh),
             rex: RexCli::new(timeouts.rex),
             home: sources.home.clone(),
-            config_home: sources.config_home.clone(),
+            config_home: sources.config_home,
             project: project.name,
             config,
             root,

@@ -6,7 +6,7 @@
 pub mod actor;
 
 /// Unix socket JSON-RPC server (§12.7).
-pub mod server;
+pub(crate) mod server;
 
 /// The project's external plugins, hosted once for every client (§16.6).
 pub mod plugins;

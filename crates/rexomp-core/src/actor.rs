@@ -67,12 +67,12 @@ pub enum Exit {
 }
 
 /// Held for the core's lifetime; the kernel releases it on death. It elects, it never guards state.
-pub struct Leader {
+pub(crate) struct Leader {
     file: File,
 }
 
 impl Leader {
-    pub fn try_acquire(dir: &StateDir) -> Result<Option<Leader>, CoreError> {
+    pub(crate) fn try_acquire(dir: &StateDir) -> Result<Option<Leader>, CoreError> {
         dir.create()?;
         let io = |source| CoreError::Io {
             what: "core.lock",
@@ -104,7 +104,7 @@ impl Drop for Leader {
     }
 }
 
-pub enum Event {
+pub(crate) enum Event {
     /// Something in `intents/` changed.
     Changed,
     /// `intents.kick` or an intent the core queued itself.
@@ -451,12 +451,11 @@ impl Loop<'_> {
             for event in std::iter::once(first).chain(inbox.try_iter()) {
                 match event {
                     Event::Stop => return Exit::Stopped,
-                    Event::Changed | Event::Kick => {}
+                    Event::Changed | Event::Kick | Event::Swept(None) => {}
                     Event::InboxChanged => inbox_dirty = true,
                     Event::TriggersChanged => triggers_dirty = true,
                     Event::Rex(event) => self.on_rex(event, state),
                     Event::Swept(Some(live)) => self.closed(state, |block| !live.contains(block)),
-                    Event::Swept(None) => {}
                 }
             }
         }

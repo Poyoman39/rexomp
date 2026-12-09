@@ -51,7 +51,7 @@ struct Poller {
     plugins: Arc<Hosting>,
 }
 
-pub struct Scheduler {
+pub(crate) struct Scheduler {
     poller: Arc<Poller>,
     triggers: Vec<Trigger>,
     due: BTreeMap<String, Instant>,
@@ -59,7 +59,7 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    pub fn new(setup: TriggerSetup, dir: StateDir, plugins: Arc<Hosting>) -> Scheduler {
+    pub(crate) fn new(setup: TriggerSetup, dir: StateDir, plugins: Arc<Hosting>) -> Scheduler {
         let poller = Arc::new(Poller {
             setup: Arc::new(setup),
             dir,
@@ -73,11 +73,11 @@ impl Scheduler {
         }
     }
 
-    pub fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         self.poller.setup.files.root()
     }
 
-    pub fn reload(&mut self) {
+    pub(crate) fn reload(&mut self) {
         self.triggers = Self::load(&self.poller.setup.files, &self.triggers);
         let triggers = &self.triggers;
         self.due
@@ -105,7 +105,7 @@ impl Scheduler {
     }
 
     /// Starts the due triggers not still running; returns the time to the next one.
-    pub fn tick(&mut self, now: Instant, session: u64) -> Option<Duration> {
+    pub(crate) fn tick(&mut self, now: Instant, session: u64) -> Option<Duration> {
         if self.triggers.is_empty() {
             return None;
         }
