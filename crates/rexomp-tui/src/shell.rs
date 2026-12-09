@@ -299,16 +299,15 @@ impl Loop {
             if self.reload.start(Instant::now()) {
                 self.load();
             }
-                dirty |= idle.sync();
-                if idle.running() {
-                    if idle.frame_due() {
-                        terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
-                    }
-                } else if idle.due() {
-                    let area = self.draw(terminal)?;
-                    idle.start(self.get_text_screen(area));
-                    dirty = false;
+            dirty |= idle.sync();
+            if idle.running() {
+                if idle.frame_due() {
+                    terminal.draw(|frame| idle.animate(frame.buffer_mut()))?;
                 }
+            } else if idle.due() {
+                let area = self.draw(terminal)?;
+                idle.start(self.get_text_screen(area));
+                dirty = false;
             }
             let saver = idle.running();
             let pending = (dirty && !saver).then(|| rx.try_recv().ok()).flatten();
@@ -342,12 +341,11 @@ impl Loop {
             };
             match msg {
                 Msg::Input(event) => {
-                        if matches!(event, Event::Resize(..)) {
-                            idle.stop();
-                        } else if idle.input() {
-                            dirty = true;
-                            continue;
-                        }
+                    if matches!(event, Event::Resize(..)) {
+                        idle.stop();
+                    } else if idle.input() {
+                        dirty = true;
+                        continue;
                     }
                     if self.input(event) {
                         return Ok(());
