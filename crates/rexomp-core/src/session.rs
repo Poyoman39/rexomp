@@ -6,8 +6,8 @@ use rexomp_client::core::CoreProcess;
 use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
-use rexomp_config::{Config, Loader, Sources, Value};
-use rexomp_domain::layout::{Layout, SubagentLayout};
+use rexomp_config::{Config, Loader, Sources};
+use rexomp_domain::layout::SubagentLayout;
 use rexomp_domain::ops::ClientInfo;
 use rexomp_gh::GhCli;
 use rexomp_git::{GitCli, GitDeadlines};
@@ -140,20 +140,8 @@ impl Session {
                 forward,
                 config_dir: self.config_home.join("rexomp"),
             },
-            subagent_pane_percent: rexomp_config::get(
-                self.config.tree(),
-                &["ui", "subagent_pane_percent"],
-            )
-            .and_then(|node| match node.value {
-                Value::Integer(percent) => u8::try_from(percent).ok(),
-                _ => None,
-            })
-            .unwrap_or(Layout::DEFAULT_AGENT_COLUMN_PERCENT),
-            subagent_layout: rexomp_config::get(self.config.tree(), &["ui", "subagent_layout"])
-                .and_then(|node| match &node.value {
-                    Value::String(name) => SubagentLayout::from_name(name),
-                    _ => None,
-                })
+            subagent_pane_percent: self.config.subagent_pane_percent(),
+            subagent_layout: SubagentLayout::from_name(&self.config.subagent_layout())
                 .unwrap_or_default(),
             plugins: &self.plugins,
             pause: std::thread::sleep,

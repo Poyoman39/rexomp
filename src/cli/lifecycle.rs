@@ -486,25 +486,15 @@ fn run_rexomp_tab(
         .omp_session_file
         .as_deref()
         .filter(|file| respawn && Path::new(file).is_file());
-    let silent = !matches!(
-        rexomp_config::get(session.config.tree(), &["rexomp_tab", "respawn_note"]).map(|n| &n.value),
-        Some(rexomp_config::Value::String(note)) if note == "message"
-    );
+    let silent = session.config.respawn_note() != "message";
     let (args, quiet_note) = start_args(&brief, resume, respawn, silent);
     omp.extend(args);
-    let work_band = !matches!(
-        rexomp_config::get(session.config.tree(), &["ui", "work_band"]).map(|n| &n.value),
-        Some(rexomp_config::Value::Boolean(false))
-    );
+    let work_band = session.config.work_band();
     if let (true, Some(block)) = (work_band, ctx.env.rex_block.as_deref()) {
         Launch::band(ctx, block, &["--view", "rexomp_tab", "--slug", slug]);
     }
     // A tab delivers its own inbox (§7.7) like a master: same `inbox.on_open`.
-    let on_open =
-        match rexomp_config::get(session.config.tree(), &["inbox", "on_open"]).map(|n| &n.value) {
-            Some(rexomp_config::Value::String(mode)) => mode.clone(),
-            _ => "hold".to_owned(),
-        };
+    let on_open = session.config.inbox_on_open();
     let mut vars = vec![
         ("REXOMP_SLUG", slug.to_owned()),
         ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),

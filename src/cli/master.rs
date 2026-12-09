@@ -362,12 +362,7 @@ impl MasterCli {
         if let Some(file) = resume {
             omp.extend(["--resume".to_owned(), file]);
         }
-        let on_open = match rexomp_config::get(session.config.tree(), &["inbox", "on_open"])
-            .map(|n| &n.value)
-        {
-            Some(rexomp_config::Value::String(mode)) => mode.clone(),
-            _ => "hold".to_owned(),
-        };
+        let on_open = session.config.inbox_on_open();
         rexomp_config::migrate::write_all(&session.config_home)
             .into_iter()
             .chain(rexomp_tui::migrate::write_all(

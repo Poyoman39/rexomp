@@ -26,7 +26,6 @@ use rexomp_tui::button::Look;
 use rexomp_tui::dashboard::Request;
 use rexomp_tui::data::SourceData;
 use rexomp_tui::shell::{self, Host};
-use rexomp_tui::theme::Theme;
 use serde_json::{Value, json};
 
 use super::cache::{Memo, Tails};
@@ -109,35 +108,12 @@ pub(super) struct TasksConfig {
 
 impl TasksConfig {
     fn from(config: &rexomp_config::Config) -> TasksConfig {
-        let at = |key: &str| {
-            rexomp_config::get(config.tree(), &["worktree", "tasks", key])
-                .map(|n| json_of(&n.value))
-        };
+        let tasks = config.worktree_tasks();
         TasksConfig {
-            zed_tasks: at("zed_tasks").and_then(|v| v.as_str().map(str::to_owned)),
-            pinned: at("pinned")
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default(),
-            list: at("list")
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default(),
+            zed_tasks: tasks["zed_tasks"].as_str().map(str::to_owned),
+            pinned: serde_json::from_value(tasks["pinned"].clone()).unwrap_or_default(),
+            list: serde_json::from_value(tasks["list"].clone()).unwrap_or_default(),
         }
-    }
-}
-
-fn json_of(value: &rexomp_config::Value) -> Value {
-    use rexomp_config::Value as V;
-    match value {
-        V::String(s) | V::Datetime(s) => Value::String(s.clone()),
-        V::Integer(n) => Value::from(*n),
-        V::Float(f) => Value::from(*f),
-        V::Boolean(b) => Value::Bool(*b),
-        V::Array(items) => Value::Array(items.iter().map(json_of).collect()),
-        V::Table(tree) => Value::Object(
-            tree.iter()
-                .map(|(k, node)| (k.clone(), json_of(&node.value)))
-                .collect(),
-        ),
     }
 }
 
@@ -531,27 +507,7 @@ impl Host for DashHost {
             return (Look::default(), None);
         };
         let loaded = loader.load(&sources, Duration::from_millis(500));
-        let tree = loaded.config.tree();
-        let style = match rexomp_config::get(tree, &["ui", "button_style"]).map(|n| &n.value) {
-            Some(rexomp_config::Value::String(style)) => Some(style.as_str()),
-            _ => None,
-        };
-        let get_bool = |key: &str| match rexomp_config::get(tree, &["ui", key]).map(|n| &n.value) {
-            Some(rexomp_config::Value::Boolean(flag)) => Some(*flag),
-            _ => None,
-        };
-        let get_string = |key: &str| match rexomp_config::get(tree, &["ui", key]).map(|n| &n.value)
-        {
-            Some(rexomp_config::Value::String(text)) => Some(text.as_str()),
-            _ => None,
-        };
-        Theme::apply_config(get_string("color_theme"), get_string("panel_colors"));
-        let (look, warning) = Look::from_config(
-            style,
-            get_bool("icons"),
-            get_string("button_compact"),
-            get_bool("button_images"),
-        );
+        let (look, warning) = crate::cli::shared::Shared::look(&loaded.config);
         // The loader drops a value its schema refuses: say so rather than silently use the default.
         let refused = loaded
             .diagnostics

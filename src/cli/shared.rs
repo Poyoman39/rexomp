@@ -5,7 +5,7 @@ use std::time::Duration;
 use rexomp_client::core::{CoreProcess, Started};
 use rexomp_client::lifecycle::Failure;
 use rexomp_client::lifecycle::message::MessageCommand;
-use rexomp_config::{Loader, Sources, Timeouts};
+use rexomp_config::{Config, Loader, Sources, Timeouts};
 use rexomp_core::session::Session;
 use rexomp_domain::inbox::MessageKind;
 use rexomp_domain::ops::{ClientInfo, ClientKind};
@@ -14,6 +14,8 @@ use rexomp_exec::{Cmd, Runner, System};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::InboxTarget;
 use rexomp_store::paths::{Project, StateDir};
+use rexomp_tui::button::Look;
+use rexomp_tui::theme::Theme;
 
 pub struct Shared;
 
@@ -48,17 +50,21 @@ impl Shared {
         match Sources::from_process(project) {
             Some(sources) => Loader::default().load(&sources, deadline).config.timeouts(),
             // No home directory, so no config files: the §12.1 values.
-            None => Timeouts {
-                rex: Duration::from_secs(3),
-                git: Duration::from_secs(5),
-                git_worktree: Duration::from_secs(60),
-                fetch_interactive: Duration::from_secs(3),
-                fetch_background: Duration::from_secs(30),
-                gh: Duration::from_secs(5),
-                omp_config: Duration::from_secs(5),
-                omp_usage: Duration::from_secs(20),
-            },
+            None => Config::defaults().timeouts(),
         }
+    }
+
+    pub fn look(config: &Config) -> (Look, Option<String>) {
+        Theme::apply_config(
+            config.color_theme().as_deref(),
+            config.panel_colors().as_deref(),
+        );
+        Look::from_config(
+            Some(&config.button_style()),
+            Some(config.icons()),
+            Some(&config.button_compact()),
+            Some(config.button_images()),
+        )
     }
 
     pub fn client() -> ClientInfo {

@@ -49,16 +49,11 @@ pub(super) fn run_band(
         .join("sources")
         .join(slug.as_deref().unwrap_or(&view));
     let ui = &session.config;
-    let idle =
-        match rexomp_config::get(ui.tree(), &["ui", "screensaver", "enabled"]).map(|n| &n.value) {
-            Some(rexomp_config::Value::Boolean(false)) => 0,
-            _ => match rexomp_config::get(ui.tree(), &["ui", "screensaver", "idle_minutes"])
-                .map(|n| &n.value)
-            {
-                Some(rexomp_config::Value::Integer(n)) => u64::try_from(*n).unwrap_or(10),
-                _ => 10,
-            },
-        };
+    let idle = if ui.screensaver_enabled() {
+        ui.screensaver_idle_minutes()
+    } else {
+        0
+    };
     shell::run(
         ShellConfig {
             view,

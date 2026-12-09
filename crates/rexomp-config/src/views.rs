@@ -257,13 +257,94 @@ impl Config {
             .map_or(serde_json::Value::Null, |node| node.value.to_json())
     }
 
+    pub fn inbox_on_open(&self) -> String {
+        self.string(&["inbox", "on_open"])
+    }
+
+    pub fn respawn_note(&self) -> String {
+        self.string(&["rexomp_tab", "respawn_note"])
+    }
+
+    pub fn work_band(&self) -> bool {
+        self.boolean(&["ui", "work_band"])
+    }
+
+    pub fn screensaver_enabled(&self) -> bool {
+        self.boolean(&["ui", "screensaver", "enabled"])
+    }
+
+    pub fn screensaver_idle_minutes(&self) -> u64 {
+        u64::try_from(self.integer(&["ui", "screensaver", "idle_minutes"])).unwrap_or_default()
+    }
+
+    pub fn worktree_tasks(&self) -> serde_json::Value {
+        get(&self.tree, &["worktree", "tasks"])
+            .map_or(serde_json::Value::Null, |node| node.value.to_json())
+    }
+
+    pub fn subagent_pane_percent(&self) -> u8 {
+        u8::try_from(self.integer(&["ui", "subagent_pane_percent"])).unwrap_or_default()
+    }
+
+    pub fn subagent_layout(&self) -> String {
+        self.string(&["ui", "subagent_layout"])
+    }
+
+    pub fn button_style(&self) -> String {
+        self.string(&["ui", "button_style"])
+    }
+
+    pub fn button_compact(&self) -> String {
+        self.string(&["ui", "button_compact"])
+    }
+
+    pub fn button_images(&self) -> bool {
+        self.boolean(&["ui", "button_images"])
+    }
+
+    pub fn icons(&self) -> bool {
+        self.boolean(&["ui", "icons"])
+    }
+
+    pub fn color_theme(&self) -> Option<String> {
+        self.optional_string(&["ui", "color_theme"])
+    }
+
+    pub fn panel_colors(&self) -> Option<String> {
+        self.optional_string(&["ui", "panel_colors"])
+    }
+
     fn string(&self, path: &[&str]) -> String {
+        self.optional_string(path).unwrap_or_default()
+    }
+
+    fn optional_string(&self, path: &[&str]) -> Option<String> {
         match get(&self.tree, path) {
             Some(Node {
                 value: Value::String(text),
                 ..
-            }) => text.clone(),
-            _ => String::new(),
+            }) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    fn boolean(&self, path: &[&str]) -> bool {
+        matches!(
+            get(&self.tree, path),
+            Some(Node {
+                value: Value::Boolean(true),
+                ..
+            })
+        )
+    }
+
+    fn integer(&self, path: &[&str]) -> i64 {
+        match get(&self.tree, path) {
+            Some(Node {
+                value: Value::Integer(number),
+                ..
+            }) => *number,
+            _ => 0,
         }
     }
 }

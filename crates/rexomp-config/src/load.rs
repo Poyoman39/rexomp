@@ -191,6 +191,12 @@ fn timed_out(sources: &Sources, deadline: Duration) -> Loaded {
     }
 }
 
+impl Config {
+    pub fn defaults() -> Config {
+        Config::new(defaults(&mut Vec::new()), None, Zed::default())
+    }
+}
+
 pub(crate) fn defaults(diagnostics: &mut Vec<Diagnostic>) -> Tree {
     let mut check = Check {
         layer: Layer::Defaults,
