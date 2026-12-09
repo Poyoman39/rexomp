@@ -5,6 +5,7 @@ use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
 use rexomp_store::inbox::{Inbox, InboxTarget};
+use rexomp_store::paths::StateDir;
 
 use super::{Console, Ctx, Failure, hash_bytes};
 
@@ -23,7 +24,14 @@ impl MessageCommand {
                 let from = id
                     .as_deref()
                     .map_or_else(|| role.to_owned(), |id| format!("{role}:{id}"));
-                Self::post(ctx, &InboxTarget::Masters, MessageKind::Report, from, text)?;
+                Self::post(
+                    ctx.dir,
+                    ctx.now(),
+                    &InboxTarget::Masters,
+                    MessageKind::Report,
+                    from,
+                    text,
+                )?;
                 console.out("reported to the master");
                 Ok(())
             }
@@ -36,7 +44,14 @@ impl MessageCommand {
                     ));
                 };
                 let target = InboxTarget::Tab(parent.to_owned());
-                Self::post(ctx, &target, MessageKind::Report, caller.slug.clone(), text)?;
+                Self::post(
+                    ctx.dir,
+                    ctx.now(),
+                    &target,
+                    MessageKind::Report,
+                    caller.slug.clone(),
+                    text,
+                )?;
                 console.out(&format!("reported to {parent}"));
                 Ok(())
             }
@@ -69,7 +84,8 @@ impl MessageCommand {
             return Err(Failure::new(1, format!("{child} is already wrapped")));
         }
         Self::post(
-            ctx,
+            ctx.dir,
+            ctx.now(),
             &InboxTarget::Tab(child.to_owned()),
             MessageKind::Tell,
             format!("parent:{}", caller.slug),
@@ -96,8 +112,9 @@ impl MessageCommand {
     }
 
     /// Into `to`, which keeps it until an agent there delivers it, even while that agent is closed.
-    fn post(
-        ctx: &Ctx<'_>,
+    pub fn post(
+        dir: &StateDir,
+        now: u64,
         to: &InboxTarget,
         kind: MessageKind,
         from: String,
@@ -107,7 +124,6 @@ impl MessageCommand {
         if text.is_empty() {
             return Err(Failure::new(1, "nothing to send: pass the text"));
         }
-        let now = ctx.now();
         let random = hash_bytes(u128::from(now), text.bytes().chain(from.bytes()));
         let message = InboxMessage {
             id: OpId::next(now, random, None).to_string(),
@@ -116,7 +132,7 @@ impl MessageCommand {
             text: text.to_owned(),
             reference: None,
         };
-        Inbox::post_to(ctx.dir, to, &message)?;
+        Inbox::post_to(dir, to, &message)?;
         Ok(())
     }
 }

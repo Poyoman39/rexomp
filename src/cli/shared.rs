@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
 use rexomp_client::lifecycle::Failure;
+use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_config::{Loader, Sources, Timeouts};
 use rexomp_core::session::Session;
-use rexomp_domain::ids::OpId;
-use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::inbox::MessageKind;
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_domain::ports::Rex;
 use rexomp_store::clock::{Millis, SystemClock};
-use rexomp_store::inbox::Inbox;
+use rexomp_store::inbox::InboxTarget;
 use rexomp_store::paths::{Project, StateDir};
 
 pub struct Shared;
@@ -117,19 +117,6 @@ impl Shared {
             .join(" ")
     }
 
-    pub fn post_to_master(dir: &StateDir, from: String, text: String) -> Result<(), String> {
-        let message = InboxMessage {
-            id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
-            kind: MessageKind::Plugin,
-            from,
-            text,
-            reference: None,
-        };
-        Inbox::post(dir, &message)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-
     pub fn send_to_agent(
         rex: &dyn Rex,
         dir: &StateDir,
@@ -146,14 +133,18 @@ impl Shared {
             }
         }
         let slug = slug.ok_or("no agent pane")?;
-        Self::post_to_master(
+        MessageCommand::post(
             dir,
+            SystemClock.millis(),
+            &InboxTarget::Masters,
+            MessageKind::Plugin,
             from.to_owned(),
-            format!(
+            &format!(
                 "The agent pane of rexompTab {slug} is gone and the user asked it to run `{text}`: \
                  respawn it with /rx-respawn {slug}, then have it run `{text}`."
             ),
-        )?;
+        )
+        .map_err(|e| e.message)?;
         Ok(Some(format!(
             "{slug}'s agent is gone: asked the master to respawn it and run {text}"
         )))

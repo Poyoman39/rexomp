@@ -16,6 +16,7 @@ use rexomp_client::health::CoreHealth;
 use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::init::InitFiles;
 use rexomp_client::lifecycle::ls::{CachedPr, PrCache};
+use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::restart::RestartCommand;
 use rexomp_client::lifecycle::{Console, Failure, TabFiles};
 use rexomp_client::pane::PaneSpec;
@@ -25,7 +26,6 @@ use rexomp_client::term::{TermDir, TermState};
 use rexomp_client::updates::{self, UpdateFiles};
 use rexomp_config::SetupProgress;
 use rexomp_config::history::Versioned;
-use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ports::{Git, PortError, PrState, Rex, WorktreeEntry};
 use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus, State};
@@ -572,36 +572,20 @@ pub(super) fn run(
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::UpgradeFailed { name, reason } => {
-            let message = InboxMessage {
-                id: OpId::next(SystemClock.millis(), fastrand::u128(..), None).to_string(),
-                kind: MessageKind::Item,
-                from: "dashboard".to_owned(),
-                text: format!("Dashboard upgrade of {name} failed: {reason}"),
-                reference: None,
-            };
-            Inbox::post(&session.dir, &message).map_err(|e| Failure::new(1, e.to_string()))?;
+            MessageCommand::post(
+                &session.dir,
+                SystemClock.millis(),
+                &InboxTarget::Masters,
+                MessageKind::Item,
+                "dashboard".to_owned(),
+                &format!("Dashboard upgrade of {name} failed: {reason}"),
+            )?;
             console.out("sent to the master");
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::DeliverInbox => {
-            let held = session.dir.path().join("inbox").join("held");
-            let mut masters = 0;
-            for master in fs::read_dir(&held)
-                .into_iter()
-                .flatten()
-                .filter_map(Result::ok)
-            {
-                let has_pings = fs::read_dir(master.path())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Result::ok)
-                    .any(|e| e.path().extension().is_some_and(|x| x == "json"));
-                if has_pings {
-                    fs::write(master.path().join(".deliver"), "")
-                        .map_err(|e| Failure::new(1, e.to_string()))?;
-                    masters += 1;
-                }
-            }
+            let masters = Inbox::request_delivery(&session.dir)
+                .map_err(|e| Failure::new(1, e.to_string()))?;
             console.out(&if masters == 0 {
                 "no held messages".to_owned()
             } else {
@@ -2026,9 +2010,8 @@ impl DashHost {
         let worktrees = self.worktree_entries();
         let agents = self.agent_status();
         let slugs: Vec<&str> = children.iter().map(|w| w.slug.as_str()).collect();
-        let mut reports = InboxTarget::Tab(slug.to_owned())
-            .root(&self.dir)
-            .map(|root| Self::last_reports(&root, &slugs))
+        let mut reports = Inbox::newest_in(&self.dir, &InboxTarget::Tab(slug.to_owned()))
+            .map(|messages| Self::last_reports(messages, &slugs))
             .unwrap_or_default();
         let items = children
             .iter()
@@ -2058,37 +2041,15 @@ impl DashHost {
 
     /// The newest `report` of each child in its parent's inbox (`new`, `claimed`, `held`, `done`),
     /// on one line: the newest messages first, until every child has one.
-    fn last_reports(root: &Path, children: &[&str]) -> HashMap<String, String> {
-        let owners = ["claimed", "held"].into_iter().flat_map(|kind| {
-            fs::read_dir(root.join(kind))
-                .into_iter()
-                .flatten()
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        });
-        let mut files: Vec<PathBuf> = [root.join("new"), root.join("done")]
-            .into_iter()
-            .chain(owners)
-            .flat_map(|dir| {
-                fs::read_dir(dir)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            })
-            .filter(|path| path.extension().is_some_and(|e| e == "json"))
-            .collect();
-        // Message ids are time-ordered.
-        files.sort_unstable_by(|a, b| b.file_name().cmp(&a.file_name()));
+    fn last_reports(
+        messages: impl Iterator<Item = InboxMessage>,
+        children: &[&str],
+    ) -> HashMap<String, String> {
         let mut reports = HashMap::new();
-        for path in files.iter().take(Self::REPORT_SCAN) {
+        for message in messages.take(Self::REPORT_SCAN) {
             if reports.len() == children.len() {
                 break;
             }
-            let Some(message) = fs::read_to_string(path)
-                .ok()
-                .and_then(|text| serde_json::from_str::<InboxMessage>(&text).ok())
-            else {
-                continue;
-            };
             if message.kind == MessageKind::Report && children.contains(&message.from.as_str()) {
                 reports.entry(message.from).or_insert_with(|| {
                     message
@@ -2100,24 +2061,6 @@ impl DashHost {
             }
         }
         reports
-    }
-
-    /// Pings a master holds for its next message (`inbox/held/<block>/`, `inbox.on_open`).
-    fn held(dir: &StateDir) -> Vec<PathBuf> {
-        let held = dir.path().join("inbox").join("held");
-        fs::read_dir(held)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .flat_map(|master| {
-                fs::read_dir(master.path())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Result::ok)
-            })
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|e| e == "json"))
-            .collect()
     }
 
     /// Monday 00:00 local, in Unix milliseconds.
@@ -2943,13 +2886,10 @@ impl Host for DashHost {
             }
             "memory.index" | "memory.open_questions" | "memory.recent" => self.memory(id),
             "inbox.pending" => {
-                let items = Inbox::pending(&self.dir)
+                let items = Inbox::read_pending(&self.dir)
                     .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .filter_map(|id| {
-                        fs::read_to_string(self.dir.inbox_new().join(format!("{id}.json"))).ok()
-                    })
-                    .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
+                    .iter()
+                    .filter_map(|message| serde_json::to_value(message).ok())
                     .collect();
                 Ok(Self::records(items))
             }
@@ -2962,7 +2902,7 @@ impl Host for DashHost {
                     .map(|latest| latest.to_string());
                 let fields = json!({
                     "online": health.live.is_some(), "pending": health.pending, "banner": health.banner(),
-                    "held": Self::held(&self.dir).len(),
+                    "held": Inbox::held_count(&self.dir).unwrap_or(0),
                     "version": updates::VERSION, "latest": latest,
                     "restart_waiting": RestartCommand::get_waiting(&self.dir),
                 });
@@ -3144,11 +3084,15 @@ impl Host for DashHost {
                 }
             }
             Request::SendToMaster(text) => {
-                Shared::post_to_master(
+                MessageCommand::post(
                     &self.dir,
+                    SystemClock.millis(),
+                    &InboxTarget::Masters,
+                    MessageKind::Plugin,
                     format!("dashboard:{}", self.view),
-                    text.clone(),
-                )?;
+                    text,
+                )
+                .map_err(|e| e.message)?;
                 Ok(Some("sent to the master".to_owned()))
             }
             Request::SendToAgent { block, text } => Shared::send_to_agent(
@@ -3814,7 +3758,9 @@ mod tests {
     #[test]
     fn a_child_s_last_report_is_its_newest_one_in_any_inbox_folder() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
+        let dir = rexomp_store::paths::StateDir::new(tmp.path().join("state"));
+        let target = rexomp_store::inbox::InboxTarget::Tab("parent".to_owned());
+        let root = target.root(&dir).unwrap();
         let post = |dir: &str, id: &str, kind: &str, from: &str, text: &str| {
             let dir = root.join(dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -3826,7 +3772,8 @@ mod tests {
         post("held/block-1", "01C", "report", "c1", "PR #8 merged");
         post("new", "01D", "wrap", "c1", "wrapped");
         post("new", "01E", "report", "other", "not a child");
-        let reports = DashHost::last_reports(root, &["c1", "c2", "c3"]);
+        let messages = rexomp_store::inbox::Inbox::newest_in(&dir, &target).unwrap();
+        let reports = DashHost::last_reports(messages, &["c1", "c2", "c3"]);
         assert_eq!(reports.len(), 2);
         assert_eq!(reports["c1"], "PR #8 merged");
         assert_eq!(reports["c2"], "blocked on the API");
