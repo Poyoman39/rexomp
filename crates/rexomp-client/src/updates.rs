@@ -6,14 +6,16 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use rexomp_domain::update::{LaunchDecision, LaunchInput, SelfUpdate, Skip, Updater, Version};
+use rexomp_domain::update::{
+    LaunchDecision, LaunchInput, SelfUpdate, Skip, Updater, Version, parse_version,
+};
 use rexomp_store::atomic::Atomic;
 
 /// The version of this build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn running() -> Version {
-    Version::parse(VERSION).unwrap_or(Version::release(0, 0, 0))
+    parse_version(VERSION).unwrap_or(Version::new(0, 0, 0))
 }
 
 /// `$XDG_STATE_HOME/rexomp/` (else `~/.local/state/rexomp/`): `updates/` is ours, the rest of the
@@ -76,7 +78,7 @@ impl UpdateFiles {
     }
 
     pub fn latest(&self) -> Option<Version> {
-        Version::parse(&self.read("latest")?)
+        parse_version(&self.read("latest")?)
     }
 
     pub fn write_latest(&self, version: &Version) -> io::Result<()> {
@@ -326,7 +328,7 @@ mod tests {
             panic!("{first:?}")
         };
         assert!(line.contains("/opt/rx"));
-        if running().is_prerelease() {
+        if !running().pre.is_empty() {
             assert!(line.contains(&format!("/download/v{VERSION}/")));
         }
         let second = AutoUpdate::at_launch(&files, &mut other, ENV, NOW, &mut start);

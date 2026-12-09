@@ -2635,6 +2635,7 @@ name = "rexomp-domain"
 version = "1.32.0"
 dependencies = [
  "proptest",
+ "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

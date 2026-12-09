@@ -59,7 +59,7 @@ const RULES: &[(&str, &[&str])] = &[
 
 /// The only external crates the pure layers may use: no IO, no async runtime.
 const PURE_EXTERNAL: &[(&str, &[&str])] = &[
-    (DOMAIN, &["serde", "thiserror"]),
+    (DOMAIN, &["semver", "serde", "thiserror"]),
     (PROTO, &["serde", "serde_json"]),
 ];
 

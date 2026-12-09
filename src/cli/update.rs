@@ -14,7 +14,9 @@ use rexomp_client::lifecycle::{Console, Failure};
 use rexomp_client::updates::{self, AutoUpdate, LaunchEnv, Launched, UpdateFiles, UpdateLock};
 use rexomp_config::{Config, SetupProgress, Sources};
 use rexomp_domain::ports::{PortError, PortResult};
-use rexomp_domain::update::{Channel, Outcome, Receipt, SelfUpdate, Updater, Version};
+use rexomp_domain::update::{
+    Channel, Outcome, Receipt, SelfUpdate, Updater, Version, parse_version,
+};
 use rexomp_exec::Detached;
 use rexomp_tui::onboarding::{self, Feature};
 
@@ -103,7 +105,7 @@ impl Updater for Axo {
             Channel::Prerelease => UpdateRequest::LatestMaybePrerelease,
         });
         let found = Self::block_on(self.inner.query_new_version())?.map_err(Self::fail)?;
-        Ok(found.and_then(|version| Version::parse(&version.to_string())))
+        Ok(found.and_then(|version| parse_version(&version.to_string())))
     }
 
     fn install(&mut self, version: &Version) -> PortResult<()> {
