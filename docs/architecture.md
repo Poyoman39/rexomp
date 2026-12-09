@@ -2140,7 +2140,7 @@ shape = "records"                             # records | meters | text | lines 
 | `plugin:<name>/<action>` | invoke a plugin action (§16.3) |
 | `edit_dashboard` | open the dashboard agent (`/rx-dashboard`) in its own tab (§18.6) |
 | `dropdown` | opens a filterable list over the button's `source` (only `plugin:zed/tasks` for now); Enter or a click runs the selected item's `run` line in a service pane |
-| `toggle_filter` | turns the `filter` of the `target` panel off or back on, in the dashboard only (not saved); the target may be a section of the panel holding the button |
+| `toggle_filter` | turns the `filter` of the `target` panel off or back on, in the dashboard only (not saved); the target may be a section of the panel holding the button or key. Each section of a `sections` panel that has a `filter` also shows an eye icon in its heading that does the same: crossed while the filter applies, open while it is off |
 | `start_filter` | starts typing the `/` filter, as the `/` key does, keeping the text already typed; on a section, the button shows compact in its heading, and while the filter is typed or not empty it becomes a fixed-width field showing the text (with a cursor while typing); Esc clears the filter and brings the button back |
 
 ### 18.4 Sources
