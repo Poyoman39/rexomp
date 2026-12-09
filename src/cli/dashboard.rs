@@ -246,10 +246,10 @@ pub(super) fn run(
                     view,
                     panels,
                     project: session.project.clone(),
-                    files: Self_::with_fragments(session, files.live()),
+                    files: with_fragments(session, files.live()),
                     staged: staging.then(|| shell::Staged {
                         dir: files.staging_dir(),
-                        files: Self_::with_fragments(session, files.staged()),
+                        files: with_fragments(session, files.staged()),
                     }),
                     // The whole config dir: definitions, source scripts and config.toml
                     // (`ui.button_style` applies live); and the plugins' panel fragments.
@@ -280,9 +280,9 @@ pub(super) fn run(
             };
             let host = host(&view, slug);
             host.write_fragments();
-            let def = Definitions::layers(&Self_::with_fragments(session, paths))
+            let def = Definitions::layers(&with_fragments(session, paths))
                 .and_then(|layers| Definitions::load(&layers))
-                .map_err(|errors| Self_::errors(&errors))?;
+                .map_err(|errors| to_failure(&errors))?;
             let text = shell::render_text(def, &view, &session.project, &host, width, height);
             print!("{text}");
             Ok(ExitCode::SUCCESS)
@@ -312,7 +312,7 @@ pub(super) fn run(
             const MASTER: [(u16, u16); 3] = [(80, 24), (130, 24), (200, 24)];
             const TAB: [(u16, u16); 2] = [(80, 30), (120, 30)];
             let host = host("master", None);
-            let slug = Self_::default_slug(session);
+            let slug = default_slug(session);
             let tab = slug.map(|slug| {
                 let host = DashHost::new(session, ctx, "rexomp_tab", Some(slug.clone()));
                 (slug, host)
@@ -353,7 +353,7 @@ pub(super) fn run(
                     Ok(data) => console.out(&format!(
                         "  source {id}: ok, {} items{}",
                         data.items.len(),
-                        Self_::sample(data)
+                        sample(data)
                     )),
                     Err(error) => {
                         failed = true;
@@ -486,11 +486,11 @@ pub(super) fn run(
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Schema => {
-            console.out(&Self_::schema());
+            console.out(&schema());
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Sources => {
-            console.out(&Self_::sources(session, &files));
+            console.out(&sources(session, &files));
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Edit { model, stdin, text } => {
@@ -552,7 +552,7 @@ pub(super) fn run(
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Templates { name: Some(name) } => {
-            print!("{}", Self_::get_template(&name)?.toml);
+            print!("{}", get_template(&name)?.toml);
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Preview {
@@ -561,9 +561,9 @@ pub(super) fn run(
             height,
         } => {
             use std::io::IsTerminal;
-            let buf = Self_::get_template(&name)?
+            let buf = get_template(&name)?
                 .render_preview(width, height, shell::now_ms())
-                .map_err(|errors| Self_::errors(&errors))?;
+                .map_err(|errors| to_failure(&errors))?;
             let text = if std::io::stdout().is_terminal() {
                 rexomp_tui::text::ansi(&buf)
             } else {
@@ -616,7 +616,7 @@ fn apply_staged(
     let staged = files.staged();
     let def = Definitions::layers(&staged)
         .and_then(|layers| Definitions::load(&layers))
-        .map_err(|errors| Self_::errors(&errors))?;
+        .map_err(|errors| to_failure(&errors))?;
     let host = DashHost::new(session, ctx, "master", None);
     let failure = def.sources.iter().find_map(|(id, source)| {
         CommandRunner::run(source, &host)
@@ -728,7 +728,7 @@ pub(super) fn get_installed(session: &Session) -> Vec<String> {
 }
 
 fn get_effective(session: &Session) -> Option<def::Definition> {
-    Definitions::layers(&Self_::with_fragments(session, Files::new(session).live()))
+    Definitions::layers(&with_fragments(session, Files::new(session).live()))
         .and_then(|layers| Definitions::load(&layers))
         .ok()
 }
@@ -913,72 +913,68 @@ pub(super) fn get_upgrade_request(session: &Session) -> Option<UpgradeRequest> {
     })
 }
 
-/// Helpers that format for the agent and the CLI.
-struct Self_;
+/// The plugins' panel fragments go below the user's files (§18.2).
+fn with_fragments(session: &Session, files: Vec<PathBuf>) -> Vec<PathBuf> {
+    ClientPlugins::catalog(&session.config_home.join("rexomp"))
+        .entries
+        .iter()
+        .map(|entry| DashHost::fragment(&session.dir, &entry.name))
+        .chain(files)
+        .collect()
+}
 
-impl Self_ {
-    /// The plugins' panel fragments go below the user's files (§18.2).
-    fn with_fragments(session: &Session, files: Vec<PathBuf>) -> Vec<PathBuf> {
-        ClientPlugins::catalog(&session.config_home.join("rexomp"))
-            .entries
-            .iter()
-            .map(|entry| DashHost::fragment(&session.dir, &entry.name))
-            .chain(files)
-            .collect()
-    }
-
-    /// The rexompTab a Work pane view is about: the asking one, else the newest live one.
-    fn default_slug(session: &Session) -> Option<String> {
-        std::env::var("REXOMP_SLUG").ok().or_else(|| {
-            Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
-                o.state
-                    .rexomp_tabs
-                    .iter()
-                    .filter(|w| w.status != RexompTabStatus::Wrapped)
-                    .max_by_key(|w| w.created_at)
-                    .map(|w| w.slug.clone())
-            })
+/// The rexompTab a Work pane view is about: the asking one, else the newest live one.
+fn default_slug(session: &Session) -> Option<String> {
+    std::env::var("REXOMP_SLUG").ok().or_else(|| {
+        Overlay::read(&session.dir, &Kit).ok().and_then(|o| {
+            o.state
+                .rexomp_tabs
+                .iter()
+                .filter(|w| w.status != RexompTabStatus::Wrapped)
+                .max_by_key(|w| w.created_at)
+                .map(|w| w.slug.clone())
         })
-    }
+    })
+}
 
-    fn errors(errors: &[def::DefError]) -> Failure {
+fn to_failure(errors: &[def::DefError]) -> Failure {
+    Failure::new(
+        1,
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+fn get_template(name: &str) -> Result<&'static templates::PanelTemplate, Failure> {
+    templates::get_template(name).ok_or_else(|| {
         Failure::new(
             1,
-            errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n"),
+            format!(
+                "no template {name} (one of {})",
+                templates::TEMPLATES
+                    .iter()
+                    .map(|template| template.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         )
-    }
+    })
+}
 
-    fn get_template(name: &str) -> Result<&'static templates::PanelTemplate, Failure> {
-        templates::get_template(name).ok_or_else(|| {
-            Failure::new(
-                1,
-                format!(
-                    "no template {name} (one of {})",
-                    templates::TEMPLATES
-                        .iter()
-                        .map(|template| template.name)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
-        })
-    }
+fn sample(data: &SourceData) -> String {
+    data.items
+        .first()
+        .map(|row| format!(", first: {}", Value::Object(row.clone())))
+        .unwrap_or_default()
+}
 
-    fn sample(data: &SourceData) -> String {
-        data.items
-            .first()
-            .map(|row| format!(", first: {}", Value::Object(row.clone())))
-            .unwrap_or_default()
-    }
-
-    /// The catalog the dashboard agent works from (§18.6).
-    fn schema() -> String {
-        format!(
-            "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
+/// The catalog the dashboard agent works from (§18.6).
+fn schema() -> String {
+    format!(
+        "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
 dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
 source; a view's `layouts` replace the default's whole, and so do `panes` (`layouts` without `panes` drop the default's `panes`), and every other array; \
 \"...\" in an array stands for the default's array at that key, in place (`buttons = [\"...\", {{ key = \"t\", … }}]` adds a button after the inherited ones; an added key an inherited button uses is an error). Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
@@ -1018,81 +1014,75 @@ quit; confirm = \"question\". `when` may hold templates: \"{{source:git.commits/
 env = [allowed vars], shape = records|meters|text|lines. The command prints JSON: {{\"items\": [..], \"meta\": {{..}}}}, a bare array, \
 or {{\"text\": \"..\"}}; it gets REXOMP_PROJECT, REXOMP_ROOT_PATH and REXOMP_STATE. Exit ≠ 0 or bad JSON → the panel keeps its last \
 data, marked stale.\n\nBuilt-in sources: {builtins}.",
-            widgets = def::WIDGETS.join(", "),
-            formats = rexomp_tui::format::Format::NAMES.join(", "),
-            styles = rexomp_tui::theme::Theme::TOKENS.join(", "),
-            actions = def::ACTIONS.join(", "),
-            builtins = BUILTINS
-                .iter()
-                .map(|b| format!("builtin:{b}"))
-                .collect::<Vec<_>>()
-                .join(", "),
-        )
-    }
-
-    fn sources(session: &Session, files: &Files) -> String {
-        let cache = session.dir.path().join("cache").join("sources");
-        let def = Definitions::layers(&files.live())
-            .and_then(|layers| Definitions::load(&layers))
-            .ok();
-        let ids: Vec<String> = BUILTINS
+        widgets = def::WIDGETS.join(", "),
+        formats = rexomp_tui::format::Format::NAMES.join(", "),
+        styles = rexomp_tui::theme::Theme::TOKENS.join(", "),
+        actions = def::ACTIONS.join(", "),
+        builtins = BUILTINS
             .iter()
             .map(|b| format!("builtin:{b}"))
-            .chain(
-                def.iter()
-                    .flat_map(|d| d.sources.keys().map(|k| format!("command:{k}"))),
-            )
-            .collect();
-        let mut out = String::new();
-        for id in ids {
-            let sample = ["master", "rexomp_tab"]
-                .iter()
-                .find_map(|view| {
-                    fs::read_to_string(
-                        cache
-                            .join(view)
-                            .join(format!("{}.json", id.replace([':', '/'], "_"))),
-                    )
-                    .ok()
-                })
-                .and_then(|text| serde_json::from_str::<SourceData>(&text).ok())
-                .map(|data| {
-                    let meta = if data.meta.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" meta {}", Value::Object(data.meta.clone()))
-                    };
-                    format!("{}{}", Self::sample(&data).trim_start_matches(", "), meta)
-                })
-                .unwrap_or_else(|| "(no cached sample yet)".to_owned());
-            out.push_str(&format!("{id}: {}\n", rexomp_tui::text::cut(&sample, 400)));
-        }
-        out
-    }
-
-    /// The prompt's appendix for the dashboard agent: catalog, sources and current files.
-    fn agent_context(session: &Session) -> String {
-        let files = Files::new(session);
-        let mut out = format!(
-            "\n## Schema\n\n{}\n\n## Sources (one cached sample each)\n\n{}\n## Staged files (edit these)\n",
-            Self::schema(),
-            Self::sources(session, &files)
-        );
-        for path in files.staged() {
-            let text =
-                fs::read_to_string(&path).unwrap_or_else(|_| "(does not exist yet)".to_owned());
-            out.push_str(&format!("\n### {}\n```toml\n{text}\n```\n", path.display()));
-        }
-        out.push_str(&format!(
-            "\n## Built-in default (read only; override by id)\n```toml\n{}\n```\n",
-            def::DEFAULT
-        ));
-        out
-    }
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
 }
 
+fn sources(session: &Session, files: &Files) -> String {
+    let cache = session.dir.path().join("cache").join("sources");
+    let def = Definitions::layers(&files.live())
+        .and_then(|layers| Definitions::load(&layers))
+        .ok();
+    let ids: Vec<String> = BUILTINS
+        .iter()
+        .map(|b| format!("builtin:{b}"))
+        .chain(
+            def.iter()
+                .flat_map(|d| d.sources.keys().map(|k| format!("command:{k}"))),
+        )
+        .collect();
+    let mut out = String::new();
+    for id in ids {
+        let sample = ["master", "rexomp_tab"]
+            .iter()
+            .find_map(|view| {
+                fs::read_to_string(
+                    cache
+                        .join(view)
+                        .join(format!("{}.json", id.replace([':', '/'], "_"))),
+                )
+                .ok()
+            })
+            .and_then(|text| serde_json::from_str::<SourceData>(&text).ok())
+            .map(|data| {
+                let meta = if data.meta.is_empty() {
+                    String::new()
+                } else {
+                    format!(" meta {}", Value::Object(data.meta.clone()))
+                };
+                format!("{}{}", sample(&data).trim_start_matches(", "), meta)
+            })
+            .unwrap_or_else(|| "(no cached sample yet)".to_owned());
+        out.push_str(&format!("{id}: {}\n", rexomp_tui::text::cut(&sample, 400)));
+    }
+    out
+}
+
+/// The prompt's appendix for the dashboard agent: catalog, sources and current files.
 pub(super) fn agent_context(session: &Session) -> String {
-    Self_::agent_context(session)
+    let files = Files::new(session);
+    let mut out = format!(
+        "\n## Schema\n\n{}\n\n## Sources (one cached sample each)\n\n{}\n## Staged files (edit these)\n",
+        schema(),
+        sources(session, &files)
+    );
+    for path in files.staged() {
+        let text = fs::read_to_string(&path).unwrap_or_else(|_| "(does not exist yet)".to_owned());
+        out.push_str(&format!("\n### {}\n```toml\n{text}\n```\n", path.display()));
+    }
+    out.push_str(&format!(
+        "\n## Built-in default (read only; override by id)\n```toml\n{}\n```\n",
+        def::DEFAULT
+    ));
+    out
 }
 
 /// What `rexomp_tabs.active` shows of a rexompTab's agent.
@@ -3294,10 +3284,7 @@ fn open_panes(
         .block_size(&block)
         .map_or((80, 24), |size| (size.columns, size.rows));
     let host = DashHost::new(session, ctx, "master", None);
-    let (def, _) = shell::load(
-        &Self_::with_fragments(session, files.live()),
-        &host.plugins(),
-    );
+    let (def, _) = shell::load(&with_fragments(session, files.live()), &host.plugins());
     let cache = session
         .dir
         .path()
@@ -3356,7 +3343,7 @@ fn show(
     let mut args = vec!["--view".to_owned(), view.to_owned(), "--staging".to_owned()];
     let label = if view == "rexomp_tab" {
         let slug = slug
-            .or_else(|| Self_::default_slug(session))
+            .or_else(|| default_slug(session))
             .ok_or_else(|| Failure::new(1, "no rexompTab to show: pass --slug"))?;
         let label = format!("Preview: Work pane of {slug}");
         args.extend(["--slug".to_owned(), slug]);
