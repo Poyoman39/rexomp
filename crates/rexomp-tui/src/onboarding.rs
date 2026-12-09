@@ -18,6 +18,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use semver::Version;
 
+use crate::button::images::Images;
 use crate::button::{self, ButtonStyle, Face, Look, State};
 use crate::dashboard::Dashboard;
 use crate::shell::{drain_events, now_ms, show_pointer};
@@ -120,12 +121,17 @@ pub fn run(input: OnboardingInput, host: &mut dyn OnboardingHost) -> io::Result<
         host.finish();
         return Ok(Outcome::Finished);
     }
+    wizard.images = wizard.look.images.then(Images::detect).flatten();
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     terminal.hide_cursor()?;
     let result = wizard.run(&mut terminal, host);
+    if let Some(images) = wizard.images.as_mut() {
+        images.clear();
+        let _ = images.flush();
+    }
     Theme::set_preset(wizard.saved_preset);
     let _ = show_pointer(false);
     let _ = execute!(
@@ -332,6 +338,7 @@ struct Wizard {
     pointer: Option<(u16, u16)>,
     pointing: bool,
     look: Look,
+    images: Option<Images>,
     button_areas: Vec<(Rect, Action)>,
     advanced: bool,
     current: String,
@@ -491,6 +498,7 @@ impl Wizard {
             pointer: None,
             pointing: false,
             look: input.look,
+            images: None,
             button_areas: Vec::new(),
             advanced: false,
             mode: get_mode(input.seen, &input.current),
@@ -752,6 +760,7 @@ impl Wizard {
             KeyCode::Char(' ') | KeyCode::Enter if self.cursor < STYLE_ROW => {
                 self.preset = self.cursor;
                 Theme::set_preset(self.preset);
+                self.clear_images();
                 None
             }
             KeyCode::Char(' ') | KeyCode::Enter if self.cursor < CONTINUE_ROW => {
@@ -759,10 +768,24 @@ impl Wizard {
                     style: ButtonStyle::ALL[self.cursor - STYLE_ROW],
                     ..self.look
                 };
+                self.clear_images();
                 None
             }
             KeyCode::Enter => self.save_theme(host),
             _ => None,
+        }
+    }
+
+    fn clear_images(&mut self) {
+        if let Some(images) = self.images.as_mut() {
+            images.clear();
+        }
+    }
+
+    fn get_look(&self) -> Look {
+        Look {
+            images: self.look.images && self.images.is_some(),
+            ..self.look
         }
     }
 
@@ -831,7 +854,10 @@ impl Wizard {
             if let Some(outcome) = closing.filter(|_| self.applying.is_none()) {
                 return Ok(outcome);
             }
-            terminal.draw(|frame| self.render(frame.area(), frame.buffer_mut(), now_ms()))?;
+            terminal.try_draw(|frame| {
+                self.render(frame.area(), frame.buffer_mut(), now_ms());
+                self.images.as_mut().map_or(Ok(()), Images::flush)
+            })?;
             if let Some(over) = self.track_pointer() {
                 let _ = show_pointer(over);
             }
@@ -1092,7 +1118,14 @@ impl Wizard {
             selected,
             ..State::default()
         };
-        button::draw(buf, rect, &face, self.look, state);
+        button::paint(
+            buf,
+            rect,
+            &face,
+            self.get_look(),
+            state,
+            self.images.as_mut(),
+        );
         self.button_areas.push((rect, action));
         rect.right() + 1
     }
@@ -1375,7 +1408,9 @@ impl Wizard {
             Some(Ok(dashboard)) => {
                 dashboard.hover = pointer;
                 dashboard.look = look;
+                dashboard.images = self.images.take();
                 dashboard.render(area, buf, now);
+                self.images = dashboard.images.take();
             }
             Some(Err(message)) => Line {
                 spans: vec![(format!("preview failed: {message}"), Theme::get("error"))],

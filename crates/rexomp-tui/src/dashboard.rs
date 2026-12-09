@@ -15,6 +15,7 @@ use rexomp_domain::expr::{Expr, Scope, Value as ExprValue};
 use serde_json::{Map, Value};
 use unicode_width::UnicodeWidthChar;
 
+use crate::button::images::Images;
 use crate::button::{self, Compact, Face, Look, State};
 use crate::data::{Record, SourceData, lookup_record};
 use crate::def::{
@@ -275,6 +276,7 @@ pub struct Dashboard {
     /// Expression texts parsed once: layout rules, filters, `when` and `enabled`.
     exprs: RefCell<HashMap<String, Option<Arc<Expr>>>>,
     filters_off: HashSet<String>,
+    pub images: Option<Images>,
 }
 
 impl Dashboard {
@@ -312,6 +314,14 @@ impl Dashboard {
             menus: Vec::new(),
             exprs: RefCell::default(),
             filters_off: HashSet::new(),
+            images: None,
+        }
+    }
+
+    fn get_look(&self) -> Look {
+        Look {
+            images: self.look.images && self.images.is_some(),
+            ..self.look
         }
     }
 
@@ -633,7 +643,14 @@ impl Dashboard {
             self.draw_panel(built, *rect, buf, &mut number, &mut lettered, now);
         }
         if let Some(confirm) = &self.confirm {
-            self.choices = Self::draw_confirm(&confirm.question, self.look, self.hover, area, buf);
+            self.choices = Self::draw_confirm(
+                &confirm.question,
+                self.get_look(),
+                self.hover,
+                area,
+                buf,
+                self.images.as_mut(),
+            );
         } else if let Some(dropdown) = self.dropdown.as_mut() {
             let data = self.data.get(dropdown.source());
             dropdown.draw(data, area, self.look.icons, buf);
@@ -1202,7 +1219,7 @@ impl Dashboard {
             }
             _ => false,
         };
-        let look = button::settle(self.look, width, &faces);
+        let look = button::settle(self.get_look(), width, &faces);
         let button_height =
             button::get_bar_height(width, look, &faces).saturating_sub(u16::from(flush));
         let max = match &panel.height.max {
@@ -2229,7 +2246,7 @@ impl Dashboard {
             line.spans.extend(row.line.spans.iter().cloned());
             let compact = Look {
                 compact: Compact::Always,
-                ..self.look
+                ..self.get_look()
             };
             let icons: Vec<(String, Style, &BuiltIcon)> = row
                 .icons
@@ -2279,16 +2296,24 @@ impl Dashboard {
                     .map(|(glyph, style, _)| (glyph.clone(), *style)),
             );
             line.draw(buf, x, y, w, Style::default());
+            let covered = self.covered();
             icon_areas
                 .iter()
                 .filter(|(_, icon)| !icon.label.is_empty())
                 .for_each(|(area, icon)| {
                     let state = State {
-                        hover: !self.covered() && covers(*area, self.hover),
+                        hover: !covered && covers(*area, self.hover),
                         pressed: covers(*area, self.pressed),
                         ..State::default()
                     };
-                    button::draw(buf, *area, &icon.face(), compact, state);
+                    button::paint(
+                        buf,
+                        *area,
+                        &icon.face(),
+                        compact,
+                        state,
+                        self.images.as_mut(),
+                    );
                 });
             let hovered_icon = icon_areas
                 .iter()
@@ -2388,7 +2413,7 @@ impl Dashboard {
                     pressed: b.enabled && inside(rect, self.pressed),
                     disabled: !b.enabled,
                 };
-                button::draw(buf, rect, face, built.look, state);
+                button::paint(buf, rect, face, built.look, state, self.images.as_mut());
                 if !b.enabled {
                     self.inert.push(b.key.clone());
                 }
@@ -2525,6 +2550,7 @@ impl Dashboard {
         hover: Option<(u16, u16)>,
         area: Rect,
         buf: &mut Buffer,
+        mut images: Option<&mut Images>,
     ) -> [Rect; 2] {
         let [column] = Layout::horizontal([Constraint::Percentage(80)])
             .flex(Flex::Center)
@@ -2596,7 +2622,7 @@ impl Dashboard {
                 ..State::default()
             };
             if !rect.is_empty() {
-                button::draw(buf, rect, &faces[index], look, state);
+                button::paint(buf, rect, &faces[index], look, state, images.as_deref_mut());
             }
             rect
         })

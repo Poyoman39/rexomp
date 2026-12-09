@@ -17,11 +17,14 @@ default = ["screensaver"]
 screensaver = []
 
 [dependencies]
+base64.workspace = true
 jiff.workspace = true
 notify.workspace = true
 ratatui.workspace = true
+resvg.workspace = true
 rexomp-config = { path = "../rexomp-config" }
 rexomp-domain = { path = "../rexomp-domain" }
+rustix.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
