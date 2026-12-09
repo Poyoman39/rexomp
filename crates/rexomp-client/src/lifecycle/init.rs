@@ -8,13 +8,12 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus};
-use rexomp_exec::Process;
+use rexomp_exec::{Cmd, Process, Runner, System};
 use rexomp_plugin::api::InitCommand;
 use rexomp_store::atomic::Atomic;
 use serde::{Deserialize, Serialize};
@@ -25,6 +24,7 @@ use crate::pane::PaneSpec;
 
 const POLL: Duration = Duration::from_millis(250);
 const CLOSE_AFTER_SUCCESS: Duration = Duration::from_secs(15);
+const CLEANUP_DEADLINE: Duration = Duration::from_secs(60);
 /// Reinit's escalation (§9): SIGINT, then SIGTERM, then SIGKILL, each with its wait.
 const STOPS: [(i32, &str, Duration); 3] = [
     (libc::SIGINT, "INT", Duration::from_secs(10)),
@@ -89,6 +89,12 @@ impl InitFiles {
     }
 
     pub fn update(&self, change: impl FnOnce(&mut Meta)) -> io::Result<Meta> {
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join("meta.lock"))?;
+        lock.lock()?;
         let mut meta = self.meta();
         change(&mut meta);
         self.set_meta(&meta)?;
@@ -290,14 +296,16 @@ impl Init {
                 let Some((program, args)) = cleanup.argv.split_first() else {
                     continue;
                 };
-                let status = Command::new(program)
+                let cmd = Self::env(ctx, &rexomp_tab)
+                    .iter()
+                    .map(|(key, value)| (key, value))
+                    .chain(&cleanup.env)
+                    .fold(Cmd::new(program, CLEANUP_DEADLINE), |cmd, (key, value)| {
+                        cmd.env(key, value)
+                    })
                     .args(args)
-                    .current_dir(Self::cwd(&rexomp_tab.worktree, &cleanup))
-                    .envs(Self::env(ctx, &rexomp_tab))
-                    .envs(&cleanup.env)
-                    .stdin(Stdio::null())
-                    .status();
-                if !status.is_ok_and(|status| status.success()) {
+                    .cwd(Self::cwd(&rexomp_tab.worktree, &cleanup));
+                if !System.run(&cmd).is_ok_and(|output| output.success()) {
                     console.warn(&format!(
                         "rexomp: {} failed; restarting anyway",
                         cleanup.label
@@ -413,8 +421,7 @@ impl InitRunner {
         env: &[(String, String)],
         pty: &dyn PtyRun,
     ) -> io::Result<()> {
-        // SAFETY: getppid(2) cannot fail.
-        let parent = unsafe { libc::getppid() };
+        let parent = std::os::unix::process::parent_id();
         loop {
             let meta = files.update(|meta| {
                 meta.runner_pid = Some(std::process::id());
@@ -476,7 +483,7 @@ impl InitRunner {
 
     /// Waits until reinit is done with a restart; `false` when `limit` passed with none asked,
     /// or when the pane host is gone (the pane was closed).
-    fn wait_restart(files: &InitFiles, limit: Option<Duration>, parent: libc::pid_t) -> bool {
+    fn wait_restart(files: &InitFiles, limit: Option<Duration>, parent: u32) -> bool {
         let start = Instant::now();
         loop {
             let meta = files.meta();
@@ -490,8 +497,7 @@ impl InitRunner {
             if !meta.restarting && limit.is_some_and(|limit| start.elapsed() >= limit) {
                 return false;
             }
-            // SAFETY: getppid(2) cannot fail.
-            if unsafe { libc::getppid() } != parent {
+            if std::os::unix::process::parent_id() != parent {
                 return false;
             }
             thread::sleep(POLL);

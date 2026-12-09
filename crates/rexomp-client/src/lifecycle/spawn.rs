@@ -226,6 +226,16 @@ impl SpawnCommand {
             )),
             WorktreeStart::New { .. } => {}
         }
+        let leftover = |failure: Failure| {
+            Failure::new(
+                failure.code,
+                format!(
+                    "{}; the worktree {} is left over: remove it with `git worktree remove`",
+                    failure.message,
+                    worktree.display()
+                ),
+            )
+        };
 
         if state.project.is_none() {
             ctx.queue(Op::ProjectCreated {
@@ -241,14 +251,16 @@ impl SpawnCommand {
                     created_at: ctx.now(),
                     imported_from: None,
                 },
-            })?;
+            })
+            .map_err(leftover)?;
         }
         if state.memory.get(&brief_path) != Some(&brief) {
             ctx.queue(Op::MemoryPut {
                 base: state.memory.get(&brief_path).cloned(),
                 path: brief_path,
                 content: brief,
-            })?;
+            })
+            .map_err(leftover)?;
         }
         let rexomp_tab = RexompTab {
             slug: plan.slug.clone(),
@@ -286,7 +298,8 @@ impl SpawnCommand {
         };
         ctx.queue(Op::RexompTabSpawned {
             rexomp_tab: Box::new(rexomp_tab.clone()),
-        })?;
+        })
+        .map_err(leftover)?;
 
         let opened = Self::open_tab(ctx, &rexomp_tab, &session, false);
         let from = match &start {
@@ -305,10 +318,11 @@ impl SpawnCommand {
         match opened {
             Ok(block) => {
                 console.out(&summary);
-                InitFiles::new(ctx, &plan.slug)
-                    .reset()
-                    .map_err(|e| Failure::new(1, e.to_string()))?;
-                if let Err(error) = Init::open(ctx, &rexomp_tab, &block, "Init") {
+                if let Err(error) = InitFiles::new(ctx, &plan.slug).reset() {
+                    console.warn(&format!(
+                        "rexomp: could not prepare the init files: {error}"
+                    ));
+                } else if let Err(error) = Init::open(ctx, &rexomp_tab, &block, "Init") {
                     console.warn(&format!("rexomp: could not open the Init pane: {error}"));
                 }
                 ctx.hooks(Hook::PostSpawn, &rexomp_tab_json(&rexomp_tab), console);
