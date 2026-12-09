@@ -210,18 +210,15 @@ impl Template {
                 return Err(format!("unclosed `{{` in {template:?}"));
             };
             let parts = Self::split(&template[open + 1..end]);
-            if parts.len() == 2 && !Format::known(parts[1].trim()) {
+            let chain = parts.get(1).is_some_and(|spec| Format::known(spec.trim()));
+            if parts.len() == 2 && !chain {
                 // `{flag|text}`: the text is a template.
                 Self::check(&parts[1])?;
-            } else if parts.len() == 3 {
+            } else if parts.len() == 3 && !chain {
                 Self::check(&parts[1])?;
                 Self::check(&parts[2])?;
-            } else if parts.len() > 3 {
-                for spec in &parts[1..] {
-                    if !Format::known(spec.trim()) {
-                        return Err(format!("unknown format `{}` in {template:?}", spec.trim()));
-                    }
-                }
+            } else if let Some(spec) = parts[1..].iter().find(|spec| !Format::known(spec.trim())) {
+                return Err(format!("unknown format `{}` in {template:?}", spec.trim()));
             }
             from = end + 1;
         }
@@ -398,6 +395,8 @@ mod tests {
         );
         assert_eq!(Template::render("{title}", &vars), "xy");
         assert!(Template::check("{a|b|c|bogus}").is_err());
+        assert!(Template::check("{x|age|bogus}").is_err());
+        assert!(Template::check("{x|yes|no}").is_ok());
         assert!(Template::check("{a|ago}{b| · {c|age}}").is_ok());
         assert!(Template::check("{a").is_err());
         assert_eq!(Template::render("é{ {project}·", &vars), "é{ demo·");
