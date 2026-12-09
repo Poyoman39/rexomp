@@ -150,7 +150,10 @@ impl InboxDebug {
                     Ok(Some(message))
                         if message.method.as_deref() == Some(notification::INBOX_AVAILABLE) => {}
                     Ok(_) => {}
-                    Err(()) => break,
+                    Err(error) => {
+                        eprintln!("core link: {error}");
+                        break;
+                    }
                 }
             }
         }

@@ -2,7 +2,7 @@
 //! is down, slow or of another protocol major is treated as absent, and the caller goes on with
 //! intents and the overlay.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -108,25 +108,25 @@ impl CoreLink {
         }
     }
 
-    /// The next message within `timeout`: `Ok(None)` on timeout, `Err(())` once the core is gone.
-    #[allow(clippy::result_unit_err)]
-    pub fn next(&mut self, timeout: Duration) -> Result<Option<Message>, ()> {
-        self.stream
-            .set_read_timeout(Some(timeout))
-            .map_err(|_| ())?;
+    /// The next message within `timeout`: `Ok(None)` on timeout, an error once the core is gone.
+    pub fn next(&mut self, timeout: Duration) -> io::Result<Option<Message>> {
+        self.stream.set_read_timeout(Some(timeout))?;
         let mut line = String::new();
         match self.reader.read_line(&mut line) {
-            Ok(0) => Err(()),
+            Ok(0) => Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the core closed the connection",
+            )),
             Ok(_) => Ok(serde_json::from_str(&line).ok()),
             Err(error)
                 if matches!(
                     error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
                 Ok(None)
             }
-            Err(_) => Err(()),
+            Err(error) => Err(error),
         }
     }
 
