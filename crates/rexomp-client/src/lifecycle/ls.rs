@@ -77,6 +77,7 @@ impl LsCommand {
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         let state = ctx.state()?;
+        let worktrees = ctx.git.worktrees(&ctx.root).unwrap_or_default();
         let sessions: BTreeSet<&String> = state
             .rexomp_tabs
             .iter()
@@ -130,10 +131,10 @@ impl LsCommand {
                     &rexomp_tab.title,
                     rexomp_tab.parent.is_some(),
                 ),
-                rexomp_tab.branch.clone(),
+                rexomp_tab.current_branch(&worktrees).to_owned(),
                 status.to_owned(),
                 pane,
-                prs.get(&rexomp_tab.branch)
+                prs.get(rexomp_tab.current_branch(&worktrees))
                     .cloned()
                     .unwrap_or_else(|| "-".to_owned()),
                 rexomp_tab.worktree.clone(),
