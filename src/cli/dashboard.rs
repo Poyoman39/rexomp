@@ -280,9 +280,9 @@ pub(super) fn run(
             };
             let host = host(&view, slug);
             host.write_fragments();
-            let def =
-                Definitions::load(&Definitions::layers(&Self_::with_fragments(session, paths)))
-                    .map_err(|errors| Self_::errors(&errors))?;
+            let def = Definitions::layers(&Self_::with_fragments(session, paths))
+                .and_then(|layers| Definitions::load(&layers))
+                .map_err(|errors| Self_::errors(&errors))?;
             let text = shell::render_text(def, &view, &session.project, &host, width, height);
             print!("{text}");
             Ok(ExitCode::SUCCESS)
@@ -293,16 +293,17 @@ pub(super) fn run(
             let staged = !live && files.staging_dir().is_dir();
             let paths = if staged { files.staged() } else { files.live() };
             let which = if staged { "staged" } else { "live" };
-            let def = match Definitions::load(&Definitions::layers(&paths)) {
-                Ok(def) => def,
-                Err(errors) => {
-                    console.out(&format!("{which} definition: {} problem(s)", errors.len()));
-                    for error in &errors {
-                        console.out(&format!("  {error}"));
+            let def =
+                match Definitions::layers(&paths).and_then(|layers| Definitions::load(&layers)) {
+                    Ok(def) => def,
+                    Err(errors) => {
+                        console.out(&format!("{which} definition: {} problem(s)", errors.len()));
+                        for error in &errors {
+                            console.out(&format!("  {error}"));
+                        }
+                        return Ok(ExitCode::FAILURE);
                     }
-                    return Ok(ExitCode::FAILURE);
-                }
-            };
+                };
             console.out(&format!(
                 "{which} definition: valid ({} panels, {} command sources)",
                 def.panels.len(),
@@ -613,7 +614,8 @@ fn apply_staged(
         ));
     }
     let staged = files.staged();
-    let def = Definitions::load(&Definitions::layers(&staged))
+    let def = Definitions::layers(&staged)
+        .and_then(|layers| Definitions::load(&layers))
         .map_err(|errors| Self_::errors(&errors))?;
     let host = DashHost::new(session, ctx, "master", None);
     let failure = def.sources.iter().find_map(|(id, source)| {
@@ -726,11 +728,9 @@ pub(super) fn get_installed(session: &Session) -> Vec<String> {
 }
 
 fn get_effective(session: &Session) -> Option<def::Definition> {
-    Definitions::load(&Definitions::layers(&Self_::with_fragments(
-        session,
-        Files::new(session).live(),
-    )))
-    .ok()
+    Definitions::layers(&Self_::with_fragments(session, Files::new(session).live()))
+        .and_then(|layers| Definitions::load(&layers))
+        .ok()
 }
 
 fn get_installed_in(def: &def::Definition) -> Vec<String> {
@@ -758,7 +758,9 @@ fn get_missing_panels(
             .and_then(|views| views.get("master"))
             .is_some_and(|view| view.get("panes").is_some() || view.get("layouts").is_some())
     });
-    let original = Definitions::load(&Definitions::layers(&[])).ok();
+    let original = Definitions::layers(&[])
+        .and_then(|layers| Definitions::load(&layers))
+        .ok();
     let original_master = original.as_ref().and_then(|def| def.views.get("master"));
     templates::BUILTIN_PANELS
         .iter()
@@ -1030,7 +1032,9 @@ data, marked stale.\n\nBuilt-in sources: {builtins}.",
 
     fn sources(session: &Session, files: &Files) -> String {
         let cache = session.dir.path().join("cache").join("sources");
-        let def = Definitions::load(&Definitions::layers(&files.live())).ok();
+        let def = Definitions::layers(&files.live())
+            .and_then(|layers| Definitions::load(&layers))
+            .ok();
         let ids: Vec<String> = BUILTINS
             .iter()
             .map(|b| format!("builtin:{b}"))

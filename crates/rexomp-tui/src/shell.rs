@@ -125,14 +125,15 @@ fn cache_file(dir: &Path, id: &str) -> PathBuf {
 
 /// Loads the last good definition at start: an invalid file falls back to the default.
 pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String>) {
-    match Definitions::load(&Definitions::layers(files)) {
+    match Definitions::layers(files).and_then(|layers| Definitions::load(&layers)) {
         Ok(mut def) => {
             def.retain_plugins(plugins);
             (def, None)
         }
         Err(errors) => {
-            let fallback =
-                Definitions::load(&Definitions::layers(&[])).unwrap_or_else(|_| Definition {
+            let fallback = Definitions::layers(&[])
+                .and_then(|layers| Definitions::load(&layers))
+                .unwrap_or_else(|_| Definition {
                     views: Default::default(),
                     panels: Default::default(),
                     sources: Default::default(),
@@ -437,7 +438,8 @@ impl Loop {
             let (look, warning) = host.look();
             let _ = tx.send(Msg::Look(look, warning));
             let plugins = host.plugins();
-            let result = Definitions::load(&Definitions::layers(layers(&files, staged.as_ref())))
+            let result = Definitions::layers(layers(&files, staged.as_ref()))
+                .and_then(|layers| Definitions::load(&layers))
                 .map(|mut def| {
                     def.retain_plugins(&plugins);
                     def
@@ -1084,7 +1086,9 @@ mod tests {
 
     #[test]
     fn renders_share_one_fetch_per_source() {
-        let def = Definitions::load(&Definitions::layers(&[])).unwrap();
+        let def = Definitions::layers(&[])
+            .and_then(|layers| Definitions::load(&layers))
+            .unwrap();
         let host = CountingHost(Mutex::default());
         let sizes = [(80, 24), (130, 24), (200, 24)];
         let ids = text_sources(def.clone(), "master", "demo", &host, &sizes);

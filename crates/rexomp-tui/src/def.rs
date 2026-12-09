@@ -705,21 +705,33 @@ pub struct LayerText {
 pub struct Definitions;
 
 impl Definitions {
-    /// The default, then each layer that exists; a missing file is no layer.
-    pub fn layers(files: &[PathBuf]) -> Vec<LayerText> {
+    /// The default, then each layer that exists; a missing file is no layer, an unreadable one
+    /// is an error.
+    pub fn layers(files: &[PathBuf]) -> Result<Vec<LayerText>, Vec<DefError>> {
         let mut layers = vec![LayerText {
             file: None,
             text: DEFAULT.to_owned(),
         }];
+        let mut errors = Vec::new();
         for file in files {
-            if let Ok(text) = std::fs::read_to_string(file) {
-                layers.push(LayerText {
+            match std::fs::read_to_string(file) {
+                Ok(text) => layers.push(LayerText {
                     file: Some(file.clone()),
                     text,
-                });
+                }),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => errors.push(DefError {
+                    file: Some(file.clone()),
+                    line: None,
+                    message: format!("cannot read: {error}"),
+                }),
             }
         }
-        layers
+        if errors.is_empty() {
+            Ok(layers)
+        } else {
+            Err(errors)
+        }
     }
 
     /// Merges and validates; every problem is reported, none is applied.
@@ -1549,6 +1561,16 @@ mod tests {
         let def = Definitions::load(&[default()]).unwrap();
         assert!(def.panels.contains_key("active"));
         assert!(def.views.contains_key("master") && def.views.contains_key("rexomp_tab"));
+    }
+
+    #[test]
+    fn a_missing_layer_is_skipped_and_an_unreadable_one_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("missing.toml");
+        assert_eq!(Definitions::layers(&[missing]).unwrap().len(), 1);
+        let errors = Definitions::layers(&[tmp.path().to_owned()]).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file.as_deref(), Some(tmp.path()));
     }
 
     #[test]
