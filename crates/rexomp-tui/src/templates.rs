@@ -176,11 +176,11 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
     },
     PanelTemplate {
         name: "actions",
-        description: "A buttons bar for the top of the master dashboard: Ask (/rx-ask) and Settings (the onboarding's settings step)",
+        description: "A buttons bar for the top of the master dashboard: Ask (/rx-ask), Edit dashboard via omp (the dashboard agent) and Settings (the onboarding's settings step)",
         toml: include_str!("templates/actions.toml"),
         panels: &["actions"],
         since: "1.0.0-rc.2",
-        revision: 3,
+        revision: 4,
         changes: &[
             (
                 2,
@@ -189,6 +189,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 3,
                 "The Settings button opens the onboarding pane zoomed (`--zoom`)",
+            ),
+            (
+                4,
+                "The `Edit dashboard via omp` button (`e`, `edit_dashboard`) is back between Ask and Settings; a copy still holding the old Customize button gets it relabeled `Edit dashboard via omp`",
             ),
         ],
         overview: true,

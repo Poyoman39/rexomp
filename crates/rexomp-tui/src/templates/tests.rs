@@ -201,14 +201,14 @@ fn render_screen(dash: &mut Dashboard) -> String {
 }
 
 #[test]
-fn the_actions_bar_sends_ask_to_the_master_and_opens_the_settings_step() {
+fn the_actions_bar_asks_edits_the_dashboard_and_opens_the_settings_step() {
     let text = plain(
         &get_template("actions")
             .unwrap()
             .render_preview(100, 20, NOW)
             .unwrap(),
     );
-    ["Ask a", "Settings s"]
+    ["Ask a", "Edit dashboard via omp e", "Settings s"]
         .iter()
         .for_each(|label| assert!(text.contains(label), "{label}\n{text}"));
     let mut dash = build_preview("actions");
@@ -220,6 +220,7 @@ fn the_actions_bar_sends_ask_to_the_master_and_opens_the_settings_step() {
             text: "/rx-ask".to_owned(),
         })
     );
+    assert_eq!(dash.key("e"), Some(Request::EditDashboard));
     assert!(matches!(
         dash.key("s"),
         Some(Request::Run { argv, pane: false, .. })
