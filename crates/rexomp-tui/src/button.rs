@@ -447,10 +447,9 @@ fn pill_edges(buf: &mut Buffer, area: Rect, colors: &[Color]) {
     });
 }
 
-fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
-    let base = face.base(state);
-    let segment = shade(
-        base,
+fn get_segment(face: &Face<'_>, state: State) -> Color {
+    shade(
+        face.base(state),
         if state.pressed {
             0.8
         } else if state.selected {
@@ -458,8 +457,11 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         } else {
             1.0
         },
-    );
-    let body = if state.disabled {
+    )
+}
+
+fn get_body(state: State) -> Color {
+    if state.disabled {
         shade((50, 54, 64), 0.8)
     } else if state.pressed {
         Color::Rgb(40, 44, 52)
@@ -467,7 +469,12 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         Color::Rgb(70, 76, 90)
     } else {
         Color::Rgb(50, 54, 64)
-    };
+    }
+}
+
+fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
+    let segment = get_segment(face, state);
+    let body = get_body(state);
     let colors: Vec<Color> = (0..area.width)
         .map(|i| if i < 3 { segment } else { body })
         .collect();
