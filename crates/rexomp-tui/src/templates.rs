@@ -194,11 +194,11 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
     },
     PanelTemplate {
         name: "actions",
-        description: "A buttons bar for the top of the master dashboard: Ask (/rx-ask), Edit dashboard via omp (the dashboard agent) and Settings (the onboarding's settings step)",
+        description: "A buttons bar for the top of the master dashboard: Settings (the onboarding's settings step), Ask (/rx-ask) and Edit dashboards (the dashboard agent)",
         toml: include_str!("templates/actions.toml"),
         panels: &["actions"],
         since: "1.0.0-rc.2",
-        revision: 4,
+        revision: 5,
         changes: &[
             (
                 2,
@@ -211,6 +211,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 4,
                 "The `Edit dashboard via omp` button (`e`, `edit_dashboard`) is back between Ask and Settings; a copy still holding the old Customize button gets it relabeled `Edit dashboard via omp`",
+            ),
+            (
+                5,
+                "The Settings button comes first, before Ask, and the `Edit dashboard via omp` button is relabeled `Edit dashboards`; a copy still holding `Edit dashboard via omp` gets it relabeled",
             ),
         ],
         overview: true,
