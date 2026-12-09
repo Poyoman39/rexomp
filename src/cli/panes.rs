@@ -10,13 +10,12 @@ use std::time::Duration;
 
 use clap::{Subcommand, ValueEnum};
 use rexomp_client::layout::{How, LayoutExec};
-use rexomp_client::lifecycle::init::PtyRun;
 use rexomp_client::lifecycle::{Ctx, Failure};
 use rexomp_client::pane::{Host, PaneFiles, PaneSpec};
 use rexomp_client::term::{Term, TermDir, TermMeta};
 use rexomp_client::view::View;
 use rexomp_domain::state::PaneKind;
-use rexomp_pty::{Ending, Pty, Spec};
+use rexomp_pty::{Pty, Spec};
 
 use super::shared::Shared;
 
@@ -113,32 +112,6 @@ impl From<Kind> for PaneKind {
             Kind::Init => PaneKind::Init,
             Kind::Band => PaneKind::Band,
         }
-    }
-}
-
-/// The pty runner behind the client's init port.
-pub struct PtyPort;
-
-impl PtyRun for PtyPort {
-    fn run(
-        &self,
-        argv: &[String],
-        cwd: &Path,
-        env: &[(String, String)],
-        log: &Path,
-        started: &mut dyn FnMut(u32),
-    ) -> io::Result<(i32, bool)> {
-        let spec = Spec {
-            argv,
-            cwd,
-            env,
-            log,
-            owner: None,
-            watch: None,
-            interactive: true,
-        };
-        let outcome = Pty::run(&spec, started)?;
-        Ok((outcome.code, outcome.ending == Ending::PaneClosed))
     }
 }
 
@@ -284,7 +257,7 @@ fn term(ctx: &Ctx<'_>, label: &str, cmd: &str) -> Result<ExitCode, Failure> {
             .arg(cmd)
             .status()
             .map_err(|e| Failure::new(1, e.to_string()))?;
-        return Ok(exit(rexomp_pty::Outcome::code(status)));
+        return Ok(exit(rexomp_exec::exit_code(status)));
     }
     let code = Term::follow(ctx, &term, &stop, &mut io::stdout())
         .map_err(|e| Failure::new(1, format!("{}: {e}", term.path().display())))?;

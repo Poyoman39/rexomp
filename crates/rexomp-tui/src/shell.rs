@@ -4,10 +4,9 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::iter;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -27,6 +26,7 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::layout::Rect;
+use rexomp_exec::{Cmd, ExecError, Runner, System};
 
 use crate::button::Look;
 use crate::button::images::Images;
@@ -761,50 +761,27 @@ impl CommandRunner {
             None => arg.clone(),
         };
         let (program, args) = source.command.split_first().ok_or("empty command")?;
-        let mut command = Command::new(expand(program));
-        command
-            .args(args.iter().map(expand))
-            .current_dir(host.cwd(source.cwd.as_deref().unwrap_or("root")))
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        for key in ["PATH", "HOME", "LANG", "USER", "TMPDIR"]
+        let cmd = ["PATH", "HOME", "LANG", "USER", "TMPDIR"]
             .iter()
-            .map(|k| (*k).to_owned())
+            .map(|key| (*key).to_owned())
             .chain(source.env.iter().cloned())
-        {
-            if let Ok(value) = std::env::var(&key) {
-                command.env(key, value);
-            }
+            .filter_map(|key| std::env::var(&key).ok().map(|value| (key, value)))
+            .chain(host.source_env())
+            .fold(
+                Cmd::new(expand(program), timeout)
+                    .args(args.iter().map(expand))
+                    .cwd(host.cwd(source.cwd.as_deref().unwrap_or("root")))
+                    .env_clear(),
+                |cmd, (key, value)| cmd.env(key, value),
+            );
+        let output = System.run(&cmd).map_err(|error| match error {
+            ExecError::Spawn { source: error, .. } => format!("{program}: {error}"),
+            ExecError::Timeout { after, .. } => format!("timed out after {} s", after.as_secs()),
+        })?;
+        if !output.success() {
+            return Err(format!("exited with {}", output.code));
         }
-        command.envs(host.source_env());
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("{}: {e}", source.command[0]))?;
-        let mut stdout = child.stdout.take().ok_or("no stdout")?;
-        let reader = thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stdout.read_to_string(&mut text);
-            text
-        });
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                break status;
-            }
-            if started.elapsed() >= timeout {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("timed out after {} s", timeout.as_secs()));
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        let text = reader.join().unwrap_or_default();
-        if !status.success() {
-            return Err(format!("exited with {}", status.code().unwrap_or(-1)));
-        }
-        Ok(text)
+        Ok(output.stdout)
     }
 }
 

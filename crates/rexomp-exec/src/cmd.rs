@@ -22,6 +22,7 @@ pub struct Cmd {
     args: Vec<OsString>,
     cwd: Option<PathBuf>,
     env: Vec<(OsString, OsString)>,
+    clear_env: bool,
     deadline: Duration,
     stdout_file: Option<PathBuf>,
 }
@@ -33,6 +34,7 @@ impl Cmd {
             args: Vec::new(),
             cwd: None,
             env: Vec::new(),
+            clear_env: false,
             deadline,
             stdout_file: None,
         }
@@ -76,6 +78,11 @@ impl Cmd {
     pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Cmd {
         self.env
             .push((key.as_ref().to_owned(), value.as_ref().to_owned()));
+        self
+    }
+
+    pub fn env_clear(mut self) -> Cmd {
+        self.clear_env = true;
         self
     }
 
@@ -162,6 +169,9 @@ impl Runner for System {
             .stdout(stdout)
             .stderr(Stdio::piped())
             .process_group(0);
+        if cmd.clear_env {
+            command.env_clear();
+        }
         if let Some(dir) = &cmd.cwd {
             command.current_dir(dir);
         }

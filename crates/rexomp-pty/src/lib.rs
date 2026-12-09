@@ -76,16 +76,11 @@ impl Outcome {
 
     fn new(ending: Ending, status: ExitStatus) -> Outcome {
         let code = match ending {
-            Ending::Exited => Self::code(status),
+            Ending::Exited => rexomp_exec::exit_code(status),
             Ending::Stopped => Self::STOPPED,
             Ending::PaneClosed | Ending::OwnerGone | Ending::DirGone => Self::CLOSED,
         };
         Outcome { code, ending }
-    }
-
-    /// The exit code, or 128 + the signal that ended it.
-    pub fn code(status: ExitStatus) -> i32 {
-        rexomp_exec::exit_code(status)
     }
 }
 
@@ -215,7 +210,7 @@ impl Pty {
                 Some(Event::Child(status)) => break Some(status),
                 None => {
                     if let Some(signal) = escalation.as_mut().and_then(|e| e.due(Instant::now())) {
-                        Self::kill_group(pid, signal);
+                        let _ = rexomp_exec::Process::signal_group(pid, signal);
                     }
                     continue;
                 }
@@ -227,7 +222,7 @@ impl Pty {
             if escalation.is_none() {
                 ending = reason;
                 let (started, signal) = Escalation::start(steps, Instant::now());
-                Self::kill_group(pid, signal);
+                let _ = rexomp_exec::Process::signal_group(pid, signal);
                 escalation = Some(started);
             }
         };
@@ -251,13 +246,6 @@ impl Pty {
             .custom_flags(libc::O_NOCTTY)
             .open(path)?;
         Ok((master, slave))
-    }
-
-    fn kill_group(pgid: u32, signal: i32) {
-        if let Ok(pgid) = libc::pid_t::try_from(pgid) {
-            // SAFETY: plain kill(2) on the child's process group; no memory is shared.
-            unsafe { libc::kill(-pgid, signal) };
-        }
     }
 
     /// pty → the pane and the log, raw. Ends at EOF or EIO, once every holder of the slave is gone.

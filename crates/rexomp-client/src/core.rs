@@ -102,7 +102,7 @@ impl CoreProcess {
         let Some(pid) = Self::running(dir) else {
             return Ok(Stopped::NotRunning);
         };
-        Process::terminate(pid).map_err(|source| CoreError::Io {
+        Process::signal(pid, libc::SIGTERM).map_err(|source| CoreError::Io {
             what: "stopping the core",
             source,
         })?;

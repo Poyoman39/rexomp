@@ -46,16 +46,6 @@ impl Process {
         result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 
-    pub fn terminate(pid: u32) -> io::Result<()> {
-        let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
-        // SAFETY: plain kill(2) on a pid we were given; no memory is shared.
-        if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        }
-    }
-
     /// Whether any process of group `pgid` is alive.
     pub fn group_alive(pgid: u32) -> bool {
         let Ok(pgid) = libc::pid_t::try_from(pgid) else {

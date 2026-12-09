@@ -583,13 +583,8 @@ fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
         return Err(Failure::new(1, format!("no init for {}", ctx.project)));
     }
     let env = Init::env(ctx, &rexomp_tab);
-    InitRunner::run(
-        &files,
-        Path::new(&rexomp_tab.worktree),
-        &env,
-        &super::panes::PtyPort,
-    )
-    .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
+    InitRunner::run(&files, Path::new(&rexomp_tab.worktree), &env)
+        .map_err(|e| Failure::new(1, format!("init runner: {e}")))?;
     Ok(ExitCode::SUCCESS)
 }
 

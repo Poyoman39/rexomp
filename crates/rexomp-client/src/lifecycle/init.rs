@@ -15,6 +15,7 @@ use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus};
 use rexomp_exec::{Cmd, Process, Runner, System};
 use rexomp_plugin::api::InitCommand;
+use rexomp_pty::{Ending, Pty, Spec};
 use rexomp_store::atomic::Atomic;
 use serde::{Deserialize, Serialize};
 
@@ -396,31 +397,12 @@ impl Init {
     }
 }
 
-/// Runs a command on a pty (the bin's `rexomp-pty`, which this crate may not depend on, §11).
-pub trait PtyRun {
-    /// Returns the exit code and whether the pane hung up; `started` gets the child's pid, its
-    /// process group.
-    fn run(
-        &self,
-        argv: &[String],
-        cwd: &Path,
-        env: &[(String, String)],
-        log: &Path,
-        started: &mut dyn FnMut(u32),
-    ) -> io::Result<(i32, bool)>;
-}
-
 /// The Init pane's process (`_init-run <slug>`): runs the commands one after the other, records
 /// the exit, restarts on reinit, and closes 15 s after a success.
 pub struct InitRunner;
 
 impl InitRunner {
-    pub fn run(
-        files: &InitFiles,
-        worktree: &Path,
-        env: &[(String, String)],
-        pty: &dyn PtyRun,
-    ) -> io::Result<()> {
+    pub fn run(files: &InitFiles, worktree: &Path, env: &[(String, String)]) -> io::Result<()> {
         let parent = std::os::unix::process::parent_id();
         loop {
             let meta = files.update(|meta| {
@@ -435,20 +417,29 @@ impl InitRunner {
             let (mut code, mut hung_up) = (0, false);
             for command in &meta.commands {
                 println!("\x1b[1m$ {}{label}\x1b[0m", command.label);
-                let mut started = |pgid| {
+                let started = |pgid| {
                     let _ = files.update(|meta| meta.child_pgid = Some(pgid));
                 };
                 let mut env = env.to_vec();
                 env.extend(command.env.clone());
                 let cwd = Init::cwd(&worktree.display().to_string(), command);
-                (code, hung_up) =
-                    match pty.run(&command.argv, &cwd, &env, &files.log(), &mut started) {
-                        Ok(ran) => ran,
-                        Err(error) => {
-                            println!("rexomp: cannot run {}: {error}", command.label);
-                            (127, false)
-                        }
-                    };
+                let log = files.log();
+                let spec = Spec {
+                    argv: &command.argv,
+                    cwd: &cwd,
+                    env: &env,
+                    log: &log,
+                    owner: None,
+                    watch: None,
+                    interactive: true,
+                };
+                (code, hung_up) = match Pty::run(&spec, started) {
+                    Ok(outcome) => (outcome.code, outcome.ending == Ending::PaneClosed),
+                    Err(error) => {
+                        println!("rexomp: cannot run {}: {error}", command.label);
+                        (127, false)
+                    }
+                };
                 if code != 0 || hung_up || files.meta().restarting {
                     break;
                 }
