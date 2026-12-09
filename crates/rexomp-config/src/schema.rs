@@ -365,10 +365,10 @@ pub(crate) const ROOT: Fields = &[
         Kind::Table(&[
             (
                 "button_style",
-                Kind::Enum(&["two-tone", "left-bar", "outline"]),
+                Kind::Enum(&["two-tone", "left-bar", "outline", "marker"]),
                 V1_10_0,
                 true,
-                "Design of the buttons: two-tone, left-bar or outline; defaults to two-tone.",
+                "Design of the buttons: two-tone, left-bar, outline or marker; defaults to two-tone.",
             ),
             (
                 "button_compact",
@@ -382,7 +382,7 @@ pub(crate) const ROOT: Fields = &[
                 Kind::Bool,
                 V1_31_0,
                 true,
-                "Buttons drawn as images in terminals with kitty graphics (Rex, Ghostty, kitty), two-tone and left-bar designs; false keeps text buttons; defaults to true.",
+                "Buttons drawn as images in terminals with kitty graphics (Rex, Ghostty, kitty), two-tone, left-bar and marker designs; false keeps text buttons; defaults to true.",
             ),
             (
                 "icons",

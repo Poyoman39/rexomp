@@ -1,14 +1,15 @@
+mod marker;
+mod rough;
+
 use ratatui::style::{Color, Modifier};
 
 use crate::button::{
-    ButtonStyle, Face, HEIGHT, Look, MUTED, State, WHITE, get_body, get_segment, key_color,
-    label_style,
+    ButtonStyle, Face, HEIGHT, Look, MUTED, State, WHITE, WHITE_RGB, darken, get_body, get_segment,
+    key_color, label_style, lighten, mix,
 };
 use crate::text;
 
 const ADVANCE: f32 = 0.6;
-const WHITE_RGB: (u8, u8, u8) = (255, 255, 255);
-const BLACK: (u8, u8, u8) = (0, 0, 0);
 const SLATE: (u8, u8, u8) = (78, 80, 88);
 const FOCUS: &str = "#56c4dc";
 const BLOCK_COLUMNS: f32 = 3.0;
@@ -29,6 +30,7 @@ pub struct Canvas {
     pub rows: u16,
 }
 
+#[derive(Clone, Copy)]
 struct Frame<'a> {
     cw: f32,
     w: f32,
@@ -95,6 +97,7 @@ pub fn draw(
     let body = match style {
         ButtonStyle::TwoTone => draw_block(face, look, pose, state, &frame),
         ButtonStyle::LeftBar | ButtonStyle::Outline => draw_soft(face, pose, state, &frame),
+        ButtonStyle::Marker => marker::draw(face, look, pose, state, &frame),
     };
     let ring = if pose == Pose::Selected {
         format!(
@@ -160,7 +163,7 @@ fn get_offset(pose: Pose, frame: &Frame<'_>) -> f32 {
 fn draw_block(face: &Face<'_>, look: Look, pose: Pose, state: State, frame: &Frame<'_>) -> String {
     let segment = to_rgb(get_segment(face, state));
     let block = match pose {
-        Pose::Disabled => darken(mix(face.kind.rgb, SLATE, 0.7), 0.15),
+        Pose::Disabled => get_dimmed(face.kind.rgb),
         Pose::Hover => lighten(segment, 0.12),
         Pose::Rest | Pose::Pressed | Pose::Selected => segment,
     };
@@ -198,7 +201,7 @@ fn draw_block(face: &Face<'_>, look: Look, pose: Pose, state: State, frame: &Fra
 
 fn draw_soft(face: &Face<'_>, pose: Pose, state: State, frame: &Frame<'_>) -> String {
     let rgb = if state.disabled {
-        darken(mix(face.kind.rgb, SLATE, 0.7), 0.15)
+        get_dimmed(face.kind.rgb)
     } else {
         face.kind.rgb
     };
@@ -263,23 +266,8 @@ fn to_rgb(color: Color) -> (u8, u8, u8) {
     }
 }
 
-fn mix((red, green, blue): (u8, u8, u8), target: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
-    let channel = |from: u8, to: u8| {
-        (f32::from(from) + (f32::from(to) - f32::from(from)) * amount).round() as u8
-    };
-    (
-        channel(red, target.0),
-        channel(green, target.1),
-        channel(blue, target.2),
-    )
-}
-
-fn lighten(rgb: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
-    mix(rgb, WHITE_RGB, amount)
-}
-
-fn darken(rgb: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
-    mix(rgb, BLACK, amount)
+fn get_dimmed(rgb: (u8, u8, u8)) -> (u8, u8, u8) {
+    darken(mix(rgb, SLATE, 0.7), 0.15)
 }
 
 fn format_color(color: Color) -> String {
