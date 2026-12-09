@@ -34,55 +34,6 @@ impl Scope for Screen {
     }
 }
 
-pub(super) struct RowScope<'a> {
-    pub(super) row: &'a Record,
-    pub(super) now: u64,
-}
-
-impl Scope for RowScope<'_> {
-    fn get(&self, path: &str) -> ExprValue {
-        if path == "now" {
-            return ExprValue::Num(self.now as f64);
-        }
-        let path = path.strip_prefix("row.").unwrap_or(path);
-        lookup_record(self.row, path).map_or(ExprValue::Null, |value| to_expr(&value))
-    }
-}
-
-pub(super) struct PanelScope<'a> {
-    pub(super) data: &'a SourceData,
-}
-
-impl Scope for PanelScope<'_> {
-    fn get(&self, path: &str) -> ExprValue {
-        match path {
-            "count" | "items" => ExprValue::Num(self.data.items.len() as f64),
-            "stale" => ExprValue::Bool(self.data.stale),
-            _ => path
-                .strip_prefix("meta.")
-                .and_then(|p| lookup_record(&self.data.meta, p))
-                .map_or(ExprValue::Null, |value| to_expr(&value)),
-        }
-    }
-}
-
-/// Row fields first, then the panel's.
-pub(super) struct Either<'a> {
-    pub(super) row: Option<&'a Record>,
-    pub(super) data: &'a SourceData,
-}
-
-impl Scope for Either<'_> {
-    fn get(&self, path: &str) -> ExprValue {
-        if let Some(row) = self.row
-            && let Some(value) = lookup_record(row, path.strip_prefix("row.").unwrap_or(path))
-        {
-            return to_expr(&value);
-        }
-        PanelScope { data: self.data }.get(path)
-    }
-}
-
 /// Template variables of a panel, a row, and every source.
 pub(super) struct PanelVars<'a> {
     pub(super) all: &'a HashMap<String, SourceData>,
@@ -133,7 +84,7 @@ impl Vars for PanelVars<'_> {
             "fetched_at" => data.fetched_at.map_or(Value::Null, Value::from),
             "stale" => Value::Bool(data.stale),
             "refreshing" => Value::Bool(data.refreshing),
-            "count" => Value::from(data.items.len()),
+            "count" | "items" => Value::from(data.items.len()),
             "error" => data.error.clone().map_or(Value::Null, Value::String),
             _ => path
                 .strip_prefix("meta.")
@@ -144,5 +95,16 @@ impl Vars for PanelVars<'_> {
 
     fn now(&self) -> u64 {
         self.now
+    }
+}
+
+impl Scope for PanelVars<'_> {
+    fn get(&self, path: &str) -> ExprValue {
+        if let Some(row) = self.row
+            && let Some(value) = lookup_record(row, path.strip_prefix("row.").unwrap_or(path))
+        {
+            return to_expr(&value);
+        }
+        to_expr(&self.value(path))
     }
 }

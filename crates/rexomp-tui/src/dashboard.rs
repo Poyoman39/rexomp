@@ -643,7 +643,19 @@ fn get_section_offset(len: usize, cap: usize, kept: usize, target: Option<usize>
 }
 
 fn fill_overflow(template: &str, hidden: usize) -> String {
-    template.replace("{hidden}", &hidden.to_string())
+    let all = HashMap::new();
+    let vars = PanelVars {
+        all: &all,
+        panel: None,
+        row: None,
+        project: "",
+        now: 0,
+        width: 0,
+        hidden,
+        filter: "",
+        keys: "",
+    };
+    Template::render(template, &vars)
 }
 
 fn contains_ignore_case(text: &str, filter: &str) -> bool {

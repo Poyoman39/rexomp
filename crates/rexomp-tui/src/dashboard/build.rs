@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::scope::{Either, PanelScope, PanelVars, RowScope};
+use super::scope::PanelVars;
 use super::{
     Bound, Built, BuiltButton, Dashboard, Press, Request, Row, SectionWindow, compare,
     contains_ignore_case, filled, unindexed, wrap,
@@ -48,13 +48,13 @@ impl Dashboard {
         let empty_data = SourceData::default();
         let source = data.unwrap_or(&empty_data);
         let records = self.filtered_records(panel, id, source, now);
+        let vars = self.vars(Some(source), None, now, width);
         let hidden = match panel.hide_when.as_deref() {
             Some("empty") => records.is_empty() && source.text.is_none(),
             Some("source_missing") => missing,
             Some("never") | None => false,
-            Some(expr) => self.holds_expr(expr, &PanelScope { data: source }),
+            Some(expr) => self.holds_expr(expr, &vars),
         };
-        let vars = self.vars(Some(source), None, now, width);
         let (title_text, title) = self.title_line(panel, &vars, width);
         let (header, footer) = Self::header_and_footer(panel, source, &vars);
         let row_keys = panel.row_keys.clone().unwrap_or_else(|| "none".to_owned());
@@ -193,7 +193,11 @@ impl Dashboard {
             .filter(|_| !self.filters_off.contains(id))
             .and_then(|f| self.expr(f))
         {
-            records.retain(|(_, row)| filter.eval(&RowScope { row, now }).truthy());
+            records.retain(|(_, row)| {
+                filter
+                    .eval(&self.vars(Some(source), Some(row), now, 0))
+                    .truthy()
+            });
         }
         for key in panel.sort.iter().rev() {
             let desc = key.order.as_deref() == Some("desc");
@@ -297,9 +301,7 @@ impl Dashboard {
         now: u64,
         measure: bool,
     ) -> Vec<BuiltButton> {
-        let holds = |expr: &str, vars: &PanelVars<'_>| {
-            self.holds_expr(&filled(expr, vars), &PanelScope { data: source })
-        };
+        let holds = |expr: &str, vars: &PanelVars<'_>| self.holds_expr(&filled(expr, vars), vars);
         panel
             .buttons
             .iter()
@@ -349,7 +351,7 @@ impl Dashboard {
         for row in &data.items {
             let vars = self.vars(Some(data), Some(row), now, width);
             if let Some(filter) = items.filter.as_deref()
-                && !self.holds_expr(&filled(filter, &vars), &RowScope { row, now })
+                && !self.holds_expr(&filled(filter, &vars), &vars)
             {
                 continue;
             }
@@ -385,8 +387,14 @@ impl Dashboard {
             .is_some_and(|keep| {
                 row.record
                     .as_ref()
-                    .and_then(|at| self.data.get(&*at.source)?.items.get(at.index))
-                    .is_some_and(|record| keep.eval(&RowScope { row: record, now }).truthy())
+                    .and_then(|at| {
+                        let data = self.data.get(&*at.source)?;
+                        Some((data, data.items.get(at.index)?))
+                    })
+                    .is_some_and(|(data, record)| {
+                        keep.eval(&self.vars(Some(data), Some(record), now, 0))
+                            .truthy()
+                    })
             })
     }
 
@@ -420,8 +428,8 @@ impl Dashboard {
         now: u64,
     ) -> bool {
         spec.when.as_ref().is_none_or(|when| {
-            let when = filled(when, &self.vars(Some(data), row, now, 0));
-            self.holds_expr(&when, &Either { row, data })
+            let vars = self.vars(Some(data), row, now, 0);
+            self.holds_expr(&filled(when, &vars), &vars)
         })
     }
 

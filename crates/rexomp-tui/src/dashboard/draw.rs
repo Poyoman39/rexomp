@@ -6,7 +6,6 @@ use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
-use super::scope::Either;
 use super::{
     Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, covers,
     fill_overflow, filled, get_bounds, get_section_offset, get_window, wrap,
@@ -473,9 +472,8 @@ impl Dashboard {
         now: u64,
     ) -> Option<BuiltButton> {
         let vars = self.vars(Some(data), row, now, 0);
-        let holds = |expr: Option<&str>| {
-            expr.is_none_or(|e| self.holds_expr(&filled(e, &vars), &Either { row, data }))
-        };
+        let holds =
+            |expr: Option<&str>| expr.is_none_or(|e| self.holds_expr(&filled(e, &vars), &vars));
         let inactive = BuiltButton {
             enabled: false,
             ..built.clone()
