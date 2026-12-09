@@ -258,9 +258,7 @@ impl Scripts {
             .map(|script| InitCommand {
                 label: name.to_owned(),
                 argv: Self::argv(&script),
-                env: Default::default(),
-                cwd: None,
-                plugin: "scripts".to_owned(),
+                ..Default::default()
             })
             .into_iter()
             .collect())
@@ -293,16 +291,21 @@ impl Scripts {
             return Err("no deploy.sh".to_owned());
         };
         let root = &self.ctx.root;
+        let argv = Self::argv(&script);
         let out = runner
             .run(
-                &Cmd::new(&script, DEPLOY_TIMEOUT)
+                &Cmd::new(&argv[0], DEPLOY_TIMEOUT)
+                    .args(&argv[1..])
                     .cwd(root)
                     .env("REXOMP_ROOT_PATH", root)
                     .env("REXOMP_PROJECT", &self.ctx.project),
             )
             .map_err(|e| e.to_string())?;
         if !out.success() {
-            return Err(format!("deploy.sh exited with {}", out.code));
+            return Err(match out.stderr.trim().lines().last() {
+                Some(line) => format!("deploy.sh exited with {}: {line}", out.code),
+                None => format!("deploy.sh exited with {}", out.code),
+            });
         }
         let problems = DeployContract::check(&out.stdout);
         if !problems.is_empty() {

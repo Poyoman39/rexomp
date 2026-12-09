@@ -2728,6 +2728,7 @@ dependencies = [
  "rexomp-exec",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

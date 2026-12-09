@@ -4,8 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use rexomp_domain::ports::{FetchOutcome, Git, PortError, WorktreeStart};
+use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
 use rexomp_git::{GitCli, GitDeadlines};
 use tempfile::TempDir;
 
@@ -52,8 +54,20 @@ fn setup() -> (TempDir, PathBuf) {
     (tmp, root.join("repo"))
 }
 
+struct Isolated;
+
+impl Runner for Isolated {
+    fn run(&self, cmd: &Cmd) -> Result<Output, ExecError> {
+        let cmd = cmd
+            .clone()
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        System.run(&cmd)
+    }
+}
+
 fn cli() -> GitCli {
-    GitCli::new(GitDeadlines::default())
+    GitCli::with_runner(Arc::new(Isolated), GitDeadlines::default())
 }
 
 #[test]
