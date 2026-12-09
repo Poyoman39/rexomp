@@ -96,7 +96,8 @@ pub fn draw(
     let state = get_state(pose);
     let body = match style {
         ButtonStyle::TwoTone => draw_block(face, look, pose, state, &frame),
-        ButtonStyle::LeftBar | ButtonStyle::Outline => draw_soft(face, pose, state, &frame),
+        ButtonStyle::LeftBar => draw_soft(face, pose, state, &frame, true),
+        ButtonStyle::Outline => draw_soft(face, pose, state, &frame, false),
         ButtonStyle::Marker => marker::draw(face, look, pose, state, &frame),
     };
     let ring = if pose == Pose::Selected {
@@ -199,7 +200,7 @@ fn draw_block(face: &Face<'_>, look: Look, pose: Pose, state: State, frame: &Fra
     )
 }
 
-fn draw_soft(face: &Face<'_>, pose: Pose, state: State, frame: &Frame<'_>) -> String {
+fn draw_soft(face: &Face<'_>, pose: Pose, state: State, frame: &Frame<'_>, bar: bool) -> String {
     let rgb = if state.disabled {
         get_dimmed(face.kind.rgb)
     } else {
@@ -222,11 +223,22 @@ fn draw_soft(face: &Face<'_>, pose: Pose, state: State, frame: &Frame<'_>) -> St
     } else {
         String::new()
     };
+    let stripe = if bar {
+        format!(
+            r#"<defs><clipPath id="bar"><rect {shape}/></clipPath></defs><rect x="0" y="{top:.1}" width="{width:.1}" height="{height:.1}" fill="{fill}" clip-path="url(#bar)"/>"#,
+            top = frame.top,
+            width = frame.cw * 0.5,
+            height = frame.height,
+            fill = format_hex(rgb),
+        )
+    } else {
+        String::new()
+    };
     let label = label_style(state);
     let key = face.key();
     let cells = text::width(face.label) as f32;
     format!(
-        r#"{glow}<rect {shape} fill="{color}" fill-opacity="{fill}" stroke="{color}" stroke-opacity="{outline}" stroke-width="{stroke}"/>{text}"#,
+        r#"{glow}<rect {shape} fill="{color}" fill-opacity="{fill}" stroke="{color}" stroke-opacity="{outline}" stroke-width="{stroke}"/>{stripe}{text}"#,
         stroke = width * frame.px,
         text = draw_text(
             frame,
