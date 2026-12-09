@@ -68,7 +68,7 @@ fn the_work_pane_buttons_take_the_style_and_their_whole_box_is_the_hit_box() {
 }
 
 #[test]
-fn a_row_button_acts_on_the_focused_row_and_is_inactive_without_one() {
+fn a_row_button_acts_on_the_focused_row_and_is_hidden_without_one() {
     let tickets = LayerText {
         file: None,
         text: r#"
@@ -97,6 +97,7 @@ root = { col = ["tickets"] }
     ])
     .unwrap();
     let mut dash = Dashboard::new(def, "master", "demo");
+    dash.look.compact = Compact::Never;
     dash.set_data(
         "command:tickets",
         records(json!([
@@ -105,17 +106,20 @@ root = { col = ["tickets"] }
             {"title": "third"},
         ])),
     );
-    render(&mut dash, 60, 14);
+    let screen = render(&mut dash, 60, 14);
+    assert!(!screen.contains("Open"), "{screen}");
     assert_eq!(dash.key("o"), None);
     dash.key("Tab");
     dash.key("Down");
-    render(&mut dash, 60, 14);
+    let screen = render(&mut dash, 60, 14);
+    assert!(screen.contains("Open"), "{screen}");
     assert_eq!(
         dash.key("o"),
         Some(Request::OpenUrl("https://b".to_owned()))
     );
     dash.key("Down");
-    render(&mut dash, 60, 14);
+    let screen = render(&mut dash, 60, 14);
+    assert!(!screen.contains("Open"), "{screen}");
     assert_eq!(dash.key("o"), None);
 }
 

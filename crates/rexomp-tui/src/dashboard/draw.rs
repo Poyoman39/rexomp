@@ -413,7 +413,14 @@ impl Dashboard {
                 None => Some(b.clone()),
             })
             .collect();
-        let faces: Vec<Face<'_>> = buttons.iter().map(BuiltButton::face).collect();
+        self.inert.extend(
+            buttons
+                .iter()
+                .filter(|b| !b.enabled)
+                .map(|b| b.key.clone()),
+        );
+        let buttons: Vec<&BuiltButton> = buttons.iter().filter(|b| b.enabled).collect();
+        let faces: Vec<Face<'_>> = buttons.iter().map(|b| b.face()).collect();
         let trim = u16::from(built.flush);
         let top = bottom.saturating_sub(
             u16::from(footer.is_some())
@@ -434,17 +441,14 @@ impl Dashboard {
                 let index = self.focusable.len();
                 let firing = matches!(b.press, Press::Fire(_));
                 let state = State {
-                    hover: b.enabled && covers(rect, self.hover),
-                    selected: b.enabled && firing && !self.in_rows && self.focus == Some(index),
-                    pressed: b.enabled && covers(rect, self.pressed),
-                    disabled: !b.enabled,
+                    hover: covers(rect, self.hover),
+                    selected: firing && !self.in_rows && self.focus == Some(index),
+                    pressed: covers(rect, self.pressed),
+                    disabled: false,
                 };
                 button::paint(buf, rect, face, built.look, state, self.images.as_mut());
-                if !b.enabled {
-                    self.inert.push(b.key.clone());
-                }
-                match (&b.press, b.enabled) {
-                    (Press::Fire(bound), true) => {
+                match &b.press {
+                    Press::Fire(bound) => {
                         self.focusable.push(bound.clone());
                         self.hits.push(Hit {
                             area: rect,
@@ -453,10 +457,9 @@ impl Dashboard {
                         });
                         self.bindings.insert(b.key.clone(), bound.clone());
                     }
-                    (Press::Open(source), true) => self
+                    Press::Open(source) => self
                         .menus
                         .push((b.key.clone(), Dropdown::new(source, &b.label, rect))),
-                    (_, false) => {}
                 }
             }
         }
