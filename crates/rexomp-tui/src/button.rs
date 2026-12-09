@@ -542,6 +542,22 @@ fn get_body(state: State) -> Color {
     }
 }
 
+pub fn draw_field(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look) {
+    if area.width < 4 || area.height == 0 {
+        return;
+    }
+    let row = Rect::new(area.x, area.y, area.width, 1);
+    Clear.render(row, buf);
+    let key = Style::new()
+        .fg(key_color(face, State::default()))
+        .add_modifier(Modifier::BOLD);
+    put(buf, area.x + 1, area.y, &face.glyph(look), key);
+    put(buf, area.x + 3, area.y, face.label, label_style(State::default()));
+    if look.icons {
+        put(buf, area.right() - 2, area.y, &face.key(), key);
+    }
+}
+
 fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
     let segment = get_segment(face, state);
     let body = get_body(state);
