@@ -10,6 +10,7 @@ use rexomp_core::session::Session;
 use rexomp_domain::inbox::MessageKind;
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_domain::ports::Rex;
+use rexomp_exec::{Cmd, Runner, System};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::InboxTarget;
 use rexomp_store::paths::{Project, StateDir};
@@ -115,6 +116,22 @@ impl Shared {
             .map(|word| Self::quote(word))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    pub fn collapse_whitespace(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    pub fn open_url(url: &str) -> Result<(), String> {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        System
+            .run(&Cmd::new(opener, Duration::from_secs(5)).arg(url))
+            .map(drop)
+            .map_err(|e| e.to_string())
     }
 
     pub fn send_to_agent(

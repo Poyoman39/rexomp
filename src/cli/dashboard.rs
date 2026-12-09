@@ -2051,13 +2051,9 @@ impl DashHost {
                 break;
             }
             if message.kind == MessageKind::Report && children.contains(&message.from.as_str()) {
-                reports.entry(message.from).or_insert_with(|| {
-                    message
-                        .text
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                });
+                reports
+                    .entry(message.from)
+                    .or_insert_with(|| Shared::collapse_whitespace(&message.text));
             }
         }
         reports
@@ -2515,7 +2511,7 @@ impl DashHost {
                 .flat_map(|(place, comments)| {
                     comments
                         .iter()
-                        .map(move |c| format!("{place}: {}", Self::collapse_whitespace(c)))
+                        .map(move |c| format!("{place}: {}", Shared::collapse_whitespace(c)))
                 })
                 .collect::<Vec<_>>()
                 .join(" · ");
@@ -2540,10 +2536,6 @@ impl DashHost {
 
     fn get_login(node: &Value) -> String {
         format!("@{}", node["author"]["login"].as_str().unwrap_or_default())
-    }
-
-    fn collapse_whitespace(text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     fn parse_pullpo_badge(body: &str) -> Option<(&str, Option<&str>, &str)> {
@@ -2633,8 +2625,8 @@ impl DashHost {
             .map(|(_, icon)| *icon);
         let body = last["body"].as_str().unwrap_or_default();
         let text = Self::parse_pullpo_badge(body).map_or_else(
-            || Self::collapse_whitespace(body),
-            |(label, _, rest)| Self::collapse_whitespace(&format!("[{label}] {rest}")),
+            || Shared::collapse_whitespace(body),
+            |(label, _, rest)| Shared::collapse_whitespace(&format!("[{label}] {rest}")),
         );
         let age = last["createdAt"]
             .as_str()
@@ -2673,7 +2665,7 @@ impl DashHost {
                         format!(
                             "{}: {}",
                             Self::get_login(c),
-                            Self::collapse_whitespace(body)
+                            Shared::collapse_whitespace(body)
                         )
                     })
                     .collect::<Vec<_>>()
@@ -2698,7 +2690,7 @@ impl DashHost {
                 let conversation = format!(
                     "{}: {}",
                     Self::get_login(r),
-                    Self::collapse_whitespace(body)
+                    Shared::collapse_whitespace(body)
                 );
                 Some(Self::build_feedback(
                     (status, status),
@@ -3021,14 +3013,7 @@ impl Host for DashHost {
                 if url.is_empty() {
                     return Err("no URL".to_owned());
                 }
-                let opener = if cfg!(target_os = "macos") {
-                    "open"
-                } else {
-                    "xdg-open"
-                };
-                System
-                    .run(&Cmd::new(opener, Duration::from_secs(5)).arg(url))
-                    .map_err(|e| e.to_string())?;
+                Shared::open_url(url)?;
                 Ok(None)
             }
             Request::Run { argv, pane, label } => {

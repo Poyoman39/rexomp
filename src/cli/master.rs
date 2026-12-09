@@ -28,6 +28,7 @@ use rexomp_rex::RexCli;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::clock::Millis;
 
+use super::shared::Shared;
 use super::update::UpdateCli;
 use rexomp_core::session::Session;
 
@@ -569,7 +570,7 @@ impl MasterCli {
     }
 
     fn label(prefix: &str, text: &str) -> String {
-        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let flat = Shared::collapse_whitespace(text);
         match flat.char_indices().nth(39) {
             Some((at, _)) => format!("{prefix}: {}…", &flat[..at]),
             None => format!("{prefix}: {flat}"),
