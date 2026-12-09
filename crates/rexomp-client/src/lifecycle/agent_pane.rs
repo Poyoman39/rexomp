@@ -33,7 +33,7 @@ impl AgentPane {
             .file_stem()
             .map(|id| format!("{role}-{}", id.to_string_lossy()))
             .unwrap_or_default();
-        Self::open_pane(ctx, block, "ask", role, &key, label, argv)
+        Self::open_pane(ctx, block, "ask", role, &key, label, argv).map(drop)
     }
 
     pub fn request(ctx: &Ctx<'_>, text: &str) -> Result<PathBuf, Failure> {
@@ -54,7 +54,7 @@ impl AgentPane {
         key: &str,
         label: &str,
         argv: impl IntoIterator<Item = String>,
-    ) -> Result<(), Failure> {
+    ) -> Result<String, Failure> {
         let bin = ctx.env.bin.display().to_string();
         let args = [
             "pane", "open", "--kind", kind, "--label", label, "--key", key, "--", "env",
@@ -80,7 +80,7 @@ impl AgentPane {
             .run(&cmd)
             .map_err(|e| Failure::new(1, e.to_string()))?;
         if output.success() {
-            Ok(())
+            Ok(output.stdout.trim().to_owned())
         } else {
             Err(Failure::new(
                 1,

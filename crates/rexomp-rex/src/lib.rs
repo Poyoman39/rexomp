@@ -254,6 +254,10 @@ impl Rex for RexCli {
         self.run(&self.cmd(["block", "close", block])).map(drop)
     }
 
+    fn block_zoom(&self, block: &str) -> PortResult<()> {
+        self.run(&self.cmd(["zoom", block, "--on"])).map(drop)
+    }
+
     fn block_size(&self, block: &str) -> PortResult<BlockSize> {
         self.json(
             &self.cmd(["block", "call", "-b", block, "size"]),

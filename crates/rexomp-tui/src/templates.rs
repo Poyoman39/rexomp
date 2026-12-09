@@ -46,7 +46,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/actions.toml"),
         panels: &["actions"],
         since: "1.0.0-rc.2",
-        revision: 2,
+        revision: 3,
         overview: true,
         sample: include_str!("templates/actions.json"),
     },
@@ -381,7 +381,7 @@ mod tests {
         assert!(matches!(
             dash.key("s"),
             Some(Request::Run { argv, pane: false, .. })
-                if argv == ["rexomp", "onboard", "--pane", "--step", "settings"]
+                if argv == ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"]
         ));
     }
 

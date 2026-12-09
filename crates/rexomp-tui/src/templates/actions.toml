@@ -5,5 +5,5 @@ source = "builtin:master"
 height = { min = 3, max = 6, priority = 5 }
 buttons = [
   { key = "a", label = "Ask", kind = "new", action = "send_to_agent", target = "{meta.block}", text = "/rx-ask", when = "meta.ask" },
-  { key = "s", label = "Settings", kind = "action", action = "run", command = ["rexomp", "onboard", "--pane", "--step", "settings"] },
+  { key = "s", label = "Settings", kind = "action", action = "run", command = ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"] },
 ]
