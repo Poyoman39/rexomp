@@ -19,7 +19,6 @@ use svg::{Canvas, Pose};
 const FIRST_ID: u32 = 0x52_4200;
 const LAST_ID: u32 = 0xFF_FFFF;
 const SCALE: u16 = 2;
-const MAX_COLUMNS: u16 = 64;
 
 #[derive(PartialEq, Eq, Hash)]
 struct Key {
@@ -74,7 +73,7 @@ impl Images {
     ) {
         let rows = if area.height < HEIGHT { 1 } else { HEIGHT };
         let rect = Rect::new(area.x, area.y, area.width, rows);
-        let id = (!area.is_empty() && area.width <= MAX_COLUMNS)
+        let id = (!area.is_empty() && usize::from(area.width) <= kitty::DIACRITICS.len())
             .then(|| self.get_id(face, look, get_pose(state), (rect.width, rows)))
             .flatten();
         match id {
