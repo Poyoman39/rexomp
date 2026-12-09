@@ -2,12 +2,15 @@
 //! `rexomp_domain::update` and `rexomp_client::updates`; this is the only place that wires the
 //! real updater: axoupdater and the dist install receipt.
 
+use std::ffi::OsStr;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use axoupdater::{AxoUpdater, AxoupdateError, UpdateRequest};
+use rexomp_client::lifecycle::restart::RestartCommand;
+use rexomp_client::lifecycle::{Console, Failure};
 use rexomp_client::updates::{self, AutoUpdate, LaunchEnv, Launched, UpdateFiles, UpdateLock};
 use rexomp_config::{Config, SetupProgress, Sources};
 use rexomp_domain::ports::{PortError, PortResult};
@@ -15,12 +18,23 @@ use rexomp_domain::update::{Channel, Outcome, Receipt, SelfUpdate, Updater, Vers
 use rexomp_exec::Detached;
 use rexomp_tui::onboarding::{self, Feature};
 
+use super::lifecycle::Terminal;
+use super::shared::Shared;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// `rexomp update` (0.x alias `upgrade`): update now, in the foreground.
 #[derive(clap::Args)]
 pub struct Args {
     /// The detached check a launch starts: output to the update log, always exits 0.
+    #[arg(long, hide = true)]
+    background: bool,
+}
+
+#[derive(clap::Args)]
+pub struct RestartArgs {
+    #[arg(long, help = "Restart without waiting for working agents to finish.")]
+    now: bool,
     #[arg(long, hide = true)]
     background: bool,
 }
@@ -115,7 +129,11 @@ impl UpdateCli {
         }
         let running = updates::running();
         println!("rexomp {running}");
-        match SelfUpdate::run(&mut Axo::new(true), &running) {
+        Self::report_outcome(&SelfUpdate::run(&mut Axo::new(true), &running), &running)
+    }
+
+    fn report_outcome(outcome: &PortResult<Outcome>, running: &Version) -> ExitCode {
+        match outcome {
             Ok(Outcome::UpToDate { .. }) => {
                 println!("rexomp {running} is up to date.");
                 ExitCode::SUCCESS
@@ -128,13 +146,13 @@ impl UpdateCli {
             }
             Ok(Outcome::NoReceipt) => Self::reinstall(
                 "No install receipt was found (a cargo or dev install), so rexomp cannot update itself.",
-                &running,
+                running,
             ),
             Ok(Outcome::OtherReceipt { prefix }) => Self::reinstall(
                 &format!(
                     "The install receipt points to {prefix}, not this binary, so rexomp cannot update itself."
                 ),
-                &running,
+                running,
             ),
             Ok(Outcome::Homebrew) => {
                 println!(
@@ -147,6 +165,77 @@ impl UpdateCli {
                 ExitCode::FAILURE
             }
         }
+    }
+
+    pub fn restart(args: RestartArgs) -> ExitCode {
+        if args.background {
+            return match Self::restart_detached(args.now) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => Shared::fail(error.message),
+            };
+        }
+        let dir = match Shared::state_dir() {
+            Ok(dir) => dir,
+            Err(error) => return Shared::fail(error),
+        };
+        match (RestartCommand::get_waiting(&dir), args.now) {
+            (Some(_), true) => match RestartCommand::request_now(&dir) {
+                Ok(()) => {
+                    println!("Restarting rexomp now");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => Shared::fail(error),
+            },
+            (Some(count), false) => {
+                println!(
+                    "A restart already waits for {count} rexomps to finish: `rexomp restart --now` restarts anyway"
+                );
+                ExitCode::SUCCESS
+            }
+            (None, now) => {
+                let log = dir.logs().join("restart.log");
+                let started = dir
+                    .create()
+                    .map_err(|error| error.to_string())
+                    .and_then(|()| {
+                        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+                        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+                        let args = ["restart", "--background"]
+                            .into_iter()
+                            .chain(now.then_some("--now"));
+                        Detached::spawn(&exe, args, &[("REX_BLOCK", OsStr::new(""))], &cwd, &log)
+                            .map_err(|error| error.to_string())
+                    });
+                match started {
+                    Ok(_) => {
+                        println!("Restarting rexomp: the log is in {}", log.display());
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => Shared::fail(error),
+                }
+            }
+        }
+    }
+
+    fn restart_detached(now: bool) -> Result<(), Failure> {
+        let running = updates::running();
+        println!("rexomp {running}: restart");
+        let outcome = SelfUpdate::run(&mut Axo::new(true), &running);
+        Self::report_outcome(&outcome, &running);
+        if outcome.is_err() {
+            return Err(Failure::new(1, "not restarting: the update failed"));
+        }
+        let session = Shared::session()?;
+        let ctx = session.ctx()?;
+        let console = &mut Terminal;
+        if !now {
+            RestartCommand::wait(&ctx, console)?;
+        }
+        let closed = RestartCommand::close(&ctx, RestartCommand::get_targets(&ctx)?);
+        super::core::stop(&session.dir);
+        RestartCommand::reopen(&ctx, &closed, console);
+        console.out(&Shared::nudge_core(&session.dir, true));
+        Ok(())
     }
 
     fn reinstall(reason: &str, running: &Version) -> ExitCode {
@@ -182,11 +271,17 @@ impl UpdateCli {
         });
         let running = updates::running();
         let line = match SelfUpdate::run(&mut Axo::new(false), &running) {
-            Ok(Outcome::UpToDate { latest }) => format!(
-                "{running} is up to date (latest: {})",
-                latest.map_or_else(|| "none".to_owned(), |v| v.to_string())
-            ),
+            Ok(Outcome::UpToDate { latest }) => {
+                if let Some(version) = &latest {
+                    let _ = files.write_latest(version);
+                }
+                format!(
+                    "{running} is up to date (latest: {})",
+                    latest.map_or_else(|| "none".to_owned(), |v| v.to_string())
+                )
+            }
             Ok(Outcome::Updated { from, to }) => {
+                let _ = files.write_latest(&to);
                 format!("updated {from} → {to}; it runs from the next launch")
             }
             Ok(Outcome::NoReceipt) => "no install receipt: not updating".to_owned(),

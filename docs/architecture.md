@@ -706,6 +706,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | Command | Semantics | Changes |
 |---|---|---|
 | `rexomp respawn <slug>… [--model m]` | Per slug, refuse and continue when it is unknown, not active, its pane is alive, or its worktree is gone (with the `wrap --slug` hint). Otherwise open the tab in respawn mode: resume `rexomp_tabs.<slug>.omp_session_file` with the note `rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.`, or send brief + note. Queue the new block, window and session and the pruning of pane rows of the old block. Exit 1 if any slug failed. | Session file pushed by the extension (§14.3). Panes of the old tab died with it; services whose owner died got HUP (§15.3). |
+| `rexomp restart [--now]` | Starts a detached `restart --background` (log `$STATE/logs/restart.log`) and returns. It updates like `rexomp update` (only a failed update stops it), then waits while an agent it would restart is `working` (as in `rexomp_tabs.active`), writing `$STATE/restart.json` (`{waiting, pid}`) every 2 s; `--now` skips the wait, or ends the wait of a restart already waiting (`$STATE/restart-now`). Then it closes the agent block of every active rexompTab whose pane is open and whose init is done, and every live master's block, stops the core, reopens each master in a new tab of its session running `rexomp resume` (its old tab's place and focus, old tab closed, old master entry ended), and respawns the rexompTabs, each new tab taking the old one's place, the old one (Work pane, service panes) closed. | Wrapping tabs, tabs with an init running or without a pane, ask, dashboard-agent and trigger tabs are left alone. Agents in a turn when `--now` is used are interrupted and resume their session. |
 | `rexomp reinit [slug]` | Set `restarting` → signal the init runner (SIGUSR1 = graceful stop: INT 10 s, TERM 5 s, KILL 3 s on the child's process group) → after a KILL, run the `init-cleanup` hook → wait 3 s for the pane to go idle → `retries++`, rotate the log, relabel `Init (retry N)` → hand off to the idle pane, or open a new one | **No `pgrep`**: the runner knows its child's pgid (Spec lesson 2) |
 | `rexomp init-wait` | §7.5 | Event-driven |
 | `rexomp rename [--type] [--title]` | rexompTab only: `rex window rename` (effect), then queue the new type and title | — |
@@ -2022,11 +2023,12 @@ The master tab shows the dashboard as Rex panes stacked on top of its right colu
 
 The **default definition** (§18.5) reproduces Spec §7.2. Everything below is data in that definition, not renderer code:
 
-- **Panes**: `[["status", "whats_new", "deploy", "usage"], "active", "done"]`.
+- **Panes**: `[["status", "version", "whats_new", "deploy", "usage"], "active", "done"]`.
 - **Status line** (`status`, a one-row table over `builtin:core.health`):
-  - left: ` rexomp · <project>`;
-  - right: `[N pending · i deliver]  N active` (the pending part only while pings are held);
+  - left: ` <project>`;
+  - right: `[N pending · i deliver]  N active · CPU N% · RAM N% · SSD N%` (the pending part only while pings are held; the percentages from `builtin:system.stats`);
   - `core offline · N pending` in dim when the core is unreachable (N = pending intents).
+- **Version line** (`version`, a one-row table over `builtin:core.health`): `Rexomp: v<running>`; when the daily update check saw a newer release, `New rexomp version: v<running> → ` and a `v<latest>` button that runs `rexomp restart`; while a restart waits for working agents, `Restarting: waiting for N rexomps to finish ` and a `Restart anyway` button that runs `rexomp restart --now`.
 - **Panels** in the left column of the whole view (`dashboard check`, `dashboard render`): status, ¹ active, ² `done · this week`, ⁴ next deploy (shown only when `deploy.sh` exists), ³ usage. Plugin panels go where the definition's layout puts them.
   - **Wide** (≥130 columns): usage is the right column, width = 38% of the pane, capped at `width − need`, clamped to [46, 64].
   - Narrow: stacked.
@@ -2186,7 +2188,7 @@ keys = { c = { action = "refresh" } }         # panel-local keys
 row_action = { action = "jump", target = "{row.rexomp_tab}" } # Enter / double-click on a row / its number key
 # row_action may be a list of actions: a row gets the first one whose `when` holds, none when no `when` holds.
 row_keys = "digits"                           # digits | <letter> (d: d1–d9, c: c1–c9) | none
-row_icons = [{ key = "k", kind = "remove", action = "run", command = ["rexomp", "pane", "stop", "{term}"], when = "state == 'running'" }]   # clickable glyphs after a row's text, `when` over the row; keys while the row is focused
+row_icons = [{ key = "k", kind = "remove", action = "run", command = ["rexomp", "pane", "stop", "{term}"], when = "state == 'running'" }]   # clickable glyphs after a row's text, `when` over the row; keys while the row is focused; `label = "v{latest}"` (templated over the row) makes it a compact button instead
 
 # Command source: any executable printing JSON (§18.4).
 [sources.<id>]
@@ -2238,6 +2240,7 @@ shape = "records"                             # records | meters | text | lines 
 
 - `rexomp_tabs.active`, `rexomp_tabs.done_week` (fields: `slug name type title branch parent status dot pr pr_state result tab age model activity rexomp_tab created_at wrapped_at`). They order their rows themselves, by creation and last wrapped first, each child right after its parent with the parent's group (§7.7);
 - `masters`, `inbox.pending`, `sync_main`;
+- `system.stats` (one record, also in meta: `cpu`, `ram`, `ssd`, integer percents used; `ssd` is the disk holding the home directory);
 - `master` (meta `block`: the master agent's block, set in the master view only; buttons send slash commands to it with `send_to_agent`);
 - `usage.claude` (meters, from `omp usage --json -p anthropic` every 10 min, Spec §7.3);
 - `prs` (cached gh by branch; refreshed by a detached `rexomp _pr-refresh`, one at a time through `locks/pr-refresh.lock`);
@@ -2259,7 +2262,7 @@ shape = "records"                             # records | meters | text | lines 
 - Shortcuts: a bare JSON array means `records`. `{"text": "…"}` means `text`. For `shape = "lines"`, the command streams lines and the core keeps the last N.
 - Sources receive `REXOMP_PROJECT`, `REXOMP_ROOT_PATH` and `REXOMP_SOURCE_PARAMS` (JSON).
 - **Execution**: in the core scheduler, at most 4 concurrent, with `timeout` and `every`. Without the core, each dashboard runs its visible sources itself in background tasks with the same limits (P1).
-- **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; every other built-in 10 s, including `git.status`, `git.commits`, `rexomp_tab.upstream` and `rexomp_tabs.worktrees`.
+- **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; every other built-in 10 s, including `git.status`, `git.commits`, `rexomp_tab.upstream`, `rexomp_tabs.worktrees` and `system.stats`.
   - The worktree diff stats of `rexomp_tabs.worktrees` are recomputed when HEAD or the base moves, or after 60 s, so uncommitted edits can take up to 60 s to show.
   - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `rexomp_tab.children`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback.
   - A refetch for a source the view does not show is ignored; the source is fetched when it appears. A burst leads to at most one more fetch after the running one.
@@ -2269,15 +2272,16 @@ shape = "records"                             # records | meters | text | lines 
 
 ```toml
 [views.master]
-panes = [["status", "whats_new", "deploy", "usage"], "active", "done"]
+panes = [["status", "version", "whats_new", "deploy", "usage"], "active", "done"]
 [[views.master.layouts]]
 when = "width >= 130"
-root = { row = [ { col = ["status", "active", "whats_new", "done", "deploy"], size = "fill" },
+root = { row = [ { col = ["status", "version", "active", "whats_new", "done", "deploy"], size = "fill" },
                  { col = ["usage"], size = { pct = 38, min = 46, max = 64, fit = "width - need" } } ] }
 [[views.master.layouts]]
 when = "true"
-root = { col = ["status", "active", "whats_new", "done", "deploy", "usage"] }
-# panels.status: a one-row table over builtin:core.health (online, pending, banner, held; also in meta): " rexomp · {project}", then the banner, "N pending · i deliver" while pings are held and "N active", right-aligned
+root = { col = ["status", "version", "active", "whats_new", "done", "deploy", "usage"] }
+# panels.status: a one-row table over builtin:core.health (online, pending, banner, held, version, latest, restart_waiting; also in meta): " {project}", then the banner, "N pending · i deliver" while pings are held, "N active" and CPU, RAM and SSD from builtin:system.stats, right-aligned
+# panels.version: builtin:core.health, "Rexomp: v{version}", or "New rexomp version: v{version} → " and a row_icons button "v{latest}" (rexomp restart) when latest != null; while restart_waiting != null, "Restarting: waiting for {restart_waiting} rexomps to finish " and a "Restart anyway" button (rexomp restart --now) instead
 # panels.whats_new: builtin:setup.new, hide_when = "empty", keys o (onboard --pane --new) and x (onboard --dismiss), §19
 
 [panels.active]
@@ -2521,6 +2525,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   - **Receipt.** None (a cargo or dev install): no auto-update, and `rexomp update` explains and prints the installer line. A receipt for another copy: one warning (stderr, or the master's notice), never an update. A Homebrew binary (its canonical path contains `/Cellar/rexomp/`): no auto-update and no warning, `rexomp update` points to `brew upgrade poyoman39/tap/rexomp`. A reinstall line names a pre-release's own tag (`/releases/download/v<version>/`), since GitHub's `latest` never points at a pre-release.
   - **Opt-out.** `update.auto = false` (config, `/rx-config`, since 1.0.0-rc.2) or `REXOMP_NO_UPDATE=1`. `REXOMP_UPDATED` (set by rexomp 0.x when it re-runs the binary it just installed) skips that launch's check.
   - `rexomp update` (0.x alias `upgrade`) runs the same policy in the foreground, with the installer's output.
+  - `rexomp restart` runs it detached, then restarts the core, the masters and the active rexompTabs so the new version runs now, after the working agents finish (`--now`: at once; §9).
 - **rexomp 0.x migration.** 0.16's updater installs 1.0 and re-runs the same argv with `REXOMP_UPDATED=1`. Every 0.x command line is accepted (`src/cli/legacy.rs`, a test per row):
 
   | 0.x | 1.0 |

@@ -17,7 +17,7 @@ use crate::theme::Theme;
 pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
-pub const BUILTINS: [&str; 23] = [
+pub const BUILTINS: [&str; 24] = [
     "rexomp_tabs.active",
     "rexomp_tabs.worktrees",
     "rexomp_tabs.done_week",
@@ -27,6 +27,7 @@ pub const BUILTINS: [&str; 23] = [
     "memory.recent",
     "inbox.pending",
     "core.health",
+    "system.stats",
     "master",
     "masters",
     "sync_main",
@@ -569,6 +570,8 @@ pub struct RowIcon {
     pub target: Option<String>,
     #[serde(default)]
     pub text: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
     #[serde(default)]
     pub command: Vec<String>,
     #[serde(default)]
@@ -1167,6 +1170,11 @@ impl Definitions {
                 }
                 if let Err(message) = Self::dropdown_ok(button) {
                     bad(&button.action, message);
+                }
+            }
+            for label in panel.row_icons.iter().filter_map(|icon| icon.label.as_ref()) {
+                if let Err(e) = Template::check(label) {
+                    bad(label, e);
                 }
             }
             let buttons: Vec<ActionSpec> = panel.buttons.iter().map(Button::spec).collect();

@@ -295,7 +295,7 @@ impl CoreSection {
     }
 }
 
-fn stop(dir: &StateDir) -> ExitCode {
+pub(super) fn stop(dir: &StateDir) -> ExitCode {
     match CoreProcess::stop(dir, STOP_DEADLINE) {
         Ok(Stopped::Stopped(pid)) => {
             println!("core stopped (pid {pid})");

@@ -15,11 +15,13 @@ use clap::Subcommand;
 use rexomp_client::health::CoreHealth;
 use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::init::InitFiles;
+use rexomp_client::lifecycle::restart::RestartCommand;
 use rexomp_client::lifecycle::{Console, Failure, TabFiles};
 use rexomp_client::pane::PaneSpec;
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
 use rexomp_client::term::{TermDir, TermState};
+use rexomp_client::updates::{self, UpdateFiles};
 use rexomp_config::SetupProgress;
 use rexomp_config::history::Versioned;
 use rexomp_domain::ids::OpId;
@@ -1281,6 +1283,7 @@ struct DashHost {
     refetch: Refetch,
     /// `data/list` answers, for refresh hints.
     lists: std::sync::Mutex<HashMap<String, DataList>>,
+    system: Option<Mutex<sysinfo::System>>,
 }
 
 /// The shell's refetch, set once it watches.
@@ -1480,6 +1483,12 @@ impl DashHost {
             }),
             refetch: Arc::default(),
             lists: std::sync::Mutex::new(HashMap::new()),
+            system: sysinfo::System::new_with_specifics(
+                sysinfo::RefreshKind::nothing()
+                    .with_cpu(sysinfo::CpuRefreshKind::nothing().with_usage()),
+            )
+            .ok()
+            .map(Mutex::new),
         };
         host.forward(&session.plugin_services);
         host
@@ -1772,6 +1781,42 @@ impl DashHost {
         }
     }
 
+    fn system_stats(&self) -> Result<SourceData, String> {
+        let mut system = self
+            .system
+            .as_ref()
+            .ok_or("system stats are unavailable on this machine")?
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        system.refresh_cpu_usage();
+        system.refresh_memory();
+        let home = std::env::home_dir().unwrap_or_default();
+        let disks = sysinfo::Disks::new_with_refreshed_list().map_err(|e| e.to_string())?;
+        let ssd = disks
+            .iter()
+            .filter(|disk| home.starts_with(disk.mount_point()))
+            .max_by_key(|disk| disk.mount_point().as_os_str().len())
+            .map_or(0, |disk| {
+                Self::to_percent(
+                    disk.total_space().saturating_sub(disk.available_space()),
+                    disk.total_space(),
+                )
+            });
+        let fields = json!({
+            "cpu": system.global_cpu_usage() as u64,
+            "ram": Self::to_percent(system.used_memory(), system.total_memory()),
+            "ssd": ssd,
+        });
+        Ok(SourceData {
+            items: Self::records(vec![fields.clone()]).items,
+            ..Self::meta(fields)
+        })
+    }
+
+    fn to_percent(used: u64, total: u64) -> u64 {
+        used.saturating_mul(100).checked_div(total).unwrap_or(0)
+    }
+
     fn prs(&self) -> std::collections::BTreeMap<String, String> {
         let (prs, age) = rexomp_client::lifecycle::ls::PrCache::read(&self.dir);
         if age.is_none_or(|age| age > rexomp_client::lifecycle::ls::PrCache::MAX_AGE_MS) {
@@ -1861,23 +1906,15 @@ impl DashHost {
     fn activity(&self, w: &RexompTab, agents: &Value) -> TabActivity {
         let block = w.block.as_deref().unwrap_or_default();
         let report = &agents["reports"][block];
-        let rex = agents["statuses"][block]["record"]["state"]
-            .as_str()
-            .unwrap_or_default();
         let agent = report["state"].as_str().unwrap_or_default();
-        let waiting = agent == "waiting" || rex == "blocked" || rex == "question";
         let removing = w.wrap.is_some();
         let closed = Self::tab_closed(w);
         let status = if removing {
             "removing"
         } else if let Some(init) = self.read_init_state(&w.slug) {
             init
-        } else if waiting {
-            "waiting"
-        } else if agent == "working" || rex == "working" {
-            "working"
         } else {
-            "idle"
+            Core::get_agent_state(agents, block)
         };
         // rexomp 0.15's groups: Working, Waiting, Finished, Open, No tab, Removing.
         let group = if removing {
@@ -3069,9 +3106,16 @@ impl Host for DashHost {
             }
             "core.health" => {
                 let health = CoreHealth::read(&self.dir);
+                let running = updates::running();
+                let latest = UpdateFiles::from_env()
+                    .and_then(|files| files.latest())
+                    .filter(|latest| *latest > running)
+                    .map(|latest| latest.to_string());
                 let fields = json!({
                     "online": health.live.is_some(), "pending": health.pending, "banner": health.banner(),
                     "held": Self::held(&self.dir).len(),
+                    "version": updates::VERSION, "latest": latest,
+                    "restart_waiting": RestartCommand::get_waiting(&self.dir),
                 });
                 Ok(SourceData {
                     items: Self::records(vec![fields.clone()]).items,
@@ -3133,6 +3177,7 @@ impl Host for DashHost {
             "agent.todo" => self.todo(),
             "git.status" => self.git_status(),
             "git.commits" => self.git_commits(),
+            "system.stats" => self.system_stats(),
             "rexomp_tab.pr" => self.rexomp_tab_pr(),
             "rexomp_tab.tasks" => self.worktree_tasks(),
             "rexomp_tab.upstream" => self.upstream(),
@@ -3885,7 +3930,7 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .trim(),
-            r#"[["status", "whats_new", "deploy", "usage", "actions", "triggers"], "active", "done"]"#
+            r#"[["status", "version", "whats_new", "deploy", "usage", "actions", "triggers"], "active", "done"]"#
         );
     }
 

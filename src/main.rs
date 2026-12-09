@@ -36,6 +36,10 @@ enum Command {
     /// Update rexomp to the newest release of its channel now; a launch does it in the background
     #[command(alias = "upgrade")]
     Update(cli::update::Args),
+    #[command(
+        about = "Update rexomp, wait for working agents to finish, then restart the core, the masters, their dashboards and the active rexompTabs"
+    )]
+    Restart(cli::update::RestartArgs),
     /// What changed in this version (and since rexomp 0.x)
     #[command(name = "whats-new")]
     WhatsNew,
@@ -74,6 +78,7 @@ fn main() -> ExitCode {
         Command::Lifecycle(command) => cli::lifecycle::run(command),
         Command::Panes(command) => cli::panes::run(command),
         Command::Update(args) => cli::update::UpdateCli::run(args),
+        Command::Restart(args) => cli::update::UpdateCli::restart(args),
         Command::WhatsNew => cli::update::UpdateCli::whats_new(),
         Command::External(args) => cli::plugin::PluginCli::external(args),
     }

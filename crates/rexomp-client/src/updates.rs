@@ -75,6 +75,14 @@ impl UpdateFiles {
     fn checked_at(&self) -> Option<u64> {
         self.read("last-check")?.parse().ok()
     }
+
+    pub fn latest(&self) -> Option<Version> {
+        Version::parse(&self.read("latest")?)
+    }
+
+    pub fn write_latest(&self, version: &Version) -> io::Result<()> {
+        self.write("latest", &version.to_string())
+    }
 }
 
 /// What the launch knows about the person and the settings (no file, no network).
