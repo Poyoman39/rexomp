@@ -2324,10 +2324,15 @@ impl Dashboard {
             );
             line.draw(buf, x, y, w, Style::default());
             let covered = self.covered();
+            let field = self.typing || !self.filter.is_empty();
             icon_areas
                 .iter()
                 .filter(|(_, icon)| !icon.label.is_empty())
                 .for_each(|(area, icon)| {
+                    if field && icon.bound.request == Request::StartFilter {
+                        button::draw_field(buf, *area, &icon.face(), compact);
+                        return;
+                    }
                     let state = State {
                         hover: !covered && covers(*area, self.hover),
                         pressed: covers(*area, self.pressed),
