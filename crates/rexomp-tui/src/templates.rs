@@ -50,11 +50,17 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "whats_new",
         since: "1.0.0-rc.2",
-        revision: 2,
-        changes: &[(
-            2,
-            "The table moved to the full-screen whats_new view (panel whats_new_full); this panel is now one `buttons` line, `n` \"✦ What's new · {meta.settings} settings · {meta.templates} templates\" running `rexomp whats-new --pane`, frame none, hide_when empty",
-        )],
+        revision: 3,
+        changes: &[
+            (
+                2,
+                "The table moved to the full-screen whats_new view (panel whats_new_full); this panel is now one `buttons` line, `n` \"✦ What's new · {meta.settings} settings · {meta.templates} templates\" running `rexomp whats-new --pane`, frame none, hide_when empty",
+            ),
+            (
+                3,
+                "The What's new button key is `f` instead of `n`, which the worktrees template's New worktree button uses",
+            ),
+        ],
     },
     BuiltinPanel {
         id: "whats_new_full",
@@ -83,17 +89,17 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "work_buttons",
         since: "1.0.0-rc.1",
-        revision: 1,
-        changes: &[],
-    },
-    BuiltinPanel {
-        id: "children",
-        since: "1.17.0",
         revision: 2,
         changes: &[(
             2,
             "Without an editor, the `e` button Set editor.command is shown again and opens the onboarding's settings step (`rexomp onboard --pane --step settings --zoom`) instead of being hidden",
         )],
+    },
+    BuiltinPanel {
+        id: "children",
+        since: "1.17.0",
+        revision: 1,
+        changes: &[],
     },
     BuiltinPanel {
         id: "pr_feedbacks",
