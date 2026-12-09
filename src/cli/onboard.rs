@@ -148,7 +148,7 @@ impl OnboardCli {
     }
 }
 
-fn get_anchor_block(ctx: &Ctx<'_>) -> Result<String, Failure> {
+pub(super) fn get_anchor_block(ctx: &Ctx<'_>) -> Result<String, Failure> {
     std::env::var("REXOMP_ANCHOR_BLOCK")
         .ok()
         .filter(|block| !block.is_empty())

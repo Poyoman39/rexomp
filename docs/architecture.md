@@ -2127,7 +2127,7 @@ shape = "records"                             # records | meters | text | lines 
 - **Styles**: theme tokens only (`green`, `dim`, `bold`, `warn`, …), never raw ANSI.
 - **Expressions** (`when`, `filter`, `style.by`): a small sandboxed language with comparisons, `&&`, `||`, `in`, and field paths. Implemented with a tiny parser in `domain`; no scripting runtime in the renderer.
 
-**Actions** (key, click or row; `confirm = true` asks in a modal):
+**Actions** (key, click or row; `confirm = true` asks in a modal; `quit = true`, on an action that runs something, quits the view once it succeeded, which closes its pane, and keeps it open with the error as a toast otherwise):
 
 | Action | Effect |
 |---|---|
@@ -2193,7 +2193,8 @@ when = "true"
 root = { col = ["status", "version", "active", "whats_new", "done", "deploy", "usage"] }
 # panels.status: a one-row table over builtin:core.health (online, pending, banner, held, version, latest, restart_waiting; also in meta): " {project}", then the banner, "N pending · i deliver" while pings are held, "N active" and CPU, RAM and SSD from builtin:system.stats, right-aligned
 # panels.version: builtin:core.health, "Rexomp: v{version}", or "New rexomp version: v{version} → " and a row_icons button "v{latest}" (rexomp restart) when latest != null; while restart_waiting != null, "Restarting: waiting for {restart_waiting} rexomps to finish " and a "Restart anyway" button (rexomp restart --now) instead
-# panels.whats_new: builtin:setup.new, hide_when = "empty", keys o (onboard --pane --new) and x (onboard --dismiss), §19
+# panels.whats_new: builtin:setup.new, hide_when = "empty", one `buttons` line "✦ What's new · N settings · N templates", key n (whats-new --pane), §19
+# views.whats_new: panel whats_new_full (builtin:setup.new, the full table, height.fill) centered in a row between two empty fill columns, size = 200 (its max width); keys o (onboard --pane --new) and x (onboard --dismiss), both quit = true; q quits
 
 [panels.active]
 title = "¹ active"
@@ -2390,7 +2391,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
    done = ["settings"]      # steps finished in the run in progress; cleared when seen is written
    ```
 
-5. **After an update**, onboarding never blocks. Every config key and built-in template carries a `since` version; the new features are those with `since` > `seen` and <= the running version (semver), so skipping several versions shows all of them. The master dashboard shows the `whats_new` panel (source `builtin:setup.new`, `hide_when = "empty"`) right under `active`, listing them under three headings, Settings, Templates and Upgraded templates (installed templates whose recorded revision rose at a `dashboard apply`, §18.6; a fresh install is not an upgrade; recorded in `setup.toml` as `upgraded = [...]`, cleared when `seen` is written). `o` opens the onboarding in an onboarding-kind pane beside the master (§13.2) with every setting and template, the new ones first with a `new` tag; `x` dismisses. The panel stays until done or dismissed.
+5. **After an update**, onboarding never blocks. Every config key and built-in template carries a `since` version; the new features are those with `since` > `seen` and <= the running version (semver), so skipping several versions shows all of them. The master dashboard shows the `whats_new` panel (source `builtin:setup.new`, `hide_when = "empty"`) right under `active`: one line, `✦ What's new · N settings · N templates`. `n` runs `rexomp whats-new --pane`, which opens the `whats_new` view full screen (an onboarding-kind pane beside the master, zoomed), listing them centered under three headings, Settings, Templates and Upgraded templates (installed templates whose recorded revision rose at a `dashboard apply`, §18.6; a fresh install is not an upgrade; recorded in `setup.toml` as `upgraded = [...]`, cleared when `seen` is written). There `o` opens the onboarding in an onboarding-kind pane beside the master (§13.2) with every setting and template, the new ones first with a `new` tag; `x` dismisses; both close the what's new pane, `q` closes it alone. The line stays until done or dismissed.
 6. **CLI**: `rexomp onboard` (TUI in the current pane, full run, resumes), `rexomp onboard --new` (every step again, the features new since `seen` first and tagged `new`, without recording progress), `rexomp onboard --dismiss` (writes `seen` = current version, prints one line), `rexomp onboard --pane [--new]` (opens the TUI in an onboarding-kind pane beside the master and returns at once), `--step settings|templates|theme` (opens on that step, even when it is done; forwarded by `--pane`), `--zoom` (only with `--pane`: zooms the pane to fill its Rex window with `rex zoom --on`, display-only, the layout is unchanged).
 7. **Agent-driven changes** stay available after onboarding:
    - `/rx-config [request]` opens the setup agent, which detects first, proposes, and applies changes only through `rexomp config set|unset|undo` and `rexomp project script set|rm|test` (validated, with history). Apart from the onboarding's Open config button, users never edit config or project scripts by hand. Plugin `SetupStep`s will feed the same detection.
@@ -2452,7 +2453,7 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   | `preview`, `worktree …`, `report`, `status`, `clean`, `ticket …`, `setup slack`, `project start\|open`, `loading-demo`, `eclips-demo` | one line on stderr naming what replaces it, exit 1 |
 
   0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.
-- **What's new** is §19's: the `whats_new` panel lists the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user gets the same first-launch notice as a fresh install. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), and `rexomp whats-new` prints the list in a terminal and marks nothing.
+- **What's new** is §19's: the `whats_new` line opens the full-screen what's new view listing the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user gets the same first-launch notice as a fresh install. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), `rexomp whats-new` prints the list in a terminal and marks nothing, and `rexomp whats-new --pane` opens the view.
 - axoupdater costs +5.4 MB and about +14 s of build (OQ-8, closed: kept; a curl adapter behind the `Updater` port is the fallback).
 
 ### 20.4 Platforms

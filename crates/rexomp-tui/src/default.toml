@@ -72,23 +72,40 @@ columns = [
 ]
 
 [panels.whats_new]
+widget = "buttons"
+frame = "none"
+source = "builtin:setup.new"
+hide_when = "empty"
+buttons = [
+  { key = "n", label = "✦ What's new · {meta.settings} settings · {meta.templates} templates", kind = "start", action = "run", command = ["rexomp", "whats-new", "--pane"] },
+]
+
+[views.whats_new]
+frame = "rounded"
+keys = { q = { action = "quit" } }
+
+[[views.whats_new.layouts]]
+when = "true"
+root = { row = [{ col = [] }, { col = ["whats_new_full"], size = 200 }, { col = [] }] }
+
+[panels.whats_new_full]
 title = "✦ what's new"
 widget = "table"
 source = "builtin:setup.new"
-hide_when = "empty"
 header = " since {meta.seen}: {meta.settings} new settings · {meta.templates} new templates"
 group_by = "group"
 groups = ["Settings", "Templates"]
-height = { min = 4, max = "rows", priority = 2 }
+height = { min = 4, fill = true }
 header_row = true
+hint = "q quit"
 columns = [
   { field = "name", style = "bold", flex = 1, max = "content", min = 8 },
   { field = "since", width = 12, style = "dim" },
   { field = "description", style = "dim", flex = 2, min = 8 },
 ]
 buttons = [
-  { key = "o", label = "Go through it", kind = "start", action = "run", command = ["rexomp", "onboard", "--pane", "--new"] },
-  { key = "x", label = "Dismiss", kind = "close", action = "run", command = ["rexomp", "onboard", "--dismiss"] },
+  { key = "o", label = "Go through it", kind = "start", action = "run", command = ["rexomp", "onboard", "--pane", "--new"], quit = true },
+  { key = "x", label = "Dismiss", kind = "close", action = "run", command = ["rexomp", "onboard", "--dismiss"], quit = true },
 ]
 
 [panels.done]

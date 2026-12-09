@@ -467,6 +467,7 @@ impl Host for DashHost {
             Request::EditDashboard => self.edit_dashboard(),
             Request::OpenEditor(path) => self.open_editor(path),
             Request::Quit => Ok(None),
+            Request::ThenQuit(request) => self.request(request),
             Request::Plugin {
                 action,
                 item,

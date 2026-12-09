@@ -491,6 +491,11 @@ impl Dashboard {
             Some(toml::Value::String(text)) => Some(Template::render(text, &vars)),
             _ => None,
         };
+        let request = if spec.quit {
+            Request::ThenQuit(Box::new(request))
+        } else {
+            request
+        };
         Some(Bound { request, confirm })
     }
 }

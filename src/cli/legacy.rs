@@ -196,7 +196,7 @@ mod tests {
     fn whats_new_runs() {
         assert!(matches!(
             parsed("whats-new").command,
-            Some(Command::WhatsNew)
+            Some(Command::WhatsNew { pane: false })
         ));
     }
 }

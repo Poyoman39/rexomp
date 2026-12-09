@@ -28,7 +28,7 @@ pub struct BuiltinPanel {
     pub changes: &'static [(u32, &'static str)],
 }
 
-pub const BUILTIN_PANELS: [BuiltinPanel; 17] = [
+pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "status",
         since: "1.0.0-rc.1",
@@ -50,6 +50,15 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 17] = [
     BuiltinPanel {
         id: "whats_new",
         since: "1.0.0-rc.2",
+        revision: 2,
+        changes: &[(
+            2,
+            "The table moved to the full-screen whats_new view (panel whats_new_full); this panel is now one `buttons` line, `n` \"✦ What's new · {meta.settings} settings · {meta.templates} templates\" running `rexomp whats-new --pane`, frame none, hide_when empty",
+        )],
+    },
+    BuiltinPanel {
+        id: "whats_new_full",
+        since: "1.34.0",
         revision: 1,
         changes: &[],
     },

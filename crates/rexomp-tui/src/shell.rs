@@ -539,6 +539,12 @@ impl Loop {
         };
         match request {
             Some(Request::Quit) => return true,
+            Some(Request::ThenQuit(request)) => match self.host.request(&request) {
+                Ok(_) => return true,
+                Err(error) => {
+                    let _ = self.tx.send(Msg::Toast(error));
+                }
+            },
             Some(request) => self.request(request),
             None => {}
         }

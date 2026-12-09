@@ -61,6 +61,7 @@ pub enum Request {
     OpenEditor(String),
     /// Ends the band (`q` in the Work pane, as in rexomp 0.x).
     Quit,
+    ThenQuit(Box<Request>),
     ToggleFilter(String),
     StartFilter,
     /// `plugin:<plugin>/<action>`, on the row it was bound to.
