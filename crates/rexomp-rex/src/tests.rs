@@ -181,6 +181,22 @@ fn retries_once_while_rex_replaces_itself() {
 }
 
 #[test]
+fn a_failed_submit_key_after_the_text_is_an_error() {
+    let (cli, runner) = rex(vec![ok(""), failed("no such key")]);
+    let error = cli
+        .block_send("block:b1", "run tests", Some("Enter"))
+        .unwrap_err();
+    assert!(matches!(error, PortError::Failed { .. }));
+    assert_eq!(
+        *runner.seen.lock().unwrap(),
+        [
+            "rex --timeout 3000ms block send -b block:b1 run tests",
+            "rex --timeout 3000ms block send-key -b block:b1 Enter",
+        ]
+    );
+}
+
+#[test]
 fn selects_a_session_window_in_an_app() {
     let (cli, runner) = rex(vec![ok("")]);
     cli.select("client:app", "session:s1", "window:w1").unwrap();

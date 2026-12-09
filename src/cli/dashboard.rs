@@ -3164,6 +3164,7 @@ impl Host for DashHost {
                 Ok(Some("sent to the master".to_owned()))
             }
             Request::SendToAgent { block, text } => Shared::send_to_agent(
+                &self.rex,
                 &self.dir,
                 &format!("dashboard:{}", self.view),
                 self.slug.as_deref(),

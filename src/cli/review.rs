@@ -499,6 +499,7 @@ fn send_comments(
         .ok_or_else(|| Failure::new(1, format!("no rexompTab owns {}", worktree.display())))?;
     let block = owner.block.as_deref().unwrap_or_default();
     let notice = Shared::send_to_agent(
+        ctx.rex,
         ctx.dir,
         "dinoculus",
         Some(&owner.slug),

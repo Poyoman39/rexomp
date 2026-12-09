@@ -9,7 +9,7 @@ use rexomp_core::session::Session;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
-use rexomp_exec::{Cmd, Runner, System};
+use rexomp_domain::ports::Rex;
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::{Project, StateDir};
@@ -131,21 +131,19 @@ impl Shared {
     }
 
     pub fn send_to_agent(
+        rex: &dyn Rex,
         dir: &StateDir,
         from: &str,
         slug: Option<&str>,
         block: &str,
         text: &str,
     ) -> Result<Option<String>, String> {
-        let deadline = Duration::from_secs(5);
-        let sent = !block.is_empty()
-            && System
-                .run(&Cmd::new("rex", deadline).args(["block", "send", "-b", block, text]))
-                .is_ok_and(|out| out.success());
-        if sent {
-            let _ = System
-                .run(&Cmd::new("rex", deadline).args(["block", "send-key", "-b", block, "Enter"]));
-            return Ok(None);
+        if !block.is_empty() {
+            match rex.block_send(block, text, Some("Enter")) {
+                Ok(()) => return Ok(None),
+                Err(error) if rex.block_inspect(block).is_ok() => return Err(error.to_string()),
+                Err(_) => {}
+            }
         }
         let slug = slug.ok_or("no agent pane")?;
         Self::post_to_master(

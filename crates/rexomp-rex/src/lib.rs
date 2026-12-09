@@ -5,6 +5,7 @@
 pub mod events;
 mod parse;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -120,6 +121,20 @@ impl RexCli {
                 cmd: cmd.to_owned(),
                 reason: "no block created".to_owned(),
             })
+    }
+
+    pub fn session_new(
+        &self,
+        label: &str,
+        cwd: &Path,
+        argv: &[String],
+    ) -> PortResult<(String, String)> {
+        let cmd = self
+            .cmd(["new", label, "-c"])
+            .arg(cwd)
+            .args(["--json", "--"])
+            .args(argv);
+        self.json(&cmd, Parse::new_session)
     }
 }
 
@@ -256,6 +271,16 @@ impl Rex for RexCli {
 
     fn block_zoom(&self, block: &str) -> PortResult<()> {
         self.run(&self.cmd(["zoom", block, "--on"])).map(drop)
+    }
+
+    fn block_send(&self, block: &str, text: &str, submit: Option<&str>) -> PortResult<()> {
+        self.run(&self.cmd(["block", "send", "-b", block, text]))?;
+        match submit {
+            Some(key) => self
+                .run(&self.cmd(["block", "send-key", "-b", block, key]))
+                .map(drop),
+            None => Ok(()),
+        }
     }
 
     fn block_size(&self, block: &str) -> PortResult<BlockSize> {
