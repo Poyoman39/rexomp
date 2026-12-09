@@ -77,7 +77,7 @@ frame = "none"
 source = "builtin:setup.new"
 hide_when = "empty"
 buttons = [
-  { key = "n", label = "✦ What's new · {meta.settings} settings · {meta.templates} templates", kind = "start", action = "run", command = ["rexomp", "whats-new", "--pane"] },
+  { key = "f", label = "✦ What's new · {meta.settings} settings · {meta.templates} templates", kind = "start", action = "run", command = ["rexomp", "whats-new", "--pane"] },
 ]
 
 [views.whats_new]
@@ -181,7 +181,8 @@ frame = "none"
 source = "builtin:rexomp_tab.pr"
 height = { min = 3, max = 9, priority = 5 }
 buttons = [
-  { key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "open_editor", target = "{source:rexomp_tab.task/meta.worktree}", enabled = "{source:rexomp_tab.task/meta.editor_ready}" },
+  { key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "open_editor", target = "{source:rexomp_tab.task/meta.worktree}", when = "{source:rexomp_tab.task/meta.editor_ready} == true" },
+  { key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "run", command = ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"], when = "{source:rexomp_tab.task/meta.editor_ready} != true" },
   { key = "o", label = "Open ticket", kind = "ticket", action = "open_url", target = "{source:rexomp_tab.task/meta.issue_url}", when = "'{source:rexomp_tab.task/meta.issue_url}' != ''" },
   { key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
   { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },

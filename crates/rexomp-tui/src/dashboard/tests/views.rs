@@ -361,7 +361,7 @@ fn table_columns_drop_by_order_before_the_name_falls_under_its_protection() {
 }
 
 #[test]
-fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
+fn without_an_editor_the_button_opens_the_settings() {
     let mut dash = work_pane();
     let mut task = dash.data("builtin:rexomp_tab.task").cloned().unwrap();
     task.meta
@@ -370,12 +370,15 @@ fn without_an_editor_the_button_says_how_to_set_one_and_stays_off() {
     dash.set_data("builtin:rexomp_tab.task", task);
     let screen = render(&mut dash, 80, 30);
     assert!(screen.contains("Set editor.command e"), "{screen}");
-    assert_eq!(dash.key("e"), None);
-    // → focuses the first button that works.
-    assert_eq!(dash.key("Right"), None);
     assert_eq!(
-        dash.key("Enter"),
-        Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
+        dash.key("e"),
+        Some(Request::Run {
+            argv: ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"]
+                .map(String::from)
+                .to_vec(),
+            pane: false,
+            label: None,
+        })
     );
 }
 
