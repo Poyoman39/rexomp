@@ -9,9 +9,29 @@ use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+
+/// The exit code, or 128 + the signal that ended it.
+pub fn exit_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .unwrap_or(-1)
+}
+
+pub fn open_capped_log(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    if file.metadata()?.len() > Detached::LOG_MAX {
+        file.set_len(0)?;
+    }
+    Ok(file)
+}
 
 pub struct Process;
 
@@ -153,7 +173,7 @@ impl Detached {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let out = Self::log(log)?;
+        let out = open_capped_log(log)?;
         let mut command = Command::new(program);
         command
             .args(args)
@@ -211,18 +231,6 @@ impl Detached {
         unsafe { libc::close(read) };
         result
     }
-
-    fn log(path: &Path) -> io::Result<File> {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(path)?;
-        if file.metadata()?.len() > Self::LOG_MAX {
-            file.set_len(0)?;
-        }
-        Ok(file)
-    }
 }
 
 #[cfg(test)]
@@ -255,10 +263,10 @@ mod tests {
         let big = dir.join("big.log");
         std::fs::write(&small, "kept\n").unwrap();
         std::fs::write(&big, vec![b'x'; super::Detached::LOG_MAX as usize + 1]).unwrap();
-        let mut log = super::Detached::log(&small).unwrap();
+        let mut log = super::open_capped_log(&small).unwrap();
         std::io::Write::write_all(&mut log, b"new\n").unwrap();
         assert_eq!(std::fs::read_to_string(&small).unwrap(), "kept\nnew\n");
-        let mut log = super::Detached::log(&big).unwrap();
+        let mut log = super::open_capped_log(&big).unwrap();
         std::io::Write::write_all(&mut log, b"new\n").unwrap();
         assert_eq!(std::fs::read_to_string(&big).unwrap(), "new\n");
         let _ = std::fs::remove_dir_all(dir);

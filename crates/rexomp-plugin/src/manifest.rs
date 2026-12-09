@@ -46,7 +46,6 @@ pub struct Manifest {
 #[serde(rename_all = "snake_case")]
 pub enum Contribution {
     Data,
-    Work,
     Action,
     Command,
     OmpCommand,

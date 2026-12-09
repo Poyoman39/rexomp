@@ -8,6 +8,7 @@ use std::time::Duration;
 use rexomp_domain::ports::{Gh, PortError, PortResult, Pr, PrState};
 use rexomp_domain::trigger::Event;
 use rexomp_exec::{Cmd, ExecError, Runner, System};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub struct GhCli {
@@ -78,7 +79,7 @@ impl GhCli {
     }
 
     /// The command line for `branch`, refused for a name gh would resolve from the checkout.
-    pub fn pr_list_cmd(&self, repo: &Path, branch: &str) -> PortResult<Cmd> {
+    fn pr_list_cmd(&self, repo: &Path, branch: &str) -> PortResult<Cmd> {
         if branch.is_empty() || branch == "HEAD" || branch.starts_with('-') {
             return Err(PortError::Refused(format!(
                 "gh pr lookup needs a branch name, not {branch:?}"
@@ -92,7 +93,7 @@ impl GhCli {
             .args(["--json", "number,state,url,title"]))
     }
 
-    pub fn pr_activity_cmd(&self, repo: &Path) -> Cmd {
+    fn pr_activity_cmd(&self, repo: &Path) -> Cmd {
         self.gh(repo).args([
             "pr",
             "list",
@@ -108,24 +109,19 @@ impl GhCli {
     }
 
     fn gh(&self, repo: &Path) -> Cmd {
-        Cmd::new("gh", self.deadline)
-            .cwd(repo)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env("NO_COLOR", "1")
+        Cmd::gh(self.deadline).cwd(repo)
     }
 
     pub fn pr_activity(&self, repo: &Path) -> PortResult<Vec<Event>> {
-        let cmd = self.pr_activity_cmd(repo);
-        Self::parse_activity(&cmd.to_string(), &self.stdout(&cmd)?)
+        let prs: Vec<Value> = self.json(&self.pr_activity_cmd(repo))?;
+        Ok(prs.iter().flat_map(to_activity).collect())
     }
 
-    pub fn parse_activity(cmd: &str, stdout: &str) -> PortResult<Vec<Event>> {
-        let prs: Vec<Value> = serde_json::from_str(stdout).map_err(|error| PortError::Parse {
-            cmd: cmd.to_owned(),
+    fn json<T: DeserializeOwned>(&self, cmd: &Cmd) -> PortResult<T> {
+        serde_json::from_str(&self.stdout(cmd)?).map_err(|error| PortError::Parse {
+            cmd: cmd.to_string(),
             reason: error.to_string(),
-        })?;
-        Ok(prs.iter().flat_map(to_activity).collect())
+        })
     }
 
     fn stdout(&self, cmd: &Cmd) -> PortResult<String> {
@@ -150,16 +146,12 @@ impl GhCli {
         }
     }
 
-    pub fn parse(cmd: &str, stdout: &str) -> PortResult<Option<Pr>> {
-        let prs: Vec<Pr> = serde_json::from_str(stdout).map_err(|error| PortError::Parse {
-            cmd: cmd.to_owned(),
-            reason: error.to_string(),
-        })?;
+    fn preferred(prs: Vec<Pr>) -> Option<Pr> {
         let preferred = [PrState::Open, PrState::Merged]
             .iter()
             .find_map(|state| prs.iter().position(|pr| pr.state == *state))
             .unwrap_or(0);
-        Ok(prs.into_iter().nth(preferred))
+        prs.into_iter().nth(preferred)
     }
 
     pub fn pr_view(&self, repo: &Path, url: &str) -> PortResult<Value> {
@@ -167,10 +159,7 @@ impl GhCli {
             .gh(repo)
             .args(["pr", "view", url, "--json"])
             .arg("id,number,title,url,author,headRefName,baseRefName,headRefOid,baseRefOid");
-        serde_json::from_str(&self.stdout(&cmd)?).map_err(|error| PortError::Parse {
-            cmd: cmd.to_string(),
-            reason: error.to_string(),
-        })
+        self.json(&cmd)
     }
 
     pub fn compare(&self, repo: &Path, pr: &PrRef, base: &str, head: &str) -> PortResult<Value> {
@@ -180,10 +169,7 @@ impl GhCli {
             "--jq".to_owned(),
             "{merge_base: .merge_base_commit.sha, files: [.files[] | {filename, status, previous_filename}]}".to_owned(),
         ]);
-        serde_json::from_str(&self.stdout(&cmd)?).map_err(|error| PortError::Parse {
-            cmd: cmd.to_string(),
-            reason: error.to_string(),
-        })
+        self.json(&cmd)
     }
 
     pub fn fetch_file(
@@ -222,10 +208,7 @@ impl GhCli {
             "--jq".to_owned(),
             ".data.repository.pullRequest.reviewThreads.nodes".to_owned(),
         ]);
-        serde_json::from_str(&self.stdout(&cmd)?).map_err(|error| PortError::Parse {
-            cmd: cmd.to_string(),
-            reason: error.to_string(),
-        })
+        self.json(&cmd)
     }
 
     pub fn reply_to_thread(&self, repo: &Path, thread: &str, body: &str) -> PortResult<()> {
@@ -299,8 +282,8 @@ impl GhCli {
 
 impl Gh for GhCli {
     fn pr_for_branch(&self, repo: &Path, branch: &str) -> PortResult<Option<Pr>> {
-        let cmd = self.pr_list_cmd(repo, branch)?;
-        Self::parse(&cmd.to_string(), &self.stdout(&cmd)?)
+        let prs = self.json(&self.pr_list_cmd(repo, branch)?)?;
+        Ok(Self::preferred(prs))
     }
 }
 
@@ -417,18 +400,20 @@ mod tests {
         (GhCli::with_runner(runner.clone(), GhCli::DEADLINE), runner)
     }
 
-    fn stdout(text: &str) -> Result<Output, ExecError> {
-        Ok(Output {
+    fn stdout(text: &str) -> Output {
+        Output {
             code: 0,
             stdout: text.to_owned(),
             stderr: String::new(),
-        })
+        }
     }
 
     #[test]
     fn looks_up_by_branch_name_and_reads_the_state() {
         let (cli, runner) = scripted(|_| {
-            stdout(r#"[{"number":12,"state":"MERGED","url":"https://x/12","title":"T"}]"#)
+            Ok(stdout(
+                r#"[{"number":12,"state":"MERGED","url":"https://x/12","title":"T"}]"#,
+            ))
         });
         let pr = cli
             .pr_for_branch(Path::new("/repo"), "feat/x")
@@ -439,31 +424,31 @@ mod tests {
             runner.seen.lock().unwrap()[0],
             "gh pr list --head feat/x --state all --limit 30 --json number,state,url,title"
         );
-        let (none, _) = scripted(|_| stdout("[]"));
+        let (none, _) = scripted(|_| Ok(stdout("[]")));
         assert_eq!(none.pr_for_branch(Path::new("/repo"), "b").unwrap(), None);
     }
 
     #[test]
     fn prefers_open_then_most_recent_merged() {
-        let open = GhCli::parse(
-            "gh",
-            r#"[{"number":3,"state":"MERGED"},{"number":2,"state":"OPEN"}]"#,
+        let open = GhCli::preferred(
+            serde_json::from_str(r#"[{"number":3,"state":"MERGED"},{"number":2,"state":"OPEN"}]"#)
+                .unwrap(),
         )
-        .unwrap()
         .unwrap();
         assert_eq!(open.number, 2);
-        let merged = GhCli::parse(
-            "gh",
-            r#"[{"number":5,"state":"CLOSED"},{"number":4,"state":"MERGED"},{"number":1,"state":"MERGED"}]"#,
+        let merged = GhCli::preferred(
+            serde_json::from_str(
+                r#"[{"number":5,"state":"CLOSED"},{"number":4,"state":"MERGED"},{"number":1,"state":"MERGED"}]"#,
+            )
+            .unwrap(),
         )
-        .unwrap()
         .unwrap();
         assert_eq!(merged.number, 4);
     }
 
     #[test]
     fn head_and_empty_names_are_refused_before_running_gh() {
-        let (cli, runner) = scripted(|_| stdout("[]"));
+        let (cli, runner) = scripted(|_| Ok(stdout("[]")));
         for branch in ["HEAD", "", "--web"] {
             let error = cli.pr_for_branch(Path::new("/repo"), branch).unwrap_err();
             assert!(matches!(error, PortError::Refused(_)), "{branch}");
@@ -495,7 +480,7 @@ mod tests {
                 .to_string()
                 .contains("not logged in")
         );
-        let (garbled, _) = scripted(|_| stdout("<html>"));
+        let (garbled, _) = scripted(|_| Ok(stdout("<html>")));
         assert!(matches!(
             garbled.pr_for_branch(Path::new("/r"), "b"),
             Err(PortError::Parse { .. })
@@ -510,7 +495,8 @@ mod tests {
                 {"id":"PRR_2","author":{"login":"me"},"state":"COMMENTED","body":"reply"},
                 {"id":"PRR_3","author":{"login":"bob"},"state":"PENDING","body":""}],
             "comments":[{"id":"IC_1","author":{"login":"ann"},"body":"why?","url":"https://x/pull/12#issuecomment-1"}]}]"#;
-        let events = GhCli::parse_activity("gh", json).unwrap();
+        let prs: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
+        let events: Vec<_> = prs.iter().flat_map(super::to_activity).collect();
         let seen: Vec<(&str, &str, &str)> = events
             .iter()
             .map(|event| {

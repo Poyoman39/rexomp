@@ -5,9 +5,9 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -44,6 +44,13 @@ impl Cmd {
             .env("LC_ALL", "C")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
+    }
+
+    pub fn gh(deadline: Duration) -> Cmd {
+        Cmd::new("gh", deadline)
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .env("NO_COLOR", "1")
     }
 
     pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Cmd {
@@ -196,7 +203,7 @@ impl Runner for System {
             }
         };
         Ok(Output {
-            code: Self::code(status),
+            code: crate::exit_code(status),
             stdout,
             stderr,
         })
@@ -243,13 +250,6 @@ impl System {
                 libc::kill(-pgid, libc::SIGKILL);
             }
         }
-    }
-
-    fn code(status: ExitStatus) -> i32 {
-        status
-            .code()
-            .or_else(|| status.signal().map(|signal| 128 + signal))
-            .unwrap_or(-1)
     }
 }
 

@@ -3,7 +3,7 @@
 //! Rex is replacing itself (`cannot execute`, Spec lesson 20).
 
 pub mod events;
-pub mod parse;
+mod parse;
 
 use std::sync::Arc;
 use std::thread;

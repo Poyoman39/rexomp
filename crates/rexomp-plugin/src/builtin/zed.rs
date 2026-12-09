@@ -153,9 +153,7 @@ impl Zed {
         Ok(vec![InitCommand {
             label: "Zed create_worktree tasks".to_owned(),
             argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), script],
-            env: Default::default(),
-            cwd: None,
-            plugin: "zed".to_owned(),
+            ..Default::default()
         }])
     }
 }

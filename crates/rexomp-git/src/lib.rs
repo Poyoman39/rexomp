@@ -48,7 +48,7 @@ impl GitCli {
         GitCli { runner, deadlines }
     }
 
-    fn cmd(&self, repo: &Path, deadline: Duration) -> Cmd {
+    fn cmd(repo: &Path, deadline: Duration) -> Cmd {
         Cmd::git(deadline).arg("-C").arg(repo)
     }
 
@@ -57,7 +57,7 @@ impl GitCli {
         I: IntoIterator<Item = S>,
         S: AsRef<std::ffi::OsStr>,
     {
-        self.cmd(repo, self.deadlines.local).args(args)
+        Self::cmd(repo, self.deadlines.local).args(args)
     }
 
     pub fn merge_base(&self, repo: &Path, rev: &str, other: &str) -> PortResult<String> {
@@ -168,9 +168,7 @@ impl Git for GitCli {
         branch: &str,
         start: &WorktreeStart,
     ) -> PortResult<()> {
-        let cmd = self
-            .cmd(repo, self.deadlines.worktree)
-            .args(["worktree", "add", "--quiet"]);
+        let cmd = Self::cmd(repo, self.deadlines.worktree).args(["worktree", "add", "--quiet"]);
         let cmd = match start {
             WorktreeStart::New { base } => {
                 cmd.args(["--no-track", "-b", branch]).arg(path).arg(base)
@@ -237,9 +235,7 @@ impl Git for GitCli {
         } else {
             self.deadlines.fetch_interactive
         };
-        let mut cmd = self
-            .cmd(repo, deadline)
-            .args(["fetch", "--quiet", "origin"]);
+        let mut cmd = Self::cmd(repo, deadline).args(["fetch", "--quiet", "origin"]);
         if !refspec.is_empty() {
             cmd = cmd.arg(refspec);
         }

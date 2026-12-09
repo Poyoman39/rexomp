@@ -25,9 +25,6 @@ pub mod method {
     pub const PERSONA_LIST: &str = "persona/list";
     pub const SETUP_DETECT: &str = "setup/detect";
     pub const SETUP_RUN: &str = "setup/run";
-    pub const WORK_LIST: &str = "work/list";
-    pub const WORK_GET: &str = "work/get";
-    pub const WORK_SUGGESTION: &str = "work/spawnSuggestion";
     pub const MEMORY_CHANGED: &str = "memory/changed";
     // Plugin → core.
     pub const DATA_INVALIDATE: &str = "data/invalidate";
@@ -38,8 +35,6 @@ pub mod method {
     pub const MEMORY_READ: &str = "memory/read";
     pub const MEMORY_PROPOSE: &str = "memory/propose";
 }
-
-pub const METHOD_NOT_FOUND: i64 = -32601;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PluginError {
@@ -227,10 +222,6 @@ pub trait Plugin: Send + Sync {
     fn start(&self) -> Result<(), PluginError> {
         Ok(())
     }
-    /// Its process, when one runs.
-    fn pid(&self) -> Option<u32> {
-        None
-    }
     fn status(&self) -> Status {
         Status::default()
     }
@@ -295,7 +286,7 @@ pub enum Consent {
     None,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InitCommand {
     pub label: String,
     pub argv: Vec<String>,
@@ -330,7 +321,6 @@ pub struct SetupStep {
 pub enum Verdict {
     Continue {
         notes: Vec<String>,
-        amend: Option<Value>,
     },
     Veto {
         reason: String,
@@ -339,7 +329,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    /// `null` or `{notes, amend}` continue; `{veto, guide}` refuses.
+    /// `null` or `{notes}` continue; `{veto, guide}` refuses.
     pub fn from_json(value: &Value) -> Verdict {
         if let Some(reason) = value.get("veto").and_then(Value::as_str) {
             return Verdict::Veto {
@@ -362,7 +352,6 @@ impl Verdict {
                         .collect()
                 })
                 .unwrap_or_default(),
-            amend: value.get("amend").cloned().filter(|v| !v.is_null()),
         }
     }
 }

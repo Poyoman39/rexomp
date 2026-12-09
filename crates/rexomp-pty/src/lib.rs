@@ -13,7 +13,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
@@ -85,10 +85,7 @@ impl Outcome {
 
     /// The exit code, or 128 + the signal that ended it.
     pub fn code(status: ExitStatus) -> i32 {
-        status
-            .code()
-            .or_else(|| status.signal().map(|signal| 128 + signal))
-            .unwrap_or(1)
+        rexomp_exec::exit_code(status)
     }
 }
 
@@ -191,7 +188,7 @@ impl Pty {
         if let Some(dir) = spec.watch {
             Self::watch_dir(dir.to_owned(), Arc::clone(&done), tx.clone());
         }
-        let waiter = tx.clone();
+        let waiter = tx;
         thread::spawn(move || {
             if let Ok(status) = child.wait() {
                 let _ = waiter.send(Event::Child(status));

@@ -2653,6 +2653,7 @@ version = "1.32.0"
 dependencies = [
  "rexomp-domain",
  "rexomp-exec",
+ "serde",
  "serde_json",
 ]
 
@@ -2713,6 +2714,7 @@ name = "rexomp-pty"
 version = "1.32.0"
 dependencies = [
  "libc",
+ "rexomp-exec",
  "rustix",
  "signal-hook",
  "tempfile",
