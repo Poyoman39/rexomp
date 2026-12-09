@@ -48,9 +48,9 @@ use rexomp_tui::def::{self, BUILTINS, Definitions};
 use rexomp_tui::screensaver::tab::{Place, TabLink};
 use rexomp_tui::shell::{self, CommandRunner, Host, ShellConfig};
 use rexomp_tui::templates::{self, BuiltinPanel, PanelTemplate};
+use toml_edit::DocumentMut;
 use rexomp_tui::theme::Theme;
 use serde_json::{Value, json};
-use toml_edit::{DocumentMut, Item, Table};
 
 use super::master::{Launch, MasterCli};
 use super::shared::Shared;
@@ -662,7 +662,8 @@ fn apply_staged(
         })
         .filter_map(Result::transpose)
         .collect::<Result<Vec<_>, Failure>>()?;
-    let upgraded = get_upgraded(&before, &fs::read_to_string(&global).unwrap_or_default());
+    let upgraded =
+        templates::get_upgraded(&before, &fs::read_to_string(&global).unwrap_or_default());
     if !upgraded.is_empty() {
         let progress = SetupProgress::load(&session.config_home);
         let names = progress
@@ -701,7 +702,7 @@ pub(super) fn apply_templates(
     let files = Files::new(session);
     files.seed().map_err(|e| Failure::new(1, e.to_string()))?;
     let global = files.staging_dir().join("dashboard.toml");
-    let text = stage_templates(&fs::read_to_string(&global).unwrap_or_default(), picked)
+    let text = templates::stage_templates(&fs::read_to_string(&global).unwrap_or_default(), picked)
         .map_err(|e| Failure::new(1, e))?;
     let text = rexomp_tui::migrate::upgrade(&text).unwrap_or(text);
     fs::write(&global, text).map_err(|e| Failure::new(1, e.to_string()))?;
@@ -754,111 +755,6 @@ fn get_installed_in(def: &def::Definition) -> Vec<String> {
                 .panels
                 .iter()
                 .all(|id| def.panels.contains_key(*id))
-        })
-        .map(|template| template.name.to_owned())
-        .collect()
-}
-
-fn stage_templates(staged: &str, picked: &[&PanelTemplate]) -> Result<String, String> {
-    let templates = picked
-        .iter()
-        .map(|template| {
-            template
-                .toml
-                .parse::<DocumentMut>()
-                .map_err(|e| format!("the {} template: {e}", template.name))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut doc = templates.iter().flat_map(get_entries).try_fold(
-        staged
-            .parse::<DocumentMut>()
-            .map_err(|e| format!("the staged dashboard.toml: {e}"))?,
-        add_missing,
-    )?;
-    let ids = picked
-        .iter()
-        .flat_map(|template| template.panels.iter().copied())
-        .collect::<Vec<_>>();
-    let master = doc
-        .entry("views")
-        .or_insert_with(get_implicit_table)
-        .as_table_mut()
-        .and_then(|views| {
-            views
-                .entry("master")
-                .or_insert_with(get_implicit_table)
-                .as_table_mut()
-        })
-        .ok_or("`views.master` is not a table in the staged dashboard.toml")?;
-    let without_layouts = !master.contains_key("layouts");
-    let layouts = match master.get_mut("layouts") {
-        Some(layouts) => layouts,
-        None => master
-            .entry("layouts")
-            .or_insert(get_default_master("layouts")?),
-    };
-    get_roots(layouts).into_iter().for_each(|root| {
-        add_panels(root, &ids);
-    });
-    if without_layouts && !master.contains_key("panes") {
-        master.insert("panes", get_default_master("panes")?);
-    }
-    if let Some(panes) = master.get_mut("panes").and_then(Item::as_value_mut) {
-        add_panes(panes, picked);
-    }
-    let recorded = doc
-        .entry("templates")
-        .or_insert_with(|| Item::Table(Table::new()))
-        .as_table_mut()
-        .ok_or("`templates` is not a table in the staged dashboard.toml")?;
-    recorded.extend(
-        picked
-            .iter()
-            .map(|template| (template.name, i64::from(template.revision))),
-    );
-    Ok(doc.to_string())
-}
-
-fn get_recorded(text: &str, table: &str) -> HashMap<String, u32> {
-    text.parse::<DocumentMut>()
-        .ok()
-        .and_then(|doc| {
-            doc.get(table)?.as_table().map(|table| {
-                table
-                    .iter()
-                    .filter_map(|(name, item)| {
-                        Some((name.to_owned(), u32::try_from(item.as_integer()?).ok()?))
-                    })
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
-}
-
-fn get_upgraded(before: &str, after: &str) -> Vec<String> {
-    let old = get_recorded(before, "templates");
-    let new = get_recorded(after, "templates");
-    let panels = before
-        .parse::<DocumentMut>()
-        .ok()
-        .and_then(|doc| {
-            doc.get("panels")?
-                .as_table()
-                .map(|table| table.iter().map(|(id, _)| id.to_owned()).collect())
-        })
-        .unwrap_or_else(Vec::new);
-    templates::TEMPLATES
-        .iter()
-        .filter(|template| {
-            new.get(template.name).copied().unwrap_or(0)
-                > old.get(template.name).copied().unwrap_or(0)
-        })
-        .filter(|template| {
-            old.contains_key(template.name)
-                || template
-                    .panels
-                    .iter()
-                    .all(|id| panels.iter().any(|panel| panel == id))
         })
         .map(|template| template.name.to_owned())
         .collect()
@@ -947,8 +843,8 @@ pub(super) struct UpgradeRequest {
 pub(super) fn get_upgrade_request(session: &Session) -> Option<UpgradeRequest> {
     let files = Files::new(session);
     let global = fs::read_to_string(files.dir.join("dashboard.toml")).unwrap_or_default();
-    let recorded = get_recorded(&global, "templates");
-    let builtins = get_recorded(&global, "builtins");
+    let recorded = templates::get_recorded(&global, "templates");
+    let builtins = templates::get_recorded(&global, "builtins");
     let user = files
         .live()
         .iter()
@@ -1027,166 +923,6 @@ pub(super) fn get_upgrade_request(session: &Session) -> Option<UpgradeRequest> {
             ),
         }
     })
-}
-
-fn get_entries(doc: &DocumentMut) -> impl Iterator<Item = (&str, &str, &Item)> {
-    doc.iter()
-        .filter_map(|(group, item)| Some((group, item.as_table()?)))
-        .flat_map(|(group, table)| table.iter().map(move |(key, item)| (group, key, item)))
-}
-
-fn add_missing(
-    mut doc: DocumentMut,
-    (group, key, item): (&str, &str, &Item),
-) -> Result<DocumentMut, String> {
-    doc.entry(group)
-        .or_insert_with(get_implicit_table)
-        .as_table_mut()
-        .ok_or_else(|| format!("`{group}` is not a table in the staged dashboard.toml"))?
-        .entry(key)
-        .or_insert_with(|| to_appended(item));
-    Ok(doc)
-}
-
-fn to_appended(item: &Item) -> Item {
-    item.as_table().map_or_else(
-        || item.clone(),
-        |table| {
-            let mut copy = table.clone();
-            copy.set_position(None);
-            copy.decor_mut().clear();
-            Item::Table(copy)
-        },
-    )
-}
-
-fn get_implicit_table() -> Item {
-    let mut table = Table::new();
-    table.set_implicit(true);
-    Item::Table(table)
-}
-
-fn get_default_master(key: &str) -> Result<Item, String> {
-    def::DEFAULT
-        .parse::<DocumentMut>()
-        .map_err(|e| e.to_string())?
-        .get("views")
-        .and_then(|views| views.get("master"))
-        .and_then(|master| master.get(key))
-        .cloned()
-        .ok_or_else(|| format!("the default dashboard has no master {key}"))
-}
-
-fn get_roots(layouts: &mut Item) -> Vec<&mut toml_edit::Value> {
-    match layouts {
-        Item::ArrayOfTables(tables) => tables
-            .iter_mut()
-            .filter_map(|table| table.get_mut("root").and_then(Item::as_value_mut))
-            .collect(),
-        Item::Value(toml_edit::Value::Array(array)) => array
-            .iter_mut()
-            .filter_map(|layout| layout.as_inline_table_mut()?.get_mut("root"))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn add_panels(root: &mut toml_edit::Value, ids: &[&str]) -> bool {
-    let missing = ids
-        .iter()
-        .copied()
-        .filter(|id| !has_panel(root, id))
-        .collect::<Vec<_>>();
-    !missing.is_empty() && (add_after_active(root, &missing) || add_to_first_col(root, &missing))
-}
-
-fn add_panes(panes: &mut toml_edit::Value, picked: &[&PanelTemplate]) {
-    let missing = picked
-        .iter()
-        .flat_map(|template| template.panels.iter().map(|id| (template.overview, *id)))
-        .filter(|(_, id)| !has_panel(panes, id))
-        .collect::<Vec<_>>();
-    let group = match panes {
-        toml_edit::Value::Array(array) => array.iter_mut().find_map(toml_edit::Value::as_array_mut),
-        _ => None,
-    };
-    let grouped = group.is_some();
-    if let Some(group) = group {
-        group.extend(
-            missing
-                .iter()
-                .filter(|(overview, _)| *overview)
-                .map(|(_, id)| *id),
-        );
-    }
-    let rest = missing
-        .iter()
-        .filter(|(overview, _)| !(grouped && *overview))
-        .map(|(_, id)| *id)
-        .collect::<Vec<_>>();
-    if !rest.is_empty()
-        && !add_after_active(panes, &rest)
-        && let toml_edit::Value::Array(array) = panes
-    {
-        array.extend(rest.iter().copied());
-    }
-}
-
-fn has_panel(value: &toml_edit::Value, id: &str) -> bool {
-    match value {
-        toml_edit::Value::Array(array) => array
-            .iter()
-            .any(|item| item.as_str() == Some(id) || has_panel(item, id)),
-        toml_edit::Value::InlineTable(table) => table.iter().any(|(_, item)| has_panel(item, id)),
-        _ => false,
-    }
-}
-
-fn add_after_active(value: &mut toml_edit::Value, ids: &[&str]) -> bool {
-    match value {
-        toml_edit::Value::Array(array)
-            if array.iter().any(|item| item.as_str() == Some("active")) =>
-        {
-            *array = array
-                .iter()
-                .flat_map(|item| {
-                    let after = if item.as_str() == Some("active") {
-                        ids
-                    } else {
-                        &[]
-                    };
-                    std::iter::once(item.clone())
-                        .chain(after.iter().map(|id| toml_edit::Value::from(*id)))
-                })
-                .collect();
-            true
-        }
-        toml_edit::Value::Array(array) => array.iter_mut().any(|item| add_after_active(item, ids)),
-        toml_edit::Value::InlineTable(table) => table
-            .iter_mut()
-            .any(|(_, item)| add_after_active(item, ids)),
-        _ => false,
-    }
-}
-
-fn add_to_first_col(value: &mut toml_edit::Value, ids: &[&str]) -> bool {
-    match value {
-        toml_edit::Value::InlineTable(table) => match table.get_mut("col") {
-            Some(toml_edit::Value::Array(col)) => {
-                *col = col
-                    .iter()
-                    .cloned()
-                    .chain(ids.iter().map(|id| toml_edit::Value::from(*id)))
-                    .collect();
-                true
-            }
-            _ => table
-                .iter_mut()
-                .any(|(_, item)| add_to_first_col(item, ids)),
-        },
-        toml_edit::Value::Array(array) => array.iter_mut().any(|item| add_to_first_col(item, ids)),
-        _ => false,
-    }
 }
 
 /// Helpers that format for the agent and the CLI.
@@ -3773,12 +3509,11 @@ fn build_tab_link(session: &Session, ctx: &rexomp_client::lifecycle::Ctx<'_>) ->
 #[cfg(test)]
 mod tests {
     use rexomp_tui::def::{DEFAULT, Definitions, LayerText};
-    use rexomp_tui::templates::get_template;
-    use toml_edit::{DocumentMut, Item};
+    use toml_edit::DocumentMut;
 
     use std::collections::HashMap;
 
-    use super::{DashHost, Tails, get_missing_panels, stage_templates};
+    use super::{DashHost, Tails, get_missing_panels};
     use crate::cli::trigger::{Broken, Listed, Listing};
     use serde_json::json;
 
@@ -3982,164 +3717,6 @@ mod tests {
                 serde_json::json!({ "id": "slack", "file": "triggers/slack.toml", "error": "unknown source" }),
             ]
         );
-    }
-
-    fn get_ids(value: &toml_edit::Value) -> Vec<String> {
-        match value {
-            toml_edit::Value::Array(array) => array
-                .iter()
-                .flat_map(|item| {
-                    item.as_str()
-                        .map_or_else(|| get_ids(item), |id| vec![id.to_owned()])
-                })
-                .collect(),
-            toml_edit::Value::InlineTable(table) => {
-                table.iter().flat_map(|(_, item)| get_ids(item)).collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    fn get_layout_ids(text: &str) -> Vec<Vec<String>> {
-        let doc = text.parse::<DocumentMut>().unwrap();
-        doc["views"]["master"]["layouts"]
-            .as_array_of_tables()
-            .into_iter()
-            .flat_map(|tables| tables.iter())
-            .map(|table| {
-                table
-                    .get("root")
-                    .and_then(Item::as_value)
-                    .map(get_ids)
-                    .unwrap_or_default()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_staged_file_without_layouts_gets_the_default_ones_with_the_template_after_active() {
-        let worktrees = get_template("worktrees").unwrap();
-        let staged =
-            stage_templates("[views.master]\nframe = \"rounded\"\n", &[worktrees]).unwrap();
-        let expected = get_layout_ids(DEFAULT)
-            .into_iter()
-            .map(|ids| {
-                ids.into_iter()
-                    .flat_map(|id| {
-                        let after = (id == "active").then(|| "worktrees".to_owned());
-                        std::iter::once(id).chain(after)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            expected
-                .iter()
-                .all(|ids| ids.contains(&"worktrees".to_owned()))
-        );
-        assert_eq!(get_layout_ids(&staged), expected);
-        assert_eq!(
-            get_ids(
-                staged.parse::<DocumentMut>().unwrap()["views"]["master"]["panes"]
-                    .as_value()
-                    .unwrap()
-            ),
-            [
-                "status",
-                "version",
-                "whats_new",
-                "deploy",
-                "usage",
-                "active",
-                "worktrees",
-                "done"
-            ]
-        );
-        let def = Definitions::load(&[
-            LayerText {
-                file: None,
-                text: DEFAULT.to_owned(),
-            },
-            LayerText {
-                file: None,
-                text: staged,
-            },
-        ])
-        .unwrap();
-        assert!(def.panels.contains_key("worktrees"));
-        assert_eq!(
-            def.views["master"].layouts.len(),
-            get_layout_ids(DEFAULT).len()
-        );
-    }
-
-    #[test]
-    fn actions_and_triggers_join_the_first_overview_pane() {
-        let picked = [
-            get_template("actions").unwrap(),
-            get_template("triggers").unwrap(),
-        ];
-        let staged = stage_templates("", &picked).unwrap();
-        assert_eq!(
-            staged.parse::<DocumentMut>().unwrap()["views"]["master"]["panes"]
-                .as_value()
-                .unwrap()
-                .to_string()
-                .trim(),
-            r#"[["status", "version", "whats_new", "deploy", "usage", "actions", "triggers"], "active", "done"]"#
-        );
-    }
-
-    #[test]
-    fn existing_layouts_only_get_the_template_ids() {
-        let worktrees = get_template("worktrees").unwrap();
-        let staged = stage_templates(
-            "[[views.master.layouts]]\nwhen = \"width >= 100\"\nroot = { row = [{ col = [\"done\", \"active\"] }, { col = [\"usage\"] }] }\n\n[[views.master.layouts]]\nwhen = \"true\"\nroot = { row = [{ col = [\"done\"] }, { col = [\"usage\", \"worktrees\"] }] }\n",
-            &[worktrees],
-        )
-        .unwrap();
-        assert_eq!(
-            get_layout_ids(&staged),
-            [
-                vec!["done", "active", "worktrees", "usage"],
-                vec!["done", "usage", "worktrees"],
-            ]
-        );
-        let staged = stage_templates(
-            "[[views.master.layouts]]\nwhen = \"true\"\nroot = { row = [{ col = [\"done\"] }, { col = [\"usage\"] }] }\n",
-            &[worktrees],
-        )
-        .unwrap();
-        assert_eq!(
-            get_layout_ids(&staged),
-            [vec!["done", "worktrees", "usage"]]
-        );
-    }
-
-    #[test]
-    fn an_installed_panel_keeps_its_staged_table_and_gets_the_missing_ones() {
-        let issues = get_template("issues").unwrap();
-        let staged =
-            stage_templates("[panels.issues]\ntitle = \"Mine\"\n", &[issues, issues]).unwrap();
-        let doc = staged.parse::<DocumentMut>().unwrap();
-        assert_eq!(doc["panels"]["issues"]["title"].as_str(), Some("Mine"));
-        assert!(doc["panels"]["issues"].get("widget").is_none());
-        assert_eq!(
-            doc["panels"]["issues_stories"]["source"].as_str(),
-            Some("plugin:issues/notion.stories")
-        );
-    }
-
-    #[test]
-    fn installing_a_template_records_its_revision() {
-        let issues = get_template("issues").unwrap();
-        let staged = stage_templates("[templates]\nworktrees = 1\n", &[issues]).unwrap();
-        let doc = staged.parse::<DocumentMut>().unwrap();
-        assert_eq!(
-            doc["templates"]["issues"].as_integer(),
-            Some(i64::from(issues.revision))
-        );
-        assert_eq!(doc["templates"]["worktrees"].as_integer(), Some(1));
     }
 
     #[test]
