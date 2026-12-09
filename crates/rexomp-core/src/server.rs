@@ -1,7 +1,6 @@
 //! The core's Unix socket (§12.7): JSON-RPC 2.0, one message per line, peers of this uid only.
 //! Every handler is short; nothing here gates a client, which can always fall back to intents.
 
-use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -13,12 +12,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use rexomp_domain::naming::role_from_env;
+use rexomp_domain::naming::{ROLE_CORE, ROLE_MASTER, ROLE_REXOMP_TAB, role_from_env};
 use rexomp_domain::ops::{ClientInfo, ClientKind, Op};
 use rexomp_domain::state::Master;
 use rexomp_proto::rpc::{
-    AgentReport, CoreStatus, Hello, HelloResult, INVALID_PARAMS, METHOD_NOT_FOUND, MasterRegister,
-    Message, Subscribe, Version, method,
+    AgentReport, AgentStatus, CoreStatus, Hello, HelloResult, INVALID_PARAMS, METHOD_NOT_FOUND,
+    MasterRegister, Message, Subscribe, Version, method,
 };
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::intents::Intents;
@@ -45,8 +44,7 @@ struct Subscriber {
 struct Inner {
     next: u64,
     subscribers: Vec<Subscriber>,
-    reports: BTreeMap<String, AgentReport>,
-    statuses: BTreeMap<String, Value>,
+    agents: AgentStatus,
 }
 
 /// What the core keeps in memory: subscribers and the agents' last reports. Disk has the rest.
@@ -113,13 +111,13 @@ impl Hub {
     }
 
     pub(crate) fn set_status(&self, block: &str, status: Value) {
-        self.lock().statuses.insert(block.to_owned(), status);
+        self.lock().agents.statuses.insert(block.to_owned(), status);
     }
 
     pub(crate) fn forget_block(&self, block: &str) {
         let mut inner = self.lock();
-        inner.statuses.remove(block);
-        inner.reports.remove(block);
+        inner.agents.statuses.remove(block);
+        inner.agents.reports.remove(block);
     }
 }
 
@@ -296,10 +294,7 @@ impl Server {
                 self.report(report);
                 reply(Value::Null)
             }
-            method::AGENT_STATUS => {
-                let inner = self.hub.lock();
-                reply(json!({ "reports": inner.reports, "statuses": inner.statuses }))
-            }
+            method::AGENT_STATUS => id.map(|id| Message::reply(id, &self.hub.lock().agents)),
             _ => id.map(|id| Message::failure(id, METHOD_NOT_FOUND, format!("no method {method}"))),
         }
     }
@@ -347,7 +342,7 @@ impl Server {
             role: role_from_env(report.role),
             ..report
         };
-        if let (Some(slug), Some(file), Some("rexomp_tab")) =
+        if let (Some(slug), Some(file), Some(ROLE_REXOMP_TAB)) =
             (&report.slug, &report.transcript, report.role.as_deref())
         {
             self.queue(Op::RexompTabTranscript {
@@ -355,7 +350,7 @@ impl Server {
                 file: file.clone(),
             });
         }
-        if report.role.as_deref() == Some("master") && report.state.is_some() {
+        if report.role.as_deref() == Some(ROLE_MASTER) && report.state.is_some() {
             let now = SystemClock.millis();
             self.queue(Op::MasterActive {
                 id: report.block.clone(),
@@ -363,7 +358,11 @@ impl Server {
             });
         }
         let mut inner = self.hub.lock();
-        let entry = inner.reports.entry(report.block.clone()).or_default();
+        let entry = inner
+            .agents
+            .reports
+            .entry(report.block.clone())
+            .or_default();
         entry.block.clone_from(&report.block);
         for (slot, value) in [
             (&mut entry.role, report.role),
@@ -385,7 +384,7 @@ impl Server {
         let client = ClientInfo {
             kind: ClientKind::Ext,
             pid: std::process::id(),
-            role: Some("core".to_owned()),
+            role: Some(ROLE_CORE.to_owned()),
             block: None,
         };
         match Intents::append(&self.dir, &SystemClock, client, op) {

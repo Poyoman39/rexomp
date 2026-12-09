@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rexomp_proto::rpc::{
-    ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe, Version,
-    method,
+    AgentStatus, ClientHello, CoreStatus, Hello, HelloResult, MasterRegister, Message, Subscribe,
+    Version, method,
 };
 use rexomp_store::clock::SystemClock;
 use rexomp_store::paths::StateDir;
@@ -174,24 +174,8 @@ impl Core {
     }
 
     /// The agents' last reports and Rex program states, by block (`agent.status`).
-    pub fn agent_status(dir: &StateDir) -> Option<serde_json::Value> {
+    pub fn agent_status(dir: &StateDir) -> Option<AgentStatus> {
         CoreLink::connect(dir, Self::hello("cli"))?.call(method::AGENT_STATUS, ())
-    }
-
-    pub fn get_agent_state(agents: &serde_json::Value, block: &str) -> &'static str {
-        let agent = agents["reports"][block]["state"]
-            .as_str()
-            .unwrap_or_default();
-        let rex = agents["statuses"][block]["record"]["state"]
-            .as_str()
-            .unwrap_or_default();
-        if agent == "waiting" || rex == "blocked" || rex == "question" {
-            "waiting"
-        } else if agent == "working" || rex == "working" {
-            "working"
-        } else {
-            "idle"
-        }
     }
 
     pub fn register_master(dir: &StateDir, register: MasterRegister) -> bool {

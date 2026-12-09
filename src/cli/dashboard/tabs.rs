@@ -3,9 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rexomp_client::lifecycle::TabFiles;
-use rexomp_client::rpc::Core;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
+use rexomp_proto::rpc::{AgentReport, AgentStatus};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_tui::data::SourceData;
@@ -46,7 +46,7 @@ impl DashHost {
             .filter(|w| w.status != RexompTabStatus::Wrapped)
             .map(|w| {
                 let block = w.block.clone().unwrap_or_default();
-                let report = &agents["reports"][&block];
+                let report = agents.report(&block);
                 let TabActivity { status, group, activity, closed } = self.activity(w, &agents);
                 (w, json!({
                     "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.current_branch(&worktrees),
@@ -56,7 +56,7 @@ impl DashHost {
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| {
-                        report["transcript"].as_str().or(w.omp_session_file.as_deref()).and_then(|path| self.transcript_model(path))
+                        report.and_then(|r| r.transcript.as_deref()).or(w.omp_session_file.as_deref()).and_then(|path| self.transcript_model(path))
                     }),
                     "activity": activity,
                     "rexomp_tab": Self::jump_target(w),
@@ -70,10 +70,10 @@ impl DashHost {
     }
 
     /// A rexompTab's status, its group on the master dashboard and what its agent does.
-    fn activity(&self, w: &RexompTab, agents: &Value) -> TabActivity {
+    fn activity(&self, w: &RexompTab, agents: &AgentStatus) -> TabActivity {
         let block = w.block.as_deref().unwrap_or_default();
-        let report = &agents["reports"][block];
-        let agent = report["state"].as_str().unwrap_or_default();
+        let report = agents.report(block);
+        let agent = report.and_then(|r| r.state.as_deref()).unwrap_or_default();
         let removing = w.wrap.is_some();
         let closed = Self::tab_closed(w);
         let status = if removing {
@@ -81,7 +81,7 @@ impl DashHost {
         } else if let Some(init) = self.read_init_state(&w.slug) {
             init
         } else {
-            Core::get_agent_state(agents, block)
+            agents.get_state(block)
         };
         // rexomp 0.15's groups: Working, Waiting, Finished, Open, No tab, Removing.
         let group = if removing {
@@ -102,8 +102,8 @@ impl DashHost {
         } else if status == "waiting" {
             "Waits for your answer".to_owned()
         } else {
-            report["activity"]
-                .as_str()
+            report
+                .and_then(|r| r.activity.as_deref())
                 .filter(|a| !a.is_empty())
                 .unwrap_or(if agent == "idle" { "Idle" } else { "" })
                 .to_owned()
@@ -152,7 +152,7 @@ impl DashHost {
     }
 
     fn tab_closed(w: &RexompTab) -> bool {
-        w.tab.as_deref() == Some("closed") || w.block.is_none()
+        w.tab_closed() || w.block.is_none()
     }
 
     pub(super) fn rexomp_tabs_worktrees(&self) -> Result<SourceData, String> {
@@ -162,7 +162,7 @@ impl DashHost {
             .active_rows(&state)
             .into_iter()
             .map(|(w, mut row)| {
-                let report = &status["reports"][w.block.as_deref().unwrap_or_default()];
+                let report = status.report(w.block.as_deref().unwrap_or_default());
                 if let (Value::Object(extra), Some(row)) =
                     (self.worktree_stats(w, report, &row), row.as_object_mut())
                 {
@@ -174,7 +174,12 @@ impl DashHost {
         Ok(Self::records(items))
     }
 
-    fn worktree_stats(&self, rexomp_tab: &RexompTab, report: &Value, row: &Value) -> Value {
+    fn worktree_stats(
+        &self,
+        rexomp_tab: &RexompTab,
+        report: Option<&AgentReport>,
+        row: &Value,
+    ) -> Value {
         let cwd = Path::new(&rexomp_tab.worktree);
         let base = &rexomp_tab.base;
         let (stat, behind) = self
@@ -192,15 +197,16 @@ impl DashHost {
                     })
             })
             .map_or_else(|_| (String::new(), 0), |stats| (*stats).clone());
-        let usage = report["transcript"]
-            .as_str()
+        let usage = report
+            .and_then(|r| r.transcript.as_deref())
             .or(rexomp_tab.omp_session_file.as_deref())
             .and_then(|path| self.usage_of(Path::new(path)))
             .map(|(tokens, cost)| Self::usage_text(tokens, cost));
         let task = (row.get("status").and_then(Value::as_str) == Some("working"))
             .then(|| {
                 let mut todo = Vec::new();
-                Self::tasks(&report["todo"], None, &mut todo);
+                let todo_list = report.and_then(|r| r.todo.as_ref()).unwrap_or(&Value::Null);
+                Self::tasks(todo_list, None, &mut todo);
                 todo.into_iter()
                     .find(|item| matches!(item["status"].as_str(), Some("in_progress" | "current")))
                     .and_then(|item| item["content"].as_str().map(str::to_owned))

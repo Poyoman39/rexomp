@@ -16,7 +16,7 @@ use rexomp_git::GitCli;
 use rexomp_memory::Kit;
 use rexomp_plugin::api::DataList;
 use rexomp_plugin::host::Plugins;
-use rexomp_proto::rpc::{ClientHello, PluginInvalidate, notification, topic};
+use rexomp_proto::rpc::{AgentStatus, ClientHello, PluginInvalidate, notification, topic};
 use rexomp_rex::RexCli;
 use rexomp_store::clock::SystemClock;
 use rexomp_store::files::{DOCS, FileStamp, StateFiles};
@@ -71,7 +71,7 @@ pub(super) struct DashHost {
     /// The state with memory, for the sources that show it.
     full_states: Memo<(), Stamps, Arc<State>>,
     /// The core's `agent.status`, shared by the sources of one fetch round.
-    agents: Memo<(), (), Arc<Value>>,
+    agents: Memo<(), (), Arc<AgentStatus>>,
     /// `git status --porcelain=v2 --branch` per worktree, shared by `git.status` and
     /// `rexomp_tab.upstream`.
     pub(super) statuses: Memo<PathBuf, [Option<SystemTime>; 2], Arc<str>>,
@@ -333,10 +333,10 @@ impl DashHost {
         })
     }
 
-    pub(super) fn agent_status(&self) -> Arc<Value> {
+    pub(super) fn agent_status(&self) -> Arc<AgentStatus> {
         let Ok(status) = self.agents.get((), (), || {
             Ok::<_, std::convert::Infallible>(Arc::new(
-                Core::agent_status(&self.dir).unwrap_or(Value::Null),
+                Core::agent_status(&self.dir).unwrap_or_default(),
             ))
         });
         status

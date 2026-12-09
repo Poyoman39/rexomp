@@ -3,6 +3,10 @@
 /// The canonical rexompTab types, in display form.
 pub const TYPES: [&str; 7] = ["Feat", "Fix", "Chore", "Refactor", "Docs", "Test", "Perf"];
 
+pub const ROLE_MASTER: &str = "master";
+pub const ROLE_REXOMP_TAB: &str = "rexomp_tab";
+pub const ROLE_CORE: &str = "core";
+
 pub struct Naming;
 
 impl Naming {
@@ -62,7 +66,7 @@ impl Naming {
 pub fn role_from_env(role: Option<String>) -> Option<String> {
     role.map(|role| {
         if role == "worker" {
-            "rexomp_tab".to_owned()
+            ROLE_REXOMP_TAB.to_owned()
         } else {
             role
         }

@@ -731,7 +731,7 @@ impl Loop<'_> {
             .filter(|w| w.status != RexompTabStatus::Wrapped)
         {
             if let Some(block) = rexomp_tab.block.as_ref().filter(|b| gone(b))
-                && rexomp_tab.tab.as_deref() != Some("closed")
+                && !rexomp_tab.tab_closed()
             {
                 self.server.queue(Op::RexompTabRexTabClosed {
                     slug: rexomp_tab.slug.clone(),

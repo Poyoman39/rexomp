@@ -321,13 +321,17 @@ fn a_parents_wrap_checks_its_whole_batch_first_then_wraps_children_then_itself()
         wrap(&scratch, "p", WrapResult::Success).unwrap(),
         WrapOutcome::Wrapped
     );
-    let results: Vec<Option<String>> = ["a", "b", "p"]
+    let results: Vec<Option<WrapResult>> = ["a", "b", "p"]
         .iter()
         .map(|slug| tab(&scratch, slug).result)
         .collect();
     assert_eq!(
         results,
-        [Some("success"), Some("cancelled"), Some("success")].map(|r| r.map(str::to_owned))
+        [
+            Some(WrapResult::Success),
+            Some(WrapResult::Cancelled),
+            Some(WrapResult::Success)
+        ]
     );
     assert_eq!(
         state(&scratch).memory["summaries/p/b.md"],

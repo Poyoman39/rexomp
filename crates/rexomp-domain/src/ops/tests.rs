@@ -560,12 +560,8 @@ fn a_wrap_records_its_steps_and_keeps_its_committed_result() {
     );
     assert_eq!(wrap.steps_done, [WrapStep::Branch]);
     assert_eq!(
-        (
-            rexomp_tab.status,
-            rexomp_tab.wrapped_at,
-            rexomp_tab.result.as_deref()
-        ),
-        (RexompTabStatus::Wrapped, Some(7), Some("success"))
+        (rexomp_tab.status, rexomp_tab.wrapped_at, rexomp_tab.result),
+        (RexompTabStatus::Wrapped, Some(7), Some(WrapResult::Success))
     );
 
     let early = intent(

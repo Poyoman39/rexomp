@@ -36,17 +36,19 @@ impl DashHost {
         let rexomp_tab = self.rexomp_tab()?;
         let block = rexomp_tab.block.clone().unwrap_or_default();
         let status = self.agent_status();
-        let report = &status["reports"][&block];
-        let transcript = report["transcript"]
-            .as_str()
-            .map(str::to_owned)
+        let report = status.report(&block);
+        let transcript = report
+            .and_then(|r| r.transcript.clone())
             .or_else(|| rexomp_tab.omp_session_file.clone());
-        let mut todo = report["todo"].clone();
-        if todo.is_null()
-            && let Some(path) = &transcript
-        {
-            todo = self.transcript_todo(path).unwrap_or(Value::Null);
-        }
+        let todo = report
+            .and_then(|r| r.todo.clone())
+            .filter(|todo| !todo.is_null())
+            .or_else(|| {
+                transcript
+                    .as_deref()
+                    .and_then(|path| self.transcript_todo(path))
+            })
+            .unwrap_or(Value::Null);
         let mut items = Vec::new();
         Self::tasks(&todo, None, &mut items);
         let total = items.len();

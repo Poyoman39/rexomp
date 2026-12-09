@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{FetchOutcome, Terminal, WorktreeStart};
 use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
@@ -42,7 +43,7 @@ impl SpawnCommand {
     /// its own children (§7.1).
     fn parent<'a>(ctx: &'a Ctx<'_>, args: &SpawnArgs<'_>) -> Result<Option<&'a str>, Failure> {
         let caller = match (ctx.env.role.as_deref(), ctx.env.slug.as_deref()) {
-            (Some("rexomp_tab"), Some(slug)) => Some(slug),
+            (Some(ROLE_REXOMP_TAB), Some(slug)) => Some(slug),
             _ => None,
         };
         match (args.parent, caller) {
@@ -345,7 +346,7 @@ impl SpawnCommand {
         session: &str,
         respawn: bool,
     ) -> Result<String, Failure> {
-        let mut args = vec!["_run", "rexomp_tab", rexomp_tab.slug.as_str()];
+        let mut args = vec!["_run", ROLE_REXOMP_TAB, rexomp_tab.slug.as_str()];
         if let Some(model) = rexomp_tab.model.as_deref() {
             args.extend(["--model", model]);
         }

@@ -3,6 +3,7 @@
 
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
@@ -35,7 +36,7 @@ impl MessageCommand {
                 console.out("reported to the master");
                 Ok(())
             }
-            Some("rexomp_tab") => {
+            Some(ROLE_REXOMP_TAB) => {
                 let caller = Self::caller(ctx, "report")?;
                 let Some(parent) = caller.parent.as_deref() else {
                     return Err(Failure::new(
@@ -97,7 +98,8 @@ impl MessageCommand {
 
     /// The calling rexompTab, which must be active.
     fn caller(ctx: &Ctx<'_>, command: &str) -> Result<RexompTab, Failure> {
-        let (Some("rexomp_tab"), Some(slug)) = (ctx.env.role.as_deref(), ctx.env.slug.as_deref())
+        let (Some(ROLE_REXOMP_TAB), Some(slug)) =
+            (ctx.env.role.as_deref(), ctx.env.slug.as_deref())
         else {
             return Err(Failure::new(
                 1,

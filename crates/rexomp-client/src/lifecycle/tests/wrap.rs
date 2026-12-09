@@ -119,7 +119,7 @@ fn assert_wrapped(scratch: &Scratch) {
     let state = state(scratch);
     let rexomp_tab = &state.rexomp_tabs[0];
     assert_eq!(rexomp_tab.status, RexompTabStatus::Wrapped);
-    assert_eq!(rexomp_tab.result.as_deref(), Some("success"));
+    assert_eq!(rexomp_tab.result, Some(WrapResult::Success));
     assert_eq!(
         rexomp_tab.wrap.as_ref().unwrap().steps_done.len(),
         WrapStep::ALL.len()

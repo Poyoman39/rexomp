@@ -3,6 +3,8 @@
 //! Every method is an optimisation: when the core is unreachable, clients keep appending intents
 //! and reading the overlay, which do not depend on this protocol.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -131,11 +133,11 @@ impl Message {
     }
 
     pub fn params<T: for<'de> Deserialize<'de>>(&self) -> Option<T> {
-        serde_json::from_value(self.params.clone().unwrap_or(Value::Null)).ok()
+        T::deserialize(self.params.as_ref().unwrap_or(&Value::Null)).ok()
     }
 
     pub fn result<T: for<'de> Deserialize<'de>>(&self) -> Option<T> {
-        serde_json::from_value(self.result.clone()?).ok()
+        T::deserialize(self.result.as_ref()?).ok()
     }
 }
 
@@ -248,28 +250,36 @@ pub struct AgentReport {
     pub transcript: Option<String>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Message, StateChanged, method};
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub struct AgentStatus {
+    #[serde(default)]
+    pub reports: BTreeMap<String, AgentReport>,
+    #[serde(default)]
+    pub statuses: BTreeMap<String, Value>,
+}
 
-    #[test]
-    fn messages_round_trip_as_single_lines() {
-        let request = Message::request(3, method::CORE_STATUS, ());
-        assert_eq!(
-            request.line(),
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"core.status\"}\n"
-        );
-        let note = Message::notification(
-            "state.changed",
-            StateChanged {
-                topic: "state".to_owned(),
-                rev: 9,
-            },
-        );
-        let parsed: Message = serde_json::from_str(note.line().trim_end()).unwrap();
-        assert_eq!(parsed.params::<StateChanged>().unwrap().rev, 9);
-        let failure = Message::failure(4, super::METHOD_NOT_FOUND, "no such method");
-        assert!(failure.line().contains("-32601"));
+impl AgentStatus {
+    pub fn report(&self, block: &str) -> Option<&AgentReport> {
+        self.reports.get(block)
+    }
+
+    pub fn get_state(&self, block: &str) -> &'static str {
+        let agent = self
+            .report(block)
+            .and_then(|report| report.state.as_deref())
+            .unwrap_or_default();
+        let rex = self
+            .statuses
+            .get(block)
+            .and_then(|status| status["record"]["state"].as_str())
+            .unwrap_or_default();
+        if agent == "waiting" || rex == "blocked" || rex == "question" {
+            "waiting"
+        } else if agent == "working" || rex == "working" {
+            "working"
+        } else {
+            "idle"
+        }
     }
 }
 
@@ -303,4 +313,58 @@ pub struct PluginCommandResult {
 pub struct PluginInvalidate {
     pub plugin: String,
     pub source: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentReport, AgentStatus, Message, StateChanged, method};
+
+    #[test]
+    fn messages_round_trip_as_single_lines() {
+        let request = Message::request(3, method::CORE_STATUS, ());
+        assert_eq!(
+            request.line(),
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"core.status\"}\n"
+        );
+        let note = Message::notification(
+            "state.changed",
+            StateChanged {
+                topic: "state".to_owned(),
+                rev: 9,
+            },
+        );
+        let parsed: Message = serde_json::from_str(note.line().trim_end()).unwrap();
+        assert_eq!(parsed.params::<StateChanged>().unwrap().rev, 9);
+        let failure = Message::failure(4, super::METHOD_NOT_FOUND, "no such method");
+        assert!(failure.line().contains("-32601"));
+    }
+
+    #[test]
+    fn agent_status_keeps_its_wire_shape() {
+        let report = AgentReport {
+            block: "block:b".to_owned(),
+            state: Some("working".to_owned()),
+            ..AgentReport::default()
+        };
+        let status = AgentStatus {
+            reports: [("block:b".to_owned(), report)].into(),
+            statuses: [(
+                "block:c".to_owned(),
+                serde_json::json!({"record": {"state": "question"}}),
+            )]
+            .into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&status).unwrap(),
+            r#"{"reports":{"block:b":{"block":"block:b","state":"working"}},"statuses":{"block:c":{"record":{"state":"question"}}}}"#
+        );
+        assert_eq!(
+            (
+                status.get_state("block:b"),
+                status.get_state("block:c"),
+                status.get_state("x")
+            ),
+            ("working", "waiting", "idle")
+        );
+    }
 }

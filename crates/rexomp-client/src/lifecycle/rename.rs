@@ -1,6 +1,6 @@
 //! `rename [--type] [--title]` (§9, E-W2): from a rexompTab's pane, rename its tab and entry.
 
-use rexomp_domain::naming::Naming;
+use rexomp_domain::naming::{Naming, ROLE_REXOMP_TAB};
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::RexompTabStatus;
 
@@ -15,7 +15,8 @@ impl RenameCommand {
         title: Option<&str>,
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
-        let (Some(slug), Some("rexomp_tab")) = (ctx.env.slug.as_deref(), ctx.env.role.as_deref())
+        let (Some(slug), Some(ROLE_REXOMP_TAB)) =
+            (ctx.env.slug.as_deref(), ctx.env.role.as_deref())
         else {
             return Err(Failure::new(
                 1,

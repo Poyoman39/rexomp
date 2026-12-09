@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use rexomp_domain::calendar::Utc;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortResult, Pr};
 use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
@@ -66,7 +67,9 @@ impl WrapCommand {
         let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
         let slug = match (args.slug, ctx.env.slug.as_deref()) {
             (Some(slug), _) => slug.to_owned(),
-            (None, Some(slug)) if ctx.env.role.as_deref() == Some("rexomp_tab") => slug.to_owned(),
+            (None, Some(slug)) if ctx.env.role.as_deref() == Some(ROLE_REXOMP_TAB) => {
+                slug.to_owned()
+            }
             _ => {
                 return Err(refuse(WrapRefusal::new(
                     "role",

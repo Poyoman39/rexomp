@@ -157,7 +157,7 @@ pub struct RexompTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
+    pub result: Option<WrapResult>,
     /// The `RexompTabSpawned` op that created this entry, so folding that op again is a no-op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawned_by: Option<OpId>,
@@ -172,6 +172,12 @@ pub struct RexompTab {
 }
 
 impl RexompTab {
+    pub const TAB_CLOSED: &str = "closed";
+
+    pub fn tab_closed(&self) -> bool {
+        self.tab.as_deref() == Some(Self::TAB_CLOSED)
+    }
+
     pub fn current_branch<'a>(&'a self, worktrees: &'a [WorktreeEntry]) -> &'a str {
         worktrees
             .iter()
