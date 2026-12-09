@@ -14,7 +14,7 @@ Decided: a parent's wrap cascades. Every check runs first on the parent and all 
 
 Decided: children's briefs and summaries are `briefs/<parent>/<child>.md` and `summaries/<parent>/<child>.md`, left out of the memory index. The parent may write its children's briefs.
 
-Decided: the parent's Work pane has a children panel (title, branch, PR, status, last report, digit jumps); a child's tab is `↳ [Type] Title`, right after its parent's tab, and its Work pane shows its parent with a jump.
+Decided: the parent's Work pane has a children panel (title, branch, PR, status, last report, digit jumps); a child's tab is `↳ [Type] Title`, right after its parent's tab.
 
 Decided: reports to a closed parent wait in its inbox until `/rx-respawn`; `rexomp wrap --slug <child>` still pings the parent; a respawned child keeps its parent; tabs without a parent are unchanged; pruning a wrapped parent removes its wrapped children.
 

@@ -151,7 +151,6 @@ left = [
   { text = "{source:rexomp_tab.upstream/meta.upstream| → {source:rexomp_tab.upstream/meta.upstream} ↑{source:rexomp_tab.upstream/meta.ahead} ↓{source:rexomp_tab.upstream/meta.behind}| · no upstream}", style = "default" },
   { text = "{source:git.commits/meta.behind| · ↓{source:git.commits/meta.behind}}", style = "bold yellow" },
   { text = "{source:rexomp_tab.pr/meta.summary| · {source:rexomp_tab.pr/meta.summary}}", style = "cyan" },
-  { text = "{source:rexomp_tab.task/meta.parent| · ↑ parent {source:rexomp_tab.task/meta.parent}}", style = "magenta" },
 ]
 
 [[views.rexomp_tab.layouts]]
@@ -171,8 +170,6 @@ buttons = [
   { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
   { key = "v", label = "Review", kind = "{source:rexomp_tab.task/meta.review_kind}", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}"] },
-  # A child rexompTab's jump to its parent's tab.
-  { key = "u", label = "↑ {source:rexomp_tab.task/meta.parent}", kind = "tab", action = "jump", target = "{source:rexomp_tab.task/meta.parent_tab}", when = "{source:rexomp_tab.task/meta.parent_open} == true" },
   { key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
   { key = "i", label = "Reinit", kind = "start", action = "run", command = ["rexomp", "reinit", "{source:rexomp_tab.task/meta.slug}"], when = "{source:rexomp_tab.task/meta.init_failed} == true", confirm = "Restart this worktree's init?" },
   { key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)" },

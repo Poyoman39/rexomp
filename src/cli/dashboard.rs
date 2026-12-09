@@ -2277,11 +2277,6 @@ impl DashHost {
             ),
             Err(_) => ("Set editor.command".to_owned(), "editor".to_owned(), false),
         };
-        let state = self.state()?;
-        let parent = rexomp_tab
-            .parent
-            .as_deref()
-            .and_then(|slug| state.rexomp_tabs.iter().find(|w| w.slug == slug));
         let mut data = Self::meta(json!({
             "kind": format!("[{}]", rexomp_tab.kind), "title": rexomp_tab.title, "branch": rexomp_tab.branch,
             "slug": rexomp_tab.slug, "block": rexomp_tab.block, "worktree": rexomp_tab.worktree,
@@ -2289,9 +2284,6 @@ impl DashHost {
             "review_kind": if super::review::find_dinoculus().is_some() { "review" } else { editor_kind.as_str() },
             "editor_ready": editor_ready, "editor_problem": self.editor.as_ref().err(),
             "init_failed": self.read_init_state(&rexomp_tab.slug) == Some("init_failed"),
-            "parent": rexomp_tab.parent,
-            "parent_tab": parent.map(Self::jump_target),
-            "parent_open": parent.is_some_and(|w| w.status != RexompTabStatus::Wrapped && !Self::tab_closed(w)),
             "issue_url": rexomp_tab.links.first().map(|link| &link.url),
         }));
         if !task.is_empty() {
