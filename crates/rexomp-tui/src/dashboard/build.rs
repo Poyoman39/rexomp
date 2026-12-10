@@ -119,7 +119,7 @@ impl Dashboard {
         let look = button::settle(self.get_look(), width, &faces);
         let button_height =
             button::get_bar_height(width, look, &faces).saturating_sub(u16::from(flush));
-        let max = Self::max_height(panel, rows.len());
+        let max = Self::max_height(panel, rows.len(), button_height);
         Some(Built {
             id: id.to_owned(),
             title,
@@ -373,11 +373,11 @@ impl Dashboard {
         buttons
     }
 
-    fn max_height(panel: &Panel, rows: usize) -> u16 {
+    fn max_height(panel: &Panel, rows: usize, button_height: u16) -> u16 {
         match &panel.height.max {
             Some(toml::Value::Integer(n)) => (*n).clamp(1, i64::from(u16::MAX)) as u16,
             Some(toml::Value::String(s)) if s.starts_with("rows+") => {
-                (rows as u16 + 1 + s[5..].parse::<u16>().unwrap_or(0)).max(2)
+                (rows as u16 + 1 + button_height + s[5..].parse::<u16>().unwrap_or(0)).max(2)
             }
             _ => u16::MAX,
         }
