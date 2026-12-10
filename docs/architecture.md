@@ -2098,6 +2098,7 @@ row_action = { action = "jump", target = "{row.rexomp_tab}" } # Enter / double-c
 # row_action may be a list of actions: a row gets the first one whose `when` holds, none when no `when` holds.
 row_keys = "digits"                           # digits | <letter> (d: d1–d9, c: c1–c9) | none
 row_icons = [{ key = "k", kind = "remove", action = "run", command = ["rexomp", "pane", "stop", "{term}"], when = "state == 'running'" }]   # clickable glyphs after a row's text, `when` over the row; keys while the row is focused; `label = "v{latest}"` (templated over the row) makes it a compact button instead
+buttons_align = "right"                       # left (default) | right: the button bar's buttons flush right
 
 # Command source: any executable printing JSON (§18.4).
 [sources.<id>]
