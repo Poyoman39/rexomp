@@ -75,9 +75,9 @@ columns = [
 widget = "buttons"
 frame = "none"
 source = "builtin:setup.new"
-hide_when = "empty"
+hide_when = "!meta.settings && !meta.templates"
 buttons = [
-  { id = "whats_new", key = "f", label = "✦ What's new · {meta.settings} settings · {meta.templates} templates", kind = "start", action = "run", command = ["rexomp", "whats-new", "--pane"] },
+  { id = "whats_new", key = "f", label = "What's new · {meta.settings} settings · {meta.templates} templates", kind = "start", action = "run", command = ["rexomp", "whats-new", "--pane"] },
 ]
 
 [views.whats_new]

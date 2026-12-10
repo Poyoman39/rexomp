@@ -44,10 +44,16 @@ impl Dashboard {
             })
             .unwrap_or_default();
         self.bindings.extend(keys);
-        let mut placed: Vec<(Built, Rect)> = Vec::new();
-        if let Some(root) = self.root(area.width, area.height) {
-            self.place(root, body, now, &mut placed);
-        }
+        let placed = self.settle_bars(
+            |dash| {
+                let mut placed: Vec<(Built, Rect)> = Vec::new();
+                if let Some(root) = dash.root(area.width, area.height) {
+                    dash.place(root, body, now, &mut placed);
+                }
+                placed
+            },
+            |(built, _)| built,
+        );
         let mut number = 0usize;
         let mut lettered = HashMap::new();
         let placed: Vec<(Built, Rect)> = placed
