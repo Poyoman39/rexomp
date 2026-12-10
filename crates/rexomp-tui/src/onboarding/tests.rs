@@ -122,6 +122,7 @@ fn build_theme_wizard(done: &[&str], color_theme: Option<&str>) -> Wizard {
     let theme_settings = [
         build_setting("ui.color_theme", SettingChoice::Text, color_theme, None),
         build_setting("ui.button_style", SettingChoice::Text, None, None),
+        build_setting("ui.button_images", SettingChoice::Bool, None, None),
     ];
     Wizard::new(OnboardingInput {
         settings: build_settings("1.0.0-rc.1")
@@ -346,6 +347,7 @@ fn right_and_tab_on_the_last_step_do_nothing_and_save_and_finish_finishes() {
         [
             "set ui.color_theme=btop",
             "set ui.button_style=two-tone",
+            "set ui.button_images=false",
             "done theme",
             "finish"
         ]
@@ -369,7 +371,61 @@ fn hover_and_arrows_move_only_the_marker_and_a_click_selects_a_theme_or_a_style(
     assert_eq!(click_text(&mut wizard, &mut host, "○ left-bar"), None);
     assert_eq!(wizard.look.style, ButtonStyle::LeftBar);
     assert!(render(&mut wizard, 120).contains("› ● left-bar"));
+    assert_eq!(click_text(&mut wizard, &mut host, "○ image"), None);
+    assert!(wizard.look.images);
     assert!(host.calls.is_empty(), "{:?}", host.calls);
+}
+
+#[test]
+fn the_cursor_previews_the_option_under_it_and_only_select_and_save_check_and_write_it() {
+    let mut wizard = build_theme_wizard(&["settings", "templates"], Some("classic"));
+    let mut host = Recorder::default();
+    let checked = (wizard.preset, wizard.look);
+    wizard.press(KeyCode::Up, &mut host);
+    assert_eq!(wizard.get_previewed_theme(), (0, checked.1));
+    (wizard.cursor..super::STYLE_ROW + 1).for_each(|_| {
+        wizard.press(KeyCode::Down, &mut host);
+    });
+    let left_bar = Look {
+        style: ButtonStyle::LeftBar,
+        ..checked.1
+    };
+    assert_eq!(wizard.get_previewed_theme(), (checked.0, left_bar));
+    (wizard.cursor..super::IMAGES_ROW).for_each(|_| {
+        wizard.press(KeyCode::Down, &mut host);
+    });
+    let image = Look {
+        images: true,
+        ..checked.1
+    };
+    assert_eq!(wizard.get_previewed_theme(), (checked.0, image));
+    let text = render(&mut wizard, 120);
+    assert!(
+        text.contains("› ○ image") && text.contains("● text") && text.contains("● two-tone"),
+        "{text}"
+    );
+    assert_eq!(wizard.previewed, (checked.0, image));
+    assert_eq!((wizard.preset, wizard.look), checked);
+    wizard.press(KeyCode::Char(' '), &mut host);
+    assert_eq!((wizard.preset, wizard.look), (checked.0, image));
+    assert!(host.calls.is_empty(), "{:?}", host.calls);
+    press_all(&mut wizard, &mut host, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(wizard.cursor, super::CONTINUE_ROW);
+    assert_eq!(wizard.get_previewed_theme(), (checked.0, image));
+    assert_eq!(
+        wizard.press(KeyCode::Enter, &mut host),
+        Some(Outcome::Finished)
+    );
+    assert_eq!(
+        host.calls,
+        [
+            "set ui.color_theme=classic",
+            "set ui.button_style=two-tone",
+            "set ui.button_images=true",
+            "done theme",
+            "finish"
+        ]
+    );
 }
 
 #[test]
