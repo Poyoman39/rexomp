@@ -48,7 +48,7 @@ Triggers act on new events on their own; none runs until you add one. Ask any re
 
 ## Plugins
 
-Plugins live in `~/.config/rexomp/plugins/<name>/`. The built-ins `personas`, `scripts`, `usage` and `zed` are plugins too. `rexomp plugin list|info|enable|disable|logs|setup`; a plugin's commands are `rexomp <plugin> <command>` and `/rx-<plugin>-<command>`. See architecture §16.
+Plugins live in `~/.config/rexomp/plugins/<name>/`. The built-ins `issues` (the Issues panel: your Notion tickets, the repo's GitHub issues and the PRs awaiting your review), `personas`, `scripts`, `usage` and `zed` are plugins too. `rexomp plugin list|info|enable|disable|logs|setup`; a plugin's commands are `rexomp <plugin> <command>` and `/rx-<plugin>-<command>`. See architecture §16.
 
 ## State
 
