@@ -114,7 +114,7 @@ pub fn run(input: OnboardingInput, host: &mut dyn OnboardingHost) -> io::Result<
         host.finish();
         return Ok(Outcome::Finished);
     }
-    wizard.images = wizard.look.images.then(Images::detect).flatten();
+    wizard.images = Images::detect();
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
@@ -233,11 +233,15 @@ enum Action {
     Row(usize),
 }
 
-const THEME_KEYS: [&str; 2] = ["ui.color_theme", "ui.button_style"];
+const THEME_KEYS: [&str; 3] = ["ui.color_theme", "ui.button_style", "ui.button_images"];
 
 const STYLE_ROW: usize = COLOR_THEMES.len();
 
-const CONTINUE_ROW: usize = STYLE_ROW + ButtonStyle::ALL.len();
+const IMAGES_ROW: usize = STYLE_ROW + ButtonStyle::ALL.len();
+
+const IMAGE_CHOICES: [(bool, &str); 2] = [(true, "image"), (false, "text")];
+
+const CONTINUE_ROW: usize = IMAGES_ROW + IMAGE_CHOICES.len();
 
 struct Preview {
     name: &'static str,
@@ -269,6 +273,7 @@ struct Wizard {
     theme_settings: Vec<Setting>,
     preset: usize,
     saved_preset: usize,
+    previewed: (usize, Look),
     setup_labels: [String; 3],
     applying: Option<Receiver<Result<String, String>>>,
 }

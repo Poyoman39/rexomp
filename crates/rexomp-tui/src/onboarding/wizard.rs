@@ -10,8 +10,8 @@ use ratatui::crossterm::event::{
 use semver::Version;
 
 use super::{
-    Action, CONTINUE_ROW, Mode, OnboardingHost, OnboardingInput, Outcome, SPINNER_TICK_MS, STEPS,
-    STYLE_ROW, Setting, SettingChoice, THEME_KEYS, Wizard, is_new,
+    Action, CONTINUE_ROW, IMAGE_CHOICES, IMAGES_ROW, Mode, OnboardingHost, OnboardingInput,
+    Outcome, SPINNER_TICK_MS, STEPS, STYLE_ROW, Setting, SettingChoice, THEME_KEYS, Wizard, is_new,
 };
 use crate::button::images::Images;
 use crate::button::{ButtonStyle, Look};
@@ -37,6 +37,15 @@ fn get_preset(settings: &[Setting]) -> usize {
             .find(|setting| setting.path == THEME_KEYS[0])
             .and_then(|setting| setting.current.as_deref()),
     )
+}
+
+fn get_images(settings: &[Setting], fallback: bool) -> bool {
+    settings
+        .iter()
+        .find(|setting| setting.path == THEME_KEYS[2])
+        .and_then(get_effective)
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(fallback)
 }
 
 fn get_mode(seen: Option<String>, current: &str) -> Mode {
@@ -84,6 +93,10 @@ impl Wizard {
             .into_iter()
             .partition(|setting| is_fresh(&setting.since));
         let preset = get_preset(&theme_settings);
+        let look = Look {
+            images: get_images(&theme_settings, input.look.images),
+            ..input.look
+        };
         let (new_templates, other_templates): (Vec<_>, Vec<_>) = input
             .templates
             .into_iter()
@@ -107,7 +120,7 @@ impl Wizard {
             preview: None,
             pointer: None,
             pointing: false,
-            look: input.look,
+            look,
             images: None,
             button_areas: Vec::new(),
             advanced: false,
@@ -116,6 +129,7 @@ impl Wizard {
             theme_settings,
             preset,
             saved_preset: preset,
+            previewed: (preset, look),
             setup_labels: build_setup_labels(jiff::ZonedDateTime::now().date().year()),
             applying: None,
         };
@@ -383,18 +397,8 @@ impl Wizard {
         host: &mut dyn OnboardingHost,
     ) -> Option<Outcome> {
         match key {
-            KeyCode::Char(' ') | KeyCode::Enter if self.cursor < STYLE_ROW => {
-                self.preset = self.cursor;
-                Theme::set_preset(self.preset);
-                self.clear_images();
-                None
-            }
             KeyCode::Char(' ') | KeyCode::Enter if self.cursor < CONTINUE_ROW => {
-                self.look = Look {
-                    style: ButtonStyle::ALL[self.cursor - STYLE_ROW],
-                    ..self.look
-                };
-                self.clear_images();
+                (self.preset, self.look) = self.get_previewed_theme();
                 None
             }
             KeyCode::Enter => self.save_theme(host),
@@ -408,15 +412,58 @@ impl Wizard {
         }
     }
 
+    pub(super) fn get_previewed_theme(&self) -> (usize, Look) {
+        let row = STEPS
+            .get(self.step)
+            .filter(|step| step.name == "theme")
+            .map(|_| self.cursor);
+        let preset = row.filter(|row| *row < STYLE_ROW).unwrap_or(self.preset);
+        let style = row
+            .and_then(|row| row.checked_sub(STYLE_ROW))
+            .and_then(|index| ButtonStyle::ALL.get(index))
+            .copied()
+            .unwrap_or(self.look.style);
+        let images = row
+            .and_then(|row| row.checked_sub(IMAGES_ROW))
+            .and_then(|index| IMAGE_CHOICES.get(index))
+            .map_or(self.look.images, |(images, _)| *images);
+        (
+            preset,
+            Look {
+                style,
+                images,
+                ..self.look
+            },
+        )
+    }
+
+    pub(super) fn apply_previewed_theme(&mut self) {
+        let previewed = self.get_previewed_theme();
+        if previewed != self.previewed {
+            Theme::set_preset(previewed.0);
+            self.clear_images();
+            self.previewed = previewed;
+        }
+    }
+
     pub(super) fn get_look(&self) -> Look {
+        let (_, look) = self.previewed;
         Look {
-            images: self.look.images && self.images.is_some(),
-            ..self.look
+            images: look.images && self.images.is_some(),
+            ..look
         }
     }
 
     pub(super) fn save_theme(&mut self, host: &mut dyn OnboardingHost) -> Option<Outcome> {
-        let values = [COLOR_THEMES[self.preset], self.look.style.name()];
+        let form = IMAGE_CHOICES
+            .iter()
+            .find(|(images, _)| *images == self.look.images)
+            .map_or("", |(_, name)| *name);
+        let values = [
+            COLOR_THEMES[self.preset],
+            self.look.style.name(),
+            if self.look.images { "true" } else { "false" },
+        ];
         let results: Vec<Result<String, String>> = THEME_KEYS
             .iter()
             .zip(values)
@@ -425,7 +472,7 @@ impl Wizard {
         let saved = results.iter().all(Result::is_ok);
         self.status = results.into_iter().find(Result::is_err).or_else(|| {
             Some(Ok(format!(
-                "color theme {} · button style {}",
+                "color theme {} · button style {} · buttons as {form}",
                 values[0], values[1]
             )))
         });

@@ -5,9 +5,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
 use super::{
-    APPLYING, Action, CONTINUE, FINISH, INPUT_FOOTER, Mode, Preview, SETTINGS_BUTTONS, SPINNER,
-    SPINNER_TICK_MS, STEPS, STYLE_ROW, Setting, SettingChoice, Step, TRACK_SEPARATOR, TRACK_TITLE,
-    Wizard,
+    APPLYING, Action, CONTINUE, FINISH, IMAGE_CHOICES, IMAGES_ROW, INPUT_FOOTER, Mode, Preview,
+    SETTINGS_BUTTONS, SPINNER, SPINNER_TICK_MS, STEPS, STYLE_ROW, Setting, SettingChoice, Step,
+    TRACK_SEPARATOR, TRACK_TITLE, Wizard,
 };
 use crate::button::{self, ButtonStyle, Face, State};
 use crate::dashboard::covers;
@@ -199,6 +199,7 @@ impl Wizard {
         else {
             return;
         };
+        self.apply_previewed_theme();
         let offset = self.draw_title(screen, buf) + 1;
         let area = Rect {
             y: screen.y + offset,
@@ -541,6 +542,21 @@ impl Wizard {
                     style.name(),
                 )
             }))
+            .chain(iter::once((None, Line::default())))
+            .chain(iter::once(to_heading("Buttons as")))
+            .chain(
+                IMAGE_CHOICES
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (images, name))| {
+                        to_radio(
+                            IMAGES_ROW + index,
+                            self.cursor,
+                            *images == self.look.images,
+                            name,
+                        )
+                    }),
+            )
             .collect();
         let left = get_left_width(&lines, area);
         self.draw_list(
@@ -615,7 +631,7 @@ impl Wizard {
             });
         }
         let pointer = self.pointer;
-        let look = self.look;
+        let look = self.get_look();
         match self.preview.as_mut().map(|preview| &mut preview.dashboard) {
             Some(Ok(dashboard)) => {
                 dashboard.hover = pointer;
