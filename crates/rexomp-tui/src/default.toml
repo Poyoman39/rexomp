@@ -58,7 +58,7 @@ number_rows = true
 row_keys = "digits"
 # A rexompTab being removed (rexomp 0.16) or without a tab ignores actions.
 row_action = { action = "jump", target = "{rexomp_tab}", when = "status != 'removing' && tab != 'closed'" }
-height = { min = 2, max = "rows", priority = 3 }
+height = { min = 2, max = 13, priority = 3 }
 header_row = true
 hint = "¹⁻⁹ jump"
 columns = [
@@ -115,7 +115,7 @@ widget = "table"
 source = "builtin:rexomp_tabs.done_week"
 number_rows = true
 row_keys = "digits"
-height = { min = 1, max = "rows", priority = 2 }
+height = { min = 1, max = 13, priority = 2 }
 header_row = true
 hint = "¹⁻⁹ jump"
 columns = [
@@ -139,7 +139,7 @@ line = "{prefix}{text}"
 style = { by = "kind", map = { section = "bold", empty = "dim", ok = "green", running = "yellow", failed = "red", todo = "yellow", done_key = "cyan" } }
 row_keys = "d"
 row_action = { action = "plugin:scripts/done", when = "todo_id != null" }
-height = { min = 4, max = "rows+2", priority = 1 }
+height = { min = 4, max = 13, priority = 1 }
 keys = { p = { action = "refresh" } }
 footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 done"
 hint = "¹⁻⁹ jump"
@@ -205,7 +205,7 @@ source = "builtin:rexomp_tab.children"
 hide_when = "empty"
 row_keys = "c"
 row_action = { action = "jump", target = "{rexomp_tab}", when = "tab != 'closed'" }
-height = { min = 3, max = "rows+0", priority = 3 }
+height = { min = 3, max = 12, priority = 3 }
 header_row = true
 columns = [
   { field = "dot", format = "icon", style = { by = "status", map = { working = "green", idle = "blue", waiting = "yellow", init = "magenta", init_failed = "red", removing = "dim", wrapped = "dim" }, default = "blue" } },
@@ -229,7 +229,7 @@ row_icons = [
   { key = "z", kind = "editor", action = "open_editor", target = "{file}", when = "file != null" },
   { key = "f", kind = "review", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{fix}" },
 ]
-height = { min = 3, max = "rows+0", priority = 3 }
+height = { min = 3, max = 11, priority = 3 }
 columns = [
   { field = "icon", style = { by = "tone", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },
   { field = "status", min = 8, style = { by = "tone", map = { open = "yellow", answered = "blue", resolved = "green", outdated = "dark-gray", blocking = "red" } } },

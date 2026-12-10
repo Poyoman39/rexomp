@@ -332,8 +332,8 @@ fn an_installed_template_is_outdated_below_its_revision_or_without_one() {
             .collect::<Vec<_>>()
     };
     assert_eq!(names(&[("issues", 0), ("worktrees", 3)]), ["issues"]);
-    assert_eq!(names(&[("issues", 3)]), ["worktrees"]);
-    assert!(names(&[("issues", 3), ("worktrees", 3), ("actions", 0)]).is_empty());
+    assert_eq!(names(&[("issues", 4)]), ["worktrees"]);
+    assert!(names(&[("issues", 4), ("worktrees", 3), ("actions", 0)]).is_empty());
 }
 
 fn get_ids(value: &toml_edit::Value) -> Vec<String> {

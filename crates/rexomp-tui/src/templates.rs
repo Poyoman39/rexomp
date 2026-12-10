@@ -162,7 +162,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/issues.toml"),
         panels: &["issues"],
         since: "1.0.0",
-        revision: 3,
+        revision: 4,
         changes: &[
             (
                 2,
@@ -171,6 +171,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 3,
                 "The `w` row button is labeled Create tab instead of Start work",
+            ),
+            (
+                4,
+                "Each section shows at most 10 rows and scrolls past them, with `… N more`",
             ),
         ],
         overview: false,
@@ -230,7 +234,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/triggers.toml"),
         panels: &["triggers"],
         since: "1.6.0",
-        revision: 6,
+        revision: 7,
         changes: &[
             (
                 2,
@@ -249,6 +253,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
                 "A fired event shows its target (`event_target`) instead of always master",
             ),
             (6, "The empty hint has no leading space"),
+            (
+                7,
+                "The list shows at most 10 rows and scrolls past them, with `… N more`",
+            ),
         ],
         overview: true,
         sample: include_str!("templates/triggers.json"),
