@@ -255,14 +255,23 @@ impl Definitions {
 
     fn unknown_keys(merged: &Table, error: &mut ErrorAt<'_>) {
         for key in merged.keys().filter(|k| {
-            !["v", "views", "panels", "sources", "styles", "templates"].contains(&k.as_str())
+            ![
+                "v",
+                "views",
+                "panels",
+                "sources",
+                "styles",
+                "templates",
+                "builtins",
+            ]
+            .contains(&k.as_str())
         }) {
             error(
                 "",
                 "",
                 Some(key),
                 format!(
-                    "unknown key `{key}` (expected v, views, panels, sources, styles, templates)"
+                    "unknown key `{key}` (expected v, views, panels, sources, styles, templates, builtins)"
                 ),
             );
         }
