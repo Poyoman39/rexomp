@@ -138,8 +138,11 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "work_done",
         since: "1.0.0-rc.1",
-        revision: 1,
-        changes: &[],
+        revision: 2,
+        changes: &[(
+            2,
+            "The section shows the latest 10 commits and scrolls past them, with `… N more`",
+        )],
     },
     BuiltinPanel {
         id: "work_changes",
