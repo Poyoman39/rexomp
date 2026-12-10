@@ -467,3 +467,43 @@ root = {{ col = ["tickets"] }}
     assert!(short.contains("   echo foxtrot golf hotel …"), "{short}");
     assert!(!short.contains("lima"), "{short}");
 }
+
+#[test]
+fn a_rows_capped_panel_keeps_all_its_rows_above_its_button_bar() {
+    let layer = LayerText {
+        file: None,
+        text: r#"
+[panels.tickets]
+widget = "table"
+source = "command:tickets"
+columns = [{ field = "title" }]
+height = { min = 3, max = "rows+0" }
+buttons = [{ key = "r", label = "Refresh", action = "refresh" }]
+
+[sources.tickets]
+command = ["true"]
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["tickets"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        layer,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data(
+        "command:tickets",
+        records(json!([{"title": "alpha"}, {"title": "bravo"}, {"title": "charlie"}])),
+    );
+    let screen = render(&mut dash, 40, 20);
+    for title in ["alpha", "bravo", "charlie", "Refresh"] {
+        assert!(screen.contains(title), "{screen}");
+    }
+}
