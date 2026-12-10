@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Your AI dev workspace in the terminal: a master agent per project, rexompTabs in their own worktrees, one shared memory.</b>
+  <b>Your AI dev workspace in the terminal: master agents per project, rexompTabs in their own worktrees, one shared memory.</b>
 </p>
 
 <p align="center">
@@ -45,15 +45,19 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 ## What it does
 
-- **One master agent per project.** It spawns rexompTabs, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. → [Dashboard](docs/configuration.md#dashboard)
+- **Master agents, as many as you like.** A master spawns rexompTabs, keeps the project's memory and wraps them up when they are done, with a dashboard beside it. `rexomp` always starts a new one, even when another is live; pings go to the most recently active. → [Dashboard](docs/configuration.md#dashboard)
 
 - **One tab and one worktree per rexompTab.** Each rexompTab gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits, pull request and review feedbacks, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
+
+- **Code review with dinoculus.** `rexomp review` opens a rexompTab, a worktree or a GitHub PR URL in [dinoculus](https://github.com/Poyoman39/dinoculus); your comments go back to the rexompTab's agent or to the PR's threads.
 
 - **Create a tab from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Create tab` asks the master for a rexompTab.
 
 - **Triggers.** Opt in to new reviews and comments on your pull requests, or new Notion tickets, and the master tells you about each one, or rexomp opens a rexompTab for it right away. → [Triggers](docs/configuration.md#triggers)
 
-- **A dashboard that is yours.** Add panels from templates (Issues, Worktrees, Actions) or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
+- **A dashboard that is yours.** Build it from panel templates (Issues, Worktrees, Actions), add your own buttons, pick a color theme, or ask `/rx-dashboard` to reshape it. → [Dashboard](docs/configuration.md#dashboard)
+
+- **Plugins.** Built-in `issues`, `zed`, `personas`, `scripts` and `usage`, plus your own as external plugins, each with its `rexomp <plugin>` commands. → [Plugins](docs/configuration.md#plugins)
 
 - **Optional onboarding.** The first launch runs on defaults and offers `rexomp onboard`, which walks you through settings, dashboard templates and theme; a what's new panel shows what a new version added.
 
