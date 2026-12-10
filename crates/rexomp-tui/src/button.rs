@@ -23,7 +23,8 @@ use images::Images;
 pub const HEIGHT: u16 = 3;
 const MARGIN: u16 = 1;
 const CYAN: Color = Color::Rgb(86, 196, 220);
-const WHITE: Color = Color::Rgb(236, 238, 242);
+pub(crate) const WHITE_INK: (u8, u8, u8) = (236, 238, 242);
+const WHITE: Color = Color::Rgb(WHITE_INK.0, WHITE_INK.1, WHITE_INK.2);
 const TEXT: Color = Color::Rgb(200, 202, 208);
 const MUTED: Color = Color::Rgb(110, 112, 120);
 const GREY: (u8, u8, u8) = (88, 88, 96);
@@ -442,7 +443,7 @@ fn clear_edge_backgrounds(buf: &mut Buffer, area: Rect) {
         });
 }
 
-fn scale((red, green, blue): (u8, u8, u8), factor: f32) -> (u8, u8, u8) {
+pub(crate) fn scale((red, green, blue): (u8, u8, u8), factor: f32) -> (u8, u8, u8) {
     let channel = |value: u8| (f32::from(value) * factor).clamp(0.0, 255.0) as u8;
     (channel(red), channel(green), channel(blue))
 }
@@ -463,7 +464,7 @@ fn mix((red, green, blue): (u8, u8, u8), target: (u8, u8, u8), amount: f32) -> (
     )
 }
 
-fn lighten(rgb: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
+pub(crate) fn lighten(rgb: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
     mix(rgb, WHITE_RGB, amount)
 }
 
