@@ -92,7 +92,7 @@ fn each_master_pane_is_measured_and_draws_its_panels_bare_with_the_view_keys() {
     let group = isolated(&overview).measure_pane(80, NOW).unwrap();
     assert_eq!((group.label.as_str(), group.rows), ("Overview", Some(7)));
     let active = isolated(&["active"]).measure_pane(80, NOW).unwrap();
-    assert_eq!((active.label.as_str(), active.rows), ("¹ active", None));
+    assert_eq!((active.label.as_str(), active.rows), ("¹ active", Some(5)));
     assert_eq!(isolated(&["deploy"]).measure_pane(80, NOW), None);
 
     let mut dash = isolated(&["active"]);
