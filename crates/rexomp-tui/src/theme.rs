@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use crate::button;
 use ratatui::style::{Color, Modifier, Style};
 use rexomp_config::{COLOR_THEMES, PANEL_COLORS};
 
@@ -135,39 +136,91 @@ impl Theme {
     }
 
     fn named(token: &str) -> Option<Color> {
-        let token = match token {
-            "error" => "red",
-            "ok" => "green",
-            "warn" => "yellow",
-            "accent" => "cyan",
-            other => other,
-        };
-        COLOR_TOKENS
-            .iter()
-            .position(|name| *name == token)
-            .map(|index| Self::preset().colors[index])
+        get_named_color(Self::preset(), token)
     }
 
     /// A button kind's icon and color, by name.
     pub fn button_kind(name: &str) -> Option<ButtonKind> {
-        BUTTON_KINDS
-            .iter()
-            .find(|(kind, _)| *kind == name)
-            .map(|(kind, button)| match Self::get_kind_color(kind) {
-                Some(Color::Rgb(red, green, blue)) => ButtonKind {
-                    rgb: (red, green, blue),
-                    ..*button
-                },
-                _ => *button,
-            })
+        build_button_kind(Self::preset(), name)
     }
+}
 
-    fn get_kind_color(kind: &str) -> Option<Color> {
-        KIND_TOKENS
-            .iter()
-            .find(|(name, _)| *name == kind)
-            .and_then(|(_, token)| Self::named(token))
-    }
+fn get_named_color(preset: &Preset, token: &str) -> Option<Color> {
+    let token = match token {
+        "error" => "red",
+        "ok" => "green",
+        "warn" => "yellow",
+        "accent" => "cyan",
+        other => other,
+    };
+    COLOR_TOKENS
+        .iter()
+        .position(|name| *name == token)
+        .map(|index| preset.colors[index])
+}
+
+pub(crate) fn build_button_kind(preset: &Preset, name: &str) -> Option<ButtonKind> {
+    BUTTON_KINDS
+        .iter()
+        .find(|(kind, _)| *kind == name)
+        .map(|(kind, button)| {
+            let rgb = match get_kind_color(preset, kind) {
+                Some(Color::Rgb(red, green, blue)) => (red, green, blue),
+                _ => button.rgb,
+            };
+            ButtonKind {
+                rgb: to_readable_kind_rgb(rgb),
+                ..*button
+            }
+        })
+}
+
+fn get_kind_color(preset: &Preset, kind: &str) -> Option<Color> {
+    KIND_TOKENS
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .and_then(|(_, token)| get_named_color(preset, token))
+}
+
+pub(crate) const MIN_INK_CONTRAST: f32 = 3.0;
+
+fn to_readable_kind_rgb(rgb: (u8, u8, u8)) -> (u8, u8, u8) {
+    (0..=100u8)
+        .map(|step| button::scale(rgb, 1.0 - f32::from(step) / 100.0))
+        .find(|darker| has_readable_ink(*darker))
+        .unwrap_or((0, 0, 0))
+}
+
+fn has_readable_ink(rgb: (u8, u8, u8)) -> bool {
+    get_drawn_blocks(rgb)
+        .iter()
+        .all(|block| get_contrast(button::WHITE_INK, *block) >= MIN_INK_CONTRAST)
+}
+
+pub(crate) fn get_drawn_blocks(rgb: (u8, u8, u8)) -> [(u8, u8, u8); 4] {
+    [
+        rgb,
+        button::scale(rgb, 1.35),
+        button::scale(rgb, 1.25),
+        button::lighten(rgb, 0.12),
+    ]
+}
+
+pub(crate) fn get_contrast(first: (u8, u8, u8), second: (u8, u8, u8)) -> f32 {
+    let (first_luminance, second_luminance) = (get_luminance(first), get_luminance(second));
+    (first_luminance.max(second_luminance) + 0.05) / (first_luminance.min(second_luminance) + 0.05)
+}
+
+fn get_luminance((red, green, blue): (u8, u8, u8)) -> f32 {
+    let linear = |channel: u8| {
+        let value = f32::from(channel) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
 }
 
 const COLOR_TOKENS: [&str; 13] = [

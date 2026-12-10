@@ -453,3 +453,24 @@ fn the_demo_shows_every_design_in_every_state_and_marks_the_one_in_use() {
     );
     assert!(text.contains("normal · hover · selected · pressed · disabled"));
 }
+
+#[test]
+fn white_ink_stays_readable_on_every_theme_kind_block() {
+    let low_contrasts: Vec<String> = crate::theme::PRESETS
+        .iter()
+        .zip(rexomp_config::COLOR_THEMES)
+        .flat_map(|(preset, theme)| {
+            crate::theme::BUTTON_KINDS
+                .iter()
+                .flat_map(move |(kind, _)| {
+                    let rgb = crate::theme::build_button_kind(preset, kind).unwrap().rgb;
+                    crate::theme::get_drawn_blocks(rgb)
+                        .into_iter()
+                        .map(|block| crate::theme::get_contrast(super::WHITE_INK, block))
+                        .filter(|ratio| *ratio < crate::theme::MIN_INK_CONTRAST)
+                        .map(move |ratio| format!("{theme} {kind}: {ratio:.2}"))
+                })
+        })
+        .collect();
+    assert!(low_contrasts.is_empty(), "{low_contrasts:?}");
+}
