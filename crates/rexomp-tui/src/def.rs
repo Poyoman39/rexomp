@@ -89,6 +89,8 @@ pub struct Definition {
     /// Named styles the renderer uses: `selected` (the focused row), `selected_inactive`.
     #[serde(default)]
     pub styles: BTreeMap<String, String>,
+    #[serde(default, skip)]
+    pub warnings: Vec<String>,
 }
 
 impl Definition {
@@ -536,6 +538,8 @@ pub struct ActionSpec {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Button {
+    #[serde(default)]
+    pub id: Option<String>,
     pub key: String,
     pub label: String,
     pub action: String,

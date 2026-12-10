@@ -77,7 +77,7 @@ frame = "none"
 source = "builtin:setup.new"
 hide_when = "empty"
 buttons = [
-  { key = "f", label = "✦ What's new · {meta.settings} settings · {meta.templates} templates", kind = "start", action = "run", command = ["rexomp", "whats-new", "--pane"] },
+  { id = "whats_new", key = "f", label = "✦ What's new · {meta.settings} settings · {meta.templates} templates", kind = "start", action = "run", command = ["rexomp", "whats-new", "--pane"] },
 ]
 
 [views.whats_new]
@@ -104,8 +104,8 @@ columns = [
   { field = "description", style = "dim", flex = 2, min = 8 },
 ]
 buttons = [
-  { key = "o", label = "Go through it", kind = "start", action = "run", command = ["rexomp", "onboard", "--pane", "--new"], quit = true },
-  { key = "x", label = "Dismiss", kind = "close", action = "run", command = ["rexomp", "onboard", "--dismiss"], quit = true },
+  { id = "go_through", key = "o", label = "Go through it", kind = "start", action = "run", command = ["rexomp", "onboard", "--pane", "--new"], quit = true },
+  { id = "dismiss", key = "x", label = "Dismiss", kind = "close", action = "run", command = ["rexomp", "onboard", "--dismiss"], quit = true },
 ]
 
 [panels.done]
@@ -181,18 +181,18 @@ frame = "none"
 source = "builtin:rexomp_tab.pr"
 height = { min = 3, max = 9, priority = 5 }
 buttons = [
-  { key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "open_editor", target = "{source:rexomp_tab.task/meta.worktree}", when = "{source:rexomp_tab.task/meta.editor_ready} == true" },
-  { key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "run", command = ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"], when = "{source:rexomp_tab.task/meta.editor_ready} != true" },
-  { key = "o", label = "Open ticket", kind = "ticket", action = "open_url", target = "{source:rexomp_tab.task/meta.issue_url}", when = "'{source:rexomp_tab.task/meta.issue_url}' != ''" },
-  { key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
-  { key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
-  { key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
-  { key = "v", label = "Review", kind = "{source:rexomp_tab.task/meta.review_kind}", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}"] },
-  { key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
-  { key = "i", label = "Reinit", kind = "start", action = "run", command = ["rexomp", "reinit", "{source:rexomp_tab.task/meta.slug}"], when = "{source:rexomp_tab.task/meta.init_failed} == true", confirm = "Restart this worktree's init?" },
-  { key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)" },
+  { id = "open_editor", key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "open_editor", target = "{source:rexomp_tab.task/meta.worktree}", when = "{source:rexomp_tab.task/meta.editor_ready} == true" },
+  { id = "setup_editor", key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "run", command = ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"], when = "{source:rexomp_tab.task/meta.editor_ready} != true" },
+  { id = "open_ticket", key = "o", label = "Open ticket", kind = "ticket", action = "open_url", target = "{source:rexomp_tab.task/meta.issue_url}", when = "'{source:rexomp_tab.task/meta.issue_url}' != ''" },
+  { id = "open_pr", key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
+  { id = "create_pr", key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
+  { id = "address_review", key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
+  { id = "review", key = "v", label = "Review", kind = "{source:rexomp_tab.task/meta.review_kind}", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}"] },
+  { id = "rebase", key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
+  { id = "reinit", key = "i", label = "Reinit", kind = "start", action = "run", command = ["rexomp", "reinit", "{source:rexomp_tab.task/meta.slug}"], when = "{source:rexomp_tab.task/meta.init_failed} == true", confirm = "Restart this worktree's init?" },
+  { id = "wrap", key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)" },
   # The wrap itself writes the summary and refuses or asks on uncommitted or unpushed work.
-  { key = "d", label = "Delete", kind = "remove", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap cancelled", confirm = "Wrap this rexompTab as cancelled?" },
+  { id = "delete", key = "d", label = "Delete", kind = "remove", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap cancelled", confirm = "Wrap this rexompTab as cancelled?" },
 ]
 button_items = { source = "builtin:rexomp_tab.tasks", filter = "pin != null", key = "{pin}", label = "{label}", kind = "task", action = "run", command = ["sh", "-c", "{command}"], text = "{label}", pane = true }
 
@@ -299,7 +299,7 @@ widget = "list"
 source = "builtin:rexomp_tab.tasks"
 filterable = true
 keep = "state != null"
-buttons = [{ key = "/", label = "search", action = "start_filter" }]
+buttons = [{ id = "search", key = "/", label = "search", action = "start_filter" }]
 height = { max = 10 }
 line = " ▸ {label}{status|  {status}}"
 style = { by = "state", map = { running = "yellow", success = "green", failed = "red" } }

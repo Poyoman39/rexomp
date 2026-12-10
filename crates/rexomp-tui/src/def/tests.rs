@@ -120,6 +120,56 @@ fn an_inherited_marker_keeps_the_lower_buttons_and_appends_after_them() {
 }
 
 #[test]
+fn a_button_with_an_inherited_id_overrides_it_in_place() {
+    let inherited = Definitions::load(&[default()]).unwrap().panels["work_buttons"]
+        .buttons
+        .clone();
+    let custom = layer(
+        "app.toml",
+        "[panels.work_buttons]\nbuttons = [\"...\", { id = \"create_pr\", text = \"x\" }]\n",
+    );
+    let def = Definitions::load(&[default(), custom]).unwrap();
+    let buttons = &def.panels["work_buttons"].buttons;
+    let at = inherited
+        .iter()
+        .position(|button| button.id.as_deref() == Some("create_pr"))
+        .unwrap();
+    assert_eq!(buttons.len(), inherited.len());
+    assert_eq!(buttons[at].text.as_deref(), Some("x"));
+    assert_eq!(
+        (&buttons[at].key, &buttons[at].label, &buttons[at].when),
+        (
+            &inherited[at].key,
+            &inherited[at].label,
+            &inherited[at].when
+        )
+    );
+    assert!(def.warnings.is_empty(), "{:?}", def.warnings);
+}
+
+#[test]
+fn an_unknown_id_after_the_marker_warns_and_adds_the_button() {
+    let custom = layer(
+        "app.toml",
+        "[panels.work_buttons]\nbuttons = [\n  \"...\",\n  { id = \"ship\", key = \"t\", label = \"Ship\", action = \"quit\" },\n]\n",
+    );
+    let def = Definitions::load(&[default(), custom]).unwrap();
+    assert_eq!(
+        def.warnings,
+        [
+            "app.toml:4: panels.work_buttons: id \"ship\" matches no inherited button; added as a new button"
+        ]
+    );
+    assert_eq!(
+        def.panels["work_buttons"]
+            .buttons
+            .last()
+            .map(|b| b.label.as_str()),
+        Some("Ship")
+    );
+}
+
+#[test]
 fn a_button_added_after_the_marker_cannot_reuse_an_inherited_key() {
     let clash = layer(
         "app.toml",

@@ -31,7 +31,7 @@ A custom Work pane button is not a config key: it lives in the dashboard definit
 [panels.work_buttons]
 buttons = ["...", { key = "t", label = "Run e2e", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Run the e2e tests" }]
 ```
-Fields and actions are those of the built-in buttons (`rexomp dashboard schema`). A key an inherited button already uses (built-in: `e`, `o`, `p`, `r`, `v`, `u`, `b`, `i`, `w`, `d`) is refused; `1`–`9` are the pinned tasks.
+Fields and actions are those of the built-in buttons (`rexomp dashboard schema`). A key an inherited button already uses (built-in: `e`, `o`, `p`, `r`, `v`, `b`, `i`, `w`, `d`) is refused; `1`–`9` are the pinned tasks. To change one built-in button, the dashboard agent gives its `id` (`open_editor`, `setup_editor`, `open_ticket`, `open_pr`, `create_pr`, `address_review`, `review`, `rebase`, `reinit`, `wrap`, `delete`) with only the fields to change, e.g. `buttons = ["...", { id = "create_pr", text = "/commit-push-pr" }]`; it keeps its place, key and the other fields.
 
 ## Plugins
 Plugins live in `~/.config/rexomp/plugins/<name>/` (a `plugin.toml` beside its files), never in the repository. The built-ins `issues`, `personas`, `scripts`, `usage` and `zed` are plugins too; only enabled ones run, and a disabled one has no process, panel, command or hook.

@@ -132,7 +132,8 @@ pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String
     match Definitions::layers(files).and_then(|layers| Definitions::load(&layers)) {
         Ok(mut def) => {
             def.retain_plugins(plugins);
-            (def, None)
+            let badge = def.warnings.first().cloned();
+            (def, badge)
         }
         Err(errors) => {
             let fallback = Definitions::layers(&[])
@@ -142,6 +143,7 @@ pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String
                     panels: Default::default(),
                     sources: Default::default(),
                     styles: Default::default(),
+                    warnings: Vec::new(),
                 });
             let mut fallback = fallback;
             fallback.retain_plugins(plugins);
@@ -395,7 +397,7 @@ impl Loop {
                     self.dash.set_definition(def);
                     self.plan();
                 }
-                self.dash.badge = None;
+                self.dash.badge = self.dash.definition().warnings.first().cloned();
             }
             // Keep the last good definition, and say why the new one was not taken.
             Err(error) => self.dash.badge = Some(error),

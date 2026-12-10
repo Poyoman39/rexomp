@@ -41,7 +41,7 @@ impl Definitions {
     /// Merges and validates; every problem is reported, none is applied.
     pub fn load(layers: &[LayerText]) -> Result<Definition, Vec<DefError>> {
         let parsed = Self::parse_layers(layers)?;
-        let (merged, mut errors) = Self::merge_layers(&parsed);
+        let (merged, mut errors, warnings) = Self::merge_layers(&parsed);
         // Where each entry was last set, to locate errors.
         let locate =
             |section: &str, id: &str, needle: Option<&str>| -> (Option<PathBuf>, Option<usize>) {
@@ -77,6 +77,7 @@ impl Definitions {
             panels,
             sources,
             styles,
+            warnings,
         };
         for (section, id, needle, message) in Self::check(&definition) {
             error(section, &id, needle.as_deref(), message);
@@ -111,29 +112,46 @@ impl Definitions {
         Ok(parsed)
     }
 
-    fn merge_layers(parsed: &[(&LayerText, Table)]) -> (Table, Vec<DefError>) {
+    fn merge_layers(parsed: &[(&LayerText, Table)]) -> (Table, Vec<DefError>, Vec<String>) {
         let mut merged = Table::new();
         let mut errors = Vec::new();
+        let mut warnings = Vec::new();
         for (layer, table) in parsed {
+            let located = |id: &str, needle: String, message: String| DefError {
+                file: layer.file.clone(),
+                line: find_line(&layer.text, "panels", id, Some(&needle)),
+                message,
+            };
             errors.extend(
                 Self::find_inherited_clashes(&merged, table)
                     .into_iter()
-                    .map(|(id, key)| DefError {
-                        file: layer.file.clone(),
-                        line: find_line(
-                            &layer.text,
-                            "panels",
+                    .map(|(id, key)| {
+                        located(
                             &id,
-                            Some(&format!("key = \"{key}\"")),
-                        ),
-                        message: format!(
-                            "panels.{id}: key \"{key}\" is already used by an inherited button"
-                        ),
+                            format!("key = \"{key}\""),
+                            format!(
+                                "panels.{id}: key \"{key}\" is already used by an inherited button"
+                            ),
+                        )
+                    }),
+            );
+            warnings.extend(
+                Self::find_unknown_ids(&merged, table)
+                    .into_iter()
+                    .map(|(id, button)| {
+                        located(
+                            &id,
+                            format!("id = \"{button}\""),
+                            format!(
+                                "panels.{id}: id \"{button}\" matches no inherited button; added as a new button"
+                            ),
+                        )
+                        .to_string()
                     }),
             );
             Self::merge(&mut merged, table.clone());
         }
-        (merged, errors)
+        (merged, errors, warnings)
     }
 
     fn load_panels(merged: &Table, error: &mut ErrorAt<'_>) -> BTreeMap<String, Panel> {
@@ -276,10 +294,27 @@ impl Definitions {
                     base.insert(key, Value::Table(fresh));
                 }
                 (below, Value::Array(items)) if items.iter().any(is_inherited_marker) => {
-                    let inherited = below
+                    let mut inherited = below
                         .and_then(Value::as_array_mut)
                         .map(std::mem::take)
                         .unwrap_or_default();
+                    let items: Vec<Value> = items
+                        .into_iter()
+                        .filter_map(|item| {
+                            let target = item_id(&item)
+                                .and_then(|id| {
+                                    inherited.iter_mut().find(|i| item_id(i) == Some(id))
+                                })
+                                .and_then(Value::as_table_mut);
+                            match (target, item) {
+                                (Some(target), Value::Table(over)) => {
+                                    target.extend(over);
+                                    None
+                                }
+                                (_, item) => Some(item),
+                            }
+                        })
+                        .collect();
                     let expanded = items
                         .into_iter()
                         .flat_map(|item| {
@@ -300,27 +335,61 @@ impl Definitions {
     }
 
     fn find_inherited_clashes(base: &Table, over: &Table) -> Vec<(String, String)> {
-        over.get("panels")
-            .and_then(Value::as_table)
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, panel)| Some((id, panel.get("buttons")?.as_array()?)))
-            .filter(|(_, buttons)| buttons.iter().any(is_inherited_marker))
-            .flat_map(|(id, buttons)| {
-                let inherited: Vec<&str> = base
-                    .get("panels")
-                    .and_then(|panels| panels.get(id))
-                    .and_then(|panel| panel.get("buttons"))
-                    .and_then(Value::as_array)
-                    .map(|buttons| list_button_keys(buttons).collect())
-                    .unwrap_or_default();
-                list_button_keys(buttons)
-                    .filter(|key| inherited.contains(key))
+        marked_buttons(base, over)
+            .flat_map(|(id, inherited, buttons)| {
+                let keys: Vec<&str> = list_button_keys(inherited).collect();
+                buttons
+                    .iter()
+                    .filter(|button| !overrides(inherited, button))
+                    .filter_map(|button| button.get("key")?.as_str())
+                    .filter(|key| keys.contains(key))
                     .map(|key| (id.clone(), key.to_owned()))
                     .collect::<Vec<_>>()
             })
             .collect()
     }
+
+    fn find_unknown_ids(base: &Table, over: &Table) -> Vec<(String, String)> {
+        marked_buttons(base, over)
+            .flat_map(|(id, inherited, buttons)| {
+                buttons
+                    .iter()
+                    .filter(|button| !overrides(inherited, button))
+                    .filter_map(item_id)
+                    .map(|button| (id.clone(), button.to_owned()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+}
+
+fn marked_buttons<'a>(
+    base: &'a Table,
+    over: &'a Table,
+) -> impl Iterator<Item = (&'a String, &'a [Value], &'a [Value])> {
+    over.get("panels")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, panel)| Some((id, panel.get("buttons")?.as_array()?)))
+        .filter(|(_, buttons)| buttons.iter().any(is_inherited_marker))
+        .map(|(id, buttons)| {
+            let inherited = base
+                .get("panels")
+                .and_then(|panels| panels.get(id))
+                .and_then(|panel| panel.get("buttons"))
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            (id, inherited, buttons.as_slice())
+        })
+}
+
+fn item_id(value: &Value) -> Option<&str> {
+    value.get("id")?.as_str()
+}
+
+fn overrides(inherited: &[Value], button: &Value) -> bool {
+    item_id(button).is_some_and(|id| inherited.iter().any(|i| item_id(i) == Some(id)))
 }
 
 fn is_inherited_marker(value: &Value) -> bool {
