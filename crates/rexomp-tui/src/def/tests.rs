@@ -24,6 +24,12 @@ fn the_default_definition_is_valid() {
 }
 
 #[test]
+fn a_builtins_table_is_accepted() {
+    let builtins = layer("dashboard.toml", "[builtins]\nwork_buttons = 2\n");
+    Definitions::load(&[default(), builtins]).unwrap();
+}
+
+#[test]
 fn a_missing_layer_is_skipped_and_an_unreadable_one_is_an_error() {
     let tmp = tempfile::tempdir().unwrap();
     let missing = tmp.path().join("missing.toml");
