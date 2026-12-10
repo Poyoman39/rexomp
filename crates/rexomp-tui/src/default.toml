@@ -280,6 +280,7 @@ source = "builtin:git.commits"
 line = " {line}"
 style = "dark-gray"
 empty = ""
+height = { max = 10 }
 
 [panels.work_changes]
 title = "In progress"

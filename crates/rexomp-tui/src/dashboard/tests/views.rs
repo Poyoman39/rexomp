@@ -249,6 +249,27 @@ fn the_tasks_section_shows_ten_rows_and_the_selection_scrolls_to_the_others() {
 }
 
 #[test]
+fn the_done_section_shows_the_latest_ten_commits() {
+    let mut dash = work_pane();
+    let commits: Vec<Value> = (1..=12)
+        .map(|n| json!({"line": format!("c{n:02} commit {n:02}")}))
+        .collect();
+    dash.set_data(
+        "builtin:git.commits",
+        serde_json::from_value(json!({"items": commits, "meta": {"count": 12}})).unwrap(),
+    );
+    let screen = render(&mut dash, 80, 50);
+    let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
+    assert!(screen.contains("Done · 12 commits"), "{screen}");
+    let tenth = lines
+        .iter()
+        .position(|l| l.contains("c10 commit 10"))
+        .unwrap();
+    assert_eq!(lines[tenth + 1], "   … 2 more", "{screen}");
+    assert!(!screen.contains("c11"), "{screen}");
+}
+
+#[test]
 fn a_parent_lists_its_children_above_the_work_and_c_digits_jump_without_taking_the_pins() {
     let mut dash = work_pane();
     dash.set_data(
