@@ -430,7 +430,12 @@ impl Dashboard {
         let y = top + u16::from(footer.is_some());
         if !buttons.is_empty() && y < bottom {
             let area = button::get_bar_area(Rect::new(x, y, w, bottom - y + trim));
-            let placed = button::place(area, built.look, &faces);
+            let natural = button::place(area, built.look, &faces);
+            let placed = if panel.is_some_and(|p| p.buttons_align.as_deref() == Some("right")) {
+                button::align_right(area, &natural)
+            } else {
+                natural
+            };
             button::draw_separators(buf, built.look, &placed);
             for ((b, face), rect) in buttons.iter().zip(&faces).zip(placed) {
                 let Some(rect) = rect else { continue };

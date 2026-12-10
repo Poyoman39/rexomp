@@ -286,6 +286,27 @@ pub fn place(area: Rect, look: Look, faces: &[Face<'_>]) -> Vec<Option<Rect>> {
     }
 }
 
+pub fn align_right(area: Rect, placed: &[Option<Rect>]) -> Vec<Option<Rect>> {
+    placed
+        .iter()
+        .map(|rect| {
+            rect.map(|r| {
+                let end = placed
+                    .iter()
+                    .flatten()
+                    .filter(|other| other.y == r.y)
+                    .map(|other| other.right())
+                    .max()
+                    .unwrap_or(r.right());
+                Rect {
+                    x: r.x.saturating_add(area.right().saturating_sub(end)),
+                    ..r
+                }
+            })
+        })
+        .collect()
+}
+
 fn flow(area: Rect, widths: &[u16], height: u16, gap: u16) -> Vec<Option<Rect>> {
     get_lines(area.width, widths, gap)
         .iter()

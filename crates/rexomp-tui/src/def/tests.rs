@@ -200,7 +200,7 @@ fn errors_name_the_file_line_and_problem() {
     );
     let errors = Definitions::load(&[default(), broken]).unwrap_err();
     let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
-    assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `keep`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_icons`, `row_keys`, `group_by`, `groups`, `buttons`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
+    assert!(text.contains(&"dashboard.toml:10: panels.x: unknown field `color`, expected one of `title`, `widget`, `source`, `params`, `filter`, `sort`, `height`, `number_rows`, `empty`, `hide_when`, `overflow`, `header`, `footer`, `frame`, `border`, `title_style`, `icon`, `sections`, `filterable`, `keep`, `button_items`, `hint`, `header_row`, `columns`, `line`, `style`, `keys`, `row_action`, `row_icons`, `row_keys`, `group_by`, `groups`, `buttons`, `buttons_align`, `field`, `window`, `highlight`, `remove`".to_owned()), "{text:#?}");
     assert!(
         text.iter()
             .any(|e| e.starts_with("dashboard.toml:3: panels.prs: unknown widget \"tabel\"")),

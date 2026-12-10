@@ -94,6 +94,12 @@ impl Definitions {
                 format!("unknown frame \"{frame}\" (rounded, rule or none)"),
             );
         }
+        if let Some(align) = &panel.buttons_align
+            && align != "left"
+            && align != "right"
+        {
+            bad(align, "buttons_align is left or right".to_owned());
+        }
         for style in panel.border.iter().chain(panel.title_style.iter()) {
             if let Err(token) = crate::theme::Theme::style(style) {
                 bad(style, format!("unknown style \"{token}\""));

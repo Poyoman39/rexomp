@@ -3,8 +3,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use super::{
-    ButtonStyle, Compact, Face, HEIGHT, Look, State, demo, draw, draw_separators, flow,
-    get_bar_height, place, settle,
+    ButtonStyle, Compact, Face, HEIGHT, Look, State, align_right, demo, draw, draw_separators,
+    flow, get_bar_height, place, settle,
 };
 use crate::text::plain;
 use crate::theme::Theme;
@@ -210,6 +210,21 @@ fn a_bar_on_one_line_keeps_natural_widths_and_one_wider_than_the_bar_is_left_out
         [Some(Rect::new(0, 0, 18, 3)), Some(Rect::new(19, 0, 20, 3))]
     );
     assert_eq!(flow(Rect::new(0, 0, 16, 3), &[18], HEIGHT, 1), [None]);
+}
+
+#[test]
+fn a_right_aligned_wrapping_bar_ends_every_line_at_the_right_edge_with_one_column_gaps() {
+    let area = Rect::new(0, 0, 30, 6);
+    assert_eq!(
+        align_right(area, &flow(area, &[12, 12, 12, 10], HEIGHT, 1)),
+        [
+            Rect::new(5, 0, 12, 3),
+            Rect::new(18, 0, 12, 3),
+            Rect::new(7, 3, 12, 3),
+            Rect::new(20, 3, 10, 3),
+        ]
+        .map(Some)
+    );
 }
 
 fn faces() -> [Face<'static>; 2] {
