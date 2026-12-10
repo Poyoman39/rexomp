@@ -253,3 +253,47 @@ fn the_work_pane_buttons_turn_compact_when_one_line_does_not_hold_them_and_hit_w
         "Ask the agent to rebase on origin/main (3 commits behind)?"
     );
 }
+
+#[test]
+fn one_compact_bar_makes_every_bar_of_the_view_compact() {
+    let bars = LayerText {
+        file: None,
+        text: r#"
+[panels.wide]
+widget = "buttons"
+frame = "none"
+buttons = [
+  { key = "a", label = "A first wide button", action = "open_url", target = "https://a" },
+  { key = "b", label = "A second wide button", action = "open_url", target = "https://b" },
+]
+
+[panels.narrow]
+widget = "buttons"
+frame = "none"
+buttons = [{ key = "c", label = "Narrow", action = "open_url", target = "https://c" }]
+
+[views.master]
+panes = []
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["wide", "narrow"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        bars,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    let screen = render(&mut dash, 40, 12);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert!(!screen.contains(['▗', '▝']), "{screen}");
+    assert!(lines[1].contains("A first wide button"), "{screen}");
+    assert!(lines[2].contains("A second wide button"), "{screen}");
+    assert!(lines[5].contains("Narrow"), "{screen}");
+}

@@ -13,7 +13,7 @@ use rexomp_domain::expr::{Expr, Scope};
 use serde_json::Value;
 
 use crate::button::images::Images;
-use crate::button::{Face, Look};
+use crate::button::{Compact, Face, Look};
 use crate::data::{Record, SourceData};
 use crate::def::{Button, Definition, Definitions, Node, Panel};
 use crate::dropdown::Dropdown;
@@ -355,6 +355,26 @@ impl Dashboard {
         }
     }
 
+    fn settle_bars<T>(
+        &mut self,
+        lay_out: impl Fn(&Dashboard) -> Vec<T>,
+        get_built: impl Fn(&T) -> &Built,
+    ) -> Vec<T> {
+        let laid = lay_out(self);
+        let compact = self.look.compact == Compact::Auto
+            && laid
+                .iter()
+                .any(|item| get_built(item).look.compact == Compact::Always);
+        if !compact {
+            return laid;
+        }
+        let auto = self.look;
+        self.look.compact = Compact::Always;
+        let settled = lay_out(self);
+        self.look = auto;
+        settled
+    }
+
     pub fn definition(&self) -> &Definition {
         &self.def
     }
@@ -392,22 +412,27 @@ impl Dashboard {
         }
     }
 
-    pub fn measure_pane(&self, width: u16, now: u64) -> Option<StackPane> {
-        let root = self.solo.as_ref()?;
+    pub fn measure_pane(&mut self, width: u16, now: u64) -> Option<StackPane> {
+        let root = self.solo.clone()?;
         let mut panels = Vec::new();
-        Definitions::panel_ids(root, &mut panels);
-        let built: Vec<Built> = panels
-            .iter()
-            .filter_map(|id| self.build(id, width, now))
-            .filter(|built| !built.hidden)
-            .collect();
+        Definitions::panel_ids(&root, &mut panels);
+        let built: Vec<Built> = self.settle_bars(
+            |dash| {
+                panels
+                    .iter()
+                    .filter_map(|id| dash.build(id, width, now))
+                    .filter(|built| !built.hidden)
+                    .collect()
+            },
+            |built| built,
+        );
         let first = built.first()?;
         let label = match panels.as_slice() {
             [id] if first.title_text.is_empty() => id.clone(),
             [_] => first.title_text.clone(),
             _ => "Overview".to_owned(),
         };
-        let bounded = match root {
+        let bounded = match &root {
             Node::Panel(id) => self
                 .def
                 .panels

@@ -50,7 +50,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "whats_new",
         since: "1.0.0-rc.2",
-        revision: 3,
+        revision: 4,
         changes: &[
             (
                 2,
@@ -59,6 +59,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 3,
                 "The What's new button key is `f` instead of `n`, which the worktrees template's New worktree button uses",
+            ),
+            (
+                4,
+                "The What's new button hides while no setting or template is new (hide_when \"!meta.settings && !meta.templates\") and its label drops the leading ✦",
             ),
         ],
     },
