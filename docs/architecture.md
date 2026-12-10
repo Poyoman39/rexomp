@@ -2041,7 +2041,7 @@ The dashboard (master panes) and the Work pane (rexompTab band) are **user-edita
 - Panels and sources merge by id. A table sets or overrides keys.
 - `remove = true` deletes an entry from lower layers.
 - `views.<v>.layouts` replaces as a whole when present (layouts are hard to merge meaningfully).
-- An array replaces the lower layers' array at its key, unless it holds the string `"..."`: each `"..."` stands for the lower layers' array (empty when there is none), in place. `buttons = ["...", { key = "t", … }]` keeps the inherited buttons and adds one after them; a button it adds whose `key` an inherited button already uses is an error, located in the layer's file.
+- An array replaces the lower layers' array at its key, unless it holds the string `"..."`: each `"..."` stands for the lower layers' array (empty when there is none), in place. `buttons = ["...", { key = "t", … }]` keeps the inherited buttons and adds one after them; a table item whose `id` equals an inherited item's `id` is merged into that item field by field, in place (its keys overwrite, the others stay inherited), and is not added again: `buttons = ["...", { id = "create_pr", text = "/commit-push-pr" }]` changes only the text of the built-in Create PR button. A button it adds whose `key` an inherited button already uses is an error, located in the layer's file; a button whose `id` matches no inherited button is added, with a warning (same location) shown in the header badge. Built-in button ids: `whats_new`; `go_through`, `dismiss`; `open_editor`, `setup_editor`, `open_ticket`, `open_pr`, `create_pr`, `address_review`, `review`, `rebase`, `reinit`, `wrap`, `delete`; `search`.
 
 **Hot reload:**
 

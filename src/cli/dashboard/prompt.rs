@@ -20,7 +20,7 @@ pub(super) fn schema() -> String {
         "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
 dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
 source; a view's `layouts` replace the default's whole, and so do `panes` (`layouts` without `panes` drop the default's `panes`), and every other array; \
-\"...\" in an array stands for the default's array at that key, in place (`buttons = [\"...\", {{ key = \"t\", … }}]` adds a button after the inherited ones; an added key an inherited button uses is an error). Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
+\"...\" in an array stands for the default's array at that key, in place (`buttons = [\"...\", {{ key = \"t\", … }}]` adds a button after the inherited ones; an added key an inherited button uses is an error; an item whose `id` matches an inherited one overrides it field by field in place: `buttons = [\"...\", {{ id = \"create_pr\", text = \"/commit-push-pr\" }}]`; an unknown id is added with a warning). Scripts for command sources go in ~/.config/rexomp/sources/.\n\n\
 [views.master|rexomp_tab] (master: the dashboard panes of the master's Rex tab; rexomp_tab: the Work pane of each rexompTab's Rex tab) header = {{ left, right }}, \
 footer: a template or styled parts [{{ text, style }}] (`{{keys}}` = the focused zone's keys); frame = rounded|rule; \
 keys = {{ q = {{ action = \"quit\" }} }}; [[views.<v>.layouts]] when = \"<expr over width, height>\", \
@@ -36,7 +36,7 @@ row_icons = [{{ key, kind, action, target, text, command, pane, confirm, when, q
 keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
 overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
-filterable = true (`/` fuzzy-filters rows; `{{filter}}`), keep = <expr> (rows always shown, past the `/` filter and a section's height.max row cap), buttons = [{{ key, label, kind, action, target, text, command, pane, confirm, when, enabled, row, quit }}] \
+filterable = true (`/` fuzzy-filters rows; `{{filter}}`), keep = <expr> (rows always shown, past the `/` filter and a section's height.max row cap), buttons = [{{ id, key, label, kind, action, target, text, command, pane, confirm, when, enabled, row, quit }}] \
 (label, kind, when and enabled are templates over the panel's source; row = true: the button acts on the focused row, its templates and \
 when see that row's fields, a false `when` hides it (two buttons may share a key with exclusive `when`s), and it is hidden while no row of the panel is focused; kinds: editor, vscode, ticket, browser, pr, tab, new, remove, task, \
 start, rebase, finish, close, review, action), button_items = {{ source, filter, key, label, kind, action, … }} (one button per row).\n\
