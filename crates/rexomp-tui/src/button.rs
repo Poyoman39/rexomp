@@ -384,6 +384,12 @@ pub fn get_bar_height(width: u16, look: Look, faces: &[Face<'_>]) -> u16 {
     ))
 }
 
+pub fn fits(width: u16, look: Look, faces: &[Face<'_>]) -> bool {
+    place(get_bar_area(Rect::new(0, 0, width, u16::MAX)), look, faces)
+        .iter()
+        .all(Option::is_some)
+}
+
 pub fn get_icon_bar_height(width: u16, count: usize) -> u16 {
     get_placed_height(&place_icons(
         get_bar_area(Rect::new(0, 0, width, u16::MAX)),

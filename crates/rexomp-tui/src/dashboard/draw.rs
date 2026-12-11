@@ -142,10 +142,11 @@ impl Dashboard {
         let footer_height = u16::from(footer.is_some());
         let overflows =
             built.button_height > bottom.saturating_sub(y).saturating_sub(footer_height);
-        let size = if self.look.compact == Compact::Auto
-            && built.look.compact == Compact::Always
-            && !buttons.is_empty()
-            && overflows
+        let size = if !buttons.is_empty()
+            && (built.narrow
+                || (self.look.compact == Compact::Auto
+                    && built.look.compact == Compact::Always
+                    && overflows))
         {
             button::Size::Icon
         } else {
