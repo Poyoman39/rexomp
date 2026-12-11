@@ -21,6 +21,7 @@ pub mod images;
 use images::Images;
 
 pub const HEIGHT: u16 = 3;
+pub const ICON_WIDTH: u16 = 3;
 const MARGIN: u16 = 1;
 const CYAN: Color = Color::Rgb(86, 196, 220);
 pub(crate) const WHITE_INK: (u8, u8, u8) = (236, 238, 242);
@@ -99,6 +100,22 @@ impl Compact {
 
     pub fn parse(name: &str) -> Option<Compact> {
         Self::ALL.into_iter().find(|compact| compact.name() == name)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Size {
+    Full,
+    Compact,
+    Icon,
+}
+
+impl Size {
+    pub fn rows(self) -> u16 {
+        match self {
+            Size::Full => HEIGHT,
+            Size::Compact | Size::Icon => 1,
+        }
     }
 }
 
@@ -266,25 +283,36 @@ fn is_compact(look: Look, room: u16, full: &[u16]) -> bool {
     }
 }
 
+pub fn get_bar_size(area: Rect, look: Look, faces: &[Face<'_>]) -> Size {
+    let full: Vec<u16> = faces.iter().map(|face| width(face.label)).collect();
+    if is_compact(look, area.width, &full) {
+        Size::Compact
+    } else {
+        Size::Full
+    }
+}
+
 /// Buttons flow left to right, wrapping to new rows; every row is left-aligned. Full size when
 /// `look.compact` is `never`, or `auto` and they all fit on one line; compact (one row) otherwise.
 /// One blank column between buttons, three (` · `) between plain compact ones. `None` for one
 /// that does not fit in `area`.
 pub fn place(area: Rect, look: Look, faces: &[Face<'_>]) -> Vec<Option<Rect>> {
     let full: Vec<u16> = faces.iter().map(|face| width(face.label)).collect();
-    let compact = is_compact(look, area.width, &full);
-    match (compact, look.style) {
-        (false, _) => flow(area, &full, HEIGHT, 1),
-        (true, ButtonStyle::TwoTone | ButtonStyle::Marker) => flow(area, &full, 1, 1),
-        (true, ButtonStyle::LeftBar) if look.has_images() => flow(area, &full, 1, 1),
-        (true, ButtonStyle::LeftBar | ButtonStyle::Outline) => {
+    let size = get_bar_size(area, look, faces);
+    match (size, look.style) {
+        (Size::Compact, ButtonStyle::LeftBar | ButtonStyle::Outline) if !look.has_images() => {
             let widths: Vec<u16> = faces
                 .iter()
                 .map(|face| spans_width(&plain_spans(face, look, State::default())))
                 .collect();
             flow(area, &widths, 1, 3)
         }
+        _ => flow(area, &full, size.rows(), 1),
     }
+}
+
+pub fn place_icons(area: Rect, count: usize) -> Vec<Option<Rect>> {
+    flow(area, &vec![ICON_WIDTH; count], Size::Icon.rows(), 1)
 }
 
 pub fn align_right(area: Rect, placed: &[Option<Rect>]) -> Vec<Option<Rect>> {
@@ -345,7 +373,22 @@ fn get_lines(width: u16, widths: &[u16], gap: u16) -> Vec<u16> {
 
 /// The rows a bar of these buttons reserves at this width, its margins included.
 pub fn get_bar_height(width: u16, look: Look, faces: &[Face<'_>]) -> u16 {
-    place(get_bar_area(Rect::new(0, 0, width, u16::MAX)), look, faces)
+    get_placed_height(&place(
+        get_bar_area(Rect::new(0, 0, width, u16::MAX)),
+        look,
+        faces,
+    ))
+}
+
+pub fn get_icon_bar_height(width: u16, count: usize) -> u16 {
+    get_placed_height(&place_icons(
+        get_bar_area(Rect::new(0, 0, width, u16::MAX)),
+        count,
+    ))
+}
+
+fn get_placed_height(placed: &[Option<Rect>]) -> u16 {
+    placed
         .iter()
         .flatten()
         .map(|rect| rect.bottom().saturating_add(MARGIN))
@@ -363,24 +406,35 @@ pub fn draw_separators(buf: &mut Buffer, look: Look, rects: &[Option<Rect>]) {
                 && !look.has_images()
                 && left.height == 1
                 && left.y == right.y
+                && left.right().saturating_add(3) <= right.x
         })
         .for_each(|(left, _)| put(buf, left.right(), left.y, " · ", Theme::dim()));
 }
 
-pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
-    let compact = area.height < HEIGHT;
-    let plain = compact && matches!(look.style, ButtonStyle::LeftBar | ButtonStyle::Outline);
-    if area.is_empty() || (area.width < 8 && !plain) {
+pub fn draw(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, size: Size, state: State) {
+    let plain = matches!(look.style, ButtonStyle::LeftBar | ButtonStyle::Outline);
+    let min_width = match size {
+        Size::Icon => ICON_WIDTH,
+        Size::Compact if plain => 0,
+        Size::Full | Size::Compact => 8,
+    };
+    if area.is_empty() || area.width < min_width {
         return;
     }
-    let area = Rect::new(area.x, area.y, area.width, if compact { 1 } else { HEIGHT });
+    let area = Rect::new(area.x, area.y, area.width, size.rows());
     Clear.render(area, buf);
-    match (plain, look.style) {
-        (true, _) => centered(buf, area, &plain_spans(face, look, state)),
-        (false, ButtonStyle::TwoTone) => two_tone(buf, area, face, look, state),
-        (false, ButtonStyle::LeftBar) => left_bar(buf, area, face, look, state),
-        (false, ButtonStyle::Outline) => outline(buf, area, face, look, state),
-        (false, ButtonStyle::Marker) => marker(buf, area, face, look, state),
+    match (size, look.style) {
+        (Size::Icon, ButtonStyle::TwoTone) => draw_two_tone_icon(buf, area, face, look, state),
+        (Size::Icon, ButtonStyle::LeftBar | ButtonStyle::Outline) => {
+            centered(buf, area, &[(face.glyph(look), get_key_style(face, state))])
+        }
+        (Size::Compact, ButtonStyle::LeftBar | ButtonStyle::Outline) => {
+            centered(buf, area, &plain_spans(face, look, state));
+        }
+        (_, ButtonStyle::TwoTone) => two_tone(buf, area, face, look, size, state),
+        (_, ButtonStyle::LeftBar) => left_bar(buf, area, face, look, state),
+        (_, ButtonStyle::Outline) => outline(buf, area, face, look, state),
+        (_, ButtonStyle::Marker) => marker(buf, area, face, look, size, state),
     }
     clear_edge_backgrounds(buf, area);
 }
@@ -390,19 +444,18 @@ pub fn paint(
     area: Rect,
     face: &Face<'_>,
     look: Look,
+    size: Size,
     state: State,
     images: Option<&mut Images>,
 ) {
     match images.filter(|_| look.has_images()) {
-        Some(images) => images.draw(buf, area, face, look, state),
-        None => draw(buf, area, face, look, state),
+        Some(images) => images.draw(buf, area, face, look, size, state),
+        None => draw(buf, area, face, look, size, state),
     }
 }
 
 fn plain_spans(face: &Face<'_>, look: Look, state: State) -> Vec<(String, Style)> {
-    let key = Style::new()
-        .fg(key_color(face, state))
-        .add_modifier(Modifier::BOLD);
+    let key = get_key_style(face, state);
     let marks = if look.icons {
         vec![face.glyph(look), face.key()]
     } else {
@@ -413,6 +466,12 @@ fn plain_spans(face: &Face<'_>, look: Look, state: State) -> Vec<(String, Style)
         .flat_map(|mark| [(mark, key), (" ".to_owned(), Style::new())])
         .chain([(face.label.to_owned(), label_style(state))])
         .collect()
+}
+
+fn get_key_style(face: &Face<'_>, state: State) -> Style {
+    Style::new()
+        .fg(key_color(face, state))
+        .add_modifier(Modifier::BOLD)
 }
 
 fn spans_width(spans: &[(String, Style)]) -> u16 {
@@ -586,7 +645,17 @@ pub fn draw_field(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look) {
     }
 }
 
-fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
+fn draw_two_tone_icon(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
+    let ink = if state.disabled { MUTED } else { WHITE };
+    let style = Style::new()
+        .bg(get_segment(face, state))
+        .fg(ink)
+        .add_modifier(Modifier::BOLD);
+    fill(buf, area, style);
+    centered(buf, area, &[(face.glyph(look), style)]);
+}
+
+fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, size: Size, state: State) {
     let segment = get_segment(face, state);
     let body = get_body(state);
     let colors: Vec<Color> = (0..area.width)
@@ -637,7 +706,7 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
                 .add_modifier(Modifier::BOLD),
         );
     }
-    if area.height >= HEIGHT {
+    if size == Size::Full {
         pill_edges(buf, area, &colors);
     }
 }
@@ -747,7 +816,7 @@ fn outline(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: Sta
     );
 }
 
-fn marker(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: State) {
+fn marker(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, size: Size, state: State) {
     let mut rng = get_rng(face, ());
     let rgb = face.base(state);
     let bright = state.selected || (state.hover && !state.pressed);
@@ -765,7 +834,7 @@ fn marker(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: Stat
     } else {
         (darken(rgb, 0.55), darken(rgb, 0.4))
     };
-    if area.height >= HEIGHT {
+    if size == Size::Full {
         for y in [area.y, area.bottom() - 1] {
             put(
                 buf,
@@ -784,6 +853,10 @@ fn marker(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: Stat
     put(buf, area.right() - 1, y, "┃", edge);
     let ink = if state.disabled { MUTED } else { WHITE };
     let bold = Style::new().fg(ink).add_modifier(Modifier::BOLD);
+    if size == Size::Icon {
+        centered(buf, area, &[(face.glyph(look), bold)]);
+        return;
+    }
     put(buf, area.x + 2, y, &face.glyph(look), bold);
     let label = (
         face.label.to_owned(),
@@ -903,18 +976,30 @@ pub fn demo(icons: bool, current: Option<ButtonStyle>) -> Buffer {
                 Rect::new(x, y + 2, *w, HEIGHT),
                 face,
                 look,
+                Size::Full,
                 State::named(state),
             );
             x += w + 1;
         }
-        let compact = place(Rect::new(1, y + 2 + HEIGHT, total, 1), look, &shown);
+        let compact_area = Rect::new(1, y + 2 + HEIGHT, total, 1);
+        let compact_size = get_bar_size(compact_area, look, &shown);
+        let compact = place(compact_area, look, &shown);
         draw_separators(&mut buf, look, &compact);
         shown
             .iter()
             .zip(&compact)
             .zip(State::NAMES)
             .filter_map(|((face, rect), state)| rect.map(|rect| (face, rect, state)))
-            .for_each(|(face, rect, state)| draw(&mut buf, rect, face, look, State::named(state)));
+            .for_each(|(face, rect, state)| {
+                draw(
+                    &mut buf,
+                    rect,
+                    face,
+                    look,
+                    compact_size,
+                    State::named(state),
+                );
+            });
     }
     buf
 }

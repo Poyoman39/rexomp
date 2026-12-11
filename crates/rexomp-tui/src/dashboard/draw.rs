@@ -109,10 +109,6 @@ impl Dashboard {
             y += 1;
         }
         let indent = "   ";
-        let tail = u16::from(footer.is_some()) + built.button_height;
-        let room = bottom.saturating_sub(y).saturating_sub(tail);
-        self.lists
-            .push((Rect::new(x, y, w, room), built.id.clone()));
         let still = self.wheel_focus.is_some();
         let first = self.selectable.len();
         let focus = self.row_focus.and_then(|focus| focus.checked_sub(first));
@@ -133,6 +129,41 @@ impl Dashboard {
             .filter_map(|(row, _)| row.window.as_ref())
             .map(|window| window.id.as_str())
             .collect();
+        let target = focus.and_then(|n| {
+            rows.iter()
+                .enumerate()
+                .flat_map(|(index, shown)| get_bounds(shown).map(move |_| index))
+                .nth(n)
+        });
+        let focused = target
+            .and_then(|index| rows.get(index))
+            .and_then(|(row, _)| row.record.as_ref());
+        let buttons = self.bind_bar_buttons(built, focused, now);
+        let footer_height = u16::from(footer.is_some());
+        let overflows =
+            built.button_height > bottom.saturating_sub(y).saturating_sub(footer_height);
+        let size = if self.look.compact == Compact::Auto
+            && built.look.compact == Compact::Always
+            && !buttons.is_empty()
+            && overflows
+        {
+            button::Size::Icon
+        } else {
+            button::get_bar_size(
+                button::get_bar_area(Rect::new(x, y, w, bottom.saturating_sub(y))),
+                built.look,
+                &buttons.iter().map(BuiltButton::face).collect::<Vec<_>>(),
+            )
+        };
+        let tail = footer_height
+            + if size == button::Size::Icon {
+                button::get_icon_bar_height(w, buttons.len()).saturating_sub(u16::from(built.flush))
+            } else {
+                built.button_height
+            };
+        let room = bottom.saturating_sub(y).saturating_sub(tail);
+        self.lists
+            .push((Rect::new(x, y, w, room), built.id.clone()));
         if rows.is_empty() && built.buttons.is_empty() && room > 0 {
             let shown = built.empty.len().min(usize::from(room));
             for text in built.empty[..shown - 1]
@@ -146,12 +177,6 @@ impl Dashboard {
                 y += 1;
             }
         }
-        let target = focus.and_then(|n| {
-            rows.iter()
-                .enumerate()
-                .flat_map(|(index, shown)| get_bounds(shown).map(move |_| index))
-                .nth(n)
-        });
         let kept = self.scroll.get(&built.id).copied().unwrap_or(0);
         let (offset, show) = get_window(
             rows.len(),
@@ -161,9 +186,6 @@ impl Dashboard {
         );
         self.scroll.insert(built.id.clone(), offset);
         let marker = |hidden: usize| format!("{indent}{}", fill_overflow(&built.overflow, hidden));
-        let focused = target
-            .and_then(|index| rows.get(index))
-            .and_then(|(row, _)| row.record.as_ref());
         if offset > 0 && y < bottom.saturating_sub(tail) {
             Line::new()
                 .push(marker(offset), Theme::dim())
@@ -198,7 +220,7 @@ impl Dashboard {
             width: w,
             height: bottom - rect.y,
         };
-        self.draw_buttons(built, focused, footer, inner, buf, now);
+        self.draw_buttons(built, &buttons, size, footer, inner, buf);
         self.bindings.extend(built.keys.iter().cloned());
     }
 
@@ -232,7 +254,7 @@ impl Dashboard {
             .scan(text_end, |at, (glyph, _, icon)| {
                 let width = u16::try_from(text::width(glyph)).unwrap_or(u16::MAX);
                 let area = if icon.label.is_empty() {
-                    Rect::new(*at, y, width, 1)
+                    Rect::new(*at, y, button::ICON_WIDTH, 1)
                 } else {
                     Rect::new(at.saturating_add(1), y, width.saturating_sub(1), 1)
                 };
@@ -247,34 +269,53 @@ impl Dashboard {
         );
         line.draw(buf, x, y, w, Style::default());
         let covered = self.covered();
-        let field = self.typing || !self.filter.is_empty();
-        icon_areas
-            .iter()
-            .filter(|(_, icon)| !icon.label.is_empty())
-            .for_each(|(area, icon)| {
-                if field && icon.bound.request == Request::StartFilter {
-                    button::draw_field(buf, *area, &icon.face(), compact);
-                    return;
-                }
-                let state = State {
-                    hover: !covered && covers(*area, self.hover),
-                    pressed: covers(*area, self.pressed),
-                    ..State::default()
-                };
-                button::paint(
-                    buf,
-                    *area,
-                    &icon.face(),
-                    compact,
-                    state,
-                    self.images.as_mut(),
-                );
-            });
         let hovered_icon = icon_areas
             .iter()
             .filter(|(_, icon)| icon.label.is_empty())
             .map(|(area, _)| *area)
-            .find(|area| !self.covered() && covers(*area, self.hover));
+            .find(|area| !covered && covers(*area, self.hover));
+        let row_area = Rect::new(x, y, w, 1);
+        let row_style = row.bound.as_ref().and_then(|_| {
+            if self.row_focus == Some(self.selectable.len()) {
+                Some(if self.in_rows {
+                    "selected"
+                } else {
+                    "selected_inactive"
+                })
+            } else {
+                (!covered && covers(row_area, self.hover) && hovered_icon.is_none())
+                    .then_some("hovered")
+            }
+        });
+        if let Some(name) = row_style {
+            buf.set_style(row_area, self.named_style(name));
+        }
+        let field = self.typing || !self.filter.is_empty();
+        icon_areas.iter().for_each(|(area, icon)| {
+            if field && !icon.label.is_empty() && icon.bound.request == Request::StartFilter {
+                button::draw_field(buf, *area, &icon.face(), compact);
+                return;
+            }
+            let size = if icon.label.is_empty() {
+                button::Size::Icon
+            } else {
+                button::Size::Compact
+            };
+            let state = State {
+                hover: !covered && covers(*area, self.hover),
+                pressed: covers(*area, self.pressed),
+                ..State::default()
+            };
+            button::paint(
+                buf,
+                *area,
+                &icon.face(),
+                compact,
+                size,
+                state,
+                self.images.as_mut(),
+            );
+        });
         if row.bound.is_some() && self.row_focus == Some(self.selectable.len()) {
             self.bindings.extend(
                 row.icons
@@ -288,29 +329,12 @@ impl Dashboard {
             row: None,
         }));
         if let Some(bound) = &row.bound {
-            let area = Rect::new(x, y, w, 1);
-            let name = if self.row_focus == Some(self.selectable.len()) {
-                Some(if self.in_rows {
-                    "selected"
-                } else {
-                    "selected_inactive"
-                })
-            } else {
-                (!self.covered() && covers(area, self.hover) && hovered_icon.is_none())
-                    .then_some("hovered")
-            };
-            if let Some(name) = name {
-                buf.set_style(area, self.named_style(name));
-            }
             self.hits.push(Hit {
-                area,
+                area: row_area,
                 bound: bound.clone(),
                 row: Some(self.selectable.len()),
             });
             self.selectable.push(bound.clone());
-        }
-        if let Some(area) = hovered_icon {
-            buf.set_style(area, self.named_style("hovered"));
         }
     }
 
@@ -372,7 +396,7 @@ impl Dashboard {
                 let face = icon.face();
                 let (red, green, blue) = icon.kind.rgb;
                 let text = if icon.label.is_empty() {
-                    format!(" {} ", face.glyph(self.look))
+                    " ".repeat(usize::from(button::ICON_WIDTH))
                 } else {
                     let width = button::place(Rect::new(0, 0, u16::MAX, 1), compact, &[face])[0]
                         .map_or(0, |rect| rect.width);
@@ -388,16 +412,12 @@ impl Dashboard {
         icons
     }
 
-    fn draw_buttons(
+    fn bind_bar_buttons(
         &mut self,
         built: &Built,
         focused: Option<&RowRef>,
-        footer: Option<&Line>,
-        inner: Rect,
-        buf: &mut Buffer,
         now: u64,
-    ) {
-        let (x, w, bottom) = (inner.x, inner.width, inner.bottom());
+    ) -> Vec<BuiltButton> {
         let none = SourceData::default();
         let panel = self.def.panels.get(&built.id);
         let data = panel
@@ -405,23 +425,37 @@ impl Dashboard {
             .unwrap_or(&none);
         let refresh = panel.and_then(|panel| panel.source.as_ref());
         let focused = focused.and_then(|at| self.data.get(&*at.source)?.items.get(at.index));
-        let buttons: Vec<BuiltButton> = built
+        let (enabled, disabled): (Vec<BuiltButton>, Vec<BuiltButton>) = built
             .buttons
             .iter()
             .filter_map(|b| match &b.row {
                 Some(button) => self.bind_row_button(b, button, focused, data, refresh, now),
                 None => Some(b.clone()),
             })
-            .collect();
-        self.inert
-            .extend(buttons.iter().filter(|b| !b.enabled).map(|b| b.key.clone()));
-        let buttons: Vec<&BuiltButton> = buttons.iter().filter(|b| b.enabled).collect();
-        let faces: Vec<Face<'_>> = buttons.iter().map(|b| b.face()).collect();
+            .partition(|b| b.enabled);
+        self.inert.extend(disabled.into_iter().map(|b| b.key));
+        enabled
+    }
+
+    fn draw_buttons(
+        &mut self,
+        built: &Built,
+        buttons: &[BuiltButton],
+        size: button::Size,
+        footer: Option<&Line>,
+        inner: Rect,
+        buf: &mut Buffer,
+    ) {
+        let (x, w, bottom) = (inner.x, inner.width, inner.bottom());
+        let panel = self.def.panels.get(&built.id);
+        let faces: Vec<Face<'_>> = buttons.iter().map(BuiltButton::face).collect();
         let trim = u16::from(built.flush);
-        let top = bottom.saturating_sub(
-            u16::from(footer.is_some())
-                + button::get_bar_height(w, built.look, &faces).saturating_sub(trim),
-        );
+        let height = if size == button::Size::Icon {
+            button::get_icon_bar_height(w, faces.len())
+        } else {
+            button::get_bar_height(w, built.look, &faces)
+        };
+        let top = bottom.saturating_sub(u16::from(footer.is_some()) + height.saturating_sub(trim));
         if let Some(footer) = footer
             && top < bottom
         {
@@ -430,7 +464,11 @@ impl Dashboard {
         let y = top + u16::from(footer.is_some());
         if !buttons.is_empty() && y < bottom {
             let area = button::get_bar_area(Rect::new(x, y, w, bottom - y + trim));
-            let natural = button::place(area, built.look, &faces);
+            let natural = if size == button::Size::Icon {
+                button::place_icons(area, faces.len())
+            } else {
+                button::place(area, built.look, &faces)
+            };
             let placed = if panel.is_some_and(|p| p.buttons_align.as_deref() == Some("right")) {
                 button::align_right(area, &natural)
             } else {
@@ -447,7 +485,15 @@ impl Dashboard {
                     pressed: covers(rect, self.pressed),
                     disabled: false,
                 };
-                button::paint(buf, rect, face, built.look, state, self.images.as_mut());
+                button::paint(
+                    buf,
+                    rect,
+                    face,
+                    built.look,
+                    size,
+                    state,
+                    self.images.as_mut(),
+                );
                 match &b.press {
                     Press::Fire(bound) => {
                         self.focusable.push(bound.clone());
@@ -629,6 +675,7 @@ impl Dashboard {
             }
             (yes, no) => [yes, no],
         };
+        let size = button::get_bar_size(bar, look, &faces);
         choices.map(|(index, ..)| {
             let rect = rects.get(index).copied().flatten().unwrap_or_default();
             let state = State {
@@ -636,7 +683,15 @@ impl Dashboard {
                 ..State::default()
             };
             if !rect.is_empty() {
-                button::paint(buf, rect, &faces[index], look, state, images.as_deref_mut());
+                button::paint(
+                    buf,
+                    rect,
+                    &faces[index],
+                    look,
+                    size,
+                    state,
+                    images.as_deref_mut(),
+                );
             }
             rect
         })
