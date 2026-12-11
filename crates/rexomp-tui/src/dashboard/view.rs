@@ -18,6 +18,7 @@ impl Dashboard {
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
         self.bindings.clear();
         self.hits.clear();
+        self.bar_buttons.clear();
         self.lists.clear();
         self.wheel_focus = self.wheel_focus.filter(|&at| self.row_focus == Some(at));
         self.menus.clear();

@@ -299,6 +299,7 @@ pub struct Dashboard {
     inert: Vec<String>,
     bindings: HashMap<String, Bound>,
     hits: Vec<Hit>,
+    bar_buttons: Vec<(Rect, BuiltButton)>,
     lists: Vec<(Rect, String)>,
     choices: [Rect; 2],
     dropdown: Option<Dropdown>,
@@ -341,6 +342,7 @@ impl Dashboard {
             inert: Vec::new(),
             bindings: HashMap::new(),
             hits: Vec::new(),
+            bar_buttons: Vec::new(),
             lists: Vec::new(),
             choices: [Rect::default(); 2],
             dropdown: None,
@@ -380,6 +382,12 @@ impl Dashboard {
         let settled = lay_out(self);
         self.compact_all = false;
         settled
+    }
+
+    pub fn get_bar_buttons(&self) -> impl Iterator<Item = (Rect, Face<'_>)> {
+        self.bar_buttons
+            .iter()
+            .map(|(rect, built)| (*rect, built.face()))
     }
 
     pub fn definition(&self) -> &Definition {

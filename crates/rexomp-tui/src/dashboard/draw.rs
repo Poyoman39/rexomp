@@ -495,6 +495,7 @@ impl Dashboard {
                     state,
                     self.images.as_mut(),
                 );
+                self.bar_buttons.push((rect, b.clone()));
                 match &b.press {
                     Press::Fire(bound) => {
                         self.focusable.push(bound.clone());
