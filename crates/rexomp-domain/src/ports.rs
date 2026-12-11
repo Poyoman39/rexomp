@@ -152,6 +152,8 @@ pub struct Pr {
     pub url: String,
     #[serde(default)]
     pub title: String,
+    #[serde(default, rename = "headRefOid")]
+    pub head: String,
 }
 
 pub trait Gh {

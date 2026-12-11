@@ -101,7 +101,7 @@ impl GhCli {
             .args([
                 "pr", "list", "--head", branch, "--state", "all", "--limit", "30",
             ])
-            .args(["--json", "number,state,url,title"]))
+            .args(["--json", "number,state,url,title,headRefOid"]))
     }
 
     fn pr_activity_cmd(&self, repo: &Path) -> Cmd {
@@ -445,17 +445,20 @@ mod tests {
     fn looks_up_by_branch_name_and_reads_the_state() {
         let (cli, runner) = scripted(|_| {
             Ok(stdout(
-                r#"[{"number":12,"state":"MERGED","url":"https://x/12","title":"T"}]"#,
+                r#"[{"number":12,"state":"MERGED","url":"https://x/12","title":"T","headRefOid":"abc"}]"#,
             ))
         });
         let pr = cli
             .pr_for_branch(Path::new("/repo"), "feat/x")
             .unwrap()
             .unwrap();
-        assert_eq!((pr.number, pr.state), (12, PrState::Merged));
+        assert_eq!(
+            (pr.number, pr.state, pr.head.as_str()),
+            (12, PrState::Merged, "abc")
+        );
         assert_eq!(
             runner.seen.lock().unwrap()[0],
-            "gh pr list --head feat/x --state all --limit 30 --json number,state,url,title"
+            "gh pr list --head feat/x --state all --limit 30 --json number,state,url,title,headRefOid"
         );
         let (none, _) = scripted(|_| Ok(stdout("[]")));
         assert_eq!(none.pr_for_branch(Path::new("/repo"), "b").unwrap(), None);
