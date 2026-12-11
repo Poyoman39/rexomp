@@ -383,6 +383,31 @@ fn build_named_load(load: NamedLoad<'_>) -> Value {
     );
     let name = load.name;
     let number = load.pr.number;
+    let both = json!({
+        "name": BOTH_DIFF,
+        "refs": { "head": "working tree", "base": load.base },
+        "diff": load.both.diff,
+        "images": load.both.images,
+        "threads": remap_threads(&load.threads, &local_files),
+        "origins": origins,
+    });
+    let pr = json!({
+        "name": PR_DIFF,
+        "refs": { "head": load.branch, "base": load.base },
+        "diff": load.pr_diff,
+        "threads": load.threads,
+    });
+    let diffs = if load.local.diff.is_empty() {
+        vec![pr]
+    } else {
+        let local = json!({
+            "name": LOCAL_DIFF,
+            "refs": { "head": "working tree", "base": load.pushed },
+            "diff": load.local.diff,
+            "images": load.local.images,
+        });
+        vec![pr, local, both]
+    };
     json!({
         "version": NAMED_LOAD_VERSION,
         "title": load.branch,
@@ -394,28 +419,7 @@ fn build_named_load(load: NamedLoad<'_>) -> Value {
             "events": ["COMMENT", "REQUEST_CHANGES"],
         },
         "link": build_link(load.pr),
-        "diffs": [
-            {
-                "name": LOCAL_DIFF,
-                "refs": { "head": "working tree", "base": load.pushed },
-                "diff": load.local.diff,
-                "images": load.local.images,
-            },
-            {
-                "name": BOTH_DIFF,
-                "refs": { "head": "working tree", "base": load.base },
-                "diff": load.both.diff,
-                "images": load.both.images,
-                "threads": remap_threads(&load.threads, &local_files),
-                "origins": origins,
-            },
-            {
-                "name": PR_DIFF,
-                "refs": { "head": load.branch, "base": load.base },
-                "diff": load.pr_diff,
-                "threads": load.threads,
-            },
-        ],
+        "diffs": diffs,
     })
 }
 
@@ -1032,22 +1036,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_open_pr_loads_local_both_and_pr_diffs() {
+    fn load_with_local(local: &str, thread: &serde_json::Value) -> serde_json::Value {
         let pr = PrRef {
             owner: "o".to_owned(),
             name: "r".to_owned(),
             number: 7,
         };
-        let thread = json!({ "id": "T1", "path": "src/a.rs", "line": 21, "side": "RIGHT" });
-        let load = build_named_load(NamedLoad {
+        build_named_load(NamedLoad {
             name: "fix-login",
             branch: "fix-login",
             base: "origin/main",
             pushed: "origin/fix-login",
             pr: &pr,
             local: WorktreeDiff {
-                diff: LOCAL.to_owned(),
+                diff: local.to_owned(),
                 images: Vec::new(),
             },
             both: WorktreeDiff {
@@ -1056,7 +1058,13 @@ mod tests {
             },
             pr_diff: PR.to_owned(),
             threads: vec![thread.clone()],
-        });
+        })
+    }
+
+    #[test]
+    fn an_open_pr_loads_pr_local_and_both_diffs() {
+        let thread = json!({ "id": "T1", "path": "src/a.rs", "line": 21, "side": "RIGHT" });
+        let load = load_with_local(LOCAL, &thread);
         assert_eq!(load["version"], 2);
         assert_eq!(
             load["mode"]["events"],
@@ -1065,22 +1073,35 @@ mod tests {
         assert_eq!(load["link"]["url"], "https://github.com/o/r/pull/7");
         let diffs = load["diffs"].as_array().unwrap();
         let names: Vec<&str> = diffs.iter().filter_map(|d| d["name"].as_str()).collect();
-        assert_eq!(names, ["Local", "Both", "PR"]);
-        assert_eq!(diffs[0]["refs"]["base"], "origin/fix-login");
-        assert!(diffs[0].get("threads").is_none());
+        assert_eq!(names, ["PR", "Local", "Both"]);
+        assert_eq!(diffs[1]["refs"]["base"], "origin/fix-login");
+        assert!(diffs[1].get("threads").is_none());
         assert_eq!(
-            diffs[1]["origins"],
+            diffs[2]["origins"],
             json!([
                 { "path": "src/a.rs", "hunk": 0, "origin": "Local + PR" },
                 { "path": "src/a.rs", "hunk": 1, "origin": "PR" },
             ])
         );
-        assert_eq!(diffs[1]["threads"][0]["line"], 23);
-        assert_eq!(diffs[2]["threads"], json!([thread]));
+        assert_eq!(diffs[2]["threads"][0]["line"], 23);
+        assert_eq!(diffs[0]["threads"], json!([thread]));
         assert_eq!(
-            diffs[2]["refs"],
+            diffs[0]["refs"],
             json!({ "head": "fix-login", "base": "origin/main" })
         );
+    }
+
+    #[test]
+    fn an_open_pr_without_local_changes_loads_only_the_pr_diff() {
+        let thread = json!({ "id": "T1", "path": "src/a.rs", "line": 21, "side": "RIGHT" });
+        let load = load_with_local("", &thread);
+        let names: Vec<&str> = load["diffs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|d| d["name"].as_str())
+            .collect();
+        assert_eq!(names, ["PR"]);
     }
 
     fn run_git(repo: &Path, args: &[&str]) -> String {
