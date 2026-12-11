@@ -204,6 +204,7 @@ struct Built {
     buttons: Vec<BuiltButton>,
     /// Rows the button bar reserves at this width, its margins included.
     button_height: u16,
+    narrow: bool,
     look: Look,
     flush: bool,
     keys: Vec<(String, Bound)>,
@@ -269,6 +270,7 @@ pub struct Dashboard {
     pub help: bool,
     /// The button design in use (`ui.button_style`, `ui.icons`).
     pub look: Look,
+    compact_all: bool,
     /// A config problem shown in the corner when no definition problem is.
     pub warning: Option<String>,
     /// The mouse position, for hover.
@@ -320,6 +322,7 @@ impl Dashboard {
             toast: None,
             help: false,
             look: Look::default(),
+            compact_all: false,
             warning: None,
             hover: None,
             pressed: None,
@@ -351,6 +354,11 @@ impl Dashboard {
     fn get_look(&self) -> Look {
         Look {
             images: self.look.images && self.images.is_some(),
+            compact: if self.compact_all {
+                Compact::Always
+            } else {
+                self.look.compact
+            },
             ..self.look
         }
     }
@@ -368,10 +376,9 @@ impl Dashboard {
         if !compact {
             return laid;
         }
-        let auto = self.look;
-        self.look.compact = Compact::Always;
+        self.compact_all = true;
         let settled = lay_out(self);
-        self.look = auto;
+        self.compact_all = false;
         settled
     }
 

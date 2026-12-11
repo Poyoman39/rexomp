@@ -300,6 +300,23 @@ fn a_worktree_without_a_tab_offers_respawn_instead_of_open_tab_on_t_and_enter() 
 }
 
 #[test]
+fn a_narrow_worktrees_panel_shows_every_button_as_an_icon() {
+    let mut dash = build_preview("worktrees");
+    let area = Rect::new(0, 0, 22, 40);
+    let render = |dash: &mut Dashboard| {
+        let mut buf = Buffer::empty(area);
+        dash.render(area, &mut buf, NOW);
+        plain(&buf)
+    };
+    render(&mut dash);
+    dash.key("Tab");
+    let screen = render(&mut dash);
+    assert!(!screen.contains("Open tab"), "{screen}");
+    assert!(dash.key("e").is_some(), "{screen}");
+    assert!(dash.key("n").is_some(), "{screen}");
+}
+
+#[test]
 fn every_preview_redrawn_over_itself_draws_button_edges_over_the_default_background() {
     TEMPLATES.iter().for_each(|template| {
         let area = Rect::new(0, 0, 77, 60);

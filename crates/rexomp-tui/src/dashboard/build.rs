@@ -5,7 +5,7 @@ use super::{
     Bound, Built, BuiltButton, Dashboard, Press, Request, Row, SectionWindow, compare,
     contains_ignore_case, filled, unindexed, wrap,
 };
-use crate::button::{self, Face};
+use crate::button::{self, Compact, Face};
 use crate::data::{Record, SourceData};
 use crate::def::{ActionSpec, ButtonItems, Node, Panel};
 use crate::format::Template;
@@ -117,8 +117,15 @@ impl Dashboard {
             _ => false,
         };
         let look = button::settle(self.get_look(), width, &faces);
-        let button_height =
-            button::get_bar_height(width, look, &faces).saturating_sub(u16::from(flush));
+        let narrow = self.look.compact == Compact::Auto
+            && !faces.is_empty()
+            && !button::fits(width, look, &faces);
+        let button_height = if narrow {
+            button::get_icon_bar_height(width, faces.len())
+        } else {
+            button::get_bar_height(width, look, &faces)
+        }
+        .saturating_sub(u16::from(flush));
         let max = Self::max_height(panel, rows.len(), button_height);
         Some(Built {
             id: id.to_owned(),
@@ -137,6 +144,7 @@ impl Dashboard {
             last: false,
             gap: 0,
             need,
+            narrow,
             rows,
             footer,
             buttons,
