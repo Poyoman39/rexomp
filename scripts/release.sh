@@ -2,13 +2,14 @@
 set -eu
 
 usage() {
-  echo "usage: scripts/release.sh <version> --notes-file <file>" >&2
+  echo "usage: scripts/release.sh <version> --name <name> --notes-file <file>" >&2
   exit 2
 }
 
-[ $# -eq 3 ] && [ "$2" = "--notes-file" ] || usage
+[ $# -eq 5 ] && [ "$2" = "--name" ] && [ "$4" = "--notes-file" ] || usage
 version=$1
-notes=$3
+name=$3
+notes=$5
 tag="v$version"
 [ -f "$notes" ] || { echo "notes file not found: $notes" >&2; exit 1; }
 
@@ -57,11 +58,11 @@ git push -q origin "$tag"
 # A version with a `-` (1.0.0-rc.1) is a pre-release: never "latest", so 0.x users are not moved.
 case "$version" in
 *-*)
-  gh release create "$tag" --title "$tag" --notes-file "$body" --prerelease $files
+  gh release create "$tag" --title "$tag — $name" --notes-file "$body" --prerelease $files
   installer="https://github.com/Poyoman39/rexomp/releases/download/$tag/rexomp-installer.sh"
   ;;
 *)
-  gh release create "$tag" --title "$tag" --notes-file "$body" $files
+  gh release create "$tag" --title "$tag — $name" --notes-file "$body" $files
   installer="https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh"
   tap=$(mktemp -d)
   gh repo clone Poyoman39/homebrew-tap "$tap" -- -q
