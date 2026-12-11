@@ -255,6 +255,7 @@ mod tests {
             state,
             url: String::new(),
             title: String::new(),
+            head: String::new(),
         }
     }
 

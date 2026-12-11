@@ -63,6 +63,7 @@ impl FakeGh {
             state,
             url: "https://example.invalid/9".to_owned(),
             title: "T".to_owned(),
+            head: String::new(),
         }))
     }
 

@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_config::Config;
-use rexomp_domain::ports::{PortResult, PrState, Status};
+use rexomp_domain::ports::{Git, PortResult, PrState, Status};
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
 use rexomp_exec::Detached;
 use rexomp_gh::{DraftThread, GhCli, PrRef};
@@ -295,9 +295,9 @@ fn load_worktree(
     let open = pr
         .as_ref()
         .filter(|pr| pr.state == PrState::Open)
-        .and_then(|pr| PrRef::parse(&pr.url));
+        .and_then(|pr| PrRef::parse(&pr.url).map(|open| (open, pr.head.as_str())));
     match open {
-        Some(open) => load_named(git, gh, ctx, &review, &open),
+        Some((open, head)) => load_named(git, gh, ctx, &review, &open, head),
         None => load_single(
             git,
             gh,
@@ -317,11 +317,7 @@ fn load_single(
     local: bool,
     pr: Option<PrRef>,
 ) -> Result<Value, Failure> {
-    let from = if local {
-        "HEAD".to_owned()
-    } else {
-        git.merge_base(review.worktree, "HEAD", &review.base)?
-    };
+    let from = find_from(git, review, local)?;
     let changes = build_worktree_diff(git, ctx.dir, review, &from)?;
     let threads = pr
         .as_ref()
@@ -352,10 +348,11 @@ fn load_named(
     ctx: &Ctx<'_>,
     review: &WorktreeReview<'_>,
     pr: &PrRef,
+    head: &str,
 ) -> Result<Value, Failure> {
     let worktree = review.worktree;
     let pushed = to_pushed(&review.branch);
-    let pushed_sha = git.rev_parse(worktree, &[&pushed])?.trim().to_owned();
+    let pushed_sha = find_pr_head(ctx.git, worktree, head)?;
     let merge_base = git.merge_base(worktree, "HEAD", &review.base)?;
     let local = build_worktree_diff(git, ctx.dir, review, &pushed_sha)?;
     let both = build_worktree_diff(git, ctx.dir, review, &merge_base)?;
@@ -435,6 +432,25 @@ fn find_base(ctx: &Ctx<'_>, worktree: &Path, owner: Option<&RexompTab>) -> Resul
 
 fn to_pushed(branch: &str) -> String {
     format!("origin/{branch}")
+}
+
+fn find_from(git: &GitCli, review: &WorktreeReview<'_>, local: bool) -> Result<String, Failure> {
+    if local {
+        Ok(git.rev_parse(review.worktree, &["HEAD"])?.trim().to_owned())
+    } else {
+        Ok(git.merge_base(review.worktree, "HEAD", &review.base)?)
+    }
+}
+
+fn find_pr_head(git: &dyn Git, worktree: &Path, head: &str) -> Result<String, Failure> {
+    match git.rev(worktree, head)? {
+        Some(sha) => Ok(sha),
+        None => {
+            git.fetch(worktree, head, false);
+            git.rev(worktree, head)?
+                .ok_or_else(|| Failure::new(1, format!("PR head {head} is not on origin")))
+        }
+    }
 }
 
 fn build_worktree_diff(
@@ -674,41 +690,38 @@ fn submit_worktree(
     }
     let status = ctx.git.status(worktree)?;
     let branch = find_branch(&status);
+    let (pr, head) = find_pr(ctx, worktree, &branch)?;
     let (both, local) = if is_on(BOTH_DIFF) {
         let merge_base = git.merge_base(worktree, "HEAD", &find_base(ctx, worktree, owner)?)?;
+        let head_sha = find_pr_head(ctx.git, worktree, &head)?;
         (
             parse_diff(&build_diff(git, worktree, &status.untracked, &merge_base)?),
-            parse_diff(&build_diff(
-                git,
-                worktree,
-                &status.untracked,
-                &to_pushed(&branch),
-            )?),
+            parse_diff(&build_diff(git, worktree, &status.untracked, &head_sha)?),
         )
     } else {
         (Vec::new(), Vec::new())
     };
     let (agent, github) = split_comments(comments, &both, &local);
-    let reviewed = if github.is_empty() {
-        None
-    } else {
-        submit_review(
-            gh,
-            worktree,
-            &find_pr(ctx, worktree, &branch)?,
-            submission.event.as_deref(),
-            &github,
-        )?
-    };
-    let sent = send_comments(ctx, owner, worktree, &agent)?;
+    send_before_review(
+        || send_comments(ctx, owner, worktree, &agent),
+        || submit_review(gh, worktree, &pr, submission.event.as_deref(), &github),
+    )
+}
+
+fn send_before_review(
+    send: impl FnOnce() -> Result<Option<String>, Failure>,
+    review: impl FnOnce() -> Result<Option<String>, Failure>,
+) -> Result<Option<String>, Failure> {
+    let sent = send()?;
+    let reviewed = review()?;
     let statuses: Vec<String> = [reviewed, sent].into_iter().flatten().collect();
     Ok((!statuses.is_empty()).then(|| statuses.join(" · ")))
 }
 
-fn find_pr(ctx: &Ctx<'_>, worktree: &Path, branch: &str) -> Result<PrRef, Failure> {
+fn find_pr(ctx: &Ctx<'_>, worktree: &Path, branch: &str) -> Result<(PrRef, String), Failure> {
     ctx.gh
         .pr_for_branch(worktree, branch)?
-        .and_then(|pr| PrRef::parse(&pr.url))
+        .and_then(|pr| PrRef::parse(&pr.url).map(|found| (found, pr.head)))
         .ok_or_else(|| Failure::new(1, format!("no PR for branch {branch}")))
 }
 
@@ -839,15 +852,22 @@ fn canonical(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::cell::Cell;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
 
+    use rexomp_client::lifecycle::Failure;
     use rexomp_domain::state::RexompTab;
     use rexomp_gh::{GhCli, PrRef};
+    use rexomp_git::{GitCli, GitDeadlines};
+    use rexomp_store::paths::StateDir;
     use serde_json::json;
 
     use super::{
-        NamedLoad, Submission, Target, WorktreeDiff, build_message, build_named_load, is_image,
-        parse_diff, split_comments, to_draft_threads,
+        NamedLoad, Submission, Target, WorktreeDiff, WorktreeReview, build_images, build_message,
+        build_named_load, find_from, find_pr_head, is_image, parse_diff, send_before_review,
+        split_comments, to_draft_threads,
     };
 
     fn rexomp_tab(slug: &str, worktree: &str) -> RexompTab {
@@ -1061,6 +1081,120 @@ mod tests {
             diffs[2]["refs"],
             json!({ "head": "fix-login", "base": "origin/main" })
         );
+    }
+
+    fn run_git(repo: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?} failed");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit_file(repo: &Path, path: &str, content: &str) -> String {
+        fs::write(repo.join(path), content).unwrap();
+        run_git(repo, &["add", path]);
+        run_git(repo, &["commit", "--quiet", "-m", path]);
+        run_git(repo, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn a_pr_head_missing_locally_is_fetched_from_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = dir.path().join("origin.git");
+        let pusher = dir.path().join("pusher");
+        let worktree = dir.path().join("worktree");
+        run_git(
+            dir.path(),
+            &["init", "--quiet", "--bare", origin.to_str().unwrap()],
+        );
+        run_git(
+            dir.path(),
+            &[
+                "clone",
+                "--quiet",
+                origin.to_str().unwrap(),
+                pusher.to_str().unwrap(),
+            ],
+        );
+        commit_file(&pusher, "a.txt", "one\n");
+        run_git(
+            &pusher,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/fix"],
+        );
+        run_git(
+            dir.path(),
+            &[
+                "clone",
+                "--quiet",
+                origin.to_str().unwrap(),
+                worktree.to_str().unwrap(),
+            ],
+        );
+        let head = commit_file(&pusher, "a.txt", "two\n");
+        run_git(
+            &pusher,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/fix"],
+        );
+        let git = GitCli::new(GitDeadlines::default());
+        let found = find_pr_head(&git, &worktree, &head).ok();
+        assert_eq!(found.as_deref(), Some(head.as_str()));
+        assert_eq!(
+            run_git(&worktree, &["show", &format!("{head}:a.txt")]),
+            "two"
+        );
+    }
+
+    #[test]
+    fn a_failed_agent_send_posts_no_github_review() {
+        let reviewed = Cell::new(false);
+        let result = send_before_review(
+            || Err(Failure::new(1, "no rexompTab owns /w")),
+            || {
+                reviewed.set(true);
+                Ok(Some("review submitted on #7".to_owned()))
+            },
+        );
+        assert!(result.is_err());
+        assert!(!reviewed.get());
+    }
+
+    #[test]
+    fn a_single_diff_old_image_follows_the_current_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        run_git(&repo, &["init", "--quiet"]);
+        let state = StateDir::new(dir.path().join("state"));
+        let git = GitCli::new(GitDeadlines::default());
+        let review = WorktreeReview {
+            worktree: &repo,
+            untracked: &[],
+            branch: "main".to_owned(),
+            base: "main".to_owned(),
+            name: "main".to_owned(),
+        };
+        let old_image = |content: &str| {
+            fs::write(repo.join("a.svg"), content).unwrap();
+            let from = find_from(&git, &review, true).ok().unwrap();
+            let images = build_images(&git, &state, &repo, &[], &from).ok().unwrap();
+            fs::read_to_string(images[0]["old"].as_str().unwrap()).unwrap()
+        };
+        commit_file(&repo, "a.svg", "<svg>1</svg>");
+        assert_eq!(old_image("<svg>edited</svg>"), "<svg>1</svg>");
+        commit_file(&repo, "a.svg", "<svg>2</svg>");
+        assert_eq!(old_image("<svg>edited</svg>"), "<svg>2</svg>");
     }
 
     #[test]
