@@ -702,10 +702,7 @@ fn two_tone(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, size: Siz
             start + label_width + 1,
             y,
             &face.key(),
-            Style::new()
-                .fg(key_color(face, state))
-                .bg(body)
-                .add_modifier(Modifier::BOLD),
+            get_key_style(face, state).bg(body),
         );
     }
     if size == Size::Full {
@@ -736,16 +733,12 @@ fn left_bar(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         &face.glyph(look),
         Style::new().fg(ink).add_modifier(Modifier::BOLD),
     );
-    let key = key_color(face, state);
     let label = (face.label.to_owned(), label_style(state));
     let spans = if look.icons {
         vec![
             label,
             (" ".to_owned(), Style::new()),
-            (
-                face.key(),
-                Style::new().fg(key).add_modifier(Modifier::BOLD),
-            ),
+            (face.key(), get_key_style(face, state)),
         ]
     } else {
         vec![label]
