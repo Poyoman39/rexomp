@@ -62,41 +62,45 @@ impl Dashboard {
                 .map_or_else(Theme::section_title, Theme::get);
             let window = section.and_then(|p| self.get_section_window(id, p, &sub, now));
             heading.push(sub.title_text.clone(), heading_style);
+            let icons: Vec<BuiltIcon> = sub
+                .buttons
+                .into_iter()
+                .filter(|b| b.enabled)
+                .filter_map(|b| match b.press {
+                    Press::Fire(bound) => Some(BuiltIcon {
+                        key: b.key,
+                        label: if bound.request == Request::StartFilter {
+                            self.get_filter_field().unwrap_or(b.label)
+                        } else {
+                            b.label
+                        },
+                        kind: b.kind,
+                        bound,
+                    }),
+                    Press::Open(_) => None,
+                })
+                .chain(section.and_then(|p| p.filter.as_ref()).map(|_| BuiltIcon {
+                    key: String::new(),
+                    label: String::new(),
+                    kind: ButtonKind {
+                        icon: if self.filters_off.contains(id) {
+                            '\u{f06e}'
+                        } else {
+                            '\u{f070}'
+                        },
+                        rgb: (88, 88, 96),
+                    },
+                    bound: Bound {
+                        request: Request::ToggleFilter(id.clone()),
+                        confirm: None,
+                    },
+                }))
+                .collect();
+            if icons.first().is_some_and(|i| i.label.is_empty()) {
+                heading.push(" ", Style::default());
+            }
             rows.push(Row {
-                icons: sub
-                    .buttons
-                    .into_iter()
-                    .filter(|b| b.enabled)
-                    .filter_map(|b| match b.press {
-                        Press::Fire(bound) => Some(BuiltIcon {
-                            key: b.key,
-                            label: if bound.request == Request::StartFilter {
-                                self.get_filter_field().unwrap_or(b.label)
-                            } else {
-                                b.label
-                            },
-                            kind: b.kind,
-                            bound,
-                        }),
-                        Press::Open(_) => None,
-                    })
-                    .chain(section.and_then(|p| p.filter.as_ref()).map(|_| BuiltIcon {
-                        key: String::new(),
-                        label: String::new(),
-                        kind: ButtonKind {
-                            icon: if self.filters_off.contains(id) {
-                                '\u{f06e}'
-                            } else {
-                                '\u{f070}'
-                            },
-                            rgb: (88, 88, 96),
-                        },
-                        bound: Bound {
-                            request: Request::ToggleFilter(id.clone()),
-                            confirm: None,
-                        },
-                    }))
-                    .collect(),
+                icons,
                 ..Row::heading(heading)
             });
             for line in sub.header.iter().chain(sub.labels.iter()) {

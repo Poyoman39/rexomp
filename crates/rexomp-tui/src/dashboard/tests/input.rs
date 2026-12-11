@@ -432,6 +432,13 @@ root = { col = ["issues"] }
             && screen.contains('\u{f070}'),
         "{screen}"
     );
+    let heading = screen.lines().find(|l| l.contains("Stories")).unwrap();
+    assert!(
+        heading
+            .split_once("Stories")
+            .is_some_and(|(_, after)| after.starts_with(' ')),
+        "{heading:?}"
+    );
     assert_eq!(dash.key("h"), None);
     let screen = render(&mut dash, 60, 12);
     assert!(
