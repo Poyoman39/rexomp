@@ -145,11 +145,10 @@ impl Definitions {
         {
             bad("hide_when", format!("hide_when: {e}"));
         }
-        if let Some(message) = panel
-            .title
-            .parts()
-            .into_iter()
-            .find_map(|(text, rule)| Template::check(text).err().or_else(|| Self::style_ok(rule)))
+        if let Some(message) =
+            panel.title.parts().into_iter().find_map(|(text, rule)| {
+                Template::check(text).err().or_else(|| Self::style_ok(rule))
+            })
         {
             bad("title", format!("title: {message}"));
         }
