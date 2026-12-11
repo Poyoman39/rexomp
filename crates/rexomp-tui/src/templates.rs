@@ -108,11 +108,17 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "pr_feedbacks",
         since: "1.23.0",
-        revision: 2,
-        changes: &[(
-            2,
-            "The panel becomes the PR section: its title is styled parts `PR #{meta.number} · {meta.state} · {meta.feedbacks_total} feedbacks, {meta.feedbacks_open} open` with only the state colored by `meta.state` (open green, merged magenta, closed red); hide_when is \"meta.number == null\" with empty = \"\", so it shows whenever there is a PR, even with no feedback; a `w` Wrap button (same as work_buttons' wrap) shows when meta.state == 'merged'",
-        )],
+        revision: 3,
+        changes: &[
+            (
+                2,
+                "The panel becomes the PR section: its title is styled parts `PR #{meta.number} · {meta.state} · {meta.feedbacks_total} feedbacks, {meta.feedbacks_open} open` with only the state colored by `meta.state` (open green, merged magenta, closed red); hide_when is \"meta.number == null\" with empty = \"\", so it shows whenever there is a PR, even with no feedback; a `w` Wrap button (same as work_buttons' wrap) shows when meta.state == 'merged'",
+            ),
+            (
+                3,
+                "The title says `1 feedback` instead of `1 feedbacks` (new source meta `feedbacks_plural`), and a PR with no feedback shows only the header, with no blank line under it",
+            ),
+        ],
     },
     BuiltinPanel {
         id: "work",

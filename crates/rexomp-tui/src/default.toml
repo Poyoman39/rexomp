@@ -221,7 +221,7 @@ columns = [
 title = [
   { text = "PR #{meta.number} · " },
   { text = "{meta.state}", style = { by = "state", map = { open = "green", merged = "magenta", closed = "red" }, default = "dim" } },
-  { text = " · {meta.feedbacks_total} feedbacks, {meta.feedbacks_open} open" },
+  { text = " · {meta.feedbacks_total} feedback{meta.feedbacks_plural|s}, {meta.feedbacks_open} open" },
 ]
 widget = "table"
 frame = "rule"

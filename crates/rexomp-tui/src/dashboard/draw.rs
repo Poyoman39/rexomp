@@ -165,7 +165,7 @@ impl Dashboard {
         let room = bottom.saturating_sub(y).saturating_sub(tail);
         self.lists
             .push((Rect::new(x, y, w, room), built.id.clone()));
-        if rows.is_empty() && built.buttons.is_empty() && room > 0 {
+        if rows.is_empty() && built.buttons.is_empty() && room > 0 && !built.empty.is_empty() {
             let shown = built.empty.len().min(usize::from(room));
             for text in built.empty[..shown - 1]
                 .iter()

@@ -178,3 +178,23 @@ fn find_row(screen: &str, text: &str) -> (u16, String) {
     let y = screen.lines().position(|l| l.contains(text)).unwrap();
     (y as u16, screen.lines().nth(y).unwrap().to_owned())
 }
+
+#[test]
+fn pr_section_without_feedback_draws_only_its_header() {
+    let mut dash = work_pane();
+    dash.set_data(
+        "builtin:rexomp_tab.pr",
+        serde_json::from_value(json!({"meta": {"checked": true, "url": "https://github.com/o/r/pull/7",
+            "number": 7, "state": "open", "feedbacks_total": 1, "feedbacks_plural": false, "feedbacks_open": 0}}))
+        .unwrap(),
+    );
+    let screen = render(&mut dash, 60, 40);
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains("PR #7"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    assert!(lines[at].contains("1 feedback, 0 open"), "{screen}");
+    assert!(lines[at + 1].trim().is_empty(), "{screen}");
+    assert!(lines[at + 2].starts_with("Work"), "{screen}");
+}

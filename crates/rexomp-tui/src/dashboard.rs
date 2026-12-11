@@ -233,7 +233,7 @@ impl Built {
 
     fn want(&self) -> u16 {
         // A panel with buttons draws no "empty" line in place of rows.
-        let floor = u16::from(self.buttons.is_empty());
+        let floor = u16::from(self.buttons.is_empty() && !self.empty.is_empty());
         let content = (self.rows.len() as u16).max(floor * self.empty.len() as u16);
         let least = self.chrome() + floor;
         if self.fill {
@@ -752,7 +752,6 @@ fn unindexed<'r>(records: &[(usize, &'r Record)]) -> Vec<&'r Record> {
     records.iter().map(|(_, row)| *row).collect()
 }
 
-/// The ids named by `{source:<id>…}` in a template.
 /// Every template of a panel, for the sources they name.
 fn panel_texts(panel: &Panel) -> Vec<&str> {
     let mut texts: Vec<&str> = panel

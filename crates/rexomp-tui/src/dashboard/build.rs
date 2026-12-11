@@ -159,10 +159,11 @@ impl Dashboard {
             number,
             key_width,
             hidden,
-            empty: wrap(
-                &Template::render(&panel.empty, &vars),
-                usize::from(width.saturating_sub(3)),
-            ),
+            empty: Some(Template::render(&panel.empty, &vars))
+                .filter(|text| !text.is_empty())
+                .map_or_else(Vec::new, |text| {
+                    wrap(&text, usize::from(width.saturating_sub(3)))
+                }),
             overflow: panel.overflow.clone(),
             min: panel.height.min,
             max: max.saturating_add(
