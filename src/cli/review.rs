@@ -84,7 +84,7 @@ struct NamedLoad<'a> {
     pushed: &'a str,
     pr: &'a PrRef,
     local: WorktreeDiff,
-    both: WorktreeDiff,
+    both: Option<WorktreeDiff>,
     pr_diff: String,
     threads: Vec<Value>,
 }
@@ -353,9 +353,13 @@ fn load_named(
     let worktree = review.worktree;
     let pushed = to_pushed(&review.branch);
     let pushed_sha = find_pr_head(ctx.git, worktree, head)?;
-    let merge_base = git.merge_base(worktree, "HEAD", &review.base)?;
     let local = build_worktree_diff(git, ctx.dir, review, &pushed_sha)?;
-    let both = build_worktree_diff(git, ctx.dir, review, &merge_base)?;
+    let both = if local.diff.is_empty() {
+        None
+    } else {
+        let merge_base = git.merge_base(worktree, "HEAD", &review.base)?;
+        Some(build_worktree_diff(git, ctx.dir, review, &merge_base)?)
+    };
     let pr_diff = gh.pr_diff(worktree, &pr.url())?;
     let threads = gh
         .review_threads(worktree, pr)
@@ -375,21 +379,23 @@ fn load_named(
 }
 
 fn build_named_load(load: NamedLoad<'_>) -> Value {
-    let local_files = parse_diff(&load.local.diff);
-    let origins = build_origins(
-        &parse_diff(&load.both.diff),
-        &local_files,
-        &parse_diff(&load.pr_diff),
-    );
     let name = load.name;
     let number = load.pr.number;
-    let both = json!({
-        "name": BOTH_DIFF,
-        "refs": { "head": "working tree", "base": load.base },
-        "diff": load.both.diff,
-        "images": load.both.images,
-        "threads": remap_threads(&load.threads, &local_files),
-        "origins": origins,
+    let both = load.both.map(|both| {
+        let local_files = parse_diff(&load.local.diff);
+        let origins = build_origins(
+            &parse_diff(&both.diff),
+            &local_files,
+            &parse_diff(&load.pr_diff),
+        );
+        json!({
+            "name": BOTH_DIFF,
+            "refs": { "head": "working tree", "base": load.base },
+            "diff": both.diff,
+            "images": both.images,
+            "threads": remap_threads(&load.threads, &local_files),
+            "origins": origins,
+        })
     });
     let pr = json!({
         "name": PR_DIFF,
@@ -397,16 +403,17 @@ fn build_named_load(load: NamedLoad<'_>) -> Value {
         "diff": load.pr_diff,
         "threads": load.threads,
     });
-    let diffs = if load.local.diff.is_empty() {
-        vec![pr]
-    } else {
-        let local = json!({
-            "name": LOCAL_DIFF,
-            "refs": { "head": "working tree", "base": load.pushed },
-            "diff": load.local.diff,
-            "images": load.local.images,
-        });
-        vec![pr, local, both]
+    let diffs = match both {
+        None => vec![pr],
+        Some(both) => {
+            let local = json!({
+                "name": LOCAL_DIFF,
+                "refs": { "head": "working tree", "base": load.pushed },
+                "diff": load.local.diff,
+                "images": load.local.images,
+            });
+            vec![pr, local, both]
+        }
     };
     json!({
         "version": NAMED_LOAD_VERSION,
@@ -1052,10 +1059,10 @@ mod tests {
                 diff: local.to_owned(),
                 images: Vec::new(),
             },
-            both: WorktreeDiff {
+            both: (!local.is_empty()).then(|| WorktreeDiff {
                 diff: BOTH.to_owned(),
                 images: Vec::new(),
-            },
+            }),
             pr_diff: PR.to_owned(),
             threads: vec![thread.clone()],
         })
