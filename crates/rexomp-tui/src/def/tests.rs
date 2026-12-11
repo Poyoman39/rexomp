@@ -86,7 +86,10 @@ root = { col = ["active", "mine"] }
     );
     let def = Definitions::load(&[default(), user]).unwrap();
     assert!(!def.panels.contains_key("usage"));
-    assert_eq!(def.panels["active"].title, "running");
+    assert_eq!(
+        def.panels["active"].title,
+        crate::def::Segments::Text("running".to_owned())
+    );
     assert_eq!(def.panels["active"].widget, "table");
     assert_eq!(def.views["master"].layouts.len(), 1);
     assert!(def.views["master"].panes.is_empty());

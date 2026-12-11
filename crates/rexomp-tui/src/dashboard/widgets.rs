@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ratatui::style::Style;
 use serde_json::Value;
 
-use super::{Bound, BuiltIcon, Dashboard, Press, Request, Row, RowRef, wrap};
+use super::{Bound, BuiltIcon, Dashboard, Press, Request, Row, RowRef, to_title_line, wrap};
 use crate::data::{Record, SourceData};
 use crate::def::{Column, Panel, StyleRule};
 use crate::format::{Format, Template};
@@ -61,7 +61,9 @@ impl Dashboard {
                 .and_then(|p| p.title_style.as_deref())
                 .map_or_else(Theme::section_title, Theme::get);
             let window = section.and_then(|p| self.get_section_window(id, p, &sub, now));
-            heading.push(sub.title_text.clone(), heading_style);
+            heading
+                .spans
+                .extend(to_title_line(&sub.title_parts, heading_style).spans);
             let icons: Vec<BuiltIcon> = sub
                 .buttons
                 .into_iter()

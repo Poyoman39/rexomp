@@ -218,11 +218,19 @@ columns = [
 ]
 
 [panels.pr_feedbacks]
-title = "PR feedbacks · {meta.feedbacks_open} open / {meta.feedbacks_total}"
+title = [
+  { text = "PR #{meta.number} · " },
+  { text = "{meta.state}", style = { by = "state", map = { open = "green", merged = "magenta", closed = "red" }, default = "dim" } },
+  { text = " · {meta.feedbacks_total} feedbacks, {meta.feedbacks_open} open" },
+]
 widget = "table"
 frame = "rule"
 source = "builtin:rexomp_tab.pr"
-hide_when = "empty"
+hide_when = "meta.number == null"
+empty = ""
+buttons = [
+  { id = "wrap", key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)", when = "meta.state == 'merged'" },
+]
 row_action = { action = "open_url", target = "{url}" }
 row_icons = [
   { key = "g", kind = "browser", action = "open_url", target = "{url}" },

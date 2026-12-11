@@ -316,7 +316,7 @@ pub enum Size {
 #[serde(deny_unknown_fields)]
 pub struct Panel {
     #[serde(default)]
-    pub title: String,
+    pub title: Segments,
     pub widget: String,
     #[serde(default)]
     pub source: Option<String>,

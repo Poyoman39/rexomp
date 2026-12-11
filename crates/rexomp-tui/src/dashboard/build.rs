@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
+use ratatui::style::Style;
+
 use super::scope::PanelVars;
 use super::{
     Bound, Built, BuiltButton, Dashboard, Press, Request, Row, SectionWindow, compare,
-    contains_ignore_case, filled, unindexed, wrap,
+    contains_ignore_case, filled, to_title_line, unindexed, wrap,
 };
 use crate::button::{self, Compact, Face};
 use crate::data::{Record, SourceData};
@@ -55,7 +57,7 @@ impl Dashboard {
             Some("never") | None => false,
             Some(expr) => self.holds_expr(expr, &vars),
         };
-        let (title_text, title) = self.title_line(panel, &vars, width);
+        let (title_text, title_parts, title) = self.title_line(panel, source, &vars, width);
         let (header, footer) = Self::header_and_footer(panel, source, &vars);
         let row_keys = panel.row_keys.clone().unwrap_or_else(|| "none".to_owned());
         let number = panel.number_rows || row_keys == "digits";
@@ -131,6 +133,7 @@ impl Dashboard {
             id: id.to_owned(),
             title,
             title_text,
+            title_parts,
             frame,
             bare,
             border: panel.border.as_deref().map(Theme::get),
@@ -221,24 +224,41 @@ impl Dashboard {
         records
     }
 
-    fn title_line(&self, panel: &Panel, vars: &PanelVars<'_>, width: u16) -> (String, Line) {
-        let title_text = Template::render(&panel.title, vars);
-        let title_text = match &panel.icon {
-            Some(icon) if self.look.icons && !title_text.is_empty() => {
-                format!("{icon} {title_text}")
-            }
-            _ => title_text,
-        };
+    fn title_line(
+        &self,
+        panel: &Panel,
+        source: &SourceData,
+        vars: &PanelVars<'_>,
+        width: u16,
+    ) -> (String, Vec<(String, Option<Style>)>, Line) {
+        let rendered: Vec<(String, Option<Style>)> = panel
+            .title
+            .parts()
+            .into_iter()
+            .map(|(text, rule)| {
+                (
+                    Template::render(text, vars),
+                    rule.map(|r| Self::cell_style(Some(r), &source.meta)),
+                )
+            })
+            .filter(|(text, _)| !text.is_empty())
+            .collect();
+        let icon = panel
+            .icon
+            .as_ref()
+            .filter(|_| self.look.icons && !rendered.is_empty())
+            .map(|icon| (format!("{icon} "), None));
+        let title_parts: Vec<(String, Option<Style>)> = icon.into_iter().chain(rendered).collect();
+        let title_text: String = title_parts.iter().map(|(text, _)| text.as_str()).collect();
         let title = {
-            let mut line = Line::new();
-            line.push(title_text.clone(), Theme::title());
+            let mut line = to_title_line(&title_parts, Theme::title());
             let rule = usize::from(width).saturating_sub(text::width(&title_text) + 1);
             if rule > 0 {
                 line.push(format!(" {}", "─".repeat(rule)), Theme::dim());
             }
             line
         };
-        (title_text, title)
+        (title_text, title_parts, title)
     }
 
     fn header_and_footer(
