@@ -392,7 +392,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             super::review::load(&session.git, &session.gh, &ctx, &target, console)
         }
         LifecycleCommand::ReviewSubmit { target } => {
-            super::review::submit(&session.gh, &ctx, &target, console)
+            super::review::submit(&session.git, &session.gh, &ctx, &target, console)
         }
     };
     let code = match result {

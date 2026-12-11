@@ -15,6 +15,7 @@ pub mod plugin;
 mod probe;
 pub mod project;
 mod review;
+mod review_hunks;
 mod shared;
 pub mod trigger;
 pub mod trust;
