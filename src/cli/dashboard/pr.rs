@@ -88,7 +88,7 @@ impl DashHost {
                 "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
                 "summary": summary, "checks": checks, "badge": summary,
                 "threads": threads, "comments": comments, "review_message": review_message,
-                "feedbacks_open": open, "feedbacks_total": total,
+                "feedbacks_open": open, "feedbacks_total": total, "feedbacks_plural": total != 1,
             }))
             .meta,
             ..Self::records(rows)
