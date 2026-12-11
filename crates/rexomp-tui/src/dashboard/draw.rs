@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
 use super::{
     Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, covers,
-    fill_overflow, filled, get_bounds, get_section_offset, get_window, wrap,
+    fill_overflow, filled, get_bounds, get_section_offset, get_window, to_title_line, wrap,
 };
 use crate::button::images::Images;
 use crate::button::{self, Compact, Face, Look, State};
@@ -550,17 +550,21 @@ impl Dashboard {
         let border = built.border.unwrap_or_else(Theme::border);
         let (x, w) = (rect.x, usize::from(rect.width));
         let last_y = rect.y + rect.height - 1;
-        let title = text::cut(&built.title_text, w.saturating_sub(4));
+        let room = w.saturating_sub(4);
+        let full = to_title_line(&built.title_parts, built.title_style);
+        let title = if full.width() > room {
+            full.fit(room, false, built.title_style)
+        } else {
+            full
+        };
+        let title_width = title.width();
         let mut top = Line::new();
-        top.push("╭─", border)
-            .push(format!("{title} "), built.title_style)
-            .push(
-                format!(
-                    "{}╮",
-                    "─".repeat(w.saturating_sub(3 + text::width(&title) + 1))
-                ),
-                border,
-            );
+        top.push("╭─", border);
+        top.spans.extend(title.spans);
+        top.push(" ", built.title_style).push(
+            format!("{}╮", "─".repeat(w.saturating_sub(3 + title_width + 1))),
+            border,
+        );
         top.draw(buf, x, rect.y, rect.width, Style::default());
         for y in rect.y + 1..last_y {
             Line::new()

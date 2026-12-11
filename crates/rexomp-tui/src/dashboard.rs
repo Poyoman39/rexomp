@@ -184,6 +184,7 @@ struct Built {
     title: Line,
     /// The plain title, for a frame's top border.
     title_text: String,
+    title_parts: Vec<(String, Option<Style>)>,
     /// Drawn as a btop box: borders take a column on each side and the footer sits in the bottom one.
     frame: bool,
     /// No title and no border: only the content (`frame = "none"`).
@@ -738,6 +739,15 @@ fn filled<'t>(text: &'t str, vars: &PanelVars<'_>) -> Cow<'t, str> {
     }
 }
 
+fn to_title_line(parts: &[(String, Option<Style>)], default: Style) -> Line {
+    Line {
+        spans: parts
+            .iter()
+            .map(|(text, style)| (text.clone(), style.unwrap_or(default)))
+            .collect(),
+    }
+}
+
 fn unindexed<'r>(records: &[(usize, &'r Record)]) -> Vec<&'r Record> {
     records.iter().map(|(_, row)| *row).collect()
 }
@@ -745,7 +755,13 @@ fn unindexed<'r>(records: &[(usize, &'r Record)]) -> Vec<&'r Record> {
 /// The ids named by `{source:<id>…}` in a template.
 /// Every template of a panel, for the sources they name.
 fn panel_texts(panel: &Panel) -> Vec<&str> {
-    let mut texts: Vec<&str> = vec![panel.title.as_str(), panel.empty.as_str()];
+    let mut texts: Vec<&str> = panel
+        .title
+        .parts()
+        .into_iter()
+        .map(|(text, _)| text)
+        .chain([panel.empty.as_str()])
+        .collect();
     texts.extend(panel.header.as_deref());
     texts.extend(panel.footer.as_deref());
     texts.extend(panel.hint.as_deref());
