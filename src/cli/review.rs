@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_config::Config;
-use rexomp_domain::ports::PortResult;
+use rexomp_domain::ports::{PortResult, PrState, Status};
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
 use rexomp_exec::Detached;
 use rexomp_gh::{DraftThread, GhCli, PrRef};
@@ -16,12 +16,19 @@ use rexomp_store::paths::StateDir;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::review_hunks::{
+    DiffFile, Side, build_origins, find_github_line, parse_diff, remap_threads,
+};
 use super::shared::Shared;
 
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 const IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
 const INSTALL: &str = "cargo install --git https://github.com/Poyoman39/dinoculus --locked";
 const LOAD_VERSION: u64 = 1;
+const NAMED_LOAD_VERSION: u64 = 2;
+const LOCAL_DIFF: &str = "Local";
+const BOTH_DIFF: &str = "Both";
+const PR_DIFF: &str = "PR";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
@@ -57,6 +64,31 @@ struct ChangedFile {
     new: bool,
 }
 
+struct WorktreeReview<'a> {
+    worktree: &'a Path,
+    untracked: &'a [String],
+    branch: String,
+    base: String,
+    name: String,
+}
+
+struct WorktreeDiff {
+    diff: String,
+    images: Vec<Value>,
+}
+
+struct NamedLoad<'a> {
+    name: &'a str,
+    branch: &'a str,
+    base: &'a str,
+    pushed: &'a str,
+    pr: &'a PrRef,
+    local: WorktreeDiff,
+    both: WorktreeDiff,
+    pr_diff: String,
+    threads: Vec<Value>,
+}
+
 #[derive(Deserialize)]
 struct Submission {
     event: Option<String>,
@@ -66,13 +98,15 @@ struct Submission {
     replies: Vec<Reply>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct DraftComment {
     path: String,
     line: u64,
     side: String,
     quote: String,
     body: String,
+    #[serde(default)]
+    diff: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +196,7 @@ pub(super) fn load(
 }
 
 pub(super) fn submit(
+    git: &GitCli,
     gh: &GhCli,
     ctx: &Ctx<'_>,
     target: &str,
@@ -176,11 +211,13 @@ pub(super) fn submit(
     let (repo, status) = match &target {
         Target::Worktree(worktree) => (
             worktree.clone(),
-            send_comments(
+            submit_worktree(
+                git,
+                gh,
                 ctx,
                 find_owner(&state.rexomp_tabs, worktree),
                 worktree,
-                &submission.comments,
+                &submission,
             )?,
         ),
         Target::Pr(pr) => (
@@ -242,60 +279,58 @@ fn load_worktree(
     owner: Option<&RexompTab>,
 ) -> Result<Value, Failure> {
     let status = ctx.git.status(worktree)?;
-    let local = !status.clean();
-    let branch = status.branch.unwrap_or_else(|| "HEAD".to_owned());
-    let base = match owner {
-        Some(w) => w.base.clone(),
-        None => ctx.git.default_base(worktree)?,
+    let branch = find_branch(&status);
+    let review = WorktreeReview {
+        worktree,
+        untracked: &status.untracked,
+        base: find_base(ctx, worktree, owner)?,
+        name: owner.map_or_else(|| branch.clone(), |w| w.slug.clone()),
+        branch,
     };
+    let pr = ctx
+        .gh
+        .pr_for_branch(worktree, &review.branch)
+        .ok()
+        .flatten();
+    let open = pr
+        .as_ref()
+        .filter(|pr| pr.state == PrState::Open)
+        .and_then(|pr| PrRef::parse(&pr.url));
+    match open {
+        Some(open) => load_named(git, gh, ctx, &review, &open),
+        None => load_single(
+            git,
+            gh,
+            ctx,
+            &review,
+            !status.clean(),
+            pr.and_then(|pr| PrRef::parse(&pr.url)),
+        ),
+    }
+}
+
+fn load_single(
+    git: &GitCli,
+    gh: &GhCli,
+    ctx: &Ctx<'_>,
+    review: &WorktreeReview<'_>,
+    local: bool,
+    pr: Option<PrRef>,
+) -> Result<Value, Failure> {
     let from = if local {
         "HEAD".to_owned()
     } else {
-        git.merge_base(worktree, "HEAD", &base)?
+        git.merge_base(review.worktree, "HEAD", &review.base)?
     };
-    let untracked = status
-        .untracked
-        .iter()
-        .map(|path| git.diff_new_file(worktree, path))
-        .collect::<Result<Vec<_>, _>>()?;
-    let diff: String = iter::once(git.diff(worktree, &from)?)
-        .chain(untracked)
-        .collect();
-    let added = status.untracked.iter().map(|path| ChangedFile {
-        path: path.clone(),
-        old: None,
-        new: true,
-    });
-    let images: Vec<Value> = parse_name_status(&git.diff_names(worktree, &from)?)
-        .into_iter()
-        .chain(added)
-        .filter(|file| is_image(&file.path))
-        .map(|file| {
-            let old = file.old.as_deref().and_then(|old| {
-                cache_file(ctx.dir, &from, old, |into| {
-                    git.show_to(worktree, &from, old, into)
-                })
-            });
-            let new = Some(worktree.join(&file.path))
-                .filter(|path| file.new && fits(path))
-                .map(|path| path.display().to_string());
-            json!({ "path": file.path, "old": old, "new": new })
-        })
-        .collect();
-    let name = owner.map_or_else(|| branch.clone(), |w| w.slug.clone());
-    let pr = ctx
-        .gh
-        .pr_for_branch(worktree, &branch)
-        .ok()
-        .flatten()
-        .and_then(|pr| PrRef::parse(&pr.url));
+    let changes = build_worktree_diff(git, ctx.dir, review, &from)?;
     let threads = pr
         .as_ref()
-        .and_then(|pr| gh.review_threads(worktree, pr).ok())
+        .and_then(|pr| gh.review_threads(review.worktree, pr).ok())
         .unwrap_or_default();
+    let name = &review.name;
     Ok(json!({
         "version": LOAD_VERSION,
-        "title": branch,
+        "title": review.branch,
         "mode": {
             "label": format!("🦖 Agent · {name}"),
             "accent": "violet",
@@ -303,12 +338,158 @@ fn load_worktree(
             "submit_label": "Send feedback",
             "events": [],
         },
-        "refs": { "head": branch, "base": if local { "HEAD" } else { base.as_str() } },
+        "refs": { "head": review.branch, "base": if local { "HEAD" } else { review.base.as_str() } },
         "link": pr.as_ref().map(build_link),
-        "diff": diff,
+        "diff": changes.diff,
         "threads": threads.iter().map(to_thread).collect::<Vec<_>>(),
-        "images": images,
+        "images": changes.images,
     }))
+}
+
+fn load_named(
+    git: &GitCli,
+    gh: &GhCli,
+    ctx: &Ctx<'_>,
+    review: &WorktreeReview<'_>,
+    pr: &PrRef,
+) -> Result<Value, Failure> {
+    let worktree = review.worktree;
+    let pushed = to_pushed(&review.branch);
+    let pushed_sha = git.rev_parse(worktree, &[&pushed])?.trim().to_owned();
+    let merge_base = git.merge_base(worktree, "HEAD", &review.base)?;
+    let local = build_worktree_diff(git, ctx.dir, review, &pushed_sha)?;
+    let both = build_worktree_diff(git, ctx.dir, review, &merge_base)?;
+    let pr_diff = gh.pr_diff(worktree, &pr.url())?;
+    let threads = gh
+        .review_threads(worktree, pr)
+        .map(|threads| threads.iter().map(to_thread).collect())
+        .unwrap_or_default();
+    Ok(build_named_load(NamedLoad {
+        name: &review.name,
+        branch: &review.branch,
+        base: &review.base,
+        pushed: &pushed,
+        pr,
+        local,
+        both,
+        pr_diff,
+        threads,
+    }))
+}
+
+fn build_named_load(load: NamedLoad<'_>) -> Value {
+    let local_files = parse_diff(&load.local.diff);
+    let origins = build_origins(
+        &parse_diff(&load.both.diff),
+        &local_files,
+        &parse_diff(&load.pr_diff),
+    );
+    let name = load.name;
+    let number = load.pr.number;
+    json!({
+        "version": NAMED_LOAD_VERSION,
+        "title": load.branch,
+        "mode": {
+            "label": format!("🦖 Agent · {name}"),
+            "accent": "violet",
+            "empty_hint": format!("Click a line to comment. Local feedback goes to {name}, PR feedback becomes a GitHub review on #{number}."),
+            "submit_label": "Send feedback",
+            "events": ["COMMENT", "REQUEST_CHANGES"],
+        },
+        "link": build_link(load.pr),
+        "diffs": [
+            {
+                "name": LOCAL_DIFF,
+                "refs": { "head": "working tree", "base": load.pushed },
+                "diff": load.local.diff,
+                "images": load.local.images,
+            },
+            {
+                "name": BOTH_DIFF,
+                "refs": { "head": "working tree", "base": load.base },
+                "diff": load.both.diff,
+                "images": load.both.images,
+                "threads": remap_threads(&load.threads, &local_files),
+                "origins": origins,
+            },
+            {
+                "name": PR_DIFF,
+                "refs": { "head": load.branch, "base": load.base },
+                "diff": load.pr_diff,
+                "threads": load.threads,
+            },
+        ],
+    })
+}
+
+fn find_branch(status: &Status) -> String {
+    status.branch.clone().unwrap_or_else(|| "HEAD".to_owned())
+}
+
+fn find_base(ctx: &Ctx<'_>, worktree: &Path, owner: Option<&RexompTab>) -> Result<String, Failure> {
+    match owner {
+        Some(w) => Ok(w.base.clone()),
+        None => Ok(ctx.git.default_base(worktree)?),
+    }
+}
+
+fn to_pushed(branch: &str) -> String {
+    format!("origin/{branch}")
+}
+
+fn build_worktree_diff(
+    git: &GitCli,
+    dir: &StateDir,
+    review: &WorktreeReview<'_>,
+    from: &str,
+) -> Result<WorktreeDiff, Failure> {
+    Ok(WorktreeDiff {
+        diff: build_diff(git, review.worktree, review.untracked, from)?,
+        images: build_images(git, dir, review.worktree, review.untracked, from)?,
+    })
+}
+
+fn build_diff(
+    git: &GitCli,
+    worktree: &Path,
+    untracked: &[String],
+    from: &str,
+) -> Result<String, Failure> {
+    let added = untracked
+        .iter()
+        .map(|path| git.diff_new_file(worktree, path))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(iter::once(git.diff(worktree, from)?).chain(added).collect())
+}
+
+fn build_images(
+    git: &GitCli,
+    dir: &StateDir,
+    worktree: &Path,
+    untracked: &[String],
+    from: &str,
+) -> Result<Vec<Value>, Failure> {
+    let added = untracked.iter().map(|path| ChangedFile {
+        path: path.clone(),
+        old: None,
+        new: true,
+    });
+    Ok(parse_name_status(&git.diff_names(worktree, from)?)
+        .into_iter()
+        .chain(added)
+        .filter(|file| is_image(&file.path))
+        .map(|file| {
+            let old = file.old.as_deref().and_then(|old| {
+                cache_file(dir, from, old, |into| {
+                    git.show_to(worktree, from, old, into)
+                })
+            });
+            let new = Some(worktree.join(&file.path))
+                .filter(|path| file.new && fits(path))
+                .map(|path| path.display().to_string());
+            json!({ "path": file.path, "old": old, "new": new })
+        })
+        .collect())
 }
 
 fn load_pr(gh: &GhCli, ctx: &Ctx<'_>, pr: &PrRef) -> Result<Value, Failure> {
@@ -478,6 +659,100 @@ fn to_thread(node: &Value) -> Value {
     })
 }
 
+fn submit_worktree(
+    git: &GitCli,
+    gh: &GhCli,
+    ctx: &Ctx<'_>,
+    owner: Option<&RexompTab>,
+    worktree: &Path,
+    submission: &Submission,
+) -> Result<Option<String>, Failure> {
+    let comments = &submission.comments;
+    let is_on = |name: &str| comments.iter().any(|c| c.diff.as_deref() == Some(name));
+    if !is_on(PR_DIFF) && !is_on(BOTH_DIFF) {
+        return send_comments(ctx, owner, worktree, comments);
+    }
+    let status = ctx.git.status(worktree)?;
+    let branch = find_branch(&status);
+    let (both, local) = if is_on(BOTH_DIFF) {
+        let merge_base = git.merge_base(worktree, "HEAD", &find_base(ctx, worktree, owner)?)?;
+        (
+            parse_diff(&build_diff(git, worktree, &status.untracked, &merge_base)?),
+            parse_diff(&build_diff(
+                git,
+                worktree,
+                &status.untracked,
+                &to_pushed(&branch),
+            )?),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let (agent, github) = split_comments(comments, &both, &local);
+    let reviewed = if github.is_empty() {
+        None
+    } else {
+        submit_review(
+            gh,
+            worktree,
+            &find_pr(ctx, worktree, &branch)?,
+            submission.event.as_deref(),
+            &github,
+        )?
+    };
+    let sent = send_comments(ctx, owner, worktree, &agent)?;
+    let statuses: Vec<String> = [reviewed, sent].into_iter().flatten().collect();
+    Ok((!statuses.is_empty()).then(|| statuses.join(" · ")))
+}
+
+fn find_pr(ctx: &Ctx<'_>, worktree: &Path, branch: &str) -> Result<PrRef, Failure> {
+    ctx.gh
+        .pr_for_branch(worktree, branch)?
+        .and_then(|pr| PrRef::parse(&pr.url))
+        .ok_or_else(|| Failure::new(1, format!("no PR for branch {branch}")))
+}
+
+fn split_comments(
+    comments: &[DraftComment],
+    both: &[DiffFile],
+    local: &[DiffFile],
+) -> (Vec<DraftComment>, Vec<DraftComment>) {
+    comments.iter().fold(
+        (Vec::new(), Vec::new()),
+        |(mut agent, mut github), comment| {
+            match to_github_comment(comment, both, local) {
+                Some(routed) => github.push(routed),
+                None => agent.push(comment.clone()),
+            }
+            (agent, github)
+        },
+    )
+}
+
+fn to_github_comment(
+    comment: &DraftComment,
+    both: &[DiffFile],
+    local: &[DiffFile],
+) -> Option<DraftComment> {
+    let side = if comment.side == "LEFT" {
+        Side::Old
+    } else {
+        Side::New
+    };
+    match comment.diff.as_deref() {
+        Some(PR_DIFF) => Some(comment.clone()),
+        Some(BOTH_DIFF) => {
+            find_github_line(both, local, &comment.path, comment.line, side).map(|line| {
+                DraftComment {
+                    line,
+                    ..comment.clone()
+                }
+            })
+        }
+        _ => None,
+    }
+}
+
 fn send_comments(
     ctx: &Ctx<'_>,
     owner: Option<&RexompTab>,
@@ -570,7 +845,10 @@ mod tests {
     use rexomp_gh::{GhCli, PrRef};
     use serde_json::json;
 
-    use super::{Submission, Target, build_message, is_image, to_draft_threads};
+    use super::{
+        NamedLoad, Submission, Target, WorktreeDiff, build_message, build_named_load, is_image,
+        parse_diff, split_comments, to_draft_threads,
+    };
 
     fn rexomp_tab(slug: &str, worktree: &str) -> RexompTab {
         serde_json::from_value(json!({
@@ -668,6 +946,121 @@ mod tests {
         assert!(args[1].contains(
             "threads: [{ path: $path0, line: $line0, side: $side0, body: $body0 }, { path: $path1, line: $line1, side: $side1, body: $body1 }]"
         ));
+    }
+
+    const LOCAL: &str = "\
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -2,0 +3,2 @@
++local one
++local two
+";
+
+    const BOTH: &str = "\
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,2 +1,5 @@
+ m1
++pr a
++local one
++local two
+ m2
+@@ -20 +23 @@
+-old twenty
++new twenty
+";
+
+    const PR: &str = "\
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,0 +2 @@
++pr a
+@@ -20 +21 @@
+-old twenty
++new twenty
+";
+
+    #[test]
+    fn comments_are_routed_by_diff_with_both_lines_mapped_back_for_github() {
+        let submission: Submission = serde_json::from_value(json!({
+            "event": "COMMENT",
+            "comments": [
+                { "path": "src/a.rs", "line": 3, "side": "RIGHT", "quote": "", "body": "local", "diff": "Local" },
+                { "path": "src/a.rs", "line": 21, "side": "RIGHT", "quote": "", "body": "pr", "diff": "PR" },
+                { "path": "src/a.rs", "line": 23, "side": "RIGHT", "quote": "", "body": "both on pr", "diff": "Both" },
+                { "path": "src/a.rs", "line": 20, "side": "LEFT", "quote": "", "body": "both removed", "diff": "Both" },
+                { "path": "src/a.rs", "line": 2, "side": "RIGHT", "quote": "", "body": "both mixed", "diff": "Both" },
+                { "path": "src/a.rs", "line": 9, "side": "RIGHT", "quote": "", "body": "single" },
+            ],
+        }))
+        .unwrap();
+        let (agent, github) =
+            split_comments(&submission.comments, &parse_diff(BOTH), &parse_diff(LOCAL));
+        let agent: Vec<(&str, u64)> = agent.iter().map(|c| (c.body.as_str(), c.line)).collect();
+        let github: Vec<(&str, u64, &str)> = github
+            .iter()
+            .map(|c| (c.body.as_str(), c.line, c.side.as_str()))
+            .collect();
+        assert_eq!(agent, [("local", 3), ("both mixed", 2), ("single", 9)]);
+        assert_eq!(
+            github,
+            [
+                ("pr", 21, "RIGHT"),
+                ("both on pr", 21, "RIGHT"),
+                ("both removed", 20, "LEFT")
+            ]
+        );
+    }
+
+    #[test]
+    fn an_open_pr_loads_local_both_and_pr_diffs() {
+        let pr = PrRef {
+            owner: "o".to_owned(),
+            name: "r".to_owned(),
+            number: 7,
+        };
+        let thread = json!({ "id": "T1", "path": "src/a.rs", "line": 21, "side": "RIGHT" });
+        let load = build_named_load(NamedLoad {
+            name: "fix-login",
+            branch: "fix-login",
+            base: "origin/main",
+            pushed: "origin/fix-login",
+            pr: &pr,
+            local: WorktreeDiff {
+                diff: LOCAL.to_owned(),
+                images: Vec::new(),
+            },
+            both: WorktreeDiff {
+                diff: BOTH.to_owned(),
+                images: Vec::new(),
+            },
+            pr_diff: PR.to_owned(),
+            threads: vec![thread.clone()],
+        });
+        assert_eq!(load["version"], 2);
+        assert_eq!(
+            load["mode"]["events"],
+            json!(["COMMENT", "REQUEST_CHANGES"])
+        );
+        assert_eq!(load["link"]["url"], "https://github.com/o/r/pull/7");
+        let diffs = load["diffs"].as_array().unwrap();
+        let names: Vec<&str> = diffs.iter().filter_map(|d| d["name"].as_str()).collect();
+        assert_eq!(names, ["Local", "Both", "PR"]);
+        assert_eq!(diffs[0]["refs"]["base"], "origin/fix-login");
+        assert!(diffs[0].get("threads").is_none());
+        assert_eq!(
+            diffs[1]["origins"],
+            json!([
+                { "path": "src/a.rs", "hunk": 0, "origin": "Local + PR" },
+                { "path": "src/a.rs", "hunk": 1, "origin": "PR" },
+            ])
+        );
+        assert_eq!(diffs[1]["threads"][0]["line"], 23);
+        assert_eq!(diffs[2]["threads"], json!([thread]));
+        assert_eq!(
+            diffs[2]["refs"],
+            json!({ "head": "fix-login", "base": "origin/main" })
+        );
     }
 
     #[test]
