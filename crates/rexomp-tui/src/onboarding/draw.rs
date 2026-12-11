@@ -9,8 +9,9 @@ use super::{
     SETTINGS_BUTTONS, SPINNER, SPINNER_TICK_MS, STEPS, STYLE_ROW, Setting, SettingChoice, Step,
     TRACK_SEPARATOR, TRACK_TITLE, Wizard,
 };
-use crate::button::{self, ButtonStyle, Face, State};
-use crate::dashboard::covers;
+use crate::button::images::Images;
+use crate::button::{self, ButtonStyle, Compact, Face, Look, State};
+use crate::dashboard::{Dashboard, covers};
 use crate::templates::PanelTemplate;
 use crate::text::{Line, clean, fit, width};
 use crate::theme::{BUTTON_KINDS, Theme};
@@ -521,7 +522,9 @@ impl Wizard {
         );
         let template = self.templates.get(self.cursor).copied();
         let caption = template.map_or("", |template| template.description);
-        self.draw_side(area, left, template, caption, buf, now);
+        if let Some(side) = Self::draw_side(area, left, caption, buf) {
+            self.draw_preview(template, side, false, buf, now);
+        }
     }
 
     pub(super) fn draw_theme(&mut self, body: Rect, buf: &mut Buffer, now: u64) {
@@ -569,18 +572,12 @@ impl Wizard {
             buf,
         );
         let template = self.get_theme_template();
-        self.draw_side(area, left, template, "Preview on sample data", buf, now);
+        if let Some(side) = Self::draw_side(area, left, "Preview on sample data", buf) {
+            self.draw_preview(template, side, true, buf, now);
+        }
     }
 
-    fn draw_side(
-        &mut self,
-        area: Rect,
-        left: u16,
-        template: Option<&'static PanelTemplate>,
-        caption: &str,
-        buf: &mut Buffer,
-        now: u64,
-    ) {
+    fn draw_side(area: Rect, left: u16, caption: &str, buf: &mut Buffer) -> Option<Rect> {
         let right = Rect::new(
             area.x + left + 2,
             area.y,
@@ -588,40 +585,40 @@ impl Wizard {
             area.height,
         );
         if right.width == 0 || right.height < 3 {
-            return;
+            return None;
         }
         Line {
             spans: vec![(caption.to_owned(), Theme::dim())],
         }
         .draw(buf, right.x, right.y, right.width, Style::default());
-        self.draw_preview(
-            template,
-            Rect {
-                y: right.y + 2,
-                height: right.height - 2,
-                ..right
-            },
-            buf,
-            now,
-        );
+        Some(Rect {
+            y: right.y + 2,
+            height: right.height - 2,
+            ..right
+        })
     }
 
     fn draw_preview(
         &mut self,
         template: Option<&'static PanelTemplate>,
         area: Rect,
+        sizes: bool,
         buf: &mut Buffer,
         now: u64,
     ) {
+        let panel = Rect {
+            height: area.height.saturating_sub(if sizes { 2 } else { 0 }),
+            ..area
+        };
         let fresh = self.preview.as_ref().is_some_and(|preview| {
-            template.is_some_and(|template| template.name == preview.name) && preview.area == area
+            template.is_some_and(|template| template.name == preview.name) && preview.area == panel
         });
         if !fresh {
             self.preview = template.map(|template| Preview {
                 name: template.name,
-                area,
+                area: panel,
                 dashboard: template
-                    .build_preview(area.width, area.height, now)
+                    .build_preview(panel.width, panel.height, now)
                     .map_err(|errors| {
                         errors
                             .iter()
@@ -638,8 +635,11 @@ impl Wizard {
                 dashboard.hover = pointer;
                 dashboard.look = look;
                 dashboard.images = self.images.take();
-                dashboard.render(area, buf, now);
+                dashboard.render(panel, buf, now);
                 self.images = dashboard.images.take();
+                if sizes {
+                    Self::draw_sizes(dashboard, panel, area, look, self.images.as_mut(), buf);
+                }
             }
             Some(Err(message)) => Line {
                 spans: vec![(format!("preview failed: {message}"), Theme::get("error"))],
@@ -647,5 +647,73 @@ impl Wizard {
             .draw(buf, area.x, area.y, area.width, Style::default()),
             None => {}
         }
+    }
+
+    fn draw_sizes(
+        dashboard: &Dashboard,
+        panel: Rect,
+        area: Rect,
+        look: Look,
+        images: Option<&mut Images>,
+        buf: &mut Buffer,
+    ) {
+        let faces: Vec<Face<'_>> = dashboard.get_bar_buttons().map(|(_, face)| face).collect();
+        let Some(x) = dashboard.get_bar_buttons().map(|(rect, _)| rect.x).min() else {
+            return;
+        };
+        let y = (panel.y..panel.bottom())
+            .rev()
+            .find(|y| {
+                (panel.x..panel.right())
+                    .any(|x| buf.cell((x, *y)).is_some_and(|cell| cell.symbol() != " "))
+            })
+            .map_or(panel.y, |y| y.saturating_add(2));
+        if y >= area.bottom() {
+            return;
+        }
+        let compact = Look {
+            compact: Compact::Always,
+            ..look
+        };
+        let placed = button::place(
+            Rect::new(x, y, area.right().saturating_sub(x), 1),
+            compact,
+            &faces,
+        );
+        let start = placed
+            .iter()
+            .flatten()
+            .map(|rect| rect.right())
+            .max()
+            .unwrap_or(x)
+            .saturating_add(3);
+        let icons = button::place_icons(
+            Rect::new(start, y, area.right().saturating_sub(start), 1),
+            faces.len(),
+        );
+        button::draw_separators(buf, compact, &placed);
+        placed
+            .iter()
+            .map(|rect| (rect, button::Size::Compact))
+            .zip(&faces)
+            .chain(
+                icons
+                    .iter()
+                    .map(|rect| (rect, button::Size::Icon))
+                    .zip(&faces),
+            )
+            .filter_map(|((rect, size), face)| rect.map(|rect| (rect, size, face)))
+            .fold(images, |mut images, (rect, size, face)| {
+                button::paint(
+                    buf,
+                    rect,
+                    face,
+                    compact,
+                    size,
+                    State::default(),
+                    images.as_deref_mut(),
+                );
+                images
+            });
     }
 }
