@@ -285,7 +285,11 @@ fn is_compact(look: Look, room: u16, full: &[u16]) -> bool {
 
 pub fn get_bar_size(area: Rect, look: Look, faces: &[Face<'_>]) -> Size {
     let full: Vec<u16> = faces.iter().map(|face| width(face.label)).collect();
-    if is_compact(look, area.width, &full) {
+    get_size(look, area.width, &full)
+}
+
+fn get_size(look: Look, room: u16, full: &[u16]) -> Size {
+    if is_compact(look, room, full) {
         Size::Compact
     } else {
         Size::Full
@@ -298,7 +302,7 @@ pub fn get_bar_size(area: Rect, look: Look, faces: &[Face<'_>]) -> Size {
 /// that does not fit in `area`.
 pub fn place(area: Rect, look: Look, faces: &[Face<'_>]) -> Vec<Option<Rect>> {
     let full: Vec<u16> = faces.iter().map(|face| width(face.label)).collect();
-    let size = get_bar_size(area, look, faces);
+    let size = get_size(look, area.width, &full);
     match (size, look.style) {
         (Size::Compact, ButtonStyle::LeftBar | ButtonStyle::Outline) if !look.has_images() => {
             let widths: Vec<u16> = faces
@@ -629,9 +633,7 @@ pub fn draw_field(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look) {
     }
     let row = Rect::new(area.x, area.y, area.width, 1);
     Clear.render(row, buf);
-    let key = Style::new()
-        .fg(key_color(face, State::default()))
-        .add_modifier(Modifier::BOLD);
+    let key = get_key_style(face, State::default());
     put(buf, area.x + 1, area.y, &face.glyph(look), key);
     put(
         buf,
@@ -720,16 +722,7 @@ fn left_bar(buf: &mut Buffer, area: Rect, face: &Face<'_>, look: Look, state: St
         shade(GREY, 1.0)
     };
     rounded(buf, area, Style::new().fg(frame));
-    let bar = shade(
-        face.base(state),
-        if state.pressed {
-            0.8
-        } else if state.selected {
-            1.35
-        } else {
-            1.0
-        },
-    );
+    let bar = get_segment(face, state);
     ["▗", "▐", "▝"]
         .into_iter()
         .zip(area.y..)
