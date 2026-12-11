@@ -12,7 +12,7 @@ use ratatui::crossterm::terminal::window_size;
 use ratatui::layout::Rect;
 use ratatui::widgets::{Clear, Widget};
 
-use super::{Face, HEIGHT, Look, State};
+use super::{Face, Look, Size, State};
 use raster::Raster;
 use svg::{Canvas, Pose};
 
@@ -30,7 +30,7 @@ struct Key {
     icons: bool,
     pose: Pose,
     cols: u16,
-    rows: u16,
+    size: Size,
 }
 
 pub struct Images {
@@ -69,19 +69,19 @@ impl Images {
         area: Rect,
         face: &Face<'_>,
         look: Look,
+        size: Size,
         state: State,
     ) {
-        let rows = if area.height < HEIGHT { 1 } else { HEIGHT };
-        let rect = Rect::new(area.x, area.y, area.width, rows);
+        let rect = Rect::new(area.x, area.y, area.width, size.rows());
         let id = (!area.is_empty() && usize::from(area.width) <= kitty::DIACRITICS.len())
-            .then(|| self.get_id(face, look, get_pose(state), (rect.width, rows)))
+            .then(|| self.get_id(face, look, get_pose(state), rect.width, size))
             .flatten();
         match id {
             Some(id) => {
                 Clear.render(rect, buf);
                 kitty::draw(buf, rect, id);
             }
-            None => super::draw(buf, area, face, look, state),
+            None => super::draw(buf, area, face, look, size, state),
         }
     }
 
@@ -124,7 +124,8 @@ impl Images {
         face: &Face<'_>,
         look: Look,
         pose: Pose,
-        (cols, rows): (u16, u16),
+        cols: u16,
+        size: Size,
     ) -> Option<u32> {
         let key = Key {
             style: look.style.name(),
@@ -135,7 +136,7 @@ impl Images {
             icons: look.icons,
             pose,
             cols,
-            rows,
+            size,
         };
         match self.ids.get(&key) {
             Some(id) => Some(*id),
@@ -145,7 +146,7 @@ impl Images {
                     cell: self.cell,
                     scale: SCALE,
                     cols,
-                    rows,
+                    size,
                 };
                 let png = (id <= LAST_ID)
                     .then(|| {
@@ -162,7 +163,7 @@ impl Images {
                     })
                     .flatten()?;
                 self.escapes
-                    .push_str(&kitty::get_transmission(id, &png, cols, rows));
+                    .push_str(&kitty::get_transmission(id, &png, cols, size.rows()));
                 self.next = id + 1;
                 self.ids.insert(key, id);
                 Some(id)

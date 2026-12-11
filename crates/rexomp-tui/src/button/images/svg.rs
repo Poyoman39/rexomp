@@ -4,7 +4,7 @@ mod rough;
 use ratatui::style::{Color, Modifier};
 
 use crate::button::{
-    ButtonStyle, Face, HEIGHT, Look, MUTED, State, WHITE, WHITE_RGB, darken, get_body, get_segment,
+    ButtonStyle, Face, Look, MUTED, Size, State, WHITE, WHITE_RGB, darken, get_body, get_segment,
     key_color, label_style, lighten, mix,
 };
 use crate::text;
@@ -27,7 +27,7 @@ pub(crate) struct Canvas {
     pub cell: (u16, u16),
     pub scale: u16,
     pub cols: u16,
-    pub rows: u16,
+    pub size: Size,
 }
 
 #[derive(Clone, Copy)]
@@ -38,11 +38,24 @@ struct Frame<'a> {
     height: f32,
     px: f32,
     family: &'a str,
+    size: Size,
 }
 
 impl Frame<'_> {
     fn center(&self) -> f32 {
         self.top + self.height / 2.0
+    }
+
+    fn has_label(&self) -> bool {
+        self.size != Size::Icon
+    }
+
+    fn get_seam(&self) -> f32 {
+        if self.has_label() {
+            self.cw * BLOCK_COLUMNS
+        } else {
+            self.w
+        }
     }
 
     fn get_columns(&self) -> f32 {
@@ -80,10 +93,9 @@ pub(crate) fn draw(
 ) -> String {
     let px = f32::from(canvas.scale);
     let (cell_w, cell_h) = (f32::from(canvas.cell.0) * px, f32::from(canvas.cell.1) * px);
-    let (top, height) = if canvas.rows < HEIGHT {
-        (px, cell_h - 2.0 * px)
-    } else {
-        (cell_h * 0.5, cell_h * 2.0)
+    let (top, height) = match canvas.size {
+        Size::Full => (cell_h * 0.5, cell_h * 2.0),
+        Size::Compact | Size::Icon => (px, cell_h - 2.0 * px),
     };
     let frame = Frame {
         cw: cell_w,
@@ -92,12 +104,13 @@ pub(crate) fn draw(
         height,
         px,
         family,
+        size: canvas.size,
     };
     let state = get_state(pose);
     let body = match style {
         ButtonStyle::TwoTone => draw_block(face, look, pose, state, &frame),
-        ButtonStyle::LeftBar => draw_soft(face, pose, state, &frame, true),
-        ButtonStyle::Outline => draw_soft(face, pose, state, &frame, false),
+        ButtonStyle::LeftBar => draw_soft(face, look, pose, state, &frame, true),
+        ButtonStyle::Outline => draw_soft(face, look, pose, state, &frame, false),
         ButtonStyle::Marker => marker::draw(face, look, pose, state, &frame),
     };
     let ring = if pose == Pose::Selected {
@@ -111,7 +124,7 @@ pub(crate) fn draw(
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}">{body}{ring}</svg>"#,
         w = frame.w,
-        h = f32::from(canvas.rows) * cell_h,
+        h = f32::from(canvas.size.rows()) * cell_h,
     )
 }
 
@@ -169,7 +182,7 @@ fn draw_block(face: &Face<'_>, look: Look, pose: Pose, state: State, frame: &Fra
         Pose::Rest | Pose::Pressed | Pose::Selected => segment,
     };
     let ink = format_color(if state.disabled { MUTED } else { WHITE });
-    let seam = frame.cw * BLOCK_COLUMNS;
+    let seam = frame.get_seam();
     let center = frame.center() + get_offset(pose, frame);
     let shape = frame.get_outline(frame.px * 0.5);
     let key = face.key();
@@ -177,15 +190,8 @@ fn draw_block(face: &Face<'_>, look: Look, pose: Pose, state: State, frame: &Fra
     let group = cells + if look.icons { 2.0 } else { 0.0 };
     let column =
         BLOCK_COLUMNS + ((frame.get_columns() - BLOCK_COLUMNS - group).max(0.0) / 2.0).floor();
-    format!(
-        r##"<defs><clipPath id="shape"><rect {shape}/></clipPath></defs><g clip-path="url(#shape)"><rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{body}"/><rect x="0" y="0" width="{seam:.1}" height="{h:.1}" fill="{block}"/></g><rect {shape} fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="{px}"/>{glyph}{text}"##,
-        w = frame.w,
-        h = frame.top * 2.0 + frame.height,
-        px = frame.px,
-        body = format_color(get_body(state)),
-        block = format_hex(block),
-        glyph = draw_glyph(frame, &face.glyph(look), (seam / 2.0, center), &ink),
-        text = draw_text(
+    let text = if frame.has_label() {
+        draw_text(
             frame,
             &Label {
                 text: face.label,
@@ -196,11 +202,29 @@ fn draw_block(face: &Face<'_>, look: Look, pose: Pose, state: State, frame: &Fra
                 fill: &ink,
                 key_fill: &format_color(key_color(face, state)),
             },
-        ),
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r##"<defs><clipPath id="shape"><rect {shape}/></clipPath></defs><g clip-path="url(#shape)"><rect x="0" y="0" width="{w:.1}" height="{h:.1}" fill="{body}"/><rect x="0" y="0" width="{seam:.1}" height="{h:.1}" fill="{block}"/></g><rect {shape} fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="{px}"/>{glyph}{text}"##,
+        w = frame.w,
+        h = frame.top * 2.0 + frame.height,
+        px = frame.px,
+        body = format_color(get_body(state)),
+        block = format_hex(block),
+        glyph = draw_glyph(frame, &face.glyph(look), (seam / 2.0, center), &ink),
     )
 }
 
-fn draw_soft(face: &Face<'_>, pose: Pose, state: State, frame: &Frame<'_>, bar: bool) -> String {
+fn draw_soft(
+    face: &Face<'_>,
+    look: Look,
+    pose: Pose,
+    state: State,
+    frame: &Frame<'_>,
+    bar: bool,
+) -> String {
     let rgb = if state.disabled {
         get_dimmed(face.kind.rgb)
     } else {
@@ -235,27 +259,33 @@ fn draw_soft(face: &Face<'_>, pose: Pose, state: State, frame: &Frame<'_>, bar: 
         String::new()
     };
     let label = label_style(state);
-    let key = face.key();
-    let cells = text::width(face.label) as f32;
-    format!(
-        r#"{glow}<rect {shape} fill="{color}" fill-opacity="{fill}" stroke="{color}" stroke-opacity="{outline}" stroke-width="{stroke}"/>{stripe}{text}"#,
-        stroke = width * frame.px,
-        text = draw_text(
+    let ink = format_color(label.fg.unwrap_or(WHITE));
+    let center = frame.center() + get_offset(pose, frame);
+    let content = if frame.has_label() {
+        let key = face.key();
+        let cells = text::width(face.label) as f32;
+        draw_text(
             frame,
             &Label {
                 text: face.label,
                 key: Some(&key),
                 column: ((frame.get_columns() - cells - 2.0).max(0.0) / 2.0).floor(),
-                y: frame.center() + get_offset(pose, frame),
+                y: center,
                 weight: if label.add_modifier.contains(Modifier::BOLD) {
                     700
                 } else {
                     400
                 },
-                fill: &format_color(label.fg.unwrap_or(WHITE)),
+                fill: &ink,
                 key_fill: &format_color(key_color(face, state)),
             },
-        ),
+        )
+    } else {
+        draw_glyph(frame, &face.glyph(look), (frame.w / 2.0, center), &ink)
+    };
+    format!(
+        r#"{glow}<rect {shape} fill="{color}" fill-opacity="{fill}" stroke="{color}" stroke-opacity="{outline}" stroke-width="{stroke}"/>{stripe}{content}"#,
+        stroke = width * frame.px,
     )
 }
 

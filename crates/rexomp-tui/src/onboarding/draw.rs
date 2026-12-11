@@ -336,6 +336,7 @@ impl Wizard {
             rect,
             &face,
             self.get_look(),
+            button::Size::Full,
             state,
             self.images.as_mut(),
         );

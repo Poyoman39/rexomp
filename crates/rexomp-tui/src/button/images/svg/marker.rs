@@ -66,15 +66,8 @@ pub(super) fn draw(
     let key = face.key();
     let cells = text::width(face.label) as f32;
     let group = cells + if look.icons { 2.0 } else { 0.0 };
-    format!(
-        "{fill}{outline}{glyph}{label}",
-        glyph = draw_glyph(
-            &frame,
-            &face.glyph(look),
-            (frame.cw * BLOCK_COLUMNS / 2.0, center),
-            &ink
-        ),
-        label = draw_text(
+    let label = if frame.has_label() {
+        draw_text(
             &frame,
             &Label {
                 text: face.label,
@@ -86,6 +79,17 @@ pub(super) fn draw(
                 fill: &ink,
                 key_fill: &key_fill,
             },
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{fill}{outline}{glyph}{label}",
+        glyph = draw_glyph(
+            &frame,
+            &face.glyph(look),
+            (frame.get_seam() / 2.0, center),
+            &ink
         ),
     )
 }

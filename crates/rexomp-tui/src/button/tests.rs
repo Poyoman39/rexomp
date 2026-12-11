@@ -3,8 +3,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use super::{
-    ButtonStyle, Compact, Face, HEIGHT, Look, State, align_right, demo, draw, draw_separators,
-    flow, get_bar_height, place, settle,
+    ButtonStyle, Compact, Face, HEIGHT, ICON_WIDTH, Look, Size, State, align_right, demo, draw,
+    draw_separators, flow, get_bar_height, get_icon_bar_height, place, place_icons, settle,
 };
 use crate::text::plain;
 use crate::theme::Theme;
@@ -27,6 +27,7 @@ fn button(style: ButtonStyle, icons: bool, state: State) -> Buffer {
             icons,
             ..Look::default()
         },
+        Size::Full,
         state,
     );
     buf
@@ -138,6 +139,7 @@ fn a_two_tone_button_at_the_first_column_keeps_its_rounded_corners() {
         Rect::new(0, 0, 18, 3),
         &face,
         Look::default(),
+        Size::Full,
         State::default(),
     );
     let corners = [(0, 0), (0, 1), (0, 2), (17, 0), (17, 1), (17, 2)].map(|at| buf[at].symbol());
@@ -165,6 +167,7 @@ fn a_redraw_over_a_drawn_button_looks_like_a_first_draw() {
                     style,
                     ..Look::default()
                 },
+                Size::Full,
                 state,
             );
             assert_eq!(
@@ -225,6 +228,31 @@ fn a_right_aligned_wrapping_bar_ends_every_line_at_the_right_edge_with_one_colum
         ]
         .map(Some)
     );
+}
+
+#[test]
+fn an_icon_bar_wraps_three_column_buttons_one_column_apart_without_dots() {
+    let placed = place_icons(Rect::new(0, 0, 11, 1), 5);
+    assert_eq!(
+        placed,
+        [
+            Some(Rect::new(0, 0, 3, 1)),
+            Some(Rect::new(4, 0, 3, 1)),
+            Some(Rect::new(8, 0, 3, 1)),
+            None,
+            None,
+        ]
+    );
+    assert_eq!(get_icon_bar_height(13, 5), 4);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 11, 1));
+    let look = Look {
+        style: ButtonStyle::LeftBar,
+        compact: Compact::Always,
+        images: false,
+        ..Look::default()
+    };
+    draw_separators(&mut buf, look, &placed);
+    assert!(buf.content.iter().all(|cell| cell.symbol() == " "));
 }
 
 fn faces() -> [Face<'static>; 2] {
@@ -295,7 +323,9 @@ fn plain_compact_buttons_show_icon_key_and_label_with_a_dim_dot_between() {
         faces
             .iter()
             .zip(placed.iter().flatten())
-            .for_each(|(face, &rect)| draw(&mut buf, rect, face, look, State::default()));
+            .for_each(|(face, &rect)| {
+                draw(&mut buf, rect, face, look, Size::Compact, State::default());
+            });
         assert_eq!(plain(&buf), expected);
         assert!(buf.content.iter().all(|cell| cell.bg == Color::Reset));
     });
@@ -316,9 +346,45 @@ fn a_compact_two_tone_button_is_its_full_size_middle_row() {
         area,
         &face,
         Look::default(),
+        Size::Compact,
         State::named("hover"),
     );
     assert!((0..18).all(|x| compact[(x, 0)] == full[(x, 1)]));
+}
+
+#[test]
+fn an_icon_button_draws_its_glyph_alone_in_its_three_cells_with_bare_edges() {
+    let face = faces()[0];
+    ButtonStyle::ALL.iter().for_each(|&style| {
+        [true, false].iter().for_each(|&icons| {
+            State::NAMES.iter().for_each(|name| {
+                let look = Look {
+                    style,
+                    icons,
+                    ..Look::default()
+                };
+                let mut buf = Buffer::empty(Rect::new(0, 0, ICON_WIDTH + 2, 3));
+                let area = Rect::new(1, 1, ICON_WIDTH, 1);
+                draw(&mut buf, area, &face, look, Size::Icon, State::named(name));
+                let case = format!("{} icons={icons} {name}", style.name());
+                assert_eq!(buf[(2, 1)].symbol(), face.glyph(look), "{case}");
+                assert!(
+                    [(1, 1), (3, 1)]
+                        .iter()
+                        .all(|&at| buf[at].bg == Color::Reset),
+                    "{case} paints an edge"
+                );
+                let outside = Buffer::empty(buf.area);
+                assert!(
+                    buf.area
+                        .positions()
+                        .filter(|position| !area.contains(*position))
+                        .all(|position| buf[position] == outside[position]),
+                    "{case} draws outside its area"
+                );
+            });
+        });
+    });
 }
 
 #[test]
