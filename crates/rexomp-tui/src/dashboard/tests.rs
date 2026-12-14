@@ -198,3 +198,57 @@ fn pr_section_without_feedback_draws_only_its_header() {
     assert!(lines[at + 1].trim().is_empty(), "{screen}");
     assert!(lines[at + 2].starts_with("Work"), "{screen}");
 }
+
+fn icon_rows(name: &str) -> Dashboard {
+    let panel = r#"[[views.master.layouts]]
+when = "true"
+root = { col = ["rows"] }
+
+[sources.rows]
+command = ["true"]
+
+[panels.rows]
+title = "Rows"
+widget = "table"
+source = "command:rows"
+row_icons = [{ key = "g", kind = "browser", action = "open_url", target = "{url}" }]
+columns = [{ field = "name" }]
+"#;
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        LayerText {
+            file: None,
+            text: panel.to_owned(),
+        },
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    dash.set_data(
+        "command:rows",
+        records(json!([{"name": name, "url": "https://x/1"}])),
+    );
+    dash
+}
+
+#[test]
+fn icon_only_row_icon_keeps_a_blank_cell_after_the_text() {
+    let screen = render(&mut icon_rows("short"), 30, 6);
+    assert!(
+        find_row(&screen, "short").1.contains("│short █"),
+        "{screen}"
+    );
+    let screen = render(
+        &mut icon_rows("a very long name that must be truncated"),
+        30,
+        6,
+    );
+    assert!(
+        find_row(&screen, "a very")
+            .1
+            .contains("│a very long name that m… █"),
+        "{screen}"
+    );
+}
