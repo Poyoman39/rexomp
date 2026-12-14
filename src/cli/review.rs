@@ -4,6 +4,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::ValueEnum;
 use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_config::Config;
@@ -29,6 +30,28 @@ const NAMED_LOAD_VERSION: u64 = 2;
 const LOCAL_DIFF: &str = "Local";
 const BOTH_DIFF: &str = "Both";
 const PR_DIFF: &str = "PR";
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum SelectedDiff {
+    Pr,
+    Both,
+}
+
+impl SelectedDiff {
+    fn name(self) -> &'static str {
+        match self {
+            SelectedDiff::Pr => PR_DIFF,
+            SelectedDiff::Both => BOTH_DIFF,
+        }
+    }
+
+    fn flag(self) -> &'static str {
+        match self {
+            SelectedDiff::Pr => "pr",
+            SelectedDiff::Both => "both",
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
@@ -87,6 +110,7 @@ struct NamedLoad<'a> {
     both: Option<WorktreeDiff>,
     pr_diff: String,
     threads: Vec<Value>,
+    selected: Option<SelectedDiff>,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +143,7 @@ pub(super) fn open(
     ctx: &Ctx<'_>,
     config: &Config,
     target: Option<String>,
+    selected: Option<SelectedDiff>,
     console: &mut dyn Console,
 ) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
@@ -158,7 +183,10 @@ pub(super) fn open(
     };
     let bin = Shared::quote(&ctx.env.bin.to_string_lossy());
     let argument = Shared::quote(&target.argument());
-    let load = format!("{bin} _review-load {argument}");
+    let diff = selected.map_or_else(String::new, |selected| {
+        format!(" --diff {}", selected.flag())
+    });
+    let load = format!("{bin} _review-load {argument}{diff}");
     let submit = format!("{bin} _review-submit {argument}");
     ctx.dir.create()?;
     Detached::spawn(
@@ -178,6 +206,7 @@ pub(super) fn load(
     gh: &GhCli,
     ctx: &Ctx<'_>,
     target: &str,
+    selected: Option<SelectedDiff>,
     console: &mut dyn Console,
 ) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
@@ -188,6 +217,7 @@ pub(super) fn load(
             ctx,
             &worktree,
             find_owner(&state.rexomp_tabs, &worktree),
+            selected,
         )?,
         Target::Pr(pr) => load_pr(gh, ctx, &pr)?,
     };
@@ -277,6 +307,7 @@ fn load_worktree(
     ctx: &Ctx<'_>,
     worktree: &Path,
     owner: Option<&RexompTab>,
+    selected: Option<SelectedDiff>,
 ) -> Result<Value, Failure> {
     let status = ctx.git.status(worktree)?;
     let branch = find_branch(&status);
@@ -297,7 +328,7 @@ fn load_worktree(
         .filter(|pr| pr.state == PrState::Open)
         .and_then(|pr| PrRef::parse(&pr.url).map(|open| (open, pr.head.as_str())));
     match open {
-        Some((open, head)) => load_named(git, gh, ctx, &review, &open, head),
+        Some((open, head)) => load_named(git, gh, ctx, &review, &open, head, selected),
         None => load_single(
             git,
             gh,
@@ -349,6 +380,7 @@ fn load_named(
     review: &WorktreeReview<'_>,
     pr: &PrRef,
     head: &str,
+    selected: Option<SelectedDiff>,
 ) -> Result<Value, Failure> {
     let worktree = review.worktree;
     let pushed = to_pushed(&review.branch);
@@ -375,6 +407,7 @@ fn load_named(
         both,
         pr_diff,
         threads,
+        selected,
     }))
 }
 
@@ -415,6 +448,10 @@ fn build_named_load(load: NamedLoad<'_>) -> Value {
             vec![pr, local, both]
         }
     };
+    let selected = load
+        .selected
+        .map(SelectedDiff::name)
+        .filter(|name| diffs.iter().any(|diff| diff["name"] == *name));
     json!({
         "version": NAMED_LOAD_VERSION,
         "title": load.branch,
@@ -427,6 +464,7 @@ fn build_named_load(load: NamedLoad<'_>) -> Value {
         },
         "link": build_link(load.pr),
         "diffs": diffs,
+        "selected": selected,
     })
 }
 
@@ -876,9 +914,9 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        NamedLoad, Submission, Target, WorktreeDiff, WorktreeReview, build_images, build_message,
-        build_named_load, find_from, find_pr_head, is_image, parse_diff, send_before_review,
-        split_comments, to_draft_threads,
+        NamedLoad, SelectedDiff, Submission, Target, WorktreeDiff, WorktreeReview, build_images,
+        build_message, build_named_load, find_from, find_pr_head, is_image, parse_diff,
+        send_before_review, split_comments, to_draft_threads,
     };
 
     fn rexomp_tab(slug: &str, worktree: &str) -> RexompTab {
@@ -1043,7 +1081,11 @@ mod tests {
         );
     }
 
-    fn load_with_local(local: &str, thread: &serde_json::Value) -> serde_json::Value {
+    fn load_with_local(
+        local: &str,
+        thread: &serde_json::Value,
+        selected: Option<SelectedDiff>,
+    ) -> serde_json::Value {
         let pr = PrRef {
             owner: "o".to_owned(),
             name: "r".to_owned(),
@@ -1065,14 +1107,16 @@ mod tests {
             }),
             pr_diff: PR.to_owned(),
             threads: vec![thread.clone()],
+            selected,
         })
     }
 
     #[test]
     fn an_open_pr_loads_pr_local_and_both_diffs() {
         let thread = json!({ "id": "T1", "path": "src/a.rs", "line": 21, "side": "RIGHT" });
-        let load = load_with_local(LOCAL, &thread);
+        let load = load_with_local(LOCAL, &thread, None);
         assert_eq!(load["version"], 2);
+        assert!(load["selected"].is_null());
         assert_eq!(
             load["mode"]["events"],
             json!(["COMMENT", "REQUEST_CHANGES"])
@@ -1101,7 +1145,7 @@ mod tests {
     #[test]
     fn an_open_pr_without_local_changes_loads_only_the_pr_diff() {
         let thread = json!({ "id": "T1", "path": "src/a.rs", "line": 21, "side": "RIGHT" });
-        let load = load_with_local("", &thread);
+        let load = load_with_local("", &thread, None);
         let names: Vec<&str> = load["diffs"]
             .as_array()
             .unwrap()
@@ -1109,6 +1153,15 @@ mod tests {
             .filter_map(|d| d["name"].as_str())
             .collect();
         assert_eq!(names, ["PR"]);
+    }
+
+    #[test]
+    fn the_selected_diff_is_sent_only_when_loaded() {
+        let thread = json!({ "id": "T1", "path": "src/a.rs", "line": 21, "side": "RIGHT" });
+        let load = load_with_local(LOCAL, &thread, Some(SelectedDiff::Both));
+        assert_eq!(load["selected"], "Both");
+        let load = load_with_local("", &thread, Some(SelectedDiff::Both));
+        assert!(load["selected"].is_null());
     }
 
     fn run_git(repo: &Path, args: &[&str]) -> String {

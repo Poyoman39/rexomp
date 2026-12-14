@@ -87,7 +87,12 @@ pub enum LifecycleCommand {
     /// Open dinoculus, the review app, on a rexompTab (slug or worktree path) or a GitHub PR URL;
     /// default: this rexompTab, else the one holding the current directory.
     /// Without dinoculus on PATH, opens the PR's files page in the browser or the worktree in the editor.
-    Review { target: Option<String> },
+    /// `--diff` picks the diff shown first when the worktree's branch has an open PR.
+    Review {
+        target: Option<String>,
+        #[arg(long)]
+        diff: Option<super::review::SelectedDiff>,
+    },
     /// Rename this rexompTab's tab (rexompTab pane only).
     Rename {
         #[arg(long = "type")]
@@ -196,7 +201,11 @@ pub enum LifecycleCommand {
     #[command(name = "_pr-refresh", hide = true)]
     PrRefresh,
     #[command(name = "_review-load", hide = true)]
-    ReviewLoad { target: String },
+    ReviewLoad {
+        target: String,
+        #[arg(long)]
+        diff: Option<super::review::SelectedDiff>,
+    },
     #[command(name = "_review-submit", hide = true)]
     ReviewSubmit { target: String },
 }
@@ -312,8 +321,8 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         LifecycleCommand::Tell { child, text } => {
             MessageCommand::tell(&ctx, &child, &text.join(" "), console).map(|()| ExitCode::SUCCESS)
         }
-        LifecycleCommand::Review { target } => {
-            super::review::open(&ctx, &session.config, target, console)
+        LifecycleCommand::Review { target, diff } => {
+            super::review::open(&ctx, &session.config, target, diff, console)
         }
         LifecycleCommand::Rename { kind, title } => {
             RenameCommand::run(&ctx, kind.as_deref(), title.as_deref(), console)
@@ -388,8 +397,8 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         ),
         LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),
-        LifecycleCommand::ReviewLoad { target } => {
-            super::review::load(&session.git, &session.gh, &ctx, &target, console)
+        LifecycleCommand::ReviewLoad { target, diff } => {
+            super::review::load(&session.git, &session.gh, &ctx, &target, diff, console)
         }
         LifecycleCommand::ReviewSubmit { target } => {
             super::review::submit(&session.git, &session.gh, &ctx, &target, console)
