@@ -131,6 +131,7 @@ pub(crate) fn apply_templates(
                     "Finish setting up the staged templates {names}: fill in their user values, then run check and apply."
                 ),
                 console,
+                &[("REXOMP_CLOSE_ON_APPLY", "1".to_owned())],
             )?;
             Ok(format!(
                 "{reason}: {names} left staged, the dashboard agent opened to finish them"

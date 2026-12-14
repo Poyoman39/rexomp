@@ -217,7 +217,7 @@ pub(super) fn apply(
     match apply_staged(session, ctx, files)? {
         Staged::Applied(message) => {
             console.out(&message);
-            if std::env::var_os("REXOMP_UPGRADE_TAB").is_some()
+            if std::env::var_os("REXOMP_CLOSE_ON_APPLY").is_some()
                 && get_upgrade_request(session).is_none()
                 && let Some(block) = &ctx.env.rex_block
             {
@@ -344,7 +344,7 @@ pub(super) fn edit(
         }
         _ => text,
     };
-    MasterCli::dashboard(ctx, model.as_deref(), &text, console)
+    MasterCli::dashboard(ctx, model.as_deref(), &text, console, &[])
 }
 
 pub(super) fn demo(
