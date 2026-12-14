@@ -242,8 +242,18 @@ impl Dashboard {
             ..self.get_look()
         };
         let icons = self.icon_texts(row, compact);
-        let room = usize::from(w)
-            .saturating_sub(icons.iter().map(|(glyph, _, _)| text::width(glyph)).sum());
+        let gap = u16::from(
+            icons
+                .first()
+                .is_some_and(|(_, _, icon)| icon.label.is_empty()),
+        );
+        let room = usize::from(w).saturating_sub(
+            usize::from(gap)
+                + icons
+                    .iter()
+                    .map(|(glyph, _, _)| text::width(glyph))
+                    .sum::<usize>(),
+        );
         let mut line = if !icons.is_empty() && line.width() > room {
             line.fit(room, false, Style::default())
         } else {
@@ -252,7 +262,7 @@ impl Dashboard {
         let text_end = x.saturating_add(u16::try_from(line.width()).unwrap_or(u16::MAX));
         let icon_areas: Vec<(Rect, &BuiltIcon)> = icons
             .iter()
-            .scan(text_end, |at, (glyph, _, icon)| {
+            .scan(text_end.saturating_add(gap), |at, (glyph, _, icon)| {
                 let width = u16::try_from(text::width(glyph)).unwrap_or(u16::MAX);
                 let area = if icon.label.is_empty() {
                     Rect::new(*at, y, button::ICON_WIDTH, 1)
@@ -263,6 +273,7 @@ impl Dashboard {
                 Some((area, *icon))
             })
             .collect();
+        line.push(" ".repeat(usize::from(gap)), Style::default());
         line.spans.extend(
             icons
                 .iter()
