@@ -93,11 +93,17 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "work_buttons",
         since: "1.0.0-rc.1",
-        revision: 2,
-        changes: &[(
-            2,
-            "Without an editor, the `e` button Set editor.command is shown again and opens the onboarding's settings step (`rexomp onboard --pane --step settings --zoom`) instead of being hidden",
-        )],
+        revision: 3,
+        changes: &[
+            (
+                2,
+                "Without an editor, the `e` button Set editor.command is shown again and opens the onboarding's settings step (`rexomp onboard --pane --step settings --zoom`) instead of being hidden",
+            ),
+            (
+                3,
+                "The `v` Review button runs `rexomp review {slug} --diff both`, opening dinoculus on the Both diff",
+            ),
+        ],
     },
     BuiltinPanel {
         id: "children",
