@@ -385,7 +385,7 @@ impl MasterCli {
                 false,
                 &request.text,
                 None,
-                &[("REXOMP_UPGRADE_TAB", "1".to_owned())],
+                &[("REXOMP_CLOSE_ON_APPLY", "1".to_owned())],
             )
             .map_err(|failure| eprintln!("rexomp: warning: {}", failure.message))
             .ok()
@@ -545,13 +545,14 @@ impl MasterCli {
         model: Option<&str>,
         text: &str,
         console: &mut dyn Console,
+        extra: &[(&str, String)],
     ) -> Result<ExitCode, Failure> {
         let label = if text.trim().is_empty() {
             "Dashboard agent".to_owned()
         } else {
             Self::label("Dashboard agent", text)
         };
-        Self::agent_tab(ctx, Role::Dashboard, &label, true, text, model, &[])?;
+        Self::agent_tab(ctx, Role::Dashboard, &label, true, text, model, extra)?;
         console.out(&format!("the dashboard agent opened in a new tab: {label}"));
         Ok(ExitCode::SUCCESS)
     }
