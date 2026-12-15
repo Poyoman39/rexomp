@@ -207,6 +207,12 @@ pub enum LifecycleCommand {
         #[arg(long)]
         diff: Option<super::review::SelectedDiff>,
     },
+    #[command(name = "_review-run", hide = true)]
+    ReviewRun {
+        target: String,
+        #[arg(long)]
+        diff: Option<super::review::SelectedDiff>,
+    },
     #[command(name = "_review-submit", hide = true)]
     ReviewSubmit { target: String },
 }
@@ -400,6 +406,9 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),
         LifecycleCommand::ReviewLoad { target, diff } => {
             super::review::load(&session.git, &session.gh, &ctx, &target, diff, console)
+        }
+        LifecycleCommand::ReviewRun { target, diff } => {
+            super::review::run(&ctx, &target, diff, console)
         }
         LifecycleCommand::ReviewSubmit { target } => {
             super::review::submit(&session.git, &session.gh, &ctx, &target, console)
