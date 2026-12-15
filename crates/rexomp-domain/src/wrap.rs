@@ -247,6 +247,7 @@ impl Wrap {
 #[cfg(test)]
 mod tests {
     use super::{Wrap, WrapResult, WrapStep};
+    use crate::checks::Checks;
     use crate::ports::{PortError, Pr, PrState};
 
     fn pr(state: PrState) -> Pr {
@@ -256,6 +257,10 @@ mod tests {
             url: String::new(),
             title: String::new(),
             head: String::new(),
+            is_draft: false,
+            review_decision: String::new(),
+            updated_at: String::new(),
+            checks: Checks::default(),
         }
     }
 

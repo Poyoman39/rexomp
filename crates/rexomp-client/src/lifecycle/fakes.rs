@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use rexomp_domain::checks::Checks;
 use rexomp_domain::layout::sim::Sim;
 use rexomp_domain::layout::{Dir, Layout, Place, RexView, SubagentLayout};
 use rexomp_domain::ops::{ClientInfo, ClientKind};
@@ -64,6 +65,10 @@ impl FakeGh {
             url: "https://example.invalid/9".to_owned(),
             title: "T".to_owned(),
             head: String::new(),
+            is_draft: false,
+            review_decision: String::new(),
+            updated_at: String::new(),
+            checks: Checks::default(),
         }))
     }
 
@@ -82,12 +87,16 @@ impl Gh for FakeGh {
         self.0.lock().unwrap().clone()
     }
 
-    fn prs_by_branch(&self, _: &Path) -> PortResult<BTreeMap<String, Pr>> {
-        self.0
-            .lock()
-            .unwrap()
-            .clone()
-            .map(|pr| pr.map(|pr| (pr.head.clone(), pr)).into_iter().collect())
+    fn prs_by_branch(&self, _: &Path, branches: &[&str]) -> PortResult<BTreeMap<String, Pr>> {
+        self.0.lock().unwrap().clone().map(|pr| {
+            pr.map(|pr| {
+                branches
+                    .iter()
+                    .map(|branch| ((*branch).to_owned(), pr.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+        })
     }
 }
 

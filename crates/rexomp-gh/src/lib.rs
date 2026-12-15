@@ -1,6 +1,7 @@
 //! gh port of rexomp (architecture §8.2): the domain's [`Gh`] over the gh CLI, 5 s deadline.
 
 use std::collections::BTreeMap;
+use std::iter::repeat_n;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,6 +69,10 @@ const REPLY_MUTATION: &str = "mutation($thread: ID!, $body: String!) { \
 addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) \
 { comment { id } } }";
 
+const PR_FIELDS: &str = "number state url title headRefOid isDraft reviewDecision updatedAt \
+commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) { \
+checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }";
+
 const FEEDBACKS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
 viewer { login } repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
 reviewThreads(first: 100) { nodes { isResolved isOutdated path line \
@@ -105,17 +110,31 @@ impl GhCli {
             .args(["--json", "number,state,url,title,headRefOid"]))
     }
 
-    fn prs_cmd(&self, repo: &Path) -> Cmd {
-        self.gh(repo).args([
-            "pr",
-            "list",
-            "--state",
-            "all",
-            "--limit",
-            "200",
-            "--json",
-            "number,state,url,title,headRefOid,headRefName",
-        ])
+    fn prs_cmd(&self, repo: &Path, branches: &[&str]) -> Cmd {
+        let variables: String = (0..branches.len())
+            .map(|index| format!(", $b{index}: String!"))
+            .collect();
+        let aliases: String = (0..branches.len())
+            .map(|index| {
+                format!(
+                    " b{index}: pullRequests(headRefName: $b{index}, first: 5, \
+                     orderBy: {{field: CREATED_AT, direction: DESC}}) {{ nodes {{ {PR_FIELDS} }} }}"
+                )
+            })
+            .collect();
+        let query = format!(
+            "query($owner: String!, $name: String!{variables}) {{ \
+             repository(owner: $owner, name: $name) {{{aliases} }} }}"
+        );
+        self.graphql(repo, &query)
+            .args(["-F", "owner={owner}", "-F", "name={repo}"])
+            .args(
+                branches
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, branch)| ["-f".to_owned(), format!("b{index}={branch}")]),
+            )
+            .args(["--jq", ".data.repository"])
     }
 
     fn pr_activity_cmd(&self, repo: &Path) -> Cmd {
@@ -204,14 +223,6 @@ impl GhCli {
             .gh(repo)
             .args(["pr", "view", url, "--json"])
             .arg("id,number,title,url,author,headRefName,baseRefName,headRefOid,baseRefOid");
-        self.json(&cmd)
-    }
-
-    pub fn pr_checks(&self, repo: &Path, branch: &str) -> PortResult<Value> {
-        let cmd = self
-            .gh(repo)
-            .args(["pr", "view", branch, "--json"])
-            .arg("number,url,state,isDraft,reviewDecision,statusCheckRollup,title");
         self.json(&cmd)
     }
 
@@ -353,28 +364,57 @@ impl Gh for GhCli {
         Ok(Self::preferred(prs))
     }
 
-    fn prs_by_branch(&self, repo: &Path) -> PortResult<BTreeMap<String, Pr>> {
-        let prs: Vec<HeadPr> = self.json(&self.prs_cmd(repo))?;
-        let grouped = prs.into_iter().fold(
-            BTreeMap::<String, Vec<Pr>>::new(),
-            |mut grouped, HeadPr { branch, pr }| {
-                grouped.entry(branch).or_default().push(pr);
-                grouped
-            },
-        );
-        Ok(grouped
-            .into_iter()
-            .filter_map(|(branch, prs)| Self::preferred(prs).map(|pr| (branch, pr)))
+    fn prs_by_branch(&self, repo: &Path, branches: &[&str]) -> PortResult<BTreeMap<String, Pr>> {
+        if branches.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let found: BTreeMap<String, Value> = self.json(&self.prs_cmd(repo, branches))?;
+        Ok(branches
+            .iter()
+            .enumerate()
+            .filter_map(|(index, branch)| {
+                let prs = found.get(&format!("b{index}"))?["nodes"]
+                    .as_array()?
+                    .iter()
+                    .map(to_pr)
+                    .collect::<Option<Vec<_>>>()?;
+                Self::preferred(prs).map(|pr| ((*branch).to_owned(), pr))
+            })
             .collect())
     }
 }
 
-#[derive(serde::Deserialize)]
-struct HeadPr {
-    #[serde(rename = "headRefName")]
-    branch: String,
-    #[serde(flatten)]
-    pr: Pr,
+fn to_pr(node: &Value) -> Option<Pr> {
+    Some(Pr {
+        number: node["number"].as_u64()?,
+        state: serde_json::from_value(node["state"].clone()).ok()?,
+        url: text(&node["url"]),
+        title: text(&node["title"]),
+        head: text(&node["headRefOid"]),
+        is_draft: node["isDraft"].as_bool().unwrap_or_default(),
+        review_decision: text(&node["reviewDecision"]),
+        updated_at: text(&node["updatedAt"]),
+        checks: to_rollup_checks(
+            &node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"],
+        ),
+    })
+}
+
+fn to_rollup_checks(contexts: &Value) -> Checks {
+    Checks::tally(
+        ["checkRunCountsByState", "statusContextCountsByState"]
+            .iter()
+            .flat_map(|key| contexts[key].as_array().into_iter().flatten())
+            .flat_map(|count| {
+                repeat_n(
+                    count["state"].as_str().unwrap_or_default(),
+                    count["count"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or_default(),
+                )
+            }),
+    )
 }
 
 fn encode_path(path: &str) -> String {
@@ -392,7 +432,7 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-pub fn to_checks(pr: &Value) -> Checks {
+fn to_checks(pr: &Value) -> Checks {
     Checks::tally(
         pr["statusCheckRollup"]
             .as_array()
@@ -586,6 +626,44 @@ mod tests {
         )
         .unwrap();
         assert_eq!(merged.number, 4);
+    }
+
+    #[test]
+    fn batches_branches_in_one_query_and_keeps_the_preferred_pr_with_its_checks() {
+        let (cli, runner) = scripted(|_| {
+            Ok(stdout(
+                r#"{"b0":{"nodes":[]},"b1":{"nodes":[
+                    {"number":5,"state":"CLOSED","reviewDecision":null,"commits":{"nodes":[]}},
+                    {"number":4,"state":"OPEN","isDraft":true,"reviewDecision":"APPROVED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{
+                        "checkRunCountsByState":[{"state":"SUCCESS","count":2},{"state":"FAILURE","count":1},{"state":"QUEUED","count":0}],
+                        "statusContextCountsByState":[{"state":"PENDING","count":1}]}}}}]}}]}}"#,
+            ))
+        });
+        let prs = cli
+            .prs_by_branch(Path::new("/repo"), &["feat/none", "feat/x"])
+            .unwrap();
+        let pr = &prs["feat/x"];
+        assert_eq!(prs.len(), 1);
+        assert_eq!(
+            (pr.number, pr.is_draft, pr.review_decision.as_str()),
+            (4, true, "APPROVED")
+        );
+        assert_eq!(
+            (pr.checks.passed, pr.checks.failed, pr.checks.total),
+            (2, 1, 4)
+        );
+        let seen = runner.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(
+            seen[0].contains("-f b0=feat/none -f b1=feat/x"),
+            "{}",
+            seen[0]
+        );
+        assert!(
+            cli.prs_by_branch(Path::new("/repo"), &[])
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

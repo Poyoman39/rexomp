@@ -92,6 +92,7 @@ pub(super) struct DashHost {
     lists: std::sync::Mutex<HashMap<String, DataList>>,
     pub(super) system: Option<Mutex<sysinfo::System>>,
     pub(super) window_label: Mutex<Option<String>>,
+    pub(super) pr_feedbacks: Mutex<Option<(u64, String, Value)>>,
 }
 
 /// The shell's refetch, set once it watches.
@@ -177,6 +178,7 @@ impl DashHost {
             refetch: Arc::default(),
             lists: std::sync::Mutex::new(HashMap::new()),
             window_label: Mutex::new(None),
+            pr_feedbacks: Mutex::new(None),
             system: sysinfo::System::new_with_specifics(
                 sysinfo::RefreshKind::nothing()
                     .with_cpu(sysinfo::CpuRefreshKind::nothing().with_usage()),
@@ -251,7 +253,7 @@ impl DashHost {
     }
 
     /// Built-in sources derived from the state, fetched again on `state.changed`.
-    const STATE_SOURCES: [&str; 12] = [
+    const STATE_SOURCES: [&str; 13] = [
         "builtin:rexomp_tabs.active",
         "builtin:rexomp_tabs.worktrees",
         "builtin:rexomp_tabs.done_week",
@@ -260,6 +262,7 @@ impl DashHost {
         "builtin:rexomp_tab.task",
         "builtin:rexomp_tab.tasks",
         "builtin:rexomp_tab.children",
+        "builtin:rexomp_tab.pr",
         "builtin:memory.index",
         "builtin:memory.open_questions",
         "builtin:memory.recent",
