@@ -537,5 +537,6 @@ export default function rexomp(pi: Api) {
 	});
 	pi.on("tool_result", (event, ctx) => {
 		if (ctx.agent?.kind === "main" && event.toolName === "todo" && event.details) report({ todo: event.details });
+		if (event.toolName === "bash" && String(event.input?.command ?? "").includes("gh pr create")) detached(["_pr-refresh"]);
 	});
 }

@@ -1454,6 +1454,7 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 | `tool_execution_start` / `_end` | main | `agent.report{activity: input.i ?? intent ?? name}` (Spec §7.2 activity rules) |
 | `tool_approval_requested` / `_resolved` | main | `agent.report{state: waiting}` |
 | `tool_result`, `toolName == "todo"` | main | `agent.report{todo: phases}`, for the Work pane. This replaces jsonl scraping (Study §4) **[verified: the `tool_result` handler in `omp-extension/rexomp.ts` sends `event.details` as `todo`]** |
+| `tool_result`, `toolName == "bash"` with `input.command` containing `gh pr create` | any agent | detached `rexomp _pr-refresh`, so a new PR's badge shows in seconds rather than on the next minute's refresh |
 | `agent_start` | `ctx.agent.kind == "sub"`, name ≠ `advisor` | detached `rexomp pane open --kind agent --label "Subagent: " + sentenceCase(agent.id) --key <sessionId> -- <bin> view <file> --done-key <sessionId>` |
 | `agent_end`, `session_shutdown` | sub, viewed | detached `rexomp pane done <sessionId>` |
 | `tool_call` | `bash` with non-empty `input.name` and no existing `'<bin>' term ` | Rewrite to `env <FORWARD K='v'…> '<bin>' term --label '<name>' -- '<cmd>'`, escaping single quotes as `'\''` (Spec §5.2). FORWARD = `PATH` + the `REXOMP_*` variables + `REX_BLOCK`. |
@@ -1982,7 +1983,7 @@ Kept from rexomp (Study §5). It is the `views.rexomp_tab` part of the same defi
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
 - Every part is a built-in source (`rexomp_tab.task`, `rexomp_tab.upstream`, `agent.todo`, `git.commits`, `git.status`, `rexomp_tab.tasks`, `rexomp_tab.pr`, `rexomp_tab.screenshots`, `rexomp_tab.children`) and a panel of the default definition; the `Work` panel is the generic `sections` widget.
 - Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it gets an equal share of the height (§13.2).
-- **Refresh**: git sources every 10 s, the todo every 2 s, the PR every 60 s, and the state sources also on `state.changed` (§18.4); transcripts are read incrementally.
+- **Refresh**: git sources every 10 s, the todo every 2 s, the PR every 60 s and also on `state.changed`, like the state sources (§18.4); transcripts are read incrementally.
   - `git.status` and `rexomp_tab.upstream` share one `git status --porcelain=v2 --branch` per worktree (deadline `timeouts.review_status_ms`), run again when the worktree's index or HEAD changes, else at most every 60 s; a failed status is not run again for 60 s, doubling up to 5 min until one succeeds, and the last good data stays on screen marked stale.
   - The Work pane watches its worktree and git dirs: changes to HEAD, the index, refs or a file `git check-ignore` does not ignore refresh both sources after 2 s of quiet, at most every 10 s, with a safety refresh every 5 min instead of every 10 s; without a watch they refresh every 10 s.
   - `git.commits` runs one `rev-parse HEAD <base>` per refresh, and runs `log`, `diff --shortstat` and `rev-list` only when HEAD or the base moved.
@@ -2182,7 +2183,7 @@ shape = "records"                             # records | meters | text | lines 
 - **Execution**: in the core scheduler, at most 4 concurrent, with `timeout` and `every`. Without the core, each dashboard runs its visible sources itself in background tasks with the same limits (P1).
 - **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; every other built-in 10 s, including `git.status`, `git.commits`, `rexomp_tab.upstream`, `rexomp_tabs.worktrees` and `system.stats`.
   - The worktree diff stats of `rexomp_tabs.worktrees` are recomputed when HEAD or the base moves, or after 60 s, so uncommitted edits can take up to 60 s to show.
-  - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `rexomp_tab.children`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback.
+  - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `rexomp_tab.children`, `rexomp_tab.pr`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback. `rexomp_tab.pr` is in the list because a tab getting a new PR changes the state.
   - A refetch for a source the view does not show is ignored; the source is fetched when it appears. A burst leads to at most one more fetch after the running one.
   - The state sources share one state-only overlay read (§12.5), kept 1 s and reused while the state files are unchanged. The core's agent status is kept 1 s and shared too.
 

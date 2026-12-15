@@ -253,7 +253,7 @@ impl DashHost {
     }
 
     /// Built-in sources derived from the state, fetched again on `state.changed`.
-    const STATE_SOURCES: [&str; 12] = [
+    const STATE_SOURCES: [&str; 13] = [
         "builtin:rexomp_tabs.active",
         "builtin:rexomp_tabs.worktrees",
         "builtin:rexomp_tabs.done_week",
@@ -262,6 +262,7 @@ impl DashHost {
         "builtin:rexomp_tab.task",
         "builtin:rexomp_tab.tasks",
         "builtin:rexomp_tab.children",
+        "builtin:rexomp_tab.pr",
         "builtin:memory.index",
         "builtin:memory.open_questions",
         "builtin:memory.recent",
