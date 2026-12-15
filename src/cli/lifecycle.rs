@@ -79,7 +79,8 @@ pub enum LifecycleCommand {
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
     },
-    /// From a parent rexompTab: send a message to one of its children's inbox.
+    /// From a parent rexompTab: send a message to one of its children's inbox; from the master, to
+    /// any active rexompTab's.
     Tell {
         child: String,
         #[arg(required = true, num_args = 1..)]

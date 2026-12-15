@@ -165,6 +165,9 @@ describe("pings and index", () => {
 		expect(pingText({ id: "01T", kind: "tell", from: "parent:w1", text: "stop" }, "/m", true)).toBe(
 			"REXOMP-PING 01T tell from your parent tab w1: stop",
 		);
+		expect(pingText({ id: "01M", kind: "tell", from: "master", text: "merge" }, "/m", true)).toBe(
+			"REXOMP-PING 01M tell from the master: merge",
+		);
 		expect(pingText(report, "/m")).toBe("REXOMP-PING 01R report: PR merged");
 	});
 	test("in the masters' inbox, an ask agent's report names the ask and its request file", () => {
