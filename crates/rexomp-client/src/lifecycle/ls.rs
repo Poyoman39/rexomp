@@ -228,6 +228,9 @@ mod tests {
         let (read, age) = PrCache::read(&dir);
         assert_eq!(read, prs);
         assert!(age.is_some());
-        assert_eq!(read["feat/x"].as_ref().map(Pr::label).as_deref(), Some("#12 OPEN"));
+        assert_eq!(
+            read["feat/x"].as_ref().map(Pr::label).as_deref(),
+            Some("#12 OPEN")
+        );
     }
 }

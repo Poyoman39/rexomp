@@ -334,9 +334,7 @@ pub(super) fn edit(
     };
     // From a rexompTab's Rex tab, "the pane" is that rexompTab's Work pane.
     let text = match std::env::var("REXOMP_SLUG") {
-        Ok(slug)
-            if std::env::var("REXOMP_ROLE").ok().as_deref() == Some("rexomp_tab") =>
-        {
+        Ok(slug) if std::env::var("REXOMP_ROLE").ok().as_deref() == Some("rexomp_tab") => {
             format!(
                 "{text}\n\n(Asked from the Rex tab of rexompTab {slug}: unless the request names the dashboard, it is about the Work pane, `[views.rexomp_tab]`; `rexomp dashboard render --staging --view rexomp_tab --slug {slug} --width 80 --height 30` shows it.)"
             )

@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rexomp_domain::ids::OpId;
-use rexomp_exec::{Cmd, Runner, System};
 use rexomp_exec::atomic::Atomic;
+use rexomp_exec::{Cmd, Runner, System};
 
 use super::{Ctx, Failure};
 

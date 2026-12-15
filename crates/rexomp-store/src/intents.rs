@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::error::Category;
 
-use rexomp_exec::atomic::Atomic;
 use crate::clock::Millis;
 use crate::error::{At, Result};
 use crate::paths::StateDir;
+use rexomp_exec::atomic::Atomic;
 
 /// This process's last id, so ids are monotonic per client.
 static LAST_ID: Mutex<Option<OpId>> = Mutex::new(None);

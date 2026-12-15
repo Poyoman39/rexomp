@@ -441,7 +441,7 @@ enum Attempt {
 
 /// Advisory `flock` serializing one session's layout effects when no core does it (§13.5).
 /// It covers Rex calls only, never state, and gives up after 1 s: equalize is idempotent.
-pub struct LayoutLock(Option<File>);
+pub struct LayoutLock(#[allow(dead_code)] Option<File>);
 
 impl LayoutLock {
     const WAIT: Duration = Duration::from_secs(1);

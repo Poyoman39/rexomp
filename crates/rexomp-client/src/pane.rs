@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use rexomp_domain::layout::Layout;
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, PaneState};
-use rexomp_exec::{Detached, Foreground};
 use rexomp_exec::atomic::Atomic;
+use rexomp_exec::{Detached, Foreground};
 use rexomp_store::paths::{STATE_ENV, StateDir};
 use serde::{Deserialize, Serialize};
 

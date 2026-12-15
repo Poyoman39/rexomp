@@ -3,9 +3,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
-use rexomp_client::lifecycle::{Ctx, Failure};
 use rexomp_client::lifecycle::message::MessageCommand;
-use rexomp_config::{Config, Loader, Sources, Timeouts};
+use rexomp_client::lifecycle::{Ctx, Failure};
+use rexomp_config::Config;
 use rexomp_core::session::Session;
 use rexomp_domain::inbox::MessageKind;
 use rexomp_domain::ops::{ClientInfo, ClientKind};
@@ -13,7 +13,7 @@ use rexomp_domain::ports::Rex;
 use rexomp_exec::{Cmd, Runner, System};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::InboxTarget;
-use rexomp_store::paths::{Project, StateDir};
+use rexomp_store::paths::StateDir;
 use rexomp_tui::button::Look;
 use rexomp_tui::theme::Theme;
 
@@ -43,23 +43,6 @@ impl Shared {
     pub fn fail(error: impl Display) -> ExitCode {
         eprintln!("rexomp: {error}");
         ExitCode::FAILURE
-    }
-
-    /// §12.1 deadlines from the config of the project here, or the defaults.
-    pub fn timeouts() -> Timeouts {
-        let project = std::env::current_dir()
-            .ok()
-            .and_then(|cwd| Project::discover(&cwd))
-            .map(|project| rexomp_config::Project {
-                root: project.root,
-                name: project.name,
-            });
-        let deadline = Duration::from_millis(500);
-        match Sources::from_process(project) {
-            Some(sources) => Loader::default().load(&sources, deadline).config.timeouts(),
-            // No home directory, so no config files: the §12.1 values.
-            None => Config::defaults().timeouts(),
-        }
     }
 
     pub fn look(config: &Config) -> (Look, Option<String>) {

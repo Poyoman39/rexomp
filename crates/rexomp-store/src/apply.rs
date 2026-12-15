@@ -16,7 +16,6 @@ use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{Effect, Op, Reducer};
 use rexomp_domain::state::{Doc, RexompTab, RexompTabStatus, State};
 
-use rexomp_exec::atomic::Atomic;
 use crate::clock::Millis;
 use crate::error::{At, Result};
 use crate::files::{DOCS, StateFiles};
@@ -25,6 +24,7 @@ use crate::journal::{AppliedIndex, Entry, Journal};
 use crate::memory::{MemoryFiles, Stale};
 use crate::migrate::Migrate;
 use crate::paths::StateDir;
+use rexomp_exec::atomic::Atomic;
 
 const ROTATE_AT: u64 = 1024 * 1024;
 const STALE_TMP: Duration = Duration::from_secs(3600);

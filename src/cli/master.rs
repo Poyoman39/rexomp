@@ -22,10 +22,10 @@ use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
 use rexomp_domain::state::{Master, RexompTabStatus, State};
 use rexomp_exec::System;
+use rexomp_exec::atomic::Atomic;
 use rexomp_memory::Kit;
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
-use rexomp_exec::atomic::Atomic;
 use rexomp_store::clock::Millis;
 use rexomp_store::triggers::TriggerRecord;
 

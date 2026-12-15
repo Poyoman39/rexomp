@@ -159,8 +159,7 @@ fn github_gets_pr_and_mapped_both_comments_and_skips_the_rest() {
         ],
     }))
     .unwrap();
-    let github =
-        to_github_comments(&submission.comments, &parse_diff(BOTH), &parse_diff(LOCAL));
+    let github = to_github_comments(&submission.comments, &parse_diff(BOTH), &parse_diff(LOCAL));
     let github: Vec<(&str, u64, &str)> = github
         .iter()
         .map(|c| (c.body.as_str(), c.line, c.side.as_str()))

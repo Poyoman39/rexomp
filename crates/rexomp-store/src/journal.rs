@@ -9,8 +9,8 @@ use rexomp_domain::ids::OpId;
 use rexomp_domain::ops::Intent;
 use serde::{Deserialize, Serialize};
 
-use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result};
+use rexomp_exec::atomic::Atomic;
 
 /// One line of the journal: `{seq, changed, id, at, client, op}`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
