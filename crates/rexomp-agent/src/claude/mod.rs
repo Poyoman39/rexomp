@@ -100,6 +100,7 @@ impl Agent for Claude {
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
             models_help: " Claude Code's models for rexomp live in rexomp's config, never in Claude Code's own settings (`~/.claude` is refused): `agents.claude.models.<role>` takes a model alias or id and `agents.claude.effort.<role>` one of low, medium, high, xhigh, max, for the roles master, rexomp_tab, ask, setup, dashboard and trigger; unset, Claude Code's default applies. Ask before touching anything outside rexomp's config dir.",
+            commands: Cow::Borrowed(""),
         }
     }
 
@@ -148,6 +149,7 @@ mod tests {
             model: Some("opus"),
             effort: Some("high"),
             start,
+            command: &[],
         })
     }
 

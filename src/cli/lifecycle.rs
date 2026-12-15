@@ -662,6 +662,7 @@ mod tests {
             model: None,
             effort: None,
             start,
+            command: &[],
         })
         .split_off(5)
     }

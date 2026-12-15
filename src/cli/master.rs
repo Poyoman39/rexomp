@@ -199,6 +199,13 @@ impl Launch {
         extra: &str,
         start: Start<'_>,
     ) -> Result<Vec<String>, Failure> {
+        let command = session.config.command_argv();
+        if kind == AgentKind::Command && command.is_empty() {
+            return Err(Failure::new(
+                1,
+                "agent.kind is command but agents.command.argv is empty: set it to the agent's command, for example [\"gemini\"]",
+            ));
+        }
         let agent = kind.agent();
         let package = Self::package(session, agent)?;
         let prompt = Self::prompt(session, ctx, agent, &package, role, slug, extra)?;
@@ -234,6 +241,7 @@ impl Launch {
             model: chosen.model.as_deref(),
             effort: chosen.effort.as_deref(),
             start,
+            command: &command,
         }))
     }
 

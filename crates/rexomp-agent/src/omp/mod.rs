@@ -97,6 +97,7 @@ impl Agent for Omp {
             wrap_doc: Cow::Borrowed("skill://rx-cli/wrap.md"),
             peer_messaging: " Never reach the master through omp peer messaging (`agent://<pid>`).",
             models_help: "",
+            commands: Cow::Borrowed(""),
         }
     }
 

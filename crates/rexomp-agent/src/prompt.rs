@@ -64,6 +64,7 @@ pub struct AgentWords {
     pub wrap_doc: Cow<'static, str>,
     pub peer_messaging: &'static str,
     pub models_help: &'static str,
+    pub commands: Cow<'static, str>,
 }
 
 pub struct Prompt;
@@ -81,6 +82,12 @@ impl Prompt {
         let base = fs::read_to_string(dir.join(format!("{}.md", role.name())))
             .unwrap_or_else(|_| template.to_owned());
         let mut text = Self::fill(&base, vars, words);
+        if !words.commands.is_empty() {
+            text.push_str(&format!(
+                "\n\nThis agent has no slash commands. Wherever these instructions or {} name `/rx-<name> [arguments]`, read `{}/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.",
+                vars.user_name, words.commands
+            ));
+        }
         if let Ok(extra) = fs::read_to_string(dir.join(format!("{}.append.md", role.name()))) {
             text.push('\n');
             text.push_str(&Self::fill(&extra, vars, words));
@@ -145,6 +152,7 @@ mod tests {
     use super::{Prompt, PromptVars, Role};
     use crate::Agent;
     use crate::claude::Claude;
+    use crate::command::Command;
     use crate::omp::Omp;
 
     const VARS: PromptVars<'static> = PromptVars {
@@ -335,5 +343,40 @@ mod tests {
             tmp.path(),
         );
         assert!(setup.contains("`agents.claude.models.<role>`"));
+    }
+
+    #[test]
+    fn command_prompts_point_to_the_command_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let words = Command.words(Path::new("/pkg"));
+        ROLES.into_iter().for_each(|role| {
+            let text = Prompt::render(role, Command.prompt(role), &VARS, &words, tmp.path());
+            assert!(!text.contains("{{"), "{role:?}");
+            assert!(
+                text.contains("name `/rx-<name> [arguments]`, read `/pkg/rx-commands/rx-<name>.md` and follow it"),
+                "{role:?}"
+            );
+            ["agent://", "skill://", "~/.omp", "omp session", "`ask`", "AskUserQuestion"]
+                .into_iter()
+                .for_each(|other| assert!(!text.contains(other), "{role:?}: {other}"));
+        });
+        let tab = Prompt::render(
+            Role::RexompTab,
+            Command.prompt(Role::RexompTab),
+            &VARS,
+            &words,
+            tmp.path(),
+        );
+        assert!(tab.contains("Wrapping follows `/pkg/skills/rx-cli/wrap.md`"));
+        assert!(tab.contains("approves it in chat; never spawn"));
+        assert!(tab.contains(", questions, progress notes, final reports"));
+        let master = Prompt::render(
+            Role::Master,
+            Command.prompt(Role::Master),
+            &VARS,
+            &words,
+            tmp.path(),
+        );
+        assert!(master.contains("one yes/no question in chat"));
     }
 }

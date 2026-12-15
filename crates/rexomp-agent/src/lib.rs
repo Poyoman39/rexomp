@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod claude;
+pub mod command;
 pub mod omp;
 pub mod prompt;
 
@@ -15,6 +16,7 @@ use rexomp_exec::Runner;
 use serde_json::Value;
 
 use claude::Claude;
+use command::Command;
 use omp::Omp;
 use omp::roles::RolesCache;
 use prompt::{AgentWords, Role};
@@ -23,15 +25,17 @@ use prompt::{AgentWords, Role};
 pub enum AgentKind {
     Omp,
     Claude,
+    Command,
 }
 
 impl AgentKind {
-    const ALL: [AgentKind; 2] = [AgentKind::Omp, AgentKind::Claude];
+    const ALL: [AgentKind; 3] = [AgentKind::Omp, AgentKind::Claude, AgentKind::Command];
 
     pub fn name(self) -> &'static str {
         match self {
             AgentKind::Omp => "omp",
             AgentKind::Claude => "claude",
+            AgentKind::Command => "command",
         }
     }
 
@@ -43,6 +47,7 @@ impl AgentKind {
         match self {
             AgentKind::Omp => &Omp,
             AgentKind::Claude => &Claude,
+            AgentKind::Command => &Command,
         }
     }
 
@@ -84,6 +89,7 @@ pub struct Launch<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub start: Start<'a>,
+    pub command: &'a [String],
 }
 
 pub struct ModelSettings<'a> {

@@ -11,6 +11,7 @@ pub mod onboard;
 pub mod panes;
 pub mod plugin;
 pub mod project;
+pub mod proxy;
 mod review;
 mod review_hunks;
 mod shared;

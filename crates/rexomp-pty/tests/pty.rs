@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rexomp_pty::{Ending, Outcome, Pty, Spec};
+use rexomp_pty::{Activity, Ending, Outcome, Pty, Spec};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 
@@ -23,7 +23,31 @@ fn spec<'a>(argv: &'a [String], dir: &'a Path, log: &'a Path) -> Spec<'a> {
         owner: None,
         watch: None,
         interactive: false,
+        inject: None,
+        activity: None,
     }
+}
+
+#[test]
+fn injected_bytes_reach_the_child_and_its_output_is_observed() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let argv = sh("read line; echo \"got $line\"");
+    let (inject, injected) = mpsc::channel();
+    let (activity, observed) = mpsc::channel();
+    inject.send(b"hello\r".to_vec()).unwrap();
+    let mut spec = spec(&argv, dir.path(), &log);
+    spec.inject = Some(injected);
+    spec.activity = Some(activity);
+    assert_eq!(Pty::run(spec, |_| {}).unwrap().code, 0);
+    let output: Vec<u8> = observed
+        .try_iter()
+        .flat_map(|event| match event {
+            Activity::Output(bytes) => bytes,
+            Activity::Key => Vec::new(),
+        })
+        .collect();
+    assert!(String::from_utf8_lossy(&output).contains("got hello"));
 }
 
 fn sh(script: &str) -> Vec<String> {
@@ -36,7 +60,7 @@ fn the_child_gets_a_tty_and_default_sigint() {
     let log = dir.path().join("log");
     let argv = sh("[ -t 0 ] && [ -t 1 ] && echo tty; kill -INT $$");
     let mut pid = 0;
-    let outcome = Pty::run(&spec(&argv, dir.path(), &log), |child| pid = child).unwrap();
+    let outcome = Pty::run(spec(&argv, dir.path(), &log), |child| pid = child).unwrap();
     assert!(pid > 0);
     assert_eq!(
         outcome,
@@ -58,7 +82,7 @@ fn an_owner_already_gone_hangs_the_child_up_with_129() {
     let argv = sh("exec sleep 30");
     let mut spec = spec(&argv, dir.path(), &log);
     spec.owner = Some(owner);
-    let outcome = Pty::run(&spec, |_| {}).unwrap();
+    let outcome = Pty::run(spec, |_| {}).unwrap();
     assert_eq!(
         outcome,
         Outcome {
@@ -86,7 +110,7 @@ fn pane_host_for_the_resize_test() {
     let argv = sh("trap 'stty size; kill $!; exit 0' WINCH; echo ready; sleep 10 & wait $!");
     let mut spec = spec(&argv, dir.path(), &log);
     spec.interactive = true;
-    assert_eq!(Pty::run(&spec, |_| {}).unwrap().code, 0);
+    assert_eq!(Pty::run(spec, |_| {}).unwrap().code, 0);
 }
 
 #[test]
