@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, RexompTab, RexompTabStatus};
+use rexomp_exec::atomic::Atomic;
 use rexomp_exec::{Cmd, Process, Runner, System};
 use rexomp_plugin::api::InitCommand;
 use rexomp_pty::{Ending, Pty, Spec};
-use rexomp_exec::atomic::Atomic;
 use serde::{Deserialize, Serialize};
 
 use super::{Console, Ctx, Failure, rexomp_tab_json};

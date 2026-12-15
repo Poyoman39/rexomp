@@ -137,7 +137,11 @@ fn an_init_trial_runs_in_a_throwaway_worktree_that_is_removed_after() {
         "-m",
         "init",
     ]);
-    let init = Versioned::new(tmp.path().join("scripts").join(ScriptName::Init.file_name()));
+    let init = Versioned::new(
+        tmp.path()
+            .join("scripts")
+            .join(ScriptName::Init.file_name()),
+    );
     init
         .write("#!/bin/sh\necho \"in $REXOMP_WORKTREE_PATH from $REXOMP_ROOT_PATH\"\necho oops >&2\nexit 3\n", true)
         .unwrap();

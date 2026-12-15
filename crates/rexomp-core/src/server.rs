@@ -237,18 +237,16 @@ impl Server {
         let reply = |result: Value| id.map(|id| Message::reply(id, result));
         let invalid = || id.map(|id| Message::failure(id, INVALID_PARAMS, "invalid params"));
         match method {
-            method::HELLO => {
-                reply(json!(HelloResult {
-                    protocol: Version::CURRENT,
-                    core_version: env!("CARGO_PKG_VERSION").to_owned(),
-                    project: self
-                        .dir
-                        .path()
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                }))
-            }
+            method::HELLO => reply(json!(HelloResult {
+                protocol: Version::CURRENT,
+                core_version: env!("CARGO_PKG_VERSION").to_owned(),
+                project: self
+                    .dir
+                    .path()
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            })),
             method::INTENTS_KICK => {
                 let _ = self.events.send(Event::Kick);
                 reply(Value::Null)

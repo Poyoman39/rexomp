@@ -62,12 +62,11 @@ impl DashHost {
     }
 
     fn get_pr_feedbacks(&self, cwd: &Path, pr: &Pr) -> Result<Value, String> {
-        self.pr_feedbacks
-            .get(pr.number, pr.updated_at.clone(), || {
-                self.gh
-                    .pr_feedbacks(cwd, pr.number)
-                    .map_err(|e| e.to_string())
-            })
+        self.pr_feedbacks.get(pr.number, pr.updated_at.clone(), || {
+            self.gh
+                .pr_feedbacks(cwd, pr.number)
+                .map_err(|e| e.to_string())
+        })
     }
 
     fn get_pr_emoji(pr: &Pr) -> Option<&'static str> {

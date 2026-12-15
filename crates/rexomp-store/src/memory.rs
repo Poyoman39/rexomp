@@ -14,11 +14,11 @@ use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::memory::{MemoryConflict, MemoryKit};
 use rexomp_domain::state::State;
 
-use rexomp_exec::atomic::Atomic;
 use crate::clock::Millis;
 use crate::error::{At, Result};
 use crate::inbox::Inbox;
 use crate::paths::StateDir;
+use rexomp_exec::atomic::Atomic;
 
 const HISTORY: &str = ".history";
 const CONFLICTS: &str = ".conflicts";

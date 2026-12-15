@@ -11,9 +11,9 @@ use std::time::SystemTime;
 use rexomp_domain::inbox::InboxMessage;
 use rexomp_domain::naming::Naming;
 
-use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result, StoreError};
 use crate::paths::StateDir;
+use rexomp_exec::atomic::Atomic;
 
 /// Recovery searches this much of a transcript's end first: a ping lands near where it died.
 const TRANSCRIPT_TAIL: u64 = 4 * 1024 * 1024;

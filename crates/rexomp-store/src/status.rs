@@ -7,11 +7,11 @@ use std::path::Path;
 use rexomp_domain::ids::OpId;
 use serde::{Deserialize, Serialize};
 
-use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result};
 use crate::intents::{Intents, RejectedIntent};
 use crate::journal::{Entry, Journal};
 use crate::paths::StateDir;
+use rexomp_exec::atomic::Atomic;
 
 pub struct StatusReport {
     /// Pid the core leader wrote into `core.lock`; it may be dead.

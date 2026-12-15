@@ -274,7 +274,10 @@ impl DashHost {
             .into_iter()
             .filter_map(|(branch, pr)| Some((branch, pr?)))
             .collect();
-        let open = prs.iter().filter(|(_, pr)| pr.state == PrState::Open).count();
+        let open = prs
+            .iter()
+            .filter(|(_, pr)| pr.state == PrState::Open)
+            .count();
         let items = prs
             .iter()
             .map(|(branch, pr)| json!({"branch": branch, "pr": pr.label()}))

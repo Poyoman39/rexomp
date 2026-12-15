@@ -11,7 +11,6 @@ use tempfile::TempDir;
 use super::{Applier, Drained};
 use rexomp_memory::Kit;
 
-use rexomp_exec::atomic::Atomic;
 use crate::clock::FixedClock;
 use crate::files::StateFiles;
 use crate::intents::Intents;
@@ -19,6 +18,7 @@ use crate::journal::Journal;
 use crate::overlay::Overlay;
 use crate::paths::StateDir;
 use crate::status::CoreStatus;
+use rexomp_exec::atomic::Atomic;
 
 const CLOCK: FixedClock = FixedClock(1_000_000);
 

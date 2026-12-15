@@ -8,11 +8,11 @@ use std::path::Path;
 use rexomp_domain::state::{Doc, State};
 use serde_json::{Map, Value};
 
-use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result, StoreError};
 use crate::memory::MemoryFiles;
 use crate::migrate::{Migrate, Step};
 use crate::paths::StateDir;
+use rexomp_exec::atomic::Atomic;
 
 pub const DOCS: usize = Doc::ALL.len();
 

@@ -13,7 +13,6 @@ use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_exec::{Cmd, Process, Runner};
 use rexomp_plugin::builtin::zed::Zed;
 use serde::Serialize;
-use serde_json::Value;
 
 /// The omp model roles rexomp uses.
 pub const MODEL_ROLES: [&str; 6] = [
