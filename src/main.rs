@@ -33,6 +33,8 @@ enum Command {
     Lifecycle(cli::lifecycle::LifecycleCommand),
     #[command(flatten)]
     Panes(cli::panes::PaneCommand),
+    #[command(flatten)]
+    Bridge(cli::agent_bridge::BridgeCommand),
     /// Update rexomp to the newest release of its channel now; a launch does it in the background
     Update(cli::update::Args),
     #[command(
@@ -69,6 +71,7 @@ fn main() -> ExitCode {
         Command::Trust => cli::trust::run(),
         Command::Lifecycle(command) => cli::lifecycle::run(command),
         Command::Panes(command) => cli::panes::run(command),
+        Command::Bridge(command) => cli::agent_bridge::AgentBridge::run(command),
         Command::Update(args) => cli::update::UpdateCli::run(args),
         Command::Restart(args) => cli::update::UpdateCli::restart(args),
         Command::WhatsNew { pane } => cli::update::UpdateCli::whats_new(pane),

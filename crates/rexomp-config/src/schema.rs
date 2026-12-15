@@ -55,6 +55,8 @@ pub const COLOR_THEMES: [&str; 10] = [
 
 pub const PANEL_COLORS: [&str; 2] = ["single", "rainbow"];
 
+const EFFORT: Kind = Kind::Enum(&["low", "medium", "high", "xhigh", "max"]);
+
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
     max: 600_000,
@@ -87,14 +89,128 @@ pub(crate) const ROOT: Fields = &[
         "agent",
         Kind::Table(&[(
             "kind",
-            Kind::Enum(&["omp"]),
+            Kind::Enum(&["omp", "claude"]),
             V1_48_0,
             true,
-            "The coding agent rexomp runs; defaults to omp.",
+            "The coding agent rexomp runs; defaults to the first of omp and claude installed, else omp.",
         )]),
         V1_48_0,
         false,
         "The coding agent rexomp runs.",
+    ),
+    (
+        "agents",
+        Kind::Table(&[(
+            "claude",
+            Kind::Table(&[
+                (
+                    "models",
+                    Kind::Table(&[
+                        (
+                            "master",
+                            Kind::Str,
+                            V1_48_0,
+                            false,
+                            "Claude Code model of the master agent (alias or id); defaults to Claude Code's.",
+                        ),
+                        (
+                            "rexomp_tab",
+                            Kind::Str,
+                            V1_48_0,
+                            false,
+                            "Claude Code model of the rexompTabs; defaults to Claude Code's.",
+                        ),
+                        (
+                            "ask",
+                            Kind::Str,
+                            V1_48_0,
+                            false,
+                            "Claude Code model of the ask agents; defaults to Claude Code's.",
+                        ),
+                        (
+                            "setup",
+                            Kind::Str,
+                            V1_48_0,
+                            false,
+                            "Claude Code model of the setup agent; defaults to Claude Code's.",
+                        ),
+                        (
+                            "dashboard",
+                            Kind::Str,
+                            V1_48_0,
+                            false,
+                            "Claude Code model of the dashboard agent; defaults to Claude Code's.",
+                        ),
+                        (
+                            "trigger",
+                            Kind::Str,
+                            V1_48_0,
+                            false,
+                            "Claude Code model of the trigger agents; defaults to Claude Code's.",
+                        ),
+                    ]),
+                    V1_48_0,
+                    false,
+                    "Claude Code models rexomp uses, by role.",
+                ),
+                (
+                    "effort",
+                    Kind::Table(&[
+                        (
+                            "master",
+                            EFFORT,
+                            V1_48_0,
+                            true,
+                            "Claude Code effort of the master agent; defaults to Claude Code's.",
+                        ),
+                        (
+                            "rexomp_tab",
+                            EFFORT,
+                            V1_48_0,
+                            true,
+                            "Claude Code effort of the rexompTabs; defaults to Claude Code's.",
+                        ),
+                        (
+                            "ask",
+                            EFFORT,
+                            V1_48_0,
+                            true,
+                            "Claude Code effort of the ask agents; defaults to Claude Code's.",
+                        ),
+                        (
+                            "setup",
+                            EFFORT,
+                            V1_48_0,
+                            true,
+                            "Claude Code effort of the setup agent; defaults to Claude Code's.",
+                        ),
+                        (
+                            "dashboard",
+                            EFFORT,
+                            V1_48_0,
+                            true,
+                            "Claude Code effort of the dashboard agent; defaults to Claude Code's.",
+                        ),
+                        (
+                            "trigger",
+                            EFFORT,
+                            V1_48_0,
+                            true,
+                            "Claude Code effort of the trigger agents; defaults to Claude Code's.",
+                        ),
+                    ]),
+                    V1_48_0,
+                    false,
+                    "Claude Code effort levels rexomp uses, by role.",
+                ),
+            ]),
+            V1_48_0,
+            false,
+            "Claude Code, when agent.kind is claude.",
+        )]),
+        V1_48_0,
+        false,
+        "Settings of each coding agent.",
     ),
     (
         "models",

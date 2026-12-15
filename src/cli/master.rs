@@ -117,6 +117,7 @@ impl Launch {
         session: &Session,
         ctx: &Ctx<'_>,
         agent: &dyn Agent,
+        package: &Path,
         role: Role,
         slug: &str,
         extra: &str,
@@ -148,6 +149,7 @@ impl Launch {
             role,
             agent.prompt(role),
             &vars,
+            &agent.words(package),
             &session.config_home.join("rexomp"),
         );
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
@@ -199,7 +201,7 @@ impl Launch {
     ) -> Result<Vec<String>, Failure> {
         let agent = kind.agent();
         let package = Self::package(session, agent)?;
-        let prompt = Self::prompt(session, ctx, agent, role, slug, extra)?;
+        let prompt = Self::prompt(session, ctx, agent, &package, role, slug, extra)?;
         let models = session.config.models();
         let omp = match role {
             Role::Master => models.master,
@@ -209,6 +211,8 @@ impl Launch {
             Role::Dashboard => models.dashboard,
             Role::Trigger => models.trigger,
         };
+        let claude_model = session.config.claude_model(role.name());
+        let claude_effort = session.config.claude_effort(role.name());
         let cache = RolesCache::new(
             ctx.dir.path().join("cache").join("omp-roles.json"),
             &std::env::current_dir().unwrap_or_default(),
@@ -217,6 +221,8 @@ impl Launch {
         let chosen = agent.model(&ModelSettings {
             requested: model,
             omp: &omp,
+            claude_model: claude_model.as_deref(),
+            claude_effort: claude_effort.as_deref(),
             runner: &System,
             deadline: session.config.timeouts().omp_config,
             cache: &cache,
@@ -225,7 +231,8 @@ impl Launch {
             role,
             package: &package,
             prompt: &prompt,
-            model: chosen.as_deref(),
+            model: chosen.model.as_deref(),
+            effort: chosen.effort.as_deref(),
             start,
         }))
     }
@@ -358,10 +365,15 @@ impl MasterCli {
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
         let state = ctx.state()?;
-        let resume = resume
-            .then(|| MasterCommand::resume_file(&state, &block))
+        let resumed = resume
+            .then(|| MasterCommand::resume_from(&state, &block))
             .flatten();
-        let master = MasterCommand::register(ctx, &block, resume.clone())?;
+        let resume = resumed.and_then(|m| m.session_file.clone());
+        let kind = resumed.map_or_else(
+            || Launch::configured(session),
+            |m| AgentKind::recorded(m.agent.as_deref()),
+        );
+        let master = MasterCommand::register(ctx, &block, resume.clone(), kind)?;
         match super::trigger::TriggerCli::files(session).clear_temp() {
             Ok(ids) => ids
                 .iter()
@@ -384,7 +396,7 @@ impl MasterCli {
         let argv = Launch::argv(
             session,
             ctx,
-            Launch::configured(session),
+            kind,
             Role::Master,
             "",
             model,
@@ -776,6 +788,7 @@ impl MasterCli {
                         window,
                         pid: Some(register.pid),
                         session_file: register.session_file,
+                        agent: None,
                         started_at: known.as_ref().map_or(now, |m| m.started_at),
                         last_active_at: now,
                         dashboard_block: None,

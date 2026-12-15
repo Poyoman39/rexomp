@@ -1,6 +1,7 @@
 //! Role prompts (§14.2): embedded templates rendered at each launch with the user's name and
 //! language, replaced by `<config>/prompts/<role>.md` and extended by `<role>.append.md`.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
@@ -56,23 +57,38 @@ pub struct PromptVars<'a> {
     pub instructions: &'a str,
 }
 
+pub struct AgentWords {
+    pub session: &'static str,
+    pub ask_with: &'static str,
+    pub ask_forms: &'static str,
+    pub wrap_doc: Cow<'static, str>,
+    pub peer_messaging: &'static str,
+    pub models_help: &'static str,
+}
+
 pub struct Prompt;
 
 impl Prompt {
     /// The prompt for `role`, with the user's overrides from `config_dir` when present.
-    pub fn render(role: Role, template: &str, vars: &PromptVars<'_>, config_dir: &Path) -> String {
+    pub fn render(
+        role: Role,
+        template: &str,
+        vars: &PromptVars<'_>,
+        words: &AgentWords,
+        config_dir: &Path,
+    ) -> String {
         let dir = config_dir.join("prompts");
         let base = fs::read_to_string(dir.join(format!("{}.md", role.name())))
             .unwrap_or_else(|_| template.to_owned());
-        let mut text = Self::fill(&base, vars);
+        let mut text = Self::fill(&base, vars, words);
         if let Ok(extra) = fs::read_to_string(dir.join(format!("{}.append.md", role.name()))) {
             text.push('\n');
-            text.push_str(&Self::fill(&extra, vars));
+            text.push_str(&Self::fill(&extra, vars, words));
         }
         text
     }
 
-    fn fill(template: &str, vars: &PromptVars<'_>) -> String {
+    fn fill(template: &str, vars: &PromptVars<'_>, words: &AgentWords) -> String {
         let (parent, dir) = match vars.parent {
             "" => ("none", String::new()),
             parent => (parent, format!("{parent}/")),
@@ -97,6 +113,12 @@ impl Prompt {
         .collect::<Vec<_>>()
         .join(" ");
         [
+            ("{{models_help}}", words.models_help),
+            ("{{agent_session}}", words.session),
+            ("{{ask_with}}", words.ask_with),
+            ("{{ask_forms}}", words.ask_forms),
+            ("{{wrap_doc}}", &words.wrap_doc),
+            ("{{peer_messaging}}", words.peer_messaging),
             ("{{delivery}}", delivery.as_str()),
             ("{{user_name}}", vars.user_name),
             ("{{language}}", vars.language),
@@ -118,8 +140,11 @@ impl Prompt {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{Prompt, PromptVars, Role};
     use crate::Agent;
+    use crate::claude::Claude;
     use crate::omp::Omp;
 
     const VARS: PromptVars<'static> = PromptVars {
@@ -138,10 +163,12 @@ mod tests {
     #[test]
     fn renders_the_embedded_prompt_and_honors_overrides() {
         let tmp = tempfile::tempdir().unwrap();
+        let words = Omp.words(Path::new("/pkg"));
         let rexomp_tab = Prompt::render(
             Role::RexompTab,
             Omp.prompt(Role::RexompTab),
             &VARS,
+            &words,
             tmp.path(),
         );
         assert!(rexomp_tab.contains("slug `fix-x`"));
@@ -155,6 +182,7 @@ mod tests {
                 parent: "big-x",
                 ..VARS
             },
+            &words,
             tmp.path(),
         );
         assert!(child.contains("`rexomp memory get briefs/big-x/fix-x.md`"));
@@ -170,6 +198,7 @@ mod tests {
                 instructions: "Run `just ship` first.",
                 ..VARS
             },
+            &words,
             tmp.path(),
         );
         assert!(trunk.contains("with `--no-ff` from the main checkout, push, then wrap yourself. Wrap only when the task is 100% done."));
@@ -178,13 +207,133 @@ mod tests {
         std::fs::create_dir_all(&prompts).unwrap();
         std::fs::write(prompts.join("ask.append.md"), "Always cite {{project}}.").unwrap();
         assert!(
-            Prompt::render(Role::Ask, Omp.prompt(Role::Ask), &VARS, tmp.path())
+            Prompt::render(Role::Ask, Omp.prompt(Role::Ask), &VARS, &words, tmp.path())
                 .ends_with("Always cite demo.")
         );
         std::fs::write(prompts.join("master.md"), "Mine, {{user_name}}.").unwrap();
         assert_eq!(
-            Prompt::render(Role::Master, Omp.prompt(Role::Master), &VARS, tmp.path()),
+            Prompt::render(
+                Role::Master,
+                Omp.prompt(Role::Master),
+                &VARS,
+                &words,
+                tmp.path()
+            ),
             "Mine, Jonas."
         );
+    }
+
+    const ROLES: [Role; 6] = [
+        Role::Master,
+        Role::RexompTab,
+        Role::Ask,
+        Role::Setup,
+        Role::Dashboard,
+        Role::Trigger,
+    ];
+
+    #[test]
+    fn omp_prompts_keep_their_omp_wording() {
+        let tmp = tempfile::tempdir().unwrap();
+        let words = Omp.words(Path::new("/pkg"));
+        let render = |role| Prompt::render(role, Omp.prompt(role), &VARS, &words, tmp.path());
+        let expected: [(Role, &[&str]); 6] = [
+            (
+                Role::Master,
+                &[
+                    "delegate every change to rexompTabs, each an omp session in its own git worktree and Rex tab.",
+                    "one yes/no question in the `ask` tool, in French",
+                    "(replies, todo items and phases, `ask` forms, progress notes)",
+                ],
+            ),
+            (
+                Role::RexompTab,
+                &[
+                    "Wrapping follows `skill://rx-cli/wrap.md`, the steps `/rx-wrap` runs",
+                    "write only your wrap summary (`skill://rx-cli/wrap.md` explains how).",
+                    "approves it in the `ask` tool; never spawn",
+                    "`ask` forms, progress notes, final reports",
+                ],
+            ),
+            (
+                Role::Ask,
+                &[
+                    "sees only that text and your request. Never reach the master through omp peer messaging (`agent://<pid>`).\n",
+                    "`ask` forms, progress notes)",
+                ],
+            ),
+            (
+                Role::Setup,
+                &[
+                    "(they are refused); scratch files go to `/tmp`.\n- Before each change, show it",
+                    "`ask` forms, progress notes, final reports",
+                ],
+            ),
+            (
+                Role::Dashboard,
+                &["`ask` forms, progress notes, final reports"],
+            ),
+            (
+                Role::Trigger,
+                &[
+                    "since the master sees only that text. Never reach the master through omp peer messaging (`agent://<pid>`).\n",
+                    "`ask` forms, progress notes, reports",
+                ],
+            ),
+        ];
+        expected.iter().for_each(|(role, phrases)| {
+            let text = render(*role);
+            assert!(!text.contains("{{"), "{role:?}");
+            phrases
+                .iter()
+                .for_each(|phrase| assert!(text.contains(phrase), "{role:?}: {phrase}"));
+        });
+    }
+
+    #[test]
+    fn claude_prompts_use_claude_wording() {
+        let tmp = tempfile::tempdir().unwrap();
+        let words = Claude.words(Path::new("/pkg"));
+        ROLES.into_iter().for_each(|role| {
+            let text = Prompt::render(role, Claude.prompt(role), &VARS, &words, tmp.path());
+            assert!(!text.contains("{{"), "{role:?}");
+            ["agent://", "skill://", "~/.omp", "omp session", "`ask`"]
+                .into_iter()
+                .for_each(|omp| assert!(!text.contains(omp), "{role:?}: {omp}"));
+        });
+        let tab = Prompt::render(
+            Role::RexompTab,
+            Claude.prompt(Role::RexompTab),
+            &VARS,
+            &words,
+            tmp.path(),
+        );
+        assert!(tab.contains("Wrapping follows `/pkg/skills/rx-cli/wrap.md`"));
+        assert!(tab.contains("approves it in the `AskUserQuestion` tool"));
+        assert!(tab.contains("`AskUserQuestion` forms"));
+        let master = Prompt::render(
+            Role::Master,
+            Claude.prompt(Role::Master),
+            &VARS,
+            &words,
+            tmp.path(),
+        );
+        assert!(master.contains("one yes/no question in the `AskUserQuestion` tool"));
+        let ask = Prompt::render(
+            Role::Ask,
+            Claude.prompt(Role::Ask),
+            &VARS,
+            &words,
+            tmp.path(),
+        );
+        assert!(ask.contains("sees only that text and your request.\n"));
+        let setup = Prompt::render(
+            Role::Setup,
+            Claude.prompt(Role::Setup),
+            &VARS,
+            &words,
+            tmp.path(),
+        );
+        assert!(setup.contains("`agents.claude.models.<role>`"));
     }
 }

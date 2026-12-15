@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use rexomp_agent::AgentKind;
 use rexomp_client::lifecycle::TabFiles;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
@@ -56,7 +57,7 @@ impl DashHost {
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| {
-                        report.and_then(|r| r.transcript.as_deref()).or(w.session_file.as_deref()).and_then(|path| self.transcript_model(path))
+                        report.and_then(|r| r.transcript.as_deref()).or(w.session_file.as_deref()).and_then(|path| self.transcript_model(AgentKind::recorded(w.agent.as_deref()), path))
                     }),
                     "activity": activity,
                     "rexomp_tab": Self::jump_target(w),
@@ -200,7 +201,12 @@ impl DashHost {
         let usage = report
             .and_then(|r| r.transcript.as_deref())
             .or(rexomp_tab.session_file.as_deref())
-            .and_then(|path| self.usage_of(Path::new(path)))
+            .and_then(|path| {
+                self.usage_of(
+                    AgentKind::recorded(rexomp_tab.agent.as_deref()),
+                    Path::new(path),
+                )
+            })
             .map(|(tokens, cost)| Self::usage_text(tokens, cost));
         let task = (row.get("status").and_then(Value::as_str) == Some("working"))
             .then(|| {
@@ -253,7 +259,7 @@ impl DashHost {
                     "tab": "closed",
                     "result": w.result.clone(),
                     "age": wrapped.saturating_sub(w.created_at) / 1000,
-                    "model": w.model.clone().or_else(|| w.session_file.as_deref().and_then(|path| self.transcript_model(path))),
+                    "model": w.model.clone().or_else(|| w.session_file.as_deref().and_then(|path| self.transcript_model(AgentKind::recorded(w.agent.as_deref()), path))),
                     "wrapped_at": wrapped,
                     "rexomp_tab": Self::jump_target(w),
                 }))

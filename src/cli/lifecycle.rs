@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use rexomp_agent::Start;
 use rexomp_agent::prompt::Role;
+use rexomp_agent::{AgentKind, Start};
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
 use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
@@ -560,7 +560,7 @@ fn run_rexomp_tab(
     let argv = Launch::argv(
         session,
         ctx,
-        Launch::configured(session),
+        AgentKind::recorded(rexomp_tab.agent.as_deref()),
         Role::RexompTab,
         slug,
         model,
@@ -660,6 +660,7 @@ mod tests {
             package: Path::new("/pkg"),
             prompt: Path::new("/prompt.md"),
             model: None,
+            effort: None,
             start,
         })
         .split_off(5)

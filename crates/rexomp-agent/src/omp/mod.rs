@@ -1,13 +1,14 @@
 pub mod package;
 pub mod roles;
 
+use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::prompt::Role;
-use crate::{Agent, AgentKind, Launch, ModelSettings, Start, TranscriptEntry};
+use crate::prompt::{AgentWords, Role};
+use crate::{Agent, AgentKind, Launch, ModelArgs, ModelSettings, Start, TranscriptEntry};
 use package::LaunchPackage;
 use roles::ModelRoles;
 
@@ -72,17 +73,31 @@ impl Agent for Omp {
         .collect()
     }
 
-    fn model(&self, settings: &ModelSettings<'_>) -> Option<String> {
-        ModelRoles::model(
-            settings.runner,
-            settings.deadline,
-            settings.requested.unwrap_or(settings.omp),
-            settings.cache,
-        )
+    fn model(&self, settings: &ModelSettings<'_>) -> ModelArgs {
+        ModelArgs {
+            model: ModelRoles::model(
+                settings.runner,
+                settings.deadline,
+                settings.requested.unwrap_or(settings.omp),
+                settings.cache,
+            ),
+            effort: None,
+        }
     }
 
     fn prompt(&self, role: Role) -> &'static str {
         role.template()
+    }
+
+    fn words(&self, _package: &Path) -> AgentWords {
+        AgentWords {
+            session: "an omp session",
+            ask_with: "in the `ask` tool",
+            ask_forms: "`ask` forms",
+            wrap_doc: Cow::Borrowed("skill://rx-cli/wrap.md"),
+            peer_messaging: " Never reach the master through omp peer messaging (`agent://<pid>`).",
+            models_help: "",
+        }
     }
 
     fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry> {
@@ -110,6 +125,7 @@ impl Agent for Omp {
         let usage = usage.is_object().then(|| TranscriptEntry::Usage {
             tokens: usage["totalTokens"].as_u64().unwrap_or(0),
             cost: usage["cost"]["total"].as_f64().unwrap_or(0.0),
+            message: None,
         });
         let report = (message["role"] == "assistant")
             .then(|| {

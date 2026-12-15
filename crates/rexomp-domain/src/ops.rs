@@ -269,7 +269,14 @@ impl Reducer {
             },
             Op::MasterStarted { master } => {
                 if let Some(current) = state.masters.iter_mut().find(|m| m.id == master.id) {
-                    return Ok(Self::set(current, master.clone()));
+                    let agent = master.agent.clone().or_else(|| current.agent.clone());
+                    return Ok(Self::set(
+                        current,
+                        Master {
+                            agent,
+                            ..master.clone()
+                        },
+                    ));
                 }
                 // A second start in the same pane is the same master announcing itself again.
                 if state.masters.iter().any(|m| m.block == master.block) {

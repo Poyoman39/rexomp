@@ -119,6 +119,14 @@ impl Config {
         self.optional_string(&["agent", "kind"])
     }
 
+    pub fn claude_model(&self, role: &str) -> Option<String> {
+        self.optional_string(&["agents", "claude", "models", role])
+    }
+
+    pub fn claude_effort(&self, role: &str) -> Option<String> {
+        self.optional_string(&["agents", "claude", "effort", role])
+    }
+
     pub fn models(&self) -> Models {
         Models {
             master: self.string(&["models", "master"]),

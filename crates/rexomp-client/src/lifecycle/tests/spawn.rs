@@ -10,6 +10,7 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
         &scratch.master(),
         &SpawnArgs {
             issue: Some("https://github.com/acme/demo/issues/7"),
+            agent: Some("claude"),
             ..spawn_args("add-export", &brief, &placement)
         },
         &mut Lines::default(),
@@ -41,6 +42,7 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
         }]
     );
     assert_eq!(rexomp_tab.status, RexompTabStatus::Active);
+    assert_eq!(rexomp_tab.agent.as_deref(), Some("claude"));
     let block = rexomp_tab.block.clone().unwrap();
     assert!(scratch.rex.alive(&block));
     assert_eq!(

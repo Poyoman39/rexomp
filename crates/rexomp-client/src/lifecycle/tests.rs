@@ -35,6 +35,7 @@ fn spawn_args<'a>(
         kind: None,
         title: None,
         model: None,
+        agent: Some("omp"),
         issue: None,
         branch_template: "{slug}",
         location_policy: "sibling",

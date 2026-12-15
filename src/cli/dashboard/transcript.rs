@@ -1,8 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use rexomp_agent::omp::Omp;
-use rexomp_agent::{Agent, TranscriptEntry};
+use rexomp_agent::{AgentKind, TranscriptEntry};
 use rexomp_tui::data::SourceData;
 use serde_json::{Value, json};
 
@@ -11,12 +10,12 @@ use super::host::DashHost;
 impl DashHost {
     /// The model of the last assistant message (else the last `model_change`) in the tail of the
     /// agent's transcript.
-    pub(super) fn transcript_model(&self, path: &str) -> Option<String> {
+    pub(super) fn transcript_model(&self, agent: AgentKind, path: &str) -> Option<String> {
         let (assistant, change) = self.models.scan(Path::new(path), |seen, line| {
             if !line.contains("model") {
                 return;
             }
-            Self::transcript_entries(line)
+            Self::transcript_entries(agent, line)
                 .into_iter()
                 .for_each(|entry| match entry {
                     TranscriptEntry::Model(model) => seen.0 = Some(model),
@@ -31,6 +30,7 @@ impl DashHost {
     /// completed/total count.
     pub(super) fn todo(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
+        let agent = AgentKind::recorded(rexomp_tab.agent.as_deref());
         let block = rexomp_tab.block.clone().unwrap_or_default();
         let status = self.agent_status();
         let report = status.report(&block);
@@ -43,7 +43,7 @@ impl DashHost {
             .or_else(|| {
                 transcript
                     .as_deref()
-                    .and_then(|path| self.transcript_todo(path))
+                    .and_then(|path| self.transcript_todo(agent, path))
             })
             .unwrap_or(Value::Null);
         let mut items = Vec::new();
@@ -63,13 +63,13 @@ impl DashHost {
         Ok(data)
     }
 
-    fn transcript_todo(&self, path: &str) -> Option<Value> {
+    fn transcript_todo(&self, agent: AgentKind, path: &str) -> Option<Value> {
         self.todos
             .scan(Path::new(path), |seen, line| {
                 if !line.contains("todo") {
                     return;
                 }
-                Self::transcript_entries(line)
+                Self::transcript_entries(agent, line)
                     .into_iter()
                     .for_each(|entry| {
                         if let TranscriptEntry::Todo(todo) = entry {
@@ -80,15 +80,15 @@ impl DashHost {
             .flatten()
     }
 
-    fn transcript_entries(line: &str) -> Vec<TranscriptEntry> {
+    fn transcript_entries(agent: AgentKind, line: &str) -> Vec<TranscriptEntry> {
         serde_json::from_str::<Value>(line)
-            .map(|entry| Omp.transcript_entries(&entry))
+            .map(|entry| agent.agent().transcript_entries(&entry))
             .unwrap_or_default()
     }
 
     /// Tokens and dollars of a transcript and its subagents' (`<session>/*.jsonl`), read
     /// incrementally.
-    pub(super) fn usage_of(&self, main: &Path) -> Option<(u64, f64)> {
+    pub(super) fn usage_of(&self, agent: AgentKind, main: &Path) -> Option<(u64, f64)> {
         let subagents = fs::read_dir(main.with_extension(""))
             .into_iter()
             .flatten()
@@ -101,12 +101,19 @@ impl DashHost {
                     if !line.contains("usage") {
                         return;
                     }
-                    Self::transcript_entries(line)
+                    Self::transcript_entries(agent, line)
                         .into_iter()
                         .for_each(|entry| {
-                            if let TranscriptEntry::Usage { tokens, cost } = entry {
+                            if let TranscriptEntry::Usage {
+                                tokens,
+                                cost,
+                                message,
+                            } = entry
+                                && (message.is_none() || message != seen.2)
+                            {
                                 seen.0 += tokens;
                                 seen.1 += cost;
+                                seen.2 = message;
                             }
                         });
                 })
@@ -164,6 +171,7 @@ impl DashHost {
     /// Image paths in the agent's last report (`write agent://…`).
     pub(super) fn screenshots(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
+        let agent = AgentKind::recorded(rexomp_tab.agent.as_deref());
         let Some(path) = rexomp_tab.session_file.as_deref() else {
             return Ok(SourceData::default());
         };
@@ -174,7 +182,7 @@ impl DashHost {
                 if !line.contains("agent://") {
                     return;
                 }
-                Self::transcript_entries(line)
+                Self::transcript_entries(agent, line)
                     .into_iter()
                     .for_each(|entry| {
                         if let TranscriptEntry::Report(report) = entry {

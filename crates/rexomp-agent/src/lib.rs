@@ -1,6 +1,7 @@
 //! Agent adapters of rexomp (architecture §14).
 
 pub mod agent;
+pub mod claude;
 pub mod omp;
 pub mod prompt;
 
@@ -13,21 +14,24 @@ use std::time::Duration;
 use rexomp_exec::Runner;
 use serde_json::Value;
 
+use claude::Claude;
 use omp::Omp;
 use omp::roles::RolesCache;
-use prompt::Role;
+use prompt::{AgentWords, Role};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AgentKind {
     Omp,
+    Claude,
 }
 
 impl AgentKind {
-    const ALL: [AgentKind; 1] = [AgentKind::Omp];
+    const ALL: [AgentKind; 2] = [AgentKind::Omp, AgentKind::Claude];
 
     pub fn name(self) -> &'static str {
         match self {
             AgentKind::Omp => "omp",
+            AgentKind::Claude => "claude",
         }
     }
 
@@ -38,6 +42,7 @@ impl AgentKind {
     pub fn agent(self) -> &'static dyn Agent {
         match self {
             AgentKind::Omp => &Omp,
+            AgentKind::Claude => &Claude,
         }
     }
 
@@ -45,6 +50,10 @@ impl AgentKind {
         configured
             .or_else(|| Self::ALL.into_iter().find(|kind| kind.agent().installed()))
             .unwrap_or(AgentKind::Omp)
+    }
+
+    pub fn recorded(name: Option<&str>) -> AgentKind {
+        name.and_then(Self::from_name).unwrap_or(AgentKind::Omp)
     }
 
     fn on_path(program: &str) -> bool {
@@ -62,8 +71,9 @@ pub trait Agent {
     fn installed(&self) -> bool;
     fn package(&self, data: &Path) -> io::Result<PathBuf>;
     fn argv(&self, launch: &Launch<'_>) -> Vec<String>;
-    fn model(&self, settings: &ModelSettings<'_>) -> Option<String>;
+    fn model(&self, settings: &ModelSettings<'_>) -> ModelArgs;
     fn prompt(&self, role: Role) -> &'static str;
+    fn words(&self, package: &Path) -> AgentWords;
     fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry>;
 }
 
@@ -72,15 +82,24 @@ pub struct Launch<'a> {
     pub package: &'a Path,
     pub prompt: &'a Path,
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
     pub start: Start<'a>,
 }
 
 pub struct ModelSettings<'a> {
     pub requested: Option<&'a str>,
     pub omp: &'a str,
+    pub claude_model: Option<&'a str>,
+    pub claude_effort: Option<&'a str>,
     pub runner: &'a dyn Runner,
     pub deadline: Duration,
     pub cache: &'a RolesCache,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct ModelArgs {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -99,6 +118,10 @@ pub enum TranscriptEntry {
     Model(String),
     ModelChange(String),
     Todo(Value),
-    Usage { tokens: u64, cost: f64 },
+    Usage {
+        tokens: u64,
+        cost: f64,
+        message: Option<String>,
+    },
     Report(String),
 }

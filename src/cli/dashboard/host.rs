@@ -62,7 +62,7 @@ pub(super) struct DashHost {
     pub(super) tasks_config: TasksConfig,
     ask: bool,
     /// Per transcript: tokens and dollars so far.
-    pub(super) usage: Tails<(u64, f64)>,
+    pub(super) usage: Tails<(u64, f64, Option<String>)>,
     /// Per transcript: the details of the last `todo` result.
     pub(super) todos: Tails<Option<Value>>,
     /// Per transcript: the last report written to `agent://…`.

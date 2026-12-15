@@ -108,6 +108,8 @@ pub struct Master {
         alias = "omp_session_file"
     )]
     pub session_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub started_at: u64,
     pub last_active_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,6 +163,8 @@ pub struct RexompTab {
         alias = "omp_session_file"
     )]
     pub session_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_at: Option<u64>,

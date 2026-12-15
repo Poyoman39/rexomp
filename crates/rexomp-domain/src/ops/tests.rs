@@ -73,6 +73,7 @@ fn master(id: &str, block: &str, active: u64) -> Master {
         window: "w".to_owned(),
         pid: None,
         session_file: None,
+        agent: None,
         started_at: 0,
         last_active_at: active,
         dashboard_block: None,
@@ -97,6 +98,7 @@ fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
         prepared: false,
         links: Vec::new(),
         session_file: None,
+        agent: None,
         created_at: 0,
         wrapped_at: None,
         result: None,
@@ -194,6 +196,27 @@ fn a_second_master_start_in_the_same_block_is_a_no_op() {
     ];
     Reducer::fold(&mut state, &ops, &KIT);
     assert_eq!(state.masters, vec![master("m1", "b", 0)]);
+}
+
+#[test]
+fn a_restart_without_an_agent_keeps_the_recorded_one() {
+    let mut state = State::default();
+    let claude = Master {
+        agent: Some("claude".to_owned()),
+        ..master("m", "b", 0)
+    };
+    let ops = [
+        intent(1, Op::MasterStarted { master: claude }),
+        intent(
+            2,
+            Op::MasterStarted {
+                master: master("m", "b", 5),
+            },
+        ),
+    ];
+    Reducer::fold(&mut state, &ops, &KIT);
+    assert_eq!(state.masters[0].agent.as_deref(), Some("claude"));
+    assert_eq!(state.masters[0].last_active_at, 5);
 }
 
 #[test]
