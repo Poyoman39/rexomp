@@ -1,5 +1,6 @@
 [panels.triggers]
-title = "Triggers"
+title = [{ text = "Triggers" }, { text = " +", action = { action = "run", command = ["rexomp", "setup", "The user wants a temporary trigger: ask them what to watch and what to do, then create it with `rexomp trigger set <id> --temp`."] } }]
+keys = { c = { action = "run", command = ["rexomp", "setup", "The user wants a temporary trigger: ask them what to watch and what to do, then create it with `rexomp trigger set <id> --temp`."] } }
 widget = "table"
 source = "builtin:triggers"
 border = "cyan"
@@ -9,7 +10,4 @@ columns = [
   { field = "id", parts = [{ text = "  {id}", style = "bold" }, { text = "{action| → {action}}", style = "dark-gray" }, { text = "{error| {error}}", style = "error" }, { text = "{event_at|  {event_at|hm} → {event_target}}", style = "dark-gray" }, { text = "{event_title| · {event_title}}" }], flex = 1, max = "content", protect = 16, min = 8 },
   { field = "next_run", parts = [{ text = "{next_run|next in {next_run|in}}", style = "dark-gray" }], drop = 2 },
   { field = "fired", parts = [{ text = "{fired|· {fired} fired}", style = "dark-gray" }], drop = 1 },
-]
-buttons = [
-  { key = "c", label = "Create trigger", kind = "new", action = "run", command = ["rexomp", "setup", "The user wants a temporary trigger: ask them what to watch and what to do, then create it with `rexomp trigger set <id> --temp`."] },
 ]
