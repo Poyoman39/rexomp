@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use rexomp_domain::checks::{CheckState, Checks};
 use rexomp_domain::ports::PortError;
 use rexomp_tui::data::SourceData;
 use serde_json::{Value, json};
@@ -24,37 +25,7 @@ impl DashHost {
         };
         let number = pr["number"].as_u64().unwrap_or(0);
         let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
-        let results: Vec<String> = pr["statusCheckRollup"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|c| {
-                c["conclusion"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .or(c["state"].as_str())
-                    .unwrap_or("")
-                    .to_owned()
-            })
-            .collect();
-        let failed = |r: &String| {
-            matches!(
-                r.as_str(),
-                "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
-            )
-        };
-        let checks = if results.is_empty() {
-            None
-        } else if results.iter().any(failed) {
-            Some("checks ✖")
-        } else if results
-            .iter()
-            .all(|r| matches!(r.as_str(), "SUCCESS" | "NEUTRAL" | "SKIPPED"))
-        {
-            Some("checks ✔")
-        } else {
-            Some("checks …")
-        };
+        let (checks, checks_title) = Self::build_checks(rexomp_gh::to_checks(&pr));
         let review = pr["reviewDecision"]
             .as_str()
             .filter(|d| !d.is_empty())
@@ -86,13 +57,26 @@ impl DashHost {
         Ok(SourceData {
             meta: Self::meta(json!({
                 "checked": true, "number": number, "url": pr["url"], "title": pr["title"], "state": state,
-                "summary": summary, "checks": checks, "badge": summary,
+                "summary": summary, "checks": checks, "checks_title": checks_title, "badge": summary,
                 "threads": threads, "comments": comments, "review_message": review_message,
                 "feedbacks_open": open, "feedbacks_total": total, "feedbacks_plural": total != 1,
             }))
             .meta,
             ..Self::records(rows)
         })
+    }
+
+    pub(super) fn build_checks(checks: Checks) -> (Option<&'static str>, Option<String>) {
+        (checks.total > 0)
+            .then(|| match checks.state() {
+                CheckState::Failed => ("checks ✖", "checks ❌".to_owned()),
+                CheckState::Passed => ("checks ✔", "checks ✅".to_owned()),
+                CheckState::Pending => (
+                    "checks …",
+                    format!("checks ⏳ {}/{}", checks.passed, checks.total),
+                ),
+            })
+            .unzip()
     }
 
     pub(super) fn build_review(feedbacks: &Value) -> (usize, usize, Option<String>) {

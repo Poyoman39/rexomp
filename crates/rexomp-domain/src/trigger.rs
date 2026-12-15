@@ -8,6 +8,7 @@ pub const SEEN_MAX: usize = 500;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
     GithubPrReview,
+    GithubPrStatus,
     NotionAssigned,
 }
 
@@ -23,17 +24,27 @@ const GITHUB_PR_REVIEW: SourceInfo = SourceInfo {
     ],
 };
 
+const GITHUB_PR_STATUS: SourceInfo = SourceInfo {
+    name: "builtin:github.pr_status",
+    fields: &["number", "title", "url", "branch", "status", "tab"],
+};
+
 const NOTION_ASSIGNED: SourceInfo = SourceInfo {
     name: "builtin:notion.assigned",
     fields: &["id", "title", "url", "source"],
 };
 
 impl Source {
-    pub const ALL: [Source; 2] = [Source::GithubPrReview, Source::NotionAssigned];
+    pub const ALL: [Source; 3] = [
+        Source::GithubPrReview,
+        Source::GithubPrStatus,
+        Source::NotionAssigned,
+    ];
 
     fn info(self) -> &'static SourceInfo {
         match self {
             Source::GithubPrReview => &GITHUB_PR_REVIEW,
+            Source::GithubPrStatus => &GITHUB_PR_STATUS,
             Source::NotionAssigned => &NOTION_ASSIGNED,
         }
     }
@@ -140,6 +151,28 @@ pub fn sift(seen: Option<&[String]>, events: Vec<Event>) -> (Vec<Event>, Vec<Str
 
 pub fn message(trigger: &Trigger, event: &Event) -> String {
     format!("trigger {} notify: {}", trigger.id, event.summary)
+}
+
+pub fn add_tab(event: Event, tab: Option<&str>) -> Event {
+    let Event {
+        id,
+        url,
+        summary,
+        fields,
+    } = event;
+    let owner = tab.map_or_else(
+        || "no rexompTab".to_owned(),
+        |slug| format!("rexompTab {slug}"),
+    );
+    Event {
+        id,
+        url,
+        summary: format!("{summary} · {owner}"),
+        fields: fields
+            .into_iter()
+            .chain([("tab".to_owned(), tab.unwrap_or_default().to_owned())])
+            .collect(),
+    }
 }
 
 fn field<'a>(event: &'a Event, name: &str) -> &'a str {
@@ -283,6 +316,14 @@ mod tests {
             message(&build_trigger(Source::GithubPrReview), &event("a")),
             "trigger pr-comments notify: event a"
         );
+    }
+
+    #[test]
+    fn a_pr_status_summary_ends_with_the_owning_rexomp_tab_or_none() {
+        let owned = add_tab(event("a"), Some("fix-login"));
+        assert_eq!(owned.summary, "event a · rexompTab fix-login");
+        assert_eq!(owned.fields["tab"], "fix-login");
+        assert_eq!(add_tab(event("a"), None).summary, "event a · no rexompTab");
     }
 
     #[test]

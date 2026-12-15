@@ -194,9 +194,31 @@ fn pr_section_without_feedback_draws_only_its_header() {
         .iter()
         .position(|line| line.contains("PR #7"))
         .unwrap_or_else(|| panic!("{screen}"));
-    assert!(lines[at].contains("1 feedback, 0 open"), "{screen}");
+    assert!(
+        lines[at].contains("PR #7 · open · 1 feedback, 0 open"),
+        "{screen}"
+    );
     assert!(lines[at + 1].trim().is_empty(), "{screen}");
     assert!(lines[at + 2].starts_with("Work"), "{screen}");
+}
+
+#[test]
+fn pr_section_title_shows_the_checks_after_the_state() {
+    let mut dash = work_pane();
+    dash.set_data(
+        "builtin:rexomp_tab.pr",
+        serde_json::from_value(
+            json!({"meta": {"checked": true, "url": "https://github.com/o/r/pull/7",
+            "number": 7, "state": "open", "checks_title": "checks ⏳ 3/7",
+            "feedbacks_total": 2, "feedbacks_plural": true, "feedbacks_open": 1}}),
+        )
+        .unwrap(),
+    );
+    let screen = render(&mut dash, 80, 40);
+    assert!(
+        screen.contains("PR #7 · open · checks ⏳ 3/7 · 2 feedbacks, 1 open"),
+        "{screen}"
+    );
 }
 
 fn icon_rows(name: &str) -> Dashboard {

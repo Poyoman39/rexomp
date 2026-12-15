@@ -118,7 +118,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "pr_feedbacks",
         since: "1.23.0",
-        revision: 4,
+        revision: 5,
         changes: &[
             (
                 2,
@@ -131,6 +131,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 4,
                 "`PR #N` in the title opens the PR: the title's first part `{ text = \"PR #{meta.number} · \" }` becomes `{ text = \"PR #{meta.number}\", action = { action = \"open_url\", target = \"{meta.url}\" } }` then `{ text = \" · \" }`, and the panel gets `keys = { p = { action = \"open_url\", target = \"{meta.url}\" } }` (replacing work_buttons' Open PR button)",
+            ),
+            (
+                5,
+                "The title shows the PR's checks after its state: a part `{ text = \"{meta.checks_title| · {meta.checks_title}}\" }` is inserted after the state part, with new source meta `checks_title` (`checks ⏳ 3/7` while running, 3 of 7 passed; `checks ✅` when all passed; `checks ❌` when one failed; absent when the PR has no checks)",
             ),
         ],
     },

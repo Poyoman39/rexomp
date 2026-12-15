@@ -154,6 +154,10 @@ pub fn parse(id: &str, text: &str) -> Result<Trigger, String> {
         .unwrap_or(DEFAULT_EVERY);
     let action = match text_of(&table, "action")?.as_deref().unwrap_or("notify") {
         "notify" => to_notify(&table),
+        "spawn" if source == Source::GithubPrStatus => Err(format!(
+            "action: {} only notifies the master; use action = \"notify\"",
+            source.name()
+        )),
         "spawn" => to_spawn(&table, source),
         other => Err(format!("action: {other:?} is not notify or spawn")),
     }?;
@@ -297,6 +301,19 @@ type = "Fix"
             .contains("unknown field {number}")
         );
         assert!(error("Bad Id", SPAWN).contains("trigger id"));
+        assert!(
+            error(
+                "x",
+                "source = \"builtin:github.pr_status\"\naction = \"spawn\"\nbrief = \"merge PR #{number}\""
+            )
+            .contains("only notifies the master")
+        );
+        assert_eq!(
+            parse("ready", "source = \"builtin:github.pr_status\"")
+                .unwrap()
+                .action,
+            Action::Notify
+        );
     }
 
     #[test]

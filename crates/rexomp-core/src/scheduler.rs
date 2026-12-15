@@ -11,7 +11,8 @@ use rexomp_config::triggers::TriggerFiles;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::ClientInfo;
-use rexomp_domain::state::{RexompTabStatus, State};
+use rexomp_domain::ports::WorktreeEntry;
+use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 use rexomp_domain::trigger::{self, Action, Event, Source, SpawnTemplates, Trigger};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::{Inbox, InboxTarget};
@@ -211,8 +212,55 @@ impl Poller {
                 .gh
                 .pr_activity(&self.setup.session.root)
                 .map_err(|error| error.to_string()),
+            Source::GithubPrStatus => self
+                .setup
+                .session
+                .gh
+                .pr_status(&self.setup.session.root)
+                .map_err(|error| error.to_string())
+                .and_then(|events| self.add_tabs(events)),
             Source::NotionAssigned => self.fetch_notion(),
         }
+    }
+
+    fn add_tabs(&self, events: Vec<Event>) -> Result<Vec<Event>, String> {
+        if events.is_empty() {
+            return Ok(events);
+        }
+        let ctx = self
+            .setup
+            .session
+            .ctx()
+            .map_err(|failure| failure.message)?;
+        let state = ctx.state().map_err(|failure| failure.message)?;
+        let entries = ctx
+            .git
+            .worktrees(&ctx.root)
+            .map_err(|error| error.to_string())?;
+        Ok(events
+            .into_iter()
+            .map(|event| {
+                let branch = event.fields.get("branch").cloned().unwrap_or_default();
+                let tab = Self::find_owner(&state, Self::find_worktree(&entries, &branch))
+                    .map(|tab| tab.slug.clone());
+                trigger::add_tab(event, tab.as_deref())
+            })
+            .collect())
+    }
+
+    fn find_worktree<'a>(entries: &'a [WorktreeEntry], branch: &str) -> Option<&'a Path> {
+        entries
+            .iter()
+            .find(|entry| !entry.prunable && entry.branch.as_deref() == Some(branch))
+            .map(|entry| entry.path.as_path())
+    }
+
+    fn find_owner<'a>(state: &'a State, worktree: Option<&Path>) -> Option<&'a RexompTab> {
+        worktree.and_then(|path| {
+            state.rexomp_tabs.iter().find(|tab| {
+                tab.status == RexompTabStatus::Active && Path::new(&tab.worktree) == path
+            })
+        })
     }
 
     fn fetch_notion(&self) -> Result<Vec<Event>, String> {
@@ -251,7 +299,9 @@ impl Poller {
                 .map(|event| {
                     let fired = match trigger.source {
                         Source::GithubPrReview => self.review_event(trigger, spawn, event),
-                        Source::NotionAssigned => self.spawn_event(trigger, spawn, event),
+                        Source::GithubPrStatus | Source::NotionAssigned => {
+                            self.spawn_event(trigger, spawn, event)
+                        }
                     };
                     (event.id.clone(), fired)
                 })
@@ -302,18 +352,13 @@ impl Poller {
             .get("branch")
             .map(String::as_str)
             .unwrap_or_default();
-        let worktree: Option<PathBuf> = ctx
+        let entries = ctx
             .git
             .worktrees(&ctx.root)
-            .map_err(|error| fail(error.to_string()))?
-            .into_iter()
-            .find(|entry| !entry.prunable && entry.branch.as_deref() == Some(branch))
-            .map(|entry| entry.path);
-        let owner = worktree.as_deref().and_then(|path| {
-            state.rexomp_tabs.iter().find(|tab| {
-                tab.status == RexompTabStatus::Active && Path::new(&tab.worktree) == path
-            })
-        });
+            .map_err(|error| fail(error.to_string()))?;
+        let worktree: Option<PathBuf> =
+            Self::find_worktree(&entries, branch).map(Path::to_path_buf);
+        let owner = Self::find_owner(&state, worktree.as_deref());
         if let Some(tab) = owner {
             let id = OpId::next(ctx.now(), fastrand::u128(..), None);
             let message = item(trigger, id, trigger::message(trigger, event), &event.url);
