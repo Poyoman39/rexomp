@@ -5,29 +5,16 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rexomp_domain::ports::PrState;
+use rexomp_domain::ports::Pr;
 use rexomp_domain::state::RexompTabStatus;
 use rexomp_exec::Detached;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::paths::StateDir;
-use serde::{Deserialize, Serialize};
 
 use super::{Console, Ctx, Failure, TabFiles};
 
 /// `cache/pr.json`: branch → PR, refreshed in the background so `ls` never waits on gh.
 pub struct PrCache;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct CachedPr {
-    pub number: u64,
-    pub state: PrState,
-}
-
-impl CachedPr {
-    pub fn label(&self) -> String {
-        format!("#{} {}", self.number, self.state.as_str())
-    }
-}
 
 impl PrCache {
     pub const MAX_AGE_MS: u64 = 60_000;
@@ -36,7 +23,7 @@ impl PrCache {
         dir.path().join("cache").join("pr.json")
     }
 
-    pub fn read(dir: &StateDir) -> (BTreeMap<String, CachedPr>, Option<u64>) {
+    pub fn read(dir: &StateDir) -> (BTreeMap<String, Pr>, Option<u64>) {
         let path = Self::path(dir);
         let Some(entries) = fs::read(&path)
             .ok()
@@ -52,7 +39,7 @@ impl PrCache {
         (entries, age)
     }
 
-    pub fn read_or_refresh(dir: &StateDir, bin: &Path, root: &Path) -> BTreeMap<String, CachedPr> {
+    pub fn read_or_refresh(dir: &StateDir, bin: &Path, root: &Path) -> BTreeMap<String, Pr> {
         let (prs, age) = Self::read(dir);
         if age.is_none_or(|age| age > Self::MAX_AGE_MS) && dir.create().is_ok() {
             let _ = Detached::spawn(
@@ -66,7 +53,7 @@ impl PrCache {
         prs
     }
 
-    pub fn write(dir: &StateDir, entries: &BTreeMap<String, CachedPr>) -> Result<(), Failure> {
+    pub fn write(dir: &StateDir, entries: &BTreeMap<String, Pr>) -> Result<(), Failure> {
         let path = Self::path(dir);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| Failure::new(1, e.to_string()))?;
@@ -100,7 +87,7 @@ pub struct LsCommand;
 impl LsCommand {
     pub fn run(
         ctx: &Ctx<'_>,
-        prs: &BTreeMap<String, CachedPr>,
+        prs: &BTreeMap<String, Pr>,
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         let state = ctx.state()?;
@@ -163,7 +150,7 @@ impl LsCommand {
                 status.to_owned(),
                 pane,
                 prs.get(rexomp_tab.current_branch(&worktrees))
-                    .map_or_else(|| "-".to_owned(), CachedPr::label),
+                    .map_or_else(|| "-".to_owned(), Pr::label),
                 rexomp_tab.worktree.clone(),
             ]);
         }
@@ -189,6 +176,9 @@ impl LsCommand {
 
 #[cfg(test)]
 mod tests {
+    use rexomp_domain::checks::Checks;
+    use rexomp_domain::ports::PrState;
+
     use super::*;
 
     #[test]
@@ -213,9 +203,20 @@ mod tests {
         assert_eq!(PrCache::read(&dir), (BTreeMap::new(), None));
         let prs = BTreeMap::from([(
             "feat/x".to_owned(),
-            CachedPr {
+            Pr {
                 number: 12,
                 state: PrState::Open,
+                url: String::new(),
+                title: String::new(),
+                head: String::new(),
+                is_draft: true,
+                review_decision: "APPROVED".to_owned(),
+                updated_at: String::new(),
+                checks: Checks {
+                    passed: 1,
+                    failed: 0,
+                    total: 2,
+                },
             },
         )]);
         PrCache::write(&dir, &prs).unwrap();

@@ -68,18 +68,12 @@ fn ls_shows_panes_and_cached_prs() {
     spawn(&scratch, "a").unwrap();
     spawn(&scratch, "b").unwrap();
     scratch.rex.block_close(&block_of(&scratch, "b")).unwrap();
-    let prs = BTreeMap::from([(
-        "a".to_owned(),
-        CachedPr {
-            number: 3,
-            state: PrState::Open,
-        },
-    )]);
+    let prs = BTreeMap::from([("a".to_owned(), FakeGh::pr(PrState::Open).unwrap().unwrap())]);
     let mut lines = Lines::default();
     LsCommand::run(&scratch.master(), &prs, &mut lines).unwrap();
     assert!(lines.out[0].starts_with("SLUG  NAME"));
     assert!(
-        lines.out[1].contains("alive") && lines.out[1].contains("#3 OPEN"),
+        lines.out[1].contains("alive") && lines.out[1].contains("#9 OPEN"),
         "{}",
         lines.out[1]
     );

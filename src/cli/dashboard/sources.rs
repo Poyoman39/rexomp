@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use rexomp_client::health::CoreHealth;
 use rexomp_client::lifecycle::init::InitFiles;
-use rexomp_client::lifecycle::ls::{CachedPr, PrCache};
+use rexomp_client::lifecycle::ls::PrCache;
 use rexomp_client::lifecycle::restart::RestartCommand;
 use rexomp_client::term::{TermDir, TermState};
 use rexomp_client::updates::{self, UpdateFiles};
-use rexomp_domain::ports::PrState;
+use rexomp_domain::ports::{Pr, PrState};
 use rexomp_plugin::builtin::zed::Zed;
 use rexomp_store::inbox::Inbox;
 use rexomp_tui::data::SourceData;
@@ -148,16 +148,16 @@ impl DashHost {
         used.saturating_mul(100).checked_div(total).unwrap_or(0)
     }
 
-    pub(super) fn prs(&self) -> BTreeMap<String, CachedPr> {
+    pub(super) fn prs(&self) -> BTreeMap<String, Pr> {
         PrCache::read_or_refresh(&self.dir, &self.bin, &self.root)
     }
 
-    pub(super) fn pr_state(prs: &BTreeMap<String, CachedPr>, branch: &str) -> Value {
+    pub(super) fn pr_state(prs: &BTreeMap<String, Pr>, branch: &str) -> Value {
         prs.get(branch)
             .map_or(Value::Null, |pr| Value::from(pr.state.as_str()))
     }
 
-    pub(super) fn get_pr_number(prs: &BTreeMap<String, CachedPr>, branch: &str) -> Value {
+    pub(super) fn get_pr_number(prs: &BTreeMap<String, Pr>, branch: &str) -> Value {
         prs.get(branch)
             .map_or(Value::Null, |pr| Value::from(format!("#{}", pr.number)))
     }

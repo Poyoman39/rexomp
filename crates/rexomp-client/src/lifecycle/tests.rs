@@ -11,9 +11,9 @@ use rexomp_store::intents::Intents;
 use rexomp_store::overlay::Overlay;
 
 use super::agent_tab::AgentTab;
-use super::fakes::{CLOCK, Lines, Scratch};
+use super::fakes::{CLOCK, FakeGh, Lines, Scratch};
 use super::init::{Init, InitFiles};
-use super::ls::{CachedPr, LsCommand};
+use super::ls::LsCommand;
 use super::rename::RenameCommand;
 use super::respawn::RespawnCommand;
 use super::spawn::{SpawnArgs, SpawnCommand};

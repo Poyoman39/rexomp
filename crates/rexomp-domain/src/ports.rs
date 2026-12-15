@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::checks::Checks;
 use crate::layout::{Dir, Place, RexView};
 
 /// Why a port call failed. The message is user-facing (`rexomp: <msg>`).
@@ -155,13 +156,27 @@ pub struct Pr {
     pub title: String,
     #[serde(default, rename = "headRefOid")]
     pub head: String,
+    #[serde(default, rename = "isDraft")]
+    pub is_draft: bool,
+    #[serde(default, rename = "reviewDecision")]
+    pub review_decision: String,
+    #[serde(default, rename = "updatedAt")]
+    pub updated_at: String,
+    #[serde(default)]
+    pub checks: Checks,
+}
+
+impl Pr {
+    pub fn label(&self) -> String {
+        format!("#{} {}", self.number, self.state.as_str())
+    }
 }
 
 pub trait Gh {
     /// The latest PR whose head is `branch`, any state (§8.2 step 4). Always by branch name,
     /// never `HEAD`, so a wrap from the main checkout asks about the rexompTab's branch.
     fn pr_for_branch(&self, repo: &Path, branch: &str) -> PortResult<Option<Pr>>;
-    fn prs_by_branch(&self, repo: &Path) -> PortResult<BTreeMap<String, Pr>>;
+    fn prs_by_branch(&self, repo: &Path, branches: &[&str]) -> PortResult<BTreeMap<String, Pr>>;
 }
 
 // ---- Rex

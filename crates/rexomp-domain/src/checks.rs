@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 const PASSED: [&str; 3] = ["SUCCESS", "NEUTRAL", "SKIPPED"];
 const FAILED: [&str; 5] = [
     "FAILURE",
@@ -14,7 +16,7 @@ pub enum CheckState {
     Pending,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Checks {
     pub passed: usize,
     pub failed: usize,

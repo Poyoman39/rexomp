@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
-use rexomp_client::lifecycle::ls::{CachedPr, LsCommand, PrCache};
+use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::rename::RenameCommand;
 use rexomp_client::lifecycle::respawn::RespawnCommand;
@@ -16,6 +16,7 @@ use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_core::session::{Session, Spawn};
 use rexomp_domain::ops::Op;
+use rexomp_domain::ports::PrState;
 use rexomp_domain::state::{RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
 use rexomp_omp::prompt::Role;
@@ -456,10 +457,21 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
         })
         .map(|w| (w, w.current_branch(&worktrees)))
         .collect();
-    let branches: BTreeSet<&str> = tabs.iter().map(|(_, branch)| *branch).collect();
+    let branches: Vec<&str> = tabs
+        .iter()
+        .filter(|(w, branch)| {
+            prs.get(*branch)
+                .map_or(w.status != RexompTabStatus::Wrapped, |pr| {
+                    pr.state == PrState::Open
+                })
+        })
+        .map(|(_, branch)| *branch)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let found: BTreeMap<&str, _> = ctx
         .gh
-        .prs_by_branch(&ctx.root)
+        .prs_by_branch(&ctx.root, &branches)
         .map(|mut all| {
             branches
                 .iter()
@@ -468,17 +480,11 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
         })
         .unwrap_or_default();
     prs.retain(|branch, _| !matches!(found.get(branch.as_str()), Some(None)));
-    prs.extend(found.iter().filter_map(|(branch, pr)| {
-        pr.as_ref().map(|pr| {
-            (
-                (*branch).to_owned(),
-                CachedPr {
-                    number: pr.number,
-                    state: pr.state,
-                },
-            )
-        })
-    }));
+    prs.extend(
+        found
+            .iter()
+            .filter_map(|(branch, pr)| pr.as_ref().map(|pr| ((*branch).to_owned(), pr.clone()))),
+    );
     PrCache::write(ctx.dir, &prs)?;
     tabs.iter()
         .filter(|(w, _)| w.status != RexompTabStatus::Wrapped)
