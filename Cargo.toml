@@ -64,6 +64,7 @@ clap.workspace = true
 diffy.workspace = true
 fastrand.workspace = true
 jiff.workspace = true
+notify.workspace = true
 rexomp-client = { path = "crates/rexomp-client" }
 rexomp-config = { path = "crates/rexomp-config" }
 rexomp-core = { path = "crates/rexomp-core" }
