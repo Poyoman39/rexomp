@@ -319,10 +319,7 @@ fn load_worktree(
         branch,
     };
     let found = ctx.gh.pr_for_branch(worktree, &review.branch);
-    let known = found
-        .is_err()
-        .then(|| find_known_pr(owner))
-        .flatten();
+    let known = found.is_err().then(|| find_known_pr(owner)).flatten();
     let pr = found.ok().flatten();
     let open = pr
         .as_ref()
