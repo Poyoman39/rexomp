@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -28,8 +29,9 @@ use rexomp_tui::data::SourceData;
 use rexomp_tui::shell::{self, Host};
 use serde_json::{Value, json};
 
-use super::cache::{Memo, Tails};
+use super::cache::{Backoff, Memo, Tails};
 use super::git::Branch;
+use super::watch::Roots;
 use crate::cli::shared::Shared;
 use crate::cli::trigger::TriggerCli;
 
@@ -50,6 +52,7 @@ pub(super) struct DashHost {
     pub(super) anchor: Option<String>,
     pub(super) rex: RexCli,
     git_deadline: Duration,
+    status_deadline: Duration,
     /// Keeps the last good config file when an edit breaks it.
     loader: std::sync::Mutex<rexomp_config::Loader>,
     /// `editor.command` resolved, or why it cannot run.
@@ -74,7 +77,9 @@ pub(super) struct DashHost {
     agents: Memo<(), (), Arc<AgentStatus>>,
     /// `git status --porcelain=v2 --branch` per worktree, shared by `git.status` and
     /// `rexomp_tab.upstream`.
-    pub(super) statuses: Memo<PathBuf, [Option<SystemTime>; 2], Arc<str>>,
+    pub(super) statuses: Backoff<PathBuf, StatusTag, Arc<str>, String>,
+    pub(super) status_generation: Arc<AtomicU64>,
+    watching: AtomicBool,
     /// `git.commits` per worktree, kept while HEAD and the base stay.
     pub(super) branches: Memo<PathBuf, String, Arc<Branch>>,
     /// `rexomp_tabs.worktrees`' diffstat against the worktree and commits behind the base.
@@ -90,9 +95,11 @@ pub(super) struct DashHost {
 }
 
 /// The shell's refetch, set once it watches.
-type Refetch = Arc<std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>>>;
+pub(super) type Refetch = Arc<std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>>>;
 
 type Stamps = [Option<FileStamp>; DOCS];
+
+type StatusTag = ([Option<SystemTime>; 2], u64);
 
 struct DashPlugins {
     enabled: Vec<String>,
@@ -140,6 +147,7 @@ impl DashHost {
                 .or_else(|| ctx.env.rex_block.clone()),
             rex: RexCli::new(timeouts.rex),
             git_deadline: timeouts.git,
+            status_deadline: timeouts.review_status,
             loader: std::sync::Mutex::new(rexomp_config::Loader::default()),
             editor: rexomp_client::editor::Editor::from_config(&session.config),
             git: session.git.clone(),
@@ -153,7 +161,13 @@ impl DashHost {
             states: Memo::new(Duration::from_secs(1)),
             full_states: Memo::new(Duration::from_secs(1)),
             agents: Memo::new(Duration::from_secs(1)),
-            statuses: Memo::new(Duration::from_secs(60)),
+            statuses: Backoff::new(
+                Duration::from_secs(60),
+                Duration::from_secs(60),
+                Duration::from_secs(300),
+            ),
+            status_generation: Arc::default(),
+            watching: AtomicBool::new(false),
             branches: Memo::new(Duration::MAX),
             stats: Memo::new(Duration::from_secs(60)),
             plugins: std::sync::Mutex::new(DashPlugins {
@@ -363,7 +377,7 @@ impl DashHost {
 
     pub(super) fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, String> {
         let out = System
-            .run(&Cmd::git(self.git_deadline).cwd(cwd).args(args))
+            .run(&Cmd::git(self.status_deadline).cwd(cwd).args(args))
             .map_err(|e| e.to_string())?;
         if out.success() {
             Ok(out.stdout)
@@ -442,6 +456,9 @@ impl Host for DashHost {
         }
         match id {
             "prs" | "rexomp_tab.pr" => Duration::from_secs(60),
+            "git.status" | "rexomp_tab.upstream" if self.watching.load(Ordering::Relaxed) => {
+                Duration::from_secs(300)
+            }
             "rexomp_tabs.active" | "rexomp_tabs.done_week" | "agent.todo" | "core.health" => {
                 Duration::from_secs(2)
             }
@@ -577,6 +594,17 @@ impl Host for DashHost {
     fn watch(&self, refetch: Box<dyn Fn(String) + Send + Sync>) {
         if self.refetch.set(refetch).is_ok() {
             Self::follow_core(self.dir.clone(), Arc::clone(&self.refetch));
+            if let Ok(rexomp_tab) = self.rexomp_tab()
+                && Roots::watch(
+                    Path::new(&rexomp_tab.worktree),
+                    self.git_deadline,
+                    Arc::clone(&self.status_generation),
+                    Arc::clone(&self.refetch),
+                )
+                .is_ok()
+            {
+                self.watching.store(true, Ordering::Relaxed);
+            }
         }
     }
 

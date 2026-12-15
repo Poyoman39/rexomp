@@ -13,6 +13,7 @@ mod prompt;
 mod sources;
 mod tabs;
 mod transcript;
+mod watch;
 
 use std::fs;
 use std::path::PathBuf;

@@ -2542,6 +2542,7 @@ dependencies = [
  "diffy",
  "fastrand",
  "jiff",
+ "notify",
  "rexomp-client",
  "rexomp-config",
  "rexomp-core",

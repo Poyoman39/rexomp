@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use rexomp_store::paths::Project;
 use rexomp_tui::data::SourceData;
@@ -19,13 +20,14 @@ impl DashHost {
     /// `git status --porcelain=v2 --branch` of a worktree, run once for `git.status` and
     /// `rexomp_tab.upstream`.
     fn worktree_status(&self, worktree: &str) -> Result<Arc<str>, String> {
-        let tag = Project::git_dir(Path::new(worktree)).map_or([None, None], |git_dir| {
+        let stamps = Project::git_dir(Path::new(worktree)).map_or([None, None], |git_dir| {
             ["index", "HEAD"].map(|name| {
                 fs::metadata(git_dir.join(name))
                     .and_then(|metadata| metadata.modified())
                     .ok()
             })
         });
+        let tag = (stamps, self.status_generation.load(Ordering::Relaxed));
         self.statuses.get(PathBuf::from(worktree), tag, || {
             self.git(
                 Path::new(worktree),
