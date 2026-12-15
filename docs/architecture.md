@@ -1129,7 +1129,7 @@ location = "auto"               # auto | sibling | zed
 # dir = "~/worktrees"           # optional base dir of either layout, `~` or relative to the root
 
 [timeouts]                      # §12.1 deadlines, in ms: rex_ms, git_ms, git_worktree_ms, fetch_interactive_ms,
-rex_ms = 3000                   # fetch_background_ms, gh_ms, omp_config_ms, omp_usage_ms
+rex_ms = 3000                   # fetch_background_ms, review_status_ms, gh_ms, omp_config_ms, omp_usage_ms
 
 [ui]
 button_style = "two-tone"       # two-tone | left-bar | outline | marker

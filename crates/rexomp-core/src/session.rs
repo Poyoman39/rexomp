@@ -92,6 +92,7 @@ impl Session {
                 worktree: timeouts.git_worktree,
                 fetch_interactive: timeouts.fetch_interactive,
                 fetch_background: timeouts.fetch_background,
+                review_status: timeouts.review_status,
             }),
             gh: GhCli::new(timeouts.gh),
             rex: RexCli::new(timeouts.rex),

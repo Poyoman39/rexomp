@@ -385,7 +385,7 @@ fn load_worktree(
     owner: Option<&RexompTab>,
     selected: Option<SelectedDiff>,
 ) -> Result<Value, Failure> {
-    let status = ctx.git.status(worktree)?;
+    let status = git.review_status(worktree)?;
     let branch = find_branch(&status);
     let review = WorktreeReview {
         worktree,
@@ -833,7 +833,7 @@ fn submit_worktree(
     if !is_on(PR_DIFF) && !is_on(BOTH_DIFF) {
         return Ok(None);
     }
-    let status = ctx.git.status(worktree)?;
+    let status = git.review_status(worktree)?;
     let branch = find_branch(&status);
     let (pr, head) = find_pr(ctx, owner, worktree, &branch)?;
     let (both, local) = if is_on(BOTH_DIFF) {

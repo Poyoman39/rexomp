@@ -335,6 +335,13 @@ pub(crate) const ROOT: Fields = &[
                 "Deadline of a background fetch, in ms; defaults to 30000.",
             ),
             (
+                "review_status_ms",
+                TIMEOUT,
+                RC1,
+                false,
+                "Deadline of the review's git status, in ms; defaults to 30000.",
+            ),
+            (
                 "gh_ms",
                 TIMEOUT,
                 RC1,
