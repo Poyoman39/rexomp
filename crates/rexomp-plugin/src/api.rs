@@ -28,10 +28,8 @@ pub mod method {
     pub const MEMORY_CHANGED: &str = "memory/changed";
     // Plugin → core.
     pub const DATA_INVALIDATE: &str = "data/invalidate";
-    pub const WORK_CHANGED: &str = "work/changed";
     pub const INBOX_POST: &str = "inbox/post";
     pub const LOG: &str = "log";
-    pub const PROGRESS: &str = "progress";
     pub const MEMORY_READ: &str = "memory/read";
     pub const MEMORY_PROPOSE: &str = "memory/propose";
 }
@@ -159,7 +157,7 @@ pub enum PostKind {
     Proposal,
 }
 
-/// Services that drop everything: one-shot CLI calls and tests.
+/// Services that drop everything: tests.
 pub struct NoServices;
 
 impl Services for NoServices {

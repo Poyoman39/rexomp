@@ -135,7 +135,7 @@ pub const MANIFEST: &str = r#"
 name = "scripts"
 version = "1"
 api = 1
-description = "Project scripts: init.sh, init-cleanup.sh and deploy.sh (eclips' deploy panel)"
+description = "Project scripts: init.sh, init-cleanup.sh and deploy.sh"
 contributes = ["data", "action", "init"]
 "#;
 

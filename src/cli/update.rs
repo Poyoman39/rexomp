@@ -26,7 +26,7 @@ use super::shared::Shared;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// `rexomp update` (0.x alias `upgrade`): update now, in the foreground.
+/// `rexomp update`: update now, in the foreground.
 #[derive(clap::Args)]
 pub struct Args {
     /// The detached check a launch starts: output to the update log, always exits 0.
@@ -237,7 +237,7 @@ impl UpdateCli {
         let closed = RestartCommand::close(&ctx, RestartCommand::get_targets(&ctx)?);
         super::core::stop(&session.dir);
         RestartCommand::reopen(&ctx, &closed, console);
-        console.out(&Shared::nudge_core(&session.dir, true));
+        console.out(&Shared::nudge_core(&session.dir));
         Ok(())
     }
 
@@ -312,7 +312,6 @@ impl UpdateCli {
             interactive: io::stdin().is_terminal() && var("REXOMP_ROLE").is_none(),
             auto: config.auto_update(),
             no_update_env: var("REXOMP_NO_UPDATE").is_some_and(|value| value != "0"),
-            just_updated: var("REXOMP_UPDATED").is_some(),
         };
         let mut start = |files: &UpdateFiles| -> io::Result<()> {
             let exe = std::env::current_exe()?;
@@ -376,7 +375,7 @@ impl UpdateCli {
     }
 
     fn open_pane(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<ExitCode, Failure> {
-        let block = super::onboard::get_anchor_block(ctx)?;
+        let block = Shared::get_anchor_block(ctx)?;
         let argv = [
             format!("REXOMP_ANCHOR_BLOCK={block}"),
             ctx.env.bin.display().to_string(),

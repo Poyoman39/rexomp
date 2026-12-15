@@ -264,7 +264,7 @@ impl DashHost {
         Ok(Self::records(items))
     }
 
-    /// eclips' row name: `[Type] Title`, else the slug.
+    /// `[Type] Title`, else the slug.
     fn name(rexomp_tab: &RexompTab) -> String {
         if rexomp_tab.kind.is_empty() {
             rexomp_tab.slug.clone()

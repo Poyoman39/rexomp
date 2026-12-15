@@ -43,7 +43,6 @@ fn source(script: &str) -> CommandSource {
         command: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
         cwd: None,
         every: None,
-        on: Vec::new(),
         timeout: Some("5s".to_owned()),
         env: Vec::new(),
         shape: None,

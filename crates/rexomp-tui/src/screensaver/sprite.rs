@@ -82,41 +82,6 @@ pub const SLEEP: Sprite = [
     "#..##..##...####.",
 ];
 
-pub type Mini = [&'static str; 8];
-
-pub const MINI_STAND: Mini = [
-    ".....####",
-    ".....#o##",
-    ".....####",
-    "...###.#.",
-    ".######..",
-    "##.####..",
-    "....#.#..",
-    "...##.##.",
-];
-
-pub const MINI_CHOMP: Mini = [
-    ".....####",
-    ".....#o##",
-    ".....##..",
-    "...######",
-    ".######..",
-    "##.####..",
-    "....#.#..",
-    "...##.##.",
-];
-
-pub const MINI_SLEEP: Mini = [
-    ".........",
-    ".........",
-    ".........",
-    ".........",
-    "......###",
-    "..####o##",
-    ".########",
-    "##.##.##.",
-];
-
 const EYE: Color = Color::Rgb(26, 24, 46);
 const MOON: Color = Color::Rgb(240, 198, 116);
 
@@ -213,14 +178,6 @@ pub const PARTY_HAT: [&str; 5] = [
     "....kkk..",
     "...yyyyy.",
 ];
-
-pub const MINI_SANTA_HAT: [&str; 2] = ["...rrw", "..wwww"];
-
-pub const MINI_WITCH_HAT: [&str; 2] = ["...pp..", ".pppppp"];
-
-pub const MINI_BUNNY_EARS: [&str; 2] = ["..w..w", "..k..k"];
-
-pub const MINI_PARTY_HAT: [&str; 2] = ["....n.", "...yk."];
 
 pub const PUMPKIN: [&str; 3] = [
     "..................nnnn.",

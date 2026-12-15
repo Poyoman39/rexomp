@@ -2,6 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use rexomp_exec::atomic::Atomic;
 use toml::{Table, Value};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -62,9 +63,7 @@ impl SetupProgress {
             .chain(to_entry("done", &self.done))
             .chain(to_entry("upgraded", &self.upgraded))
             .collect::<Table>();
-        let tmp = parent.join(format!(".setup.{}.tmp", std::process::id()));
-        fs::write(&tmp, table.to_string())?;
-        fs::rename(&tmp, &file)
+        Atomic::write_mode(parent, &file, table.to_string().as_bytes(), 0o644)
     }
 }
 

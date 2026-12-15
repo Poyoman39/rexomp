@@ -20,15 +20,6 @@ impl Holiday {
         }
     }
 
-    pub fn to_mini_hat(self) -> Rows {
-        match self {
-            Holiday::Christmas => &sprite::MINI_SANTA_HAT,
-            Holiday::Halloween => &sprite::MINI_WITCH_HAT,
-            Holiday::Easter => &sprite::MINI_BUNNY_EARS,
-            Holiday::NewYear => &sprite::MINI_PARTY_HAT,
-        }
-    }
-
     pub fn to_ground(self) -> Rows {
         match self {
             Holiday::Halloween => &sprite::PUMPKIN,

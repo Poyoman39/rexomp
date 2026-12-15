@@ -6,7 +6,7 @@ use rexomp_domain::ops::Op;
 use rexomp_domain::ports::Terminal;
 use rexomp_domain::state::{Master, RexompTab, RexompTabStatus};
 use rexomp_exec::Process;
-use rexomp_store::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use rexomp_store::paths::StateDir;
 use serde_json::{Value, json};
 

@@ -35,10 +35,8 @@ pub struct ClientInfo {
 #[serde(rename_all = "snake_case")]
 pub enum ClientKind {
     Cli,
-    Tui,
     Ext,
-    Pane,
-    Plugin,
+    Core,
 }
 
 /// A state change describing an effect that already happened; never a request for one.

@@ -207,29 +207,6 @@ ask = "direct"
 }
 
 #[test]
-fn unmigrated_files_load_their_old_keys_under_the_new_names() {
-    let files = MemFiles::default()
-        .with(REPO_DIR, "[worker]\nrespawn_note = \"message\"\n")
-        .with(
-            GLOBAL,
-            "[models]\nworker = \"old\"\n\n[projects.\"/code/app\"]\nmodels.worker = \"table\"\n",
-        )
-        .with(
-            PROJECT_DIR,
-            &format!("v = \"{}\"\n[models]\nask = \"dir\"\n", version::current()),
-        );
-    let loaded = load(&files, &[]);
-    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
-    assert_eq!(loaded.config.models().rexomp_tab, "table");
-    assert_eq!(loaded.config.models().ask, "dir");
-    assert_eq!(
-        get(loaded.config.tree(), &["rexomp_tab", "respawn_note"]).map(|node| &node.value),
-        Some(&Value::String("message".into()))
-    );
-    assert!(get(loaded.config.tree(), &["v"]).is_none());
-}
-
-#[test]
 fn arrays_replace_instead_of_appending() {
     let files = MemFiles::default()
         .with(GLOBAL, "plugins.enabled = [\"scripts\", \"usage\"]\n")

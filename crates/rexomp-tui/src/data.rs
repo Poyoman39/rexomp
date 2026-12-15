@@ -29,7 +29,7 @@ pub struct SourceData {
 }
 
 impl SourceData {
-    /// The command source protocol: `{items, meta, shape}`, a bare array (records),
+    /// The command source protocol: `{items, meta}`, a bare array (records),
     /// `{"text": …}`, or text lines for `shape = "lines"`.
     pub fn parse(output: &str, lines: bool) -> Result<SourceData, String> {
         if lines {
@@ -101,7 +101,7 @@ impl SourceData {
             .collect()
     }
 
-    /// [`lookup`] in the data as it serializes, without serializing it.
+    /// A dotted path into the data as it serializes, without serializing it.
     pub fn value_at(&self, path: &str) -> Value {
         let path = path.trim_start_matches('.');
         let (first, rest) = path.split_once('.').unwrap_or((path, ""));
@@ -136,14 +136,7 @@ impl SourceData {
     }
 }
 
-/// A dotted path into a JSON value: `meta.prod.sha`, `items.0.title`.
-pub fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
-    path.split('.')
-        .filter(|p| !p.is_empty())
-        .try_fold(value, step)
-}
-
-/// [`lookup`] in a record, without copying it into a [`Value`] first.
+/// A dotted path into a record: `meta.prod.sha`, `items.0.title`.
 pub fn lookup_record<'a>(record: &'a Record, path: &str) -> Option<Cow<'a, Value>> {
     let mut segments = path.split('.').filter(|p| !p.is_empty());
     let Some(first) = segments.next() else {
@@ -164,7 +157,7 @@ fn step<'a>(current: &'a Value, segment: &str) -> Option<&'a Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourceData, lookup};
+    use super::{SourceData, lookup_record};
 
     #[test]
     fn parses_every_protocol_shape() {
@@ -223,7 +216,11 @@ mod tests {
             "nope",
             ".",
         ] {
-            let expected = lookup(&whole, path).cloned().unwrap_or_default();
+            let expected = whole
+                .as_object()
+                .and_then(|record| lookup_record(record, path))
+                .map(std::borrow::Cow::into_owned)
+                .unwrap_or_default();
             assert_eq!(data.value_at(path), expected, "{path}");
         }
     }

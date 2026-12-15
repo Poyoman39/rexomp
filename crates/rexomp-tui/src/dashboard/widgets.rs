@@ -39,7 +39,7 @@ impl Dashboard {
         }
     }
 
-    /// eclips' column rules: fixed columns fit their content; flex columns share the rest up to
+    /// Column rules: fixed columns fit their content; flex columns share the rest up to
     /// their caps; under `protect`, columns are dropped by `drop` order.
     /// The panels of `sections`, one after the other: each one's title as a heading (icon,
     /// bold light magenta), its header, then its rows or its empty text; a blank line between.
@@ -396,7 +396,7 @@ impl Dashboard {
     ) -> Vec<usize> {
         let mut widths = vec![0usize; columns.len()];
         let visible: Vec<usize> = (0..columns.len()).filter(|i| shown[*i]).collect();
-        // eclips ends a row with a blank column unless a flex column runs to the border.
+        // A row ends with a blank column unless a flex column runs to the border.
         let trailing = usize::from(visible.last().is_some_and(|i| columns[*i].flex.is_none()));
         let gaps = visible.len().saturating_sub(1);
         let mut used = gaps + trailing;
@@ -508,9 +508,9 @@ impl Dashboard {
             .collect()
     }
 
-    /// eclips' claude meters: a `■` bar of `W − 35` (plus 13 without the reset column under 6),
+    /// Claude meters: a `■` bar of `W − 35` (plus 13 without the reset column under 6),
     /// green under 50%, yellow under 80%, red above.
-    /// eclips' meter: ` label(12) bar pct(4) reset(12) `, the bar taking the rest.
+    /// Meter: ` label(12) bar pct(4) reset(12) `, the bar taking the rest.
     pub(super) fn meters(records: &[&Record], width: u16, now: u64) -> Vec<Row> {
         let mut bar = usize::from(width).saturating_sub(33);
         let with_reset = bar >= 6;

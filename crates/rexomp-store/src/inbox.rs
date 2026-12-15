@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use rexomp_domain::inbox::InboxMessage;
 use rexomp_domain::naming::Naming;
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result, StoreError};
 use crate::paths::StateDir;
 
@@ -189,10 +189,6 @@ impl Inbox {
 
     pub fn claimed_by_in(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<Vec<String>> {
         Self::ids(&target.root(dir)?.join("claimed").join(owner))
-    }
-
-    pub fn held_by_in(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<Vec<String>> {
-        Self::ids(&target.root(dir)?.join("held").join(owner))
     }
 
     /// Masters with claims in flight.

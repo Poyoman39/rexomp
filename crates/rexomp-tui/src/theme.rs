@@ -515,7 +515,7 @@ pub struct ButtonKind {
     pub rgb: (u8, u8, u8),
 }
 
-/// Johan's rexomp 0.x palette (`src/button.rs`), plus `action` for buttons of no particular kind.
+/// The button palette, plus `action` for buttons of no particular kind.
 pub const BUTTON_KINDS: [(&str, ButtonKind); 15] = [
     (
         "action",

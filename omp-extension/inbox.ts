@@ -19,7 +19,7 @@ type Box = "new" | "claimed" | "held" | "done";
 
 export class Inbox {
 	constructor(
-		readonly root: string,
+		private readonly root: string,
 		private readonly block: string,
 		private readonly memory: string,
 		/** The rexompTab owning this inbox; undefined for the masters'. */

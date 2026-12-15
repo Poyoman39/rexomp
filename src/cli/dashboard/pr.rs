@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rexomp_client::lifecycle::TabFiles;
 use rexomp_domain::checks::{CheckState, Checks};
-use rexomp_domain::ports::{Pr, Rex};
+use rexomp_domain::ports::{Pr, PrState, Rex};
 use rexomp_domain::state::RexompTab;
 use rexomp_tui::data::SourceData;
 use serde_json::{Value, json};
@@ -17,16 +17,16 @@ impl DashHost {
         let cwd = Path::new(&rexomp_tab.worktree);
         let entries = self.worktree_entries();
         let branch = rexomp_tab.current_branch(&entries);
-        let Some(pr) = self.prs().remove(branch) else {
+        let Some(cached) = self.prs().remove(branch) else {
+            return Ok(Self::meta(json!({"checked": false})));
+        };
+        let Some(pr) = cached else {
             self.rename_window(&rexomp_tab, None);
             return Ok(Self::meta(json!({"checked": true, "badge": "no PR"})));
         };
         let number = pr.number;
         let state = pr.state.as_str().to_lowercase();
-        self.rename_window(
-            &rexomp_tab,
-            Self::get_pr_emoji(&pr, &state, pr.checks.state()),
-        );
+        self.rename_window(&rexomp_tab, Self::get_pr_emoji(&pr));
         let (checks, checks_title) = Self::build_checks(pr.checks);
         let review = Some(pr.review_decision.as_str())
             .filter(|d| !d.is_empty())
@@ -62,27 +62,20 @@ impl DashHost {
     }
 
     fn get_pr_feedbacks(&self, cwd: &Path, pr: &Pr) -> Result<Value, String> {
-        let mut last = self.pr_feedbacks.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((number, updated_at, feedbacks)) = last.as_ref()
-            && *number == pr.number
-            && *updated_at == pr.updated_at
-        {
-            return Ok(feedbacks.clone());
-        }
-        let feedbacks = self
-            .gh
-            .pr_feedbacks(cwd, pr.number)
-            .map_err(|e| e.to_string())?;
-        *last = Some((pr.number, pr.updated_at.clone(), feedbacks.clone()));
-        Ok(feedbacks)
+        self.pr_feedbacks
+            .get(pr.number, pr.updated_at.clone(), || {
+                self.gh
+                    .pr_feedbacks(cwd, pr.number)
+                    .map_err(|e| e.to_string())
+            })
     }
 
-    fn get_pr_emoji(pr: &Pr, state: &str, checks: CheckState) -> Option<&'static str> {
+    fn get_pr_emoji(pr: &Pr) -> Option<&'static str> {
         let approved = pr.review_decision == "APPROVED";
-        match (state, checks) {
-            ("merged", _) => Some("🔀"),
-            ("open", CheckState::Pending) => Some("⏳"),
-            ("open", CheckState::Passed) if !pr.is_draft && approved => Some("✅"),
+        match (pr.state, pr.checks.state()) {
+            (PrState::Merged, _) => Some("🔀"),
+            (PrState::Open, CheckState::Pending) => Some("⏳"),
+            (PrState::Open, CheckState::Passed) if !pr.is_draft && approved => Some("✅"),
             _ => None,
         }
     }

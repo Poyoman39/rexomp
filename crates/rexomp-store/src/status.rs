@@ -7,7 +7,7 @@ use std::path::Path;
 use rexomp_domain::ids::OpId;
 use serde::{Deserialize, Serialize};
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result};
 use crate::intents::{Intents, RejectedIntent};
 use crate::journal::{Entry, Journal};

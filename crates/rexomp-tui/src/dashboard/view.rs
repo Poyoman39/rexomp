@@ -237,7 +237,7 @@ impl Dashboard {
         line
     }
 
-    /// What the keys of the focused zone do (`{keys}` in a view's footer, as in rexomp 0.x).
+    /// What the keys of the focused zone do (`{keys}` in a view's footer).
     fn zone_keys(&self) -> &'static str {
         if self.in_rows {
             "↑↓ move · ⏎ open · Tab next"

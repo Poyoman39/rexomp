@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result};
 use crate::paths::StateDir;
 

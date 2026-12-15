@@ -329,7 +329,7 @@ function transcriptText(file: string | undefined, full: boolean): string {
 	}
 }
 
-// --- ask: end-of-turn diff of the main checkout ---------------------------------------------
+// --- end-of-turn diff of the main checkout ---------------------------------------------
 
 const execFileAsync = promisify(execFile);
 

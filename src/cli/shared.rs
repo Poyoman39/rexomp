@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
-use rexomp_client::lifecycle::Failure;
+use rexomp_client::lifecycle::{Ctx, Failure};
 use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_config::{Config, Loader, Sources, Timeouts};
 use rexomp_core::session::Session;
@@ -30,6 +30,14 @@ impl Shared {
             Self::state_dir().map_err(|e| Failure::new(1, e))?,
             Self::client(),
         )
+    }
+
+    pub fn get_anchor_block(ctx: &Ctx<'_>) -> Result<String, Failure> {
+        std::env::var("REXOMP_ANCHOR_BLOCK")
+            .ok()
+            .filter(|block| !block.is_empty())
+            .or_else(|| ctx.env.rex_block.clone())
+            .ok_or_else(|| Failure::new(1, "run this inside a Rex pane (no REX_BLOCK)"))
     }
 
     pub fn fail(error: impl Display) -> ExitCode {
@@ -76,7 +84,7 @@ impl Shared {
         ClientInfo {
             kind: ClientKind::Cli,
             pid: std::process::id(),
-            role: rexomp_domain::naming::role_from_env(var("REXOMP_ROLE")),
+            role: var("REXOMP_ROLE"),
             block: var("REX_BLOCK"),
         }
     }
@@ -93,13 +101,7 @@ impl Shared {
 
     /// After queueing: starts the core if it is down (never waited on), and says how it stands.
     /// The intent is already durable, so a failed start is only reported.
-    pub fn nudge_core(dir: &StateDir, autostart: bool) -> String {
-        if !autostart {
-            return match CoreProcess::running(dir) {
-                Some(pid) => format!("core running, pid {pid}"),
-                None => "core not running, not started".to_owned(),
-            };
-        }
+    pub fn nudge_core(dir: &StateDir) -> String {
         if rexomp_client::rpc::Core::kick(dir) {
             return "core running, kicked".to_owned();
         }

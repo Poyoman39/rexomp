@@ -59,7 +59,7 @@ pub enum Request {
     EditDashboard,
     /// A path in the configured editor (`editor.command`).
     OpenEditor(String),
-    /// Ends the band (`q` in the Work pane, as in rexomp 0.x).
+    /// Ends the band (`q` in the Work pane).
     Quit,
     ThenQuit(Box<Request>),
     ToggleFilter(String),
@@ -198,7 +198,7 @@ struct Built {
     /// The last panel of its column, where the hint shows.
     last: bool,
     gap: u16,
-    /// The width that shows the rows whole (eclips' `need`), 0 when unknown.
+    /// The width that shows the rows whole, 0 when unknown.
     need: u16,
     rows: Vec<Row>,
     footer: Option<Line>,

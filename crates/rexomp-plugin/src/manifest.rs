@@ -68,15 +68,6 @@ pub enum Hook {
 }
 
 impl Hook {
-    pub const ALL: [Hook; 6] = [
-        Hook::PreSpawn,
-        Hook::PostSpawn,
-        Hook::PreWrap,
-        Hook::PostWrap,
-        Hook::MasterStart,
-        Hook::Deploy,
-    ];
-
     pub fn method(self) -> &'static str {
         match self {
             Hook::PreSpawn => "hook/preSpawn",

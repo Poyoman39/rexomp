@@ -2,7 +2,7 @@
 //! default branch and is clean. Never stash, reset or merge.
 
 use rexomp_domain::ports::FetchOutcome;
-use rexomp_store::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use serde::Serialize;
 
 use super::{Console, Ctx, Failure};

@@ -84,30 +84,12 @@ threads: .data.repository.pullRequest.reviewThreads.nodes, \
 reviews: .data.repository.pullRequest.reviews.nodes}";
 
 impl GhCli {
-    /// §12.1.
-    pub const DEADLINE: Duration = Duration::from_secs(5);
-
     pub fn new(deadline: Duration) -> GhCli {
         GhCli::with_runner(Arc::new(System), deadline)
     }
 
     pub fn with_runner(runner: Arc<dyn Runner>, deadline: Duration) -> GhCli {
         GhCli { runner, deadline }
-    }
-
-    /// The command line for `branch`, refused for a name gh would resolve from the checkout.
-    fn pr_list_cmd(&self, repo: &Path, branch: &str) -> PortResult<Cmd> {
-        if branch.is_empty() || branch == "HEAD" || branch.starts_with('-') {
-            return Err(PortError::Refused(format!(
-                "gh pr lookup needs a branch name, not {branch:?}"
-            )));
-        }
-        Ok(self
-            .gh(repo)
-            .args([
-                "pr", "list", "--head", branch, "--state", "all", "--limit", "30",
-            ])
-            .args(["--json", "number,state,url,title,headRefOid"]))
     }
 
     fn prs_cmd(&self, repo: &Path, branches: &[&str]) -> Cmd {
@@ -360,8 +342,12 @@ impl GhCli {
 
 impl Gh for GhCli {
     fn pr_for_branch(&self, repo: &Path, branch: &str) -> PortResult<Option<Pr>> {
-        let prs = self.json(&self.pr_list_cmd(repo, branch)?)?;
-        Ok(Self::preferred(prs))
+        if branch.is_empty() || branch == "HEAD" || branch.starts_with('-') {
+            return Err(PortError::Refused(format!(
+                "gh pr lookup needs a branch name, not {branch:?}"
+            )));
+        }
+        Ok(self.prs_by_branch(repo, &[branch])?.remove(branch))
     }
 
     fn prs_by_branch(&self, repo: &Path, branches: &[&str]) -> PortResult<BTreeMap<String, Pr>> {
@@ -576,7 +562,10 @@ mod tests {
             answer,
             seen: Mutex::new(Vec::new()),
         });
-        (GhCli::with_runner(runner.clone(), GhCli::DEADLINE), runner)
+        (
+            GhCli::with_runner(runner.clone(), Duration::from_secs(5)),
+            runner,
+        )
     }
 
     fn stdout(text: &str) -> Output {
@@ -591,7 +580,7 @@ mod tests {
     fn looks_up_by_branch_name_and_reads_the_state() {
         let (cli, runner) = scripted(|_| {
             Ok(stdout(
-                r#"[{"number":12,"state":"MERGED","url":"https://x/12","title":"T","headRefOid":"abc"}]"#,
+                r#"{"b0":{"nodes":[{"number":12,"state":"MERGED","url":"https://x/12","title":"T","headRefOid":"abc"}]}}"#,
             ))
         });
         let pr = cli
@@ -602,11 +591,8 @@ mod tests {
             (pr.number, pr.state, pr.head.as_str()),
             (12, PrState::Merged, "abc")
         );
-        assert_eq!(
-            runner.seen.lock().unwrap()[0],
-            "gh pr list --head feat/x --state all --limit 30 --json number,state,url,title,headRefOid"
-        );
-        let (none, _) = scripted(|_| Ok(stdout("[]")));
+        assert!(runner.seen.lock().unwrap()[0].contains("-f b0=feat/x"));
+        let (none, _) = scripted(|_| Ok(stdout(r#"{"b0":{"nodes":[]}}"#)));
         assert_eq!(none.pr_for_branch(Path::new("/repo"), "b").unwrap(), None);
     }
 

@@ -275,7 +275,7 @@ fn the_triggers_preview_shows_rows_and_load_errors_and_offers_create_trigger_whe
     assert!(matches!(
         dash.key("c"),
         Some(Request::Run { argv, .. })
-            if argv[..2] == ["rexomp", "setup"] && argv[2].contains("rexomp trigger set <id> --temp")
+            if argv[..3] == ["rexomp", "setup", "--"] && argv[3].contains("rexomp trigger set <id> --temp")
     ));
 }
 

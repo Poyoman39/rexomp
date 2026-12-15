@@ -50,10 +50,6 @@ impl Sim {
         }
     }
 
-    pub fn alive(&self, block: &str) -> bool {
-        self.tree.as_ref().is_some_and(|tree| tree.contains(block))
-    }
-
     fn id(&mut self, kind: &str) -> String {
         self.next += 1;
         format!("{kind}:{}.{}", self.window_id, self.next)

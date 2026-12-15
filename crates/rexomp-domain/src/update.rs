@@ -66,8 +66,6 @@ pub struct LaunchInput {
     pub auto: bool,
     /// `REXOMP_NO_UPDATE` is set.
     pub no_update_env: bool,
-    /// `REXOMP_UPDATED` is set: rexomp 0.x just installed this binary and re-ran it.
-    pub just_updated: bool,
     /// A background update of this install is still running.
     pub in_flight: bool,
     pub receipt: Receipt,
@@ -90,7 +88,6 @@ pub enum LaunchDecision {
 pub enum Skip {
     NotInteractive,
     OptedOut,
-    JustUpdated,
     InFlight,
     NoReceipt,
     AlreadyWarned,
@@ -121,9 +118,6 @@ impl SelfUpdate {
         }
         if !input.auto || input.no_update_env {
             return LaunchDecision::Skip(Skip::OptedOut);
-        }
-        if input.just_updated {
-            return LaunchDecision::Skip(Skip::JustUpdated);
         }
         match &input.receipt {
             Receipt::Missing => LaunchDecision::Skip(Skip::NoReceipt),
@@ -336,7 +330,6 @@ mod tests {
             interactive: true,
             auto: true,
             no_update_env: false,
-            just_updated: false,
             in_flight: false,
             receipt: Receipt::Ours,
             warned: None,
@@ -371,13 +364,6 @@ mod tests {
                     ..launch()
                 },
                 Skip::NotInteractive,
-            ),
-            (
-                LaunchInput {
-                    just_updated: true,
-                    ..launch()
-                },
-                Skip::JustUpdated,
             ),
             (
                 LaunchInput {

@@ -480,8 +480,4 @@ impl LayoutLock {
             thread::sleep(Self::RETRY);
         }
     }
-
-    pub fn held(&self) -> bool {
-        self.0.is_some()
-    }
 }

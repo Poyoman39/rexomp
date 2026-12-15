@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 
 use rexomp_domain::expr::Expr;
 use serde::Deserialize;
-use toml::{Table, Value};
+use toml::Value;
 
 use crate::format::Template;
 
 mod check;
 mod load;
 
-/// The embedded default: eclips' dashboard and the Work pane (§18.5).
+/// The embedded default: the dashboard and the Work pane (§18.5).
 pub const DEFAULT: &str = include_str!("default.toml");
 
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
@@ -329,8 +329,6 @@ pub struct Panel {
     pub widget: String,
     #[serde(default)]
     pub source: Option<String>,
-    #[serde(default)]
-    pub params: Table,
     #[serde(default)]
     pub filter: Option<String>,
     #[serde(default)]
@@ -685,8 +683,6 @@ pub struct CommandSource {
     pub cwd: Option<String>,
     #[serde(default)]
     pub every: Option<String>,
-    #[serde(default)]
-    pub on: Vec<String>,
     #[serde(default)]
     pub timeout: Option<String>,
     #[serde(default)]

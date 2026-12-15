@@ -603,9 +603,6 @@ impl Git for FakeGit {
     fn default_base(&self, _: &Path) -> PortResult<String> {
         Ok("origin/main".to_owned())
     }
-    fn config_get(&self, _: &Path, _: &str) -> PortResult<Option<String>> {
-        Ok(None)
-    }
     fn config_regexp(&self, _: &Path, _: &str) -> PortResult<Vec<(String, String)>> {
         Ok(Vec::new())
     }

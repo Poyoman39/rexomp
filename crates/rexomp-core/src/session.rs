@@ -92,7 +92,7 @@ impl Session {
                 worktree: timeouts.git_worktree,
                 fetch_interactive: timeouts.fetch_interactive,
                 fetch_background: timeouts.fetch_background,
-                review_status: timeouts.review_status,
+                git_status: timeouts.git_status,
             }),
             gh: GhCli::new(timeouts.gh),
             rex: RexCli::new(timeouts.rex),
@@ -133,7 +133,7 @@ impl Session {
             client: self.client.clone(),
             env: Env {
                 rex_block: var("REX_BLOCK"),
-                role: rexomp_domain::naming::role_from_env(var("REXOMP_ROLE")),
+                role: var("REXOMP_ROLE"),
                 slug: var("REXOMP_SLUG"),
                 ask: var("REXOMP_ASK"),
                 trigger: var("REXOMP_TRIGGER"),

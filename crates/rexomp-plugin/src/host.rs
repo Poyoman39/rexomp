@@ -219,13 +219,6 @@ impl Plugins {
         }
     }
 
-    pub fn names(&self) -> Vec<&str> {
-        self.plugins
-            .iter()
-            .map(|p| p.manifest().name.as_str())
-            .collect()
-    }
-
     pub fn problems(&self) -> &[(String, String)] {
         &self.problems
     }
@@ -279,17 +272,6 @@ impl Plugins {
             plugin.manifest().timeouts.call(),
         )?;
         parse(name, "data/list", value)
-    }
-
-    /// The panel fragments of every enabled source plugin, merged below the user's files.
-    pub fn panels(&self) -> Vec<(String, String)> {
-        self.with(Contribution::Data)
-            .filter_map(|p| {
-                let name = p.manifest().name.clone();
-                let panels = self.data_list(&name).ok()?.default_panels?;
-                Some((name, panels))
-            })
-            .collect()
     }
 
     pub fn fetch(&self, name: &str, source: &str, params: Value) -> Result<Value, PluginError> {

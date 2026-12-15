@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rexomp_domain::state::PaneKind;
 use rexomp_exec::Process;
-use rexomp_store::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use rexomp_store::paths::StateDir;
 use serde::{Deserialize, Serialize};
 

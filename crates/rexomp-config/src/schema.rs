@@ -37,7 +37,7 @@ const V1_25_0: &str = "1.25.0";
 const V1_26_0: &str = "1.26.0";
 const V1_29_0: &str = "1.29.0";
 const V1_31_0: &str = "1.31.0";
-const V1_46_0: &str = "1.46.0";
+const V1_47_0: &str = "1.47.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -336,11 +336,11 @@ pub(crate) const ROOT: Fields = &[
                 "Deadline of a background fetch, in ms; defaults to 30000.",
             ),
             (
-                "review_status_ms",
+                "git_status_ms",
                 TIMEOUT,
-                V1_46_0,
+                V1_47_0,
                 false,
-                "Deadline of the review's git status, in ms; defaults to 30000.",
+                "Deadline of a worktree's git status (review, Work pane, dashboard), in ms; defaults to 30000.",
             ),
             (
                 "gh_ms",
@@ -355,13 +355,6 @@ pub(crate) const ROOT: Fields = &[
                 RC1,
                 false,
                 "Deadline of reading omp's config, in ms; defaults to 5000.",
-            ),
-            (
-                "omp_usage_ms",
-                TIMEOUT,
-                RC1,
-                false,
-                "Deadline of omp usage queries, in ms; defaults to 20000.",
             ),
         ]),
         RC1,

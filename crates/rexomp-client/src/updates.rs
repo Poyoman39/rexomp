@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use rexomp_domain::update::{
     LaunchDecision, LaunchInput, SelfUpdate, Skip, Updater, Version, parse_version,
 };
-use rexomp_store::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 
 /// The version of this build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -92,7 +92,6 @@ pub struct LaunchEnv {
     pub interactive: bool,
     pub auto: bool,
     pub no_update_env: bool,
-    pub just_updated: bool,
 }
 
 /// What a launch did about updates.
@@ -155,7 +154,6 @@ impl AutoUpdate {
             interactive: env.interactive,
             auto: env.auto,
             no_update_env: env.no_update_env,
-            just_updated: env.just_updated,
             in_flight: UpdateLock::held(files),
             receipt: updater.receipt(),
             warned: files.warned(),
@@ -224,7 +222,6 @@ mod tests {
         interactive: true,
         auto: true,
         no_update_env: false,
-        just_updated: false,
     };
 
     fn files() -> (tempfile::TempDir, UpdateFiles) {

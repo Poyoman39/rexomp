@@ -322,9 +322,9 @@ impl Definitions {
                 }
             }
             if let Some(shape) = &source.shape
-                && !["records", "meters", "text", "lines"].contains(&shape.as_str())
+                && shape != "lines"
             {
-                bad(format!("shape {shape:?}: records, meters, text or lines"));
+                bad(format!("shape {shape:?}: only lines"));
             }
             if let Some(cwd) = &source.cwd
                 && !["root", "worktree", "config"].contains(&cwd.as_str())

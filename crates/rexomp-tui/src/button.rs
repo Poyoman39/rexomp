@@ -1,5 +1,5 @@
 //! Buttons (§17.3): four designs, the one in use set by `ui.button_style`. `two-tone` and
-//! `outline` draw as Johan's rexomp 0.x buttons (`src/button.rs`); `left-bar` is a rounded outline
+//! `outline` are pills; `left-bar` is a rounded outline
 //! with a colored left bar; `marker` is a felt-tip doodle. Every design is 3 rows tall, or one row
 //! when compact (`ui.button_compact`): a two-tone pill without its caps, a marker row between its
 //! side strokes, or plain `icon key label` text for the other two. The whole drawn box is the
@@ -593,7 +593,7 @@ fn label_style(state: State) -> Style {
     }
 }
 
-/// Half-block caps above and below a one-row pill, so it reads as rounded (Johan's `pill_edges`).
+/// Half-block caps above and below a one-row pill, so it reads as rounded.
 fn pill_edges(buf: &mut Buffer, area: Rect, colors: &[Color]) {
     let last = colors.len().saturating_sub(1);
     colors.iter().enumerate().for_each(|(index, &color)| {
@@ -896,7 +896,7 @@ fn get_marker_stroke(rng: &mut Rng, width: u16) -> String {
         .collect()
 }
 
-/// `rexomp dashboard demo buttons`: every design in every state, side by side.
+/// `rexomp dashboard demo`: every design in every state, side by side.
 pub fn demo(icons: bool, current: Option<ButtonStyle>) -> Buffer {
     let faces = [
         ("e", "Open in Zed", "editor"),

@@ -148,17 +148,19 @@ impl DashHost {
         used.saturating_mul(100).checked_div(total).unwrap_or(0)
     }
 
-    pub(super) fn prs(&self) -> BTreeMap<String, Pr> {
+    pub(super) fn prs(&self) -> BTreeMap<String, Option<Pr>> {
         PrCache::read_or_refresh(&self.dir, &self.bin, &self.root)
     }
 
-    pub(super) fn pr_state(prs: &BTreeMap<String, Pr>, branch: &str) -> Value {
+    pub(super) fn pr_state(prs: &BTreeMap<String, Option<Pr>>, branch: &str) -> Value {
         prs.get(branch)
+            .and_then(Option::as_ref)
             .map_or(Value::Null, |pr| Value::from(pr.state.as_str()))
     }
 
-    pub(super) fn get_pr_number(prs: &BTreeMap<String, Pr>, branch: &str) -> Value {
+    pub(super) fn get_pr_number(prs: &BTreeMap<String, Option<Pr>>, branch: &str) -> Value {
         prs.get(branch)
+            .and_then(Option::as_ref)
             .map_or(Value::Null, |pr| Value::from(format!("#{}", pr.number)))
     }
 
@@ -176,7 +178,7 @@ impl DashHost {
     }
 
     /// The worktree's tasks: Zed's (`[worktree.tasks] zed_tasks`, else the worktree's
-    /// `.zed/tasks.json`) and the config's own list; `pinned` ones get 1–9 (rexomp 0.x).
+    /// `.zed/tasks.json`) and the config's own list; `pinned` ones get 1–9.
     pub(super) fn worktree_tasks(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let tasks = &self.tasks_config;
@@ -267,8 +269,12 @@ impl DashHost {
     }
 
     pub(super) fn pr_list(&self) -> Result<SourceData, String> {
-        let prs = self.prs();
-        let open = prs.values().filter(|pr| pr.state == PrState::Open).count();
+        let prs: Vec<(String, Pr)> = self
+            .prs()
+            .into_iter()
+            .filter_map(|(branch, pr)| Some((branch, pr?)))
+            .collect();
+        let open = prs.iter().filter(|(_, pr)| pr.state == PrState::Open).count();
         let items = prs
             .iter()
             .map(|(branch, pr)| json!({"branch": branch, "pr": pr.label()}))

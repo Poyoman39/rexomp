@@ -369,7 +369,10 @@ impl Drop for Raw {
 
 /// Writes `code` to `path` atomically (a temporary file in the same dir, then a rename).
 pub fn write_exit(path: &Path, code: i32) -> io::Result<()> {
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    std::fs::write(&tmp, format!("{code}\n"))?;
-    std::fs::rename(&tmp, path)
+    rexomp_exec::atomic::Atomic::write_mode(
+        path.parent().unwrap_or(Path::new(".")),
+        path,
+        format!("{code}\n").as_bytes(),
+        0o644,
+    )
 }

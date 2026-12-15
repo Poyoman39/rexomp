@@ -20,7 +20,7 @@ pub struct GitDeadlines {
     pub worktree: Duration,
     pub fetch_interactive: Duration,
     pub fetch_background: Duration,
-    pub review_status: Duration,
+    pub git_status: Duration,
 }
 
 impl Default for GitDeadlines {
@@ -31,7 +31,7 @@ impl Default for GitDeadlines {
             worktree: Duration::from_secs(60),
             fetch_interactive: Duration::from_secs(3),
             fetch_background: Duration::from_secs(30),
-            review_status: Duration::from_secs(30),
+            git_status: Duration::from_secs(30),
         }
     }
 }
@@ -63,8 +63,8 @@ impl GitCli {
         Self::cmd(repo, self.deadlines.local).args(args)
     }
 
-    pub fn review_status(&self, worktree: &Path) -> PortResult<Status> {
-        self.status_within(worktree, self.deadlines.review_status)
+    pub fn git_status(&self, worktree: &Path) -> PortResult<Status> {
+        self.status_within(worktree, self.deadlines.git_status)
     }
 
     fn status_within(&self, worktree: &Path, deadline: Duration) -> PortResult<Status> {
@@ -308,13 +308,6 @@ impl Git for GitCli {
             .ok_or_else(|| {
                 PortError::Refused("no default branch: the main checkout is detached".to_owned())
             })
-    }
-
-    fn config_get(&self, repo: &Path, key: &str) -> PortResult<Option<String>> {
-        let cmd = self.local(repo, ["config", "--get", key]);
-        Ok(self
-            .maybe(&cmd)?
-            .map(|value| value.strip_suffix('\n').unwrap_or(&value).to_owned()))
     }
 
     fn config_regexp(&self, repo: &Path, pattern: &str) -> PortResult<Vec<(String, String)>> {

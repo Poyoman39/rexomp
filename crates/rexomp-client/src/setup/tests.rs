@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use rexomp_config::history::Versioned;
 use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_config::{Loader, Project, Sources};
 use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
@@ -136,12 +137,11 @@ fn an_init_trial_runs_in_a_throwaway_worktree_that_is_removed_after() {
         "-m",
         "init",
     ]);
-    let scripts = ProjectScripts::at(tmp.path().join("scripts"));
-    scripts
-        .file(ScriptName::Init)
+    let init = Versioned::new(tmp.path().join("scripts").join(ScriptName::Init.file_name()));
+    init
         .write("#!/bin/sh\necho \"in $REXOMP_WORKTREE_PATH from $REXOMP_ROOT_PATH\"\necho oops >&2\nexit 3\n", true)
         .unwrap();
-    let script = scripts.file(ScriptName::Init).file().to_path_buf();
+    let script = init.file().to_path_buf();
     let trial = ScriptTrial {
         project: "demo",
         root: &root,

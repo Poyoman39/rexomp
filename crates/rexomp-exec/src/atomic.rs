@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -12,6 +12,12 @@ impl Atomic {
     /// Replaces `path` with `bytes`; readers see the old or the new file, never a mix.
     pub fn write(tmp_dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
         let tmp = Self::stage(tmp_dir, bytes)?;
+        Self::commit(&tmp, path)
+    }
+
+    pub fn write_mode(tmp_dir: &Path, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        let tmp = Self::stage(tmp_dir, bytes)?;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
         Self::commit(&tmp, path)
     }
 
