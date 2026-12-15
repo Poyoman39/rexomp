@@ -2574,7 +2574,6 @@ name = "rexomp-client"
 version = "1.47.0"
 dependencies = [
  "fastrand",
- "json5",
  "libc",
  "rexomp-config",
  "rexomp-domain",
@@ -2598,6 +2597,7 @@ version = "1.47.0"
 dependencies = [
  "json5",
  "rexomp-domain",
+ "rexomp-exec",
  "semver",
  "serde_json",
  "tempfile",
@@ -2646,7 +2646,9 @@ dependencies = [
 name = "rexomp-exec"
 version = "1.47.0"
 dependencies = [
+ "fastrand",
  "libc",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -2740,6 +2742,7 @@ version = "1.47.0"
 dependencies = [
  "fastrand",
  "rexomp-domain",
+ "rexomp-exec",
  "rexomp-memory",
  "serde",
  "serde_json",
