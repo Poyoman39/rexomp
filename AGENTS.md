@@ -8,6 +8,7 @@ Update it in the same change whenever a decision is made or changed, a requireme
 
 - `src/` is the `rexomp` binary; `crates/` the workspace of [`docs/architecture.md`](docs/architecture.md). Read the architecture before changing it; `tests/dependency_rules.rs` enforces which crate may depend on which.
 - Every omp slash command and skill rexomp ships (`omp-extension/`, plugin commands) is named `rx-…` (`/rx-spawn`, `rx-config`), so omp's built-ins never shadow it; check new names against omp's built-ins. `rexomp` CLI subcommands stay unprefixed.
+- Polling is high-risk: be wary of anything that runs periodically (dashboard source `every`, background refresh, repeated external commands such as `git`, `gh`, `top`). Before adding any new polling, explore alternatives and optimisations (event-driven, change-detection cache, batching, no overlapping runs, cheaper commands) and measure its cost on a big repo.
 
 ## Testing
 
