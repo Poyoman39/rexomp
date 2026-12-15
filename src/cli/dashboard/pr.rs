@@ -1,7 +1,9 @@
 use std::path::Path;
 
+use rexomp_client::lifecycle::TabFiles;
 use rexomp_domain::checks::{CheckState, Checks};
-use rexomp_domain::ports::PortError;
+use rexomp_domain::ports::{PortError, Rex};
+use rexomp_domain::state::RexompTab;
 use rexomp_tui::data::SourceData;
 use serde_json::{Value, json};
 
@@ -19,13 +21,19 @@ impl DashHost {
         {
             Ok(pr) => pr,
             Err(PortError::Failed { stderr, .. }) if stderr.contains("no pull requests found") => {
+                self.rename_window(&rexomp_tab, None);
                 return Ok(Self::meta(json!({"checked": true, "badge": "no PR"})));
             }
             Err(e) => return Err(e.to_string()),
         };
         let number = pr["number"].as_u64().unwrap_or(0);
         let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
-        let (checks, checks_title) = Self::build_checks(rexomp_gh::to_checks(&pr));
+        let pr_checks = rexomp_gh::to_checks(&pr);
+        self.rename_window(
+            &rexomp_tab,
+            Self::get_pr_emoji(&pr, &state, pr_checks.state()),
+        );
+        let (checks, checks_title) = Self::build_checks(pr_checks);
         let review = pr["reviewDecision"]
             .as_str()
             .filter(|d| !d.is_empty())
@@ -64,6 +72,35 @@ impl DashHost {
             .meta,
             ..Self::records(rows)
         })
+    }
+
+    fn get_pr_emoji(pr: &Value, state: &str, checks: CheckState) -> Option<&'static str> {
+        let draft = pr["isDraft"].as_bool().unwrap_or(false);
+        let approved = pr["reviewDecision"].as_str() == Some("APPROVED");
+        match (state, checks) {
+            ("merged", _) => Some("🔀"),
+            ("open", CheckState::Pending) => Some("⏳"),
+            ("open", CheckState::Passed) if !draft && approved => Some("✅"),
+            _ => None,
+        }
+    }
+
+    fn rename_window(&self, rexomp_tab: &RexompTab, emoji: Option<&str>) {
+        let (Some(session), Some(window)) = (&rexomp_tab.rex_session, &rexomp_tab.window) else {
+            return;
+        };
+        let label = TabFiles::label(
+            &rexomp_tab.kind,
+            &rexomp_tab.title,
+            rexomp_tab.parent.is_some(),
+            emoji,
+        );
+        let mut last = self.window_label.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_deref() != Some(label.as_str())
+            && self.rex.window_rename(session, window, &label).is_ok()
+        {
+            *last = Some(label);
+        }
     }
 
     pub(super) fn build_checks(checks: Checks) -> (Option<&'static str>, Option<String>) {

@@ -41,7 +41,7 @@ impl RenameCommand {
             Some(title) => Naming::title(Some(title), slug),
             None => rexomp_tab.title.clone(),
         };
-        let label = TabFiles::label(&kind, &title, rexomp_tab.parent.is_some());
+        let label = TabFiles::label(&kind, &title, rexomp_tab.parent.is_some(), None);
         if let (Some(block), Some(window)) =
             (ctx.env.rex_block.as_deref(), rexomp_tab.window.as_deref())
         {
