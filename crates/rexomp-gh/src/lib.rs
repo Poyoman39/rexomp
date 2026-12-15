@@ -226,14 +226,6 @@ impl GhCli {
         self.json(&cmd)
     }
 
-    pub fn pr_checks(&self, repo: &Path, branch: &str) -> PortResult<Value> {
-        let cmd = self
-            .gh(repo)
-            .args(["pr", "view", branch, "--json"])
-            .arg("number,url,state,isDraft,reviewDecision,statusCheckRollup,title");
-        self.json(&cmd)
-    }
-
     pub fn pr_feedbacks(&self, repo: &Path, number: u64) -> PortResult<Value> {
         let cmd = self.graphql(repo, FEEDBACKS_QUERY).args([
             "-F".to_owned(),
@@ -440,7 +432,7 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-pub fn to_checks(pr: &Value) -> Checks {
+fn to_checks(pr: &Value) -> Checks {
     Checks::tally(
         pr["statusCheckRollup"]
             .as_array()
