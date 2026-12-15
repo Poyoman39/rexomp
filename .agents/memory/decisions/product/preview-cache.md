@@ -1,5 +1,7 @@
 # Preview panel cache
 
+Status: stale (rexomp 0.x only, compatibility removed 2026-12-15).
+
 Status in rexomp 1.0: 0.x only, replaced by the dashboard's source cache in `$XDG_STATE_HOME/rexomp/<project>-<hash>/cache/sources/`, which draws a band's first frame (R-U13).
 
 Decided: the preview caches its Issues and Worktrees rows per project, so reopening it shows the last seen rows at once.

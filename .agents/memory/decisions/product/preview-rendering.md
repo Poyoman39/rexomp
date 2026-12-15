@@ -1,5 +1,7 @@
 # Preview rendering
 
+Status: stale (rexomp 0.x only, compatibility removed 2026-12-15).
+
 Status in rexomp 1.0: 0.x only, replaced by the dashboard beside the master (`docs/architecture.md` §17, §18).
 
 Decided: the `rexomp` binary renders the right-hand preview itself, as a terminal UI in one pane. It does not split the preview into one pane per source.
