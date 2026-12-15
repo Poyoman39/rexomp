@@ -115,6 +115,38 @@ impl Config {
         }
     }
 
+    pub fn agent(&self) -> Option<String> {
+        self.optional_string(&["agent", "kind"])
+    }
+
+    pub fn claude_model(&self, role: &str) -> Option<String> {
+        self.optional_string(&["agents", "claude", "models", role])
+    }
+
+    pub fn claude_effort(&self, role: &str) -> Option<String> {
+        self.optional_string(&["agents", "claude", "effort", role])
+    }
+
+    pub fn command_argv(&self) -> Vec<String> {
+        self.strings(&["agents", "command", "argv"])
+    }
+
+    fn strings(&self, path: &[&str]) -> Vec<String> {
+        match get(&self.tree, path) {
+            Some(Node {
+                value: Value::Array(items),
+                ..
+            }) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(word) => Some(word.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn models(&self) -> Models {
         Models {
             master: self.string(&["models", "master"]),
@@ -232,19 +264,7 @@ impl Config {
 
     /// `plugins.enabled`: only these plugins exist (§16.5).
     pub fn plugins_enabled(&self) -> Vec<String> {
-        match get(&self.tree, &["plugins", "enabled"]) {
-            Some(Node {
-                value: Value::Array(items),
-                ..
-            }) => items
-                .iter()
-                .filter_map(|item| match item {
-                    Value::String(name) => Some(name.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
+        self.strings(&["plugins", "enabled"])
     }
 
     /// `[plugins.<name>]`, the plugin's own settings, as JSON (`null` when unset).

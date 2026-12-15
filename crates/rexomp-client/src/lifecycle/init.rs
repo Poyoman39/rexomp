@@ -432,8 +432,10 @@ impl InitRunner {
                     owner: None,
                     watch: None,
                     interactive: true,
+                    inject: None,
+                    activity: None,
                 };
-                (code, hung_up) = match Pty::run(&spec, started) {
+                (code, hung_up) = match Pty::run(spec, started) {
                     Ok(outcome) => (outcome.code, outcome.ending == Ending::PaneClosed),
                     Err(error) => {
                         println!("rexomp: cannot run {}: {error}", command.label);

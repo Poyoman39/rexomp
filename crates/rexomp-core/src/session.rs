@@ -160,6 +160,7 @@ impl Session {
             |slug: &str, branch: &str| placement.path(&self.root, &self.project, slug, branch);
         let template = self.config.branch_template();
         let policy = format!("{:?}", self.config.location()).to_lowercase();
+        let agent = self.config.agent();
         SpawnCommand::run(
             ctx,
             &SpawnArgs {
@@ -169,6 +170,7 @@ impl Session {
                 kind: spawn.kind,
                 title: spawn.title,
                 model: spawn.model,
+                agent: agent.as_deref(),
                 issue: spawn.issue,
                 branch_template: &template,
                 location_policy: &policy,

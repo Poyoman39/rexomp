@@ -250,7 +250,7 @@ function subscribe(pi: Api) {
 
 function startMaster(pi: Api, ctx: Ctx) {
 	const file = ctx.sessionManager?.getSessionFile?.();
-	notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, omp_session_file: file }, true);
+	notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, session_file: file }, true);
 	startInbox(pi, ctx);
 	// What's new and update warnings (§20.3): drawn dim, never in context, never a turn.
 	const notices = env.REXOMP_NOTICES;

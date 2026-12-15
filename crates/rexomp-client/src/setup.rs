@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use rexomp_agent::omp::roles::ModelRoles;
 use rexomp_config::Config;
 use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_exec::{Cmd, Process, Runner};
-use rexomp_omp::roles::ModelRoles;
 use rexomp_plugin::builtin::zed::Zed;
 use serde::Serialize;
 use serde_json::Value;

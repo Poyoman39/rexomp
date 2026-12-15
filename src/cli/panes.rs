@@ -282,8 +282,10 @@ fn term_run(dir: &Path) -> Result<ExitCode, Failure> {
         owner: meta.owner_pid,
         watch: Some(dir),
         interactive: true,
+        inject: None,
+        activity: None,
     };
-    let outcome = Pty::run(&spec, |pgid| {
+    let outcome = Pty::run(spec, |pgid| {
         let _ = term.update(|meta| meta.child_pgid = Some(pgid));
     })
     .map_err(|e| Failure::new(1, format!("pty: {e}")))?;

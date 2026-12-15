@@ -249,6 +249,43 @@ fn invalid_values_are_located_and_fall_back_to_the_lower_layer() {
 }
 
 #[test]
+fn claude_models_and_effort_are_read_by_role_and_an_unknown_effort_is_refused() {
+    let files = MemFiles::default().with(
+        GLOBAL,
+        "agent.kind = \"claude\"\n[agents.claude.models]\nmaster = \"opus\"\n[agents.claude.effort]\nmaster = \"xhigh\"\nask = \"huge\"\n",
+    );
+    let loaded = load(&files, &[]);
+    assert_eq!(
+        messages(&loaded, Severity::Error),
+        [format!(
+            "{GLOBAL}:6:7: error: `agents.claude.effort.ask`: expected one of low, medium, high, xhigh, max, found \"huge\"; value ignored"
+        )]
+    );
+    let config = &loaded.config;
+    assert_eq!(config.agent().as_deref(), Some("claude"));
+    assert_eq!(config.claude_model("master").as_deref(), Some("opus"));
+    assert_eq!(config.claude_effort("master").as_deref(), Some("xhigh"));
+    assert_eq!(config.claude_model("ask"), None);
+    assert_eq!(config.claude_effort("ask"), None);
+}
+
+#[test]
+fn the_command_agent_reads_its_argv_and_refuses_a_string() {
+    let files = MemFiles::default().with(
+        GLOBAL,
+        "agent.kind = \"command\"\n[agents.command]\nargv = [\"gemini\", \"--yolo\"]\n",
+    );
+    let loaded = load(&files, &[]);
+    assert!(messages(&loaded, Severity::Error).is_empty());
+    assert_eq!(loaded.config.agent().as_deref(), Some("command"));
+    assert_eq!(loaded.config.command_argv(), ["gemini", "--yolo"]);
+    let files = MemFiles::default().with(GLOBAL, "[agents.command]\nargv = \"gemini\"\n");
+    let loaded = load(&files, &[]);
+    assert_eq!(messages(&loaded, Severity::Error).len(), 1);
+    assert!(loaded.config.command_argv().is_empty());
+}
+
+#[test]
 fn a_broken_file_is_skipped_or_replaced_by_its_last_good_version() {
     let mut last_good = HashMap::new();
     let good = MemFiles::default().with(GLOBAL, "user.name = \"Jonas\"\n");

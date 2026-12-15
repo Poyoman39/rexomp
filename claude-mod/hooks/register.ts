@@ -1,0 +1,397 @@
+import type { Child, EngineInterface, On } from "claude-code";
+import {
+	applyTask,
+	buildGuardArgs,
+	buildTodo,
+	capIndex,
+	adaptCommand,
+	fillArguments,
+	formatHeldNotice,
+	formatLine,
+	parseCommand,
+	parsePings,
+	type Ping,
+	type Task,
+} from "./lib.ts";
+
+type Dollar = EngineInterface;
+
+interface Scope {
+	role: string;
+	state: string;
+	block: string;
+	bin: string;
+	slug?: string;
+	tab?: string;
+	newDir: string;
+	heldDir: string;
+	pid?: number;
+	pluginRoot: string;
+	onOpen?: string;
+	notices?: string;
+	respawnNote?: string;
+}
+
+interface Queued {
+	text: string;
+	fallback?: () => Promise<void>;
+}
+
+const COMMANDS = ["rx-spawn", "rx-wrap", "rx-ask", "rx-respawn", "rx-reinit", "rx-dashboard", "rx-config"] as const;
+const SWEEP_MS = 15_000;
+const QUEUE_MAX = 100;
+const RETRY_MS = 1000;
+const HAND_OVER = "Handle the rexomp messages above (REXOMP-PING).";
+
+let scoping: Promise<Scope | undefined> | undefined;
+let link: Promise<Child | undefined> | undefined;
+let connected = false;
+let queue: readonly Queued[] = [];
+let retryAt = 0;
+let inboxStarted = false;
+let sweeping = false;
+let noticesShown = false;
+let respawnNoted = false;
+let retry: readonly Ping[] = [];
+let delivering: Promise<void> = Promise.resolve();
+let lastIndex = "";
+let tasks: readonly Task[] = [];
+
+async function readScope($: Dollar): Promise<Scope | undefined> {
+	const role = (await $.env.get("REXOMP_ROLE")) ?? "";
+	const state = (await $.env.get("REXOMP_STATE")) ?? "";
+	const block = (await $.env.get("REX_BLOCK")) ?? "";
+	if (!role || !state || !block) return undefined;
+	const slug = await $.env.get("REXOMP_SLUG");
+	const tab = role === "rexomp_tab" && slug ? slug : undefined;
+	const inbox = tab ? `${state}/inbox/tabs/${tab}` : `${state}/inbox`;
+	const hookEnv = await $.process.hookEnv().catch(() => undefined);
+	const pid = Number(hookEnv?.CLAUDE_PID);
+	return {
+		role,
+		state,
+		block,
+		bin: (await $.env.get("REXOMP_BIN")) || "rexomp",
+		slug,
+		tab,
+		newDir: `${inbox}/new`,
+		heldDir: `${inbox}/held/${block}`,
+		pid: Number.isInteger(pid) ? pid : undefined,
+		pluginRoot: hookEnv?.CLAUDE_PLUGIN_ROOT || $.plugin.root,
+		onOpen: await $.env.get("REXOMP_INBOX_ON_OPEN"),
+		notices: await $.env.get("REXOMP_NOTICES"),
+		respawnNote: await $.env.get("REXOMP_RESPAWN_NOTE"),
+	};
+}
+
+function loadScope($: Dollar): Promise<Scope | undefined> {
+	scoping ??= readScope($);
+	return scoping;
+}
+
+function runExt($: Dollar, s: Scope, method: string, params: unknown): Promise<void> {
+	return $.process.run([s.bin, "_ext", method, JSON.stringify(params)]).then(
+		() => undefined,
+		() => undefined,
+	);
+}
+
+async function dropLink() {
+	link = undefined;
+	if (connected) {
+		connected = false;
+		return;
+	}
+	retryAt = Date.now() + RETRY_MS;
+	const pending = queue;
+	queue = [];
+	await Promise.all(pending.map(queued => queued.fallback?.()));
+}
+
+async function handleLine($: Dollar, s: Scope, text: string) {
+	const message: unknown = JSON.parse(text);
+	if (!message || typeof message !== "object") return;
+	const method = "method" in message ? message.method : undefined;
+	const params = "params" in message ? message.params : undefined;
+	const tab = params && typeof params === "object" && "tab" in params ? params.tab : undefined;
+	if (method === "inbox.available" && tab === s.tab) scheduleDelivery($, s);
+	else if (method === "memory.changed") await reinjectIndex($, s);
+}
+
+async function pumpLink($: Dollar, s: Scope, token: Child, buffer: string): Promise<void> {
+	const piece = await $.process.read({ token }).catch(() => undefined);
+	if (!piece || "exit" in piece) {
+		await dropLink();
+		return;
+	}
+	if (!("text" in piece) || piece.stream !== "stdout") {
+		void pumpLink($, s, token, buffer);
+		return;
+	}
+	const lines = `${buffer}${piece.text}`.split("\n");
+	const complete = lines.slice(0, -1);
+	if (complete.length > 0 && !connected) {
+		connected = true;
+		const pending = queue;
+		queue = [];
+		await Promise.all(pending.map(queued => $.process.send({ token, text: queued.text }))).catch(() => undefined);
+	}
+	for (const text of complete) await handleLine($, s, text).catch(() => undefined);
+	void pumpLink($, s, token, lines.at(-1) ?? "");
+}
+
+async function startLink($: Dollar, s: Scope): Promise<Child | undefined> {
+	try {
+		const { token } = await $.process.open({ argv: [s.bin, "_link"] });
+		const hello = {
+			protocol: { major: 2, minor: 2 },
+			client: { kind: "ext", version: "1", pid: s.pid, role: s.role, block: s.block },
+		};
+		await $.process.send({ token, text: formatLine("hello", hello, 1) });
+		void pumpLink($, s, token, "");
+		return token;
+	} catch {
+		await dropLink();
+		return undefined;
+	}
+}
+
+function openLink($: Dollar, s: Scope): Promise<Child | undefined> {
+	if (link) return link;
+	if (Date.now() < retryAt) return Promise.resolve(undefined);
+	link = startLink($, s);
+	return link;
+}
+
+function send($: Dollar, token: Child, text: string, fallback?: () => Promise<void>) {
+	if (connected) {
+		void $.process.send({ token, text }).catch(() => undefined);
+		return;
+	}
+	queue = [...queue, { text, fallback }].slice(-QUEUE_MAX);
+}
+
+async function notify($: Dollar, s: Scope, method: string, params: unknown, fallback = false) {
+	const recorder = fallback ? () => runExt($, s, method, params) : undefined;
+	const token = await openLink($, s);
+	if (token) send($, token, formatLine(method, params), recorder);
+	else await recorder?.();
+}
+
+function report($: Dollar, s: Scope, fields: Record<string, unknown>, fallback = false): Promise<void> {
+	return notify($, s, "agent.report", { block: s.block, role: s.role, slug: s.slug, ...fields }, fallback).catch(
+		() => undefined,
+	);
+}
+
+async function subscribe($: Dollar, s: Scope) {
+	const token = await openLink($, s);
+	if (!token) return;
+	const params = s.tab ? { topics: ["inbox"], tab: s.tab } : { topics: ["inbox", "memory"], master: s.block };
+	send($, token, formatLine("subscribe", params, 2));
+}
+
+function runInbox($: Dollar, s: Scope, args: readonly string[]) {
+	return $.process.run([s.bin, "_inbox", ...args]);
+}
+
+function appendNote($: Dollar, text: string): Promise<boolean> {
+	return $.session.append({ message: { type: "user", content: [{ type: "text", text }] } }).then(
+		appended => !appended.deny,
+		() => false,
+	);
+}
+
+async function claimPings($: Dollar, s: Scope): Promise<Ping[]> {
+	const claimed = await runInbox($, s, ["claim"]);
+	return claimed.exitCode === 0 ? parsePings(claimed.stdout) : [];
+}
+
+function enqueue($: Dollar, step: () => Promise<void>) {
+	$.clock.after(1, () => {
+		delivering = delivering.then(step).catch(() => undefined);
+	});
+}
+
+function scheduleDelivery($: Dollar, s: Scope) {
+	if (inboxStarted) enqueue($, () => deliverPings($, s));
+}
+
+async function submitPings($: Dollar, s: Scope, pings: readonly Ping[]) {
+	for (const ping of pings) {
+		const entered = await $.prompt.submit({ text: ping.text, asUser: true }).catch(() => undefined);
+		if (entered && !entered.drop) await runInbox($, s, ["done", ping.id]);
+		else retry = [...retry, ping];
+	}
+}
+
+async function handOver($: Dollar, s: Scope) {
+	if (!(await $.fs.exists(`${s.heldDir}/.deliver`))) return;
+	const requested = await runInbox($, s, ["requested"]);
+	if (requested.exitCode !== 0) return;
+	const entries = await $.fs.list(s.heldDir).catch(() => []);
+	if (!entries.some(entry => entry.name.endsWith(".json"))) return;
+	await $.prompt.submit({ text: HAND_OVER, asUser: true }).catch(() => undefined);
+}
+
+async function deliverPings($: Dollar, s: Scope) {
+	await submitPings($, s, await claimPings($, s));
+	await handOver($, s);
+}
+
+async function retryPings($: Dollar, s: Scope) {
+	const pending = retry;
+	retry = [];
+	await submitPings($, s, pending);
+}
+
+async function holdPings($: Dollar, s: Scope) {
+	const pings = await claimPings($, s);
+	let held: readonly string[] = [];
+	for (const ping of pings) {
+		if (await appendNote($, ping.text)) held = [...held, ping.id];
+		else retry = [...retry, ping];
+	}
+	if (held.length === 0) return;
+	await runInbox($, s, ["hold", ...held]);
+	$.ui.log(formatHeldNotice(held.length, s.tab !== undefined));
+}
+
+async function reinjectIndex($: Dollar, s: Scope) {
+	const readme = await $.fs.read(`${s.state}/memory/README.md`).catch(() => undefined);
+	if (readme === undefined) return;
+	const index = capIndex(readme);
+	if (index === lastIndex) return;
+	lastIndex = index;
+	await appendNote($, `rexomp memory index, updated:\n\n${index}`);
+}
+
+async function startInbox($: Dollar, s: Scope, transcript: string) {
+	if (transcript) await runInbox($, s, ["recover", "--transcript", transcript]);
+	if (s.onOpen !== "deliver") await holdPings($, s);
+	inboxStarted = true;
+	await subscribe($, s);
+	scheduleDelivery($, s);
+	if (sweeping) return;
+	sweeping = true;
+	$.clock.every(SWEEP_MS, () => {
+		scheduleDelivery($, s);
+		if (!link) void subscribe($, s).catch(() => undefined);
+	});
+}
+
+async function startSession($: Dollar, s: Scope) {
+	const { transcriptPath } = await $.session.info();
+	if (s.role === "master") {
+		await notify($, s, "master.register", { id: s.block, block: s.block, pid: s.pid, session_file: transcriptPath }, true);
+		await startInbox($, s, transcriptPath);
+		if (s.notices && !noticesShown) {
+			noticesShown = true;
+			$.ui.log(s.notices);
+		}
+	}
+	if (s.role === "rexomp_tab" && transcriptPath) await report($, s, { transcript: transcriptPath }, true);
+	if (s.role === "rexomp_tab" && s.respawnNote && !respawnNoted) {
+		respawnNoted = true;
+		await appendNote($, s.respawnNote);
+	}
+	if (s.tab) await startInbox($, s, transcriptPath);
+}
+
+function readCommand($: Dollar, name: string) {
+	return $.fs.read(`${$.plugin.root}/rx-commands/${name}.md`).then(parseCommand);
+}
+
+async function registerCommands($: Dollar) {
+	await Promise.all(
+		COMMANDS.map(async name => {
+			const template = await readCommand($, name);
+			await $.command.register({ name, description: template.description, argumentHint: template.argumentHint });
+		}),
+	);
+}
+
+export function register(on: On) {
+	on("tool.call", async ($, e, next) => {
+		const s = await loadScope($);
+		const args = s && buildGuardArgs(e.tool, e);
+		if (!s || !args) return next(e);
+		const judged = await $.process.run([s.bin, "_guard", ...args]);
+		return judged.exitCode === 2 ? { deny: judged.stdout.trim() } : next(e);
+	}).catch(($, e, next) => (next.called ? next(e) : { deny: "rexomp: the write guard could not run; refused." }));
+
+	on("tool.call", async ($, e, next) => {
+		const s = await loadScope($);
+		if (!s) return next(e);
+		if (e.agentId === undefined) {
+			void report($, s, { activity: e.tool === "Bash" && e.description ? e.description : e.tool });
+		}
+		const result = await next(e);
+		if (e.tool === "TaskCreate" || e.tool === "TaskUpdate") {
+			const updated = applyTask(tasks, e.tool, e, "result" in result ? result.result : undefined);
+			if (updated !== tasks) {
+				tasks = updated;
+				void report($, s, { todo: buildTodo(tasks) });
+			}
+		}
+		if (e.tool === "Bash" && e.command.includes("gh pr create")) {
+			void $.process.run([s.bin, "_pr-refresh"], { timeoutMs: 600_000 }).catch(() => undefined);
+		}
+		return result;
+	});
+
+	on("classic.SessionStart", async ($, e, next) => {
+		const started = await next(e);
+		const s = await loadScope($);
+		if (!s || (s.role !== "master" && !s.tab)) return started;
+		await $.process.run(["mkdir", "-p", s.newDir, s.heldDir]).catch(() => undefined);
+		return { ...(started ?? {}), watchPaths: [...(started?.watchPaths ?? []), s.newDir, s.heldDir] };
+	});
+
+	on("classic.FileChanged", async ($, e, next) => {
+		const s = await loadScope($);
+		const inbox = s && (e.file_path.startsWith(`${s.newDir}/`) || e.file_path === `${s.heldDir}/.deliver`);
+		if (s && inbox && e.event !== "unlink") scheduleDelivery($, s);
+		return next(e);
+	});
+
+	on("session.start", async ($, e, next) => {
+		const started = await next(e);
+		const s = await loadScope($);
+		if (!s) return started;
+		await registerCommands($).catch(() => undefined);
+		$.clock.after(1, () => {
+			void startSession($, s).catch(() => undefined);
+		});
+		return started;
+	});
+
+	on("command.run", async ($, e, next) => {
+		const name = COMMANDS.find(command => command === e.command);
+		const s = name && (await loadScope($));
+		if (!name || !s) return next(e);
+		const text = fillArguments(adaptCommand((await readCommand($, name)).body, s.pluginRoot), e.args);
+		$.clock.after(1, () => {
+			void $.prompt.submit({ text, asUser: true }).catch(() => undefined);
+		});
+		return {};
+	});
+
+	on("turn.start", async ($, e, next) => {
+		const s = await loadScope($);
+		if (s && e.agentId === undefined) {
+			if (inboxStarted) void runInbox($, s, ["release"]).catch(() => undefined);
+			void report($, s, { state: "working" });
+		}
+		return next(e);
+	});
+
+	on("turn.complete", async ($, e, next) => {
+		const s = await loadScope($);
+		if (s && e.agentId === undefined) {
+			void report($, s, { state: "idle", activity: "" });
+			if (retry.length > 0) enqueue($, () => retryPings($, s));
+		}
+		return next(e);
+	});
+}

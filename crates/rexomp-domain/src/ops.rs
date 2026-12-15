@@ -269,7 +269,14 @@ impl Reducer {
             },
             Op::MasterStarted { master } => {
                 if let Some(current) = state.masters.iter_mut().find(|m| m.id == master.id) {
-                    return Ok(Self::set(current, master.clone()));
+                    let agent = master.agent.clone().or_else(|| current.agent.clone());
+                    return Ok(Self::set(
+                        current,
+                        Master {
+                            agent,
+                            ..master.clone()
+                        },
+                    ));
                 }
                 // A second start in the same pane is the same master announcing itself again.
                 if state.masters.iter().any(|m| m.block == master.block) {
@@ -358,10 +365,7 @@ impl Reducer {
             }
             Op::RexompTabTranscript { slug, file } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
-                Ok(Self::set(
-                    &mut rexomp_tab.omp_session_file,
-                    Some(file.clone()),
-                ))
+                Ok(Self::set(&mut rexomp_tab.session_file, Some(file.clone())))
             }
             Op::RexompTabPr { slug, pr } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;

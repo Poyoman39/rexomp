@@ -328,7 +328,7 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 ### 5.4 Several masters, always start one
 
 - A project may have several live masters: tabs in one session, or masters in several sessions.
-  - Each master registers in `masters.json` as `{id, block, rex_session, window, pid, omp_session_file, started_at, last_active_at}`.
+  - Each master registers in `masters.json` as `{id, block, rex_session, window, pid, session_file, started_at, last_active_at}`.
   - There is no exclusive ownership of the master role and no "already running" refusal.
 - **`rexomp` with no arguments always starts a master.** It never refuses and never focuses an existing one.
   1. Inside a Rex pane: turn this pane into a master.
@@ -409,7 +409,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
 4. The winner calls `pi.sendUserMessage("REXOMP-PING <id> <text>", …)`. Options follow eclips: if `ctx.isIdle()` the first message starts a turn with `attribution: "agent"`; the rest use `deliverAs: "followUp"`.
    - On success: rename `claimed/<m>/X` → `done/X`.
    - On a send error: rename back into `new/`.
-5. **Recovery**: if a claim sits in `claimed/<m>/` and master `m` is dead (pid gone or block closed), the core or any live master's sweep searches that master's transcript (`omp_session_file`) for `REXOMP-PING <id>`.
+5. **Recovery**: if a claim sits in `claimed/<m>/` and master `m` is dead (pid gone or block closed), the core or any live master's sweep searches that master's transcript (`session_file`) for `REXOMP-PING <id>`.
    - Found → `done/`. Not found → back to `new/`.
    - The core runs it on its sweep thread, one sweep at a time. It lists the claims first and reads nothing when there are none. It searches the last 4 MB of the transcript first, and reads the whole file only for an id it did not find there. Then it removes `claimed/<m>/`.
    - A master's extension recovers its own block's claimed and held messages at open the same way: no read when it has none, then the last 1 MiB, then the whole file only when an id is missing.
@@ -705,7 +705,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 
 | Command | Semantics | Changes |
 |---|---|---|
-| `rexomp respawn <slug>… [--model m]` | Per slug, refuse and continue when it is unknown, not active, its pane is alive, or its worktree is gone (with the `wrap --slug` hint). Otherwise open the tab in respawn mode: resume `rexomp_tabs.<slug>.omp_session_file` with the note `rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.`, or send brief + note. Queue the new block, window and session and the pruning of pane rows of the old block. Exit 1 if any slug failed. | Session file pushed by the extension (§14.3). Panes of the old tab died with it; services whose owner died got HUP (§15.3). |
+| `rexomp respawn <slug>… [--model m]` | Per slug, refuse and continue when it is unknown, not active, its pane is alive, or its worktree is gone (with the `wrap --slug` hint). Otherwise open the tab in respawn mode: resume `rexomp_tabs.<slug>.session_file` with the note `rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.`, or send brief + note. Queue the new block, window and session and the pruning of pane rows of the old block. Exit 1 if any slug failed. | Session file pushed by the extension (§14.3). Panes of the old tab died with it; services whose owner died got HUP (§15.3). |
 | `rexomp restart [--now]` | Starts a detached `restart --background` (log `$STATE/logs/restart.log`) and returns. It updates like `rexomp update` (only a failed update stops it), then waits while an agent it would restart is `working` (as in `rexomp_tabs.active`), writing `$STATE/restart.json` (`{waiting, pid}`) every 2 s; `--now` skips the wait, or ends the wait of a restart already waiting (`$STATE/restart-now`). Then it closes the agent block of every active rexompTab whose pane is open and whose init is done, and every live master's block, stops the core, reopens each master in a new tab of its session running `rexomp resume` (its old tab's place and focus, old tab closed, old master entry ended), and respawns the rexompTabs, each new tab taking the old one's place, the old one (Work pane, service panes) closed. | Wrapping tabs, tabs with an init running or without a pane, ask, dashboard-agent and trigger tabs are left alone. Agents in a turn when `--now` is used are interrupted and resume their session. |
 | `rexomp reinit [slug]` | Set `restarting` → signal the init runner (SIGUSR1 = graceful stop: INT 10 s, TERM 5 s, KILL 3 s on the child's process group) → after a KILL, run the `init-cleanup` hook → wait 3 s for the pane to go idle → `retries++`, rotate the log, relabel `Init (retry N)` → hand off to the idle pane, or open a new one | **No `pgrep`**: the runner knows its child's pgid (Spec lesson 2) |
 | `rexomp init-wait` | §7.5 | Event-driven |
@@ -993,7 +993,7 @@ crates/
   rexomp-rex/             Rex port: CLI driver, `rex events` stream, View parser
   rexomp-git/             git port: porcelain v2, worktree, merge-base, fetch, ff
   rexomp-gh/              gh port: pr list/view (cached)
-  rexomp-omp/             omp port: agent program, model roles, role prompts, launch package (embedded TS + md); no domain trait
+  rexomp-agent/           agent adapters: `Agent` trait, kind resolver, role prompts; `omp` adapter (argv, model roles, launch package of embedded TS + md); `claude` adapter (argv, transcript reader, plugin package); `command` adapter (the `_proxy` argv, §14.6); no domain trait
   rexomp-plugin/          `Plugin` trait, registry, catalog, manifest, external host (stdio JSON-RPC), built-ins (issues, personas, scripts, usage, zed)
   rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier; the CLI `Session` (project, config, ports, `Ctx`) shared by the binary and the trigger poller
   rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
@@ -1008,11 +1008,11 @@ tests/                    dependency_rules.rs
 - `domain` depends on no internal crate and does no IO: no `std::fs`, `std::process` or tokio. Its only external crates are `serde`, `semver` and `thiserror`. It takes a `Clock` parameter where time matters.
 - `proto` depends on no internal crate; its only external crates are `serde` and `serde_json`.
 - `exec` depends on no internal crate; `pty` depends only on `exec`.
-- Ports `rex`, `git` and `gh` depend on `domain` and `exec`, and implement the traits of `domain::ports` (`Rex`, `Git`, `Gh`); tests implement the same traits with fakes. `omp` depends only on `exec` and has no trait in `domain`.
+- Ports `rex`, `git` and `gh` depend on `domain` and `exec`, and implement the traits of `domain::ports` (`Rex`, `Git`, `Gh`); tests implement the same traits with fakes. `agent` depends only on `exec` and has no trait in `domain`.
 - `store` and `config` depend only on `domain` and `exec`; `memory` depends only on `domain`.
 - `plugin` depends on `domain`, `proto` and `exec`.
-- `core` depends on `domain`, `proto`, `store`, `memory`, `config`, `exec`, `rex`, `git`, `gh`, `plugin` and `client`; not on `pty`, `omp` or `tui`.
-- `client` depends on `domain`, `proto`, `store`, `memory`, `config`, `exec`, `pty`, `omp` and `plugin`, and **not** on `core`, `rex`, `git` or `gh`: it reaches git, gh and Rex through the `domain::ports` traits its caller passes in (`lifecycle::Ctx`). Writes are queue-only, so the client performs worktree and Rex effects and runs hooks itself, whether or not the core is up.
+- `core` depends on `domain`, `proto`, `store`, `memory`, `config`, `exec`, `rex`, `git`, `gh`, `plugin` and `client`; not on `pty`, `agent` or `tui`.
+- `client` depends on `domain`, `proto`, `store`, `memory`, `config`, `exec`, `pty`, `agent` and `plugin`, and **not** on `core`, `rex`, `git` or `gh`: it reaches git, gh and Rex through the `domain::ports` traits its caller passes in (`lifecycle::Ctx`). Writes are queue-only, so the client performs worktree and Rex effects and runs hooks itself, whether or not the core is up.
 - `tui` depends on `domain`, `config` and `exec`; it does not depend on `client` or `proto` (§17.1).
 - The `rexomp` bin depends on every internal crate.
 - Only `tui` and the bin may depend on `ratatui` or `crossterm`.
@@ -1114,11 +1114,21 @@ tests/                    dependency_rules.rs
 name = "Jonas"                  # prompt {{user_name}}; default "the user"
 language = "English"
 
-[models]                        # used only if the omp role exists
+[agent]
+# kind = "claude"               # omp | claude | command; default: the first of omp and claude installed, else omp
+
+[models]                        # omp only; used only if the omp role exists
 master = "@rexomp"
 rexomp_tab = "@rexomp-tab"
 ask    = "@rexomp-ask"
 trigger = "@rexomp-trigger"
+
+[agents.claude.models]          # Claude Code only, per role; unset = Claude Code's default
+# master = "opus"
+[agents.claude.effort]          # low | medium | high | xhigh | max, per role
+# master = "high"
+[agents.command]                # any terminal agent, required when kind = "command"
+# argv = ["gemini"]
 
 [spawn]
 branch_template = "{slug}"
@@ -1225,8 +1235,8 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | File | Shape (abridged) | Normal writer | Readers |
 |---|---|---|---|
 | `project.json` | `{schema,seq,id,name,root,created_at,imported_from?}` | first launch | all |
-| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,omp_session_file,started_at,last_active_at,dashboard_block?}]}` | core (from intents by the launcher and the extension) | launcher, core, inbox |
-| `rexomp-tabs.json` | `{schema,seq,rexomp_tabs:[{slug,type,title,branch,base,parent?,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],omp_session_file,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]},pr?:{number,url}}]}` (`parent`: the parent's slug, child tabs only, §7.7; `pr`: the tab's last PR seen by `_pr-refresh`, which `rexomp review` uses when gh fails) | core (from intents) | everyone, via the overlay |
+| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,session_file,agent?,started_at,last_active_at,dashboard_block?}]}` (`agent`: `omp` or `claude`, the agent the master was started with; absent = omp; a later register without it keeps it) | core (from intents by the launcher and the extension) | launcher, core, inbox |
+| `rexomp-tabs.json` | `{schema,seq,rexomp_tabs:[{slug,type,title,branch,base,parent?,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],session_file,agent?,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]},pr?:{number,url}}]}` (`parent`: the parent's slug, child tabs only, §7.7; `agent`: the agent resolved at spawn, absent = omp, used by respawn and the transcript readers; `pr`: the tab's last PR seen by `_pr-refresh`, which `rexomp review` uses when gh fails) | core (from intents) | everyone, via the overlay |
 | `panes.json` | `{schema,seq,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,rows?,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` (`rows`: the content rows a band asks for) | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
 | `intents/<op-id>.json`, `intents/rejected/` | §12.5 | clients (append-only) | core (apply), every reader (overlay) |
 | `journal.jsonl` | applied ops | core | core (replay) |
@@ -1273,7 +1283,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `hello` | see above | the client stops using RPC |
 | `subscribe` | `{topics, master?, tab?}` → keeps the connection open for notifications. Topics: `state`, `inbox`, `memory`, `plugins` | the master's inbox link polls the inbox, the extension watches `inbox/new/`, the dashboard retries with backoff |
 | `intents.kick` (notification, no reply) | no params: apply now | the core's `intents/` watch on its next start |
-| `master.register` (notification) | `{id, block, pid, omp_session_file?}` | the extension runs `rexomp _ext master.register …` |
+| `master.register` (notification) | `{id, block, pid, session_file?}` | the extension runs `rexomp _ext master.register …` |
 | `agent.report` (notification) | `{block, role?, slug?, state?, activity?, todo?, transcript?}` | dropped, except the transcript path, which the extension hands to `rexomp _ext agent.report …` |
 | `agent.status` | → `{reports, statuses}`: the last reports and Rex program states, by block | the dashboard gets `null` |
 | `plugin.call` | `{plugin, method, params, deadline_ms}` → the plugin's answer; `-32001` when the core does not host the plugin, `-32002` for the plugin's own failure | the client runs the plugin itself |
@@ -1436,8 +1446,8 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 
 | Event | Condition | Action |
 |---|---|---|
-| `session_start` | main, master | `master.register{block,pid,omp_session_file: ctx.sessionManager.getSessionFile()}`; start the inbox watch and the 15 s sweep with `ctx.setInterval`; deliver pending messages |
-| `session_start` | main, rexompTab | `agent.report{transcript}` → `rexomp_tabs[].omp_session_file`; start the tab's own inbox (§7.7) as a master does: recover, hold, subscribe with `{topics:["inbox"], tab: slug}`, watch and 15 s sweep |
+| `session_start` | main, master | `master.register{block,pid,session_file: ctx.sessionManager.getSessionFile()}`; start the inbox watch and the 15 s sweep with `ctx.setInterval`; deliver pending messages |
+| `session_start` | main, rexompTab | `agent.report{transcript}` → `rexomp_tabs[].session_file`; start the tab's own inbox (§7.7) as a master does: recover, hold, subscribe with `{topics:["inbox"], tab: slug}`, watch and 15 s sweep |
 | `agent_start` / `agent_end` | main | `agent.report{state: working\|idle}` |
 | `tool_execution_start` / `_end` | main | `agent.report{activity: input.i ?? intent ?? name}` (Spec §7.2 activity rules) |
 | `tool_approval_requested` / `_resolved` | main | `agent.report{state: waiting}` |
@@ -1467,6 +1477,32 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 - **It now also applies to the master role** (P10). eclips relied on the master's prompt alone ("never edits code"); now a repo write by the master is blocked with `master: no changes in the main checkout; code changes go to a rexompTab (/rx-spawn)`.
 - A memory guard for all roles reuses `writeTargets`. Targets inside the memory dir are blocked with the message `memory is written with rexomp memory put (keeps concurrent masters consistent)`.
 - A dashboard guard works the same way: only the dashboard agent role may write `$XDG_CONFIG_HOME/rexomp/dashboard/` and `…/sources/`, and it may write nothing else (§18.6).
+
+### 14.5 Claude Code adapter
+
+`agent.kind = "claude"` (or, unset, Claude Code being the first agent installed after omp) runs Claude Code (2.1.348 or later) instead of omp. The kind is recorded on each master and rexompTab (§12.5): resume, respawn and the dashboard's transcript readers use the recorded agent, not the current config.
+
+- **Launch**: `claude --plugin-dir <pkg> --append-system-prompt-file <prompt> [--model m] [--effort e] [--permission-mode bypassPermissions] [--resume <uuid>] [<first message>]`. The ask, setup, dashboard and trigger roles get `bypassPermissions`. The model and effort come from `agents.claude.models.<role>` and `agents.claude.effort.<role>` (or `--model`); unset, no flag. `[models]` stays omp's.
+- **Package**: `$XDG_DATA_HOME/rexomp/claude/<version>-<hash8>/`, written like omp's (§14.1) from `claude-mod/` plus the shared `commands/*.md` bodies and `skills/`.
+- **Session**: the mod reports the transcript path as `session_file`; `--resume` takes its file stem.
+- **Prompts**: the same templates as omp; `{{agent_session}}`, `{{ask_with}}`, `{{ask_forms}}`, `{{wrap_doc}}`, `{{peer_messaging}}` and `{{models_help}}` are filled by the adapter, so omp's rendered prompts are unchanged. Claude's prompts name the `AskUserQuestion` tool and the plugin's `skills/rx-cli/wrap.md`, and point model settings to `agents.claude.*`.
+- **Mod**: a thin module that leans on the CLI: inbox through `rexomp _inbox claim|done|hold|release|recover|requested`, write guards through `rexomp _guard` (§14.4 rules, path-based), the core link through `rexomp _link` with `rexomp _ext` as fallback. Commands `/rx-spawn`, `/rx-wrap`, … are registered by the mod and send the omp commands' bodies. Status comes from Claude's OSC 7501 through Rex, plus `agent.report` (working, idle, activity, todo rebuilt from `TaskCreate`/`TaskUpdate`, transcript).
+- **Transcript**: the model of assistant lines (not `<synthetic>`), and usage tokens (input, output and cache) counted once per `message.id`, since Claude writes one line per content block of a response; cost 0.
+- **Not supported with Claude Code yet**: subagent view panes, service panes (named bash → `rexomp term`), the ask and trigger end-of-turn diff warning, usage meters, and plugin-contributed `/rx-<plugin>-<name>` commands.
+
+### 14.6 Command adapter (any terminal agent)
+
+`agent.kind = "command"` runs the program of `agents.command.argv` (an array of strings, for example `["gemini"]`; launching fails while it is empty) behind a pty proxy that types rexomp's messages into it. It is never picked when `agent.kind` is unset. The kind is recorded like Claude's (§14.5).
+
+- **Launch**: every role runs `rexomp _proxy --role <role> [--message <first message>] -- <argv…>`. The first message is the rendered role prompt (no system prompt flag) followed by the start message (brief, request or respawn note). No model, effort or resume: a respawn starts over from the brief.
+- **Package**: none of its own; it reuses Claude's package dir (§14.5) for the command files. The prompts use the same templates: `{{ask_with}}` reads "in chat", `{{ask_forms}}` reads "questions", `{{wrap_doc}}` is the package's `skills/rx-cli/wrap.md`, and a closing line tells the agent to follow `<pkg>/rx-commands/rx-<name>.md` wherever `/rx-<name>` is named.
+- **Proxy** (`rexomp _proxy`): runs the agent through `rexomp-pty` (§15.2) interactively, with `inject` (bytes typed into the pty) and `activity` (output chunks, user keys). Keys, screen and resizes pass through; the output is not logged.
+  - **Idle**: once the agent has emitted OSC 7501 (`ESC ] 7501 ; state=<s>…`, BEL or ST), idle means its last state is `idle` or `done` and no key for 3 s; before that, no output and no key for 3 s. A timer re-armed on activity, no polling. Rex answers the agent's `7501;?` probe through the relayed keys.
+  - **Typing**: at most one message per idle period. A bracketed paste (`ESC[200~ … ESC[201~`, then `\r`) when the agent enabled it (`?2004h`, `?2004l` disables), else the text on one line (control characters as spaces), then `\r`.
+  - **First message**: typed at the first idle, before any ping.
+  - **Inbox** (§6.4, §7.7): a master delivers the masters' inbox, a rexompTab its own, as owner `REX_BLOCK`. At an idle with pending pings it claims one, types its ping text and marks it done. Wake-ups: `inbox.available` on a core subscription (topic `inbox`, `master` or `tab` as the extension's), plus the 15 s sweep, which alone remains while the core is down. No hold at open: pings that were waiting go out at the first idle after the first message.
+  - **Status**: `agent.report{state: working|idle}` from the idle detector, fire and forget on its own core link.
+- **Not supported**: session resume, `/rx-*` slash commands (the agent reads the command files instead), the transcript, model, usage and todo readers, subagent and service panes, and write guards: the role prompts are the only protection, for every role.
 
 ---
 

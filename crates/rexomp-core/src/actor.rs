@@ -592,12 +592,12 @@ impl Loop<'_> {
             .masters
             .iter()
             .filter(|master| !master.pid.is_some_and(Process::alive))
-            .map(|master| (master.id.clone(), master.omp_session_file.clone()))
+            .map(|master| (master.id.clone(), master.session_file.clone()))
             .collect();
         let transcripts: BTreeMap<String, Option<String>> = state
             .rexomp_tabs
             .iter()
-            .map(|tab| (tab.slug.clone(), tab.omp_session_file.clone()))
+            .map(|tab| (tab.slug.clone(), tab.session_file.clone()))
             .collect();
         let (dir, rex, events) = (self.dir.clone(), Arc::clone(&self.rex), self.events.clone());
         self.sweeping = Some(thread::spawn(move || {

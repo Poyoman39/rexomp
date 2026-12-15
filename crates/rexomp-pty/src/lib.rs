@@ -18,7 +18,7 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,14 @@ pub struct Spec<'a> {
     /// Drive the pty from this process's terminal: raw mode, keys, size. Off, the child gets
     /// no input (tests, detached runs).
     pub interactive: bool,
+    pub inject: Option<Receiver<Vec<u8>>>,
+    pub activity: Option<Sender<Activity>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Activity {
+    Output(Vec<u8>),
+    Key,
 }
 
 /// Why the run ended.
@@ -100,7 +108,7 @@ impl Pty {
 
     /// Runs `spec` on a new pty and returns once the child is gone. `started` gets the child's
     /// pid, which is also its process group.
-    pub fn run(spec: &Spec<'_>, started: impl FnOnce(u32)) -> io::Result<Outcome> {
+    pub fn run(spec: Spec<'_>, started: impl FnOnce(u32)) -> io::Result<Outcome> {
         let Some((program, args)) = spec.argv.split_first() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty command"));
         };
@@ -167,10 +175,20 @@ impl Pty {
             File::from(master.try_clone()?),
             log,
             outer.is_some(),
+            spec.activity.clone(),
             drained_tx,
         );
-        if outer.is_some() {
-            Self::pump_input(File::from(master.try_clone()?), woken);
+        if outer.is_some() || spec.inject.is_some() {
+            let (keys, typed) = mpsc::channel();
+            Self::pump_writes(File::from(master.try_clone()?), typed);
+            if outer.is_some() {
+                Self::pump_input(keys.clone(), spec.activity, woken);
+            }
+            if let Some(inject) = spec.inject {
+                thread::spawn(move || {
+                    inject.iter().try_for_each(|bytes| keys.send(bytes)).ok();
+                });
+            }
         }
         Self::forward_signals(signals, Arc::clone(&master), outer.is_some(), tx.clone());
         if let Some(owner) = spec.owner {
@@ -249,7 +267,13 @@ impl Pty {
     }
 
     /// pty → the pane and the log, raw. Ends at EOF or EIO, once every holder of the slave is gone.
-    fn pump_output(mut master: File, mut log: File, echo: bool, drained: Sender<()>) {
+    fn pump_output(
+        mut master: File,
+        mut log: File,
+        echo: bool,
+        activity: Option<Sender<Activity>>,
+        drained: Sender<()>,
+    ) {
         thread::spawn(move || {
             let mut buf = [0u8; 8192];
             let mut stdout = io::stdout();
@@ -262,6 +286,9 @@ impl Pty {
                             let _ = stdout.flush();
                         }
                         let _ = log.write_all(&buf[..read]);
+                        if let Some(activity) = &activity {
+                            let _ = activity.send(Activity::Output(buf[..read].to_vec()));
+                        }
                     }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                     Err(_) => break,
@@ -271,8 +298,17 @@ impl Pty {
         });
     }
 
-    /// The pane's keys → pty, byte for byte, until `woken` says the child is gone.
-    fn pump_input(mut master: File, woken: UnixStream) {
+    fn pump_writes(mut master: File, chunks: Receiver<Vec<u8>>) {
+        thread::spawn(move || {
+            chunks
+                .iter()
+                .try_for_each(|chunk| master.write_all(&chunk))
+                .ok();
+        });
+    }
+
+    /// The pane's keys → the writer, byte for byte, until `woken` says the child is gone.
+    fn pump_input(keys: Sender<Vec<u8>>, activity: Option<Sender<Activity>>, woken: UnixStream) {
         thread::spawn(move || {
             let stdin = io::stdin();
             let mut buf = [0u8; 4096];
@@ -296,8 +332,11 @@ impl Pty {
                 match rustix::io::read(stdin.as_fd(), &mut buf).map_err(io::Error::from) {
                     Ok(0) | Err(_) => return,
                     Ok(read) => {
-                        if master.write_all(&buf[..read]).is_err() {
+                        if keys.send(buf[..read].to_vec()).is_err() {
                             return;
+                        }
+                        if let Some(activity) = &activity {
+                            let _ = activity.send(Activity::Key);
                         }
                     }
                 }

@@ -14,7 +14,8 @@ fn master(id: &str, pid: u32, active: u64, file: Option<&str>) -> Master {
         rex_session: "session:s".to_owned(),
         window: format!("window:{id}"),
         pid: Some(pid),
-        omp_session_file: file.map(str::to_owned),
+        session_file: file.map(str::to_owned),
+        agent: None,
         started_at: 1,
         last_active_at: active,
         dashboard_block: None,
@@ -44,12 +45,12 @@ fn resumes_the_latest_master_session_no_live_process_holds() {
         ..Default::default()
     };
     assert_eq!(
-        MasterCommand::resume_file(&state, "block:new").as_deref(),
+        MasterCommand::resume_from(&state, "block:new").and_then(|m| m.session_file.as_deref()),
         Some(old.as_str())
     );
     // The pane that held a session resumes it even though its pid is alive (it is us).
     assert_eq!(
-        MasterCommand::resume_file(&state, "m2").as_deref(),
+        MasterCommand::resume_from(&state, "m2").and_then(|m| m.session_file.as_deref()),
         Some(held.as_str())
     );
 }
@@ -58,15 +59,19 @@ fn resumes_the_latest_master_session_no_live_process_holds() {
 fn registering_queues_the_master_with_its_rex_place() {
     let s = Scratch::new();
     let ctx = s.master();
-    let registered = MasterCommand::register(&ctx, MASTER, Some("/t.jsonl".to_owned())).unwrap();
+    let registered = MasterCommand::register(
+        &ctx,
+        MASTER,
+        Some("/t.jsonl".to_owned()),
+        rexomp_agent::AgentKind::Claude,
+    )
+    .unwrap();
     assert_eq!(registered.pid, Some(std::process::id()));
     let mut applier = Applier::open(&s.dir, &CLOCK, &Kit).unwrap();
     applier.drain().unwrap();
     let state = applier.state();
     assert_eq!(state.masters.len(), 1);
-    assert_eq!(
-        state.masters[0].omp_session_file.as_deref(),
-        Some("/t.jsonl")
-    );
+    assert_eq!(state.masters[0].session_file.as_deref(), Some("/t.jsonl"));
     assert!(!state.masters[0].rex_session.is_empty());
+    assert_eq!(state.masters[0].agent.as_deref(), Some("claude"));
 }

@@ -255,6 +255,39 @@ impl Inbox {
         Self::finish(&target.root(dir)?, "claimed", owner, id, "new")
     }
 
+    pub fn hold_in(dir: &StateDir, target: &InboxTarget, owner: &str, id: &str) -> Result<()> {
+        let root = target.root(dir)?;
+        let name = Self::file(id);
+        let held = root.join("held").join(owner);
+        fs::create_dir_all(&held).at(&held)?;
+        let dest = held.join(&name);
+        match fs::rename(root.join("claimed").join(owner).join(&name), &dest) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other.at(&dest),
+        }
+    }
+
+    pub fn release_held_in(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<usize> {
+        let root = target.root(dir)?;
+        Self::ids(&root.join("held").join(owner))?
+            .iter()
+            .map(|id| Self::finish(&root, "held", owner, id, "done").map(|()| 1))
+            .sum()
+    }
+
+    pub fn take_delivery_request(
+        dir: &StateDir,
+        target: &InboxTarget,
+        owner: &str,
+    ) -> Result<bool> {
+        let flag = target.root(dir)?.join("held").join(owner).join(".deliver");
+        match fs::remove_file(&flag) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error).at(&flag),
+        }
+    }
+
     /// Moves `<from>/<owner>/<id>` to `<to>/<id>`.
     fn finish(root: &Path, from: &str, owner: &str, id: &str, to: &str) -> Result<()> {
         let name = Self::file(id);

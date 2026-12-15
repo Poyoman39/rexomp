@@ -6,6 +6,10 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use rexomp_agent::agent::AgentCommand;
+use rexomp_agent::omp::roles::RolesCache;
+use rexomp_agent::prompt::{Prompt, PromptVars, Role};
+use rexomp_agent::{Agent, AgentKind, ModelSettings, Start};
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
 use rexomp_client::lifecycle::master::MasterCommand;
@@ -19,10 +23,6 @@ use rexomp_domain::ports::{PortError, Rex};
 use rexomp_domain::state::{Master, RexompTabStatus, State};
 use rexomp_exec::System;
 use rexomp_memory::Kit;
-use rexomp_omp::agent::AgentCommand;
-use rexomp_omp::package::LaunchPackage;
-use rexomp_omp::prompt::{Prompt, PromptVars, Role};
-use rexomp_omp::roles::{ModelRoles, RolesCache};
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
 use rexomp_exec::atomic::Atomic;
@@ -97,20 +97,27 @@ impl Launch {
         );
     }
 
-    /// `$XDG_DATA_HOME/rexomp/omp/<version>-<hash>/`, beside the `rexomp` install.
-    fn package(session: &Session) -> Result<PathBuf, Failure> {
+    /// The agent's launch package under `$XDG_DATA_HOME` (omp: `rexomp/omp/<version>-<hash>/`),
+    /// beside the `rexomp` install.
+    fn package(session: &Session, agent: &dyn Agent) -> Result<PathBuf, Failure> {
         let data = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .or_else(|| session.home.as_ref().map(|home| home.join(".local/share")))
             .ok_or_else(|| Failure::new(1, "no home directory"))?;
-        LaunchPackage::ensure(&data.join("rexomp").join("omp"))
-            .map_err(|e| Failure::new(1, format!("writing the omp launch package: {e}")))
+        agent.package(&data).map_err(|e| {
+            Failure::new(
+                1,
+                format!("writing the {} launch package: {e}", agent.kind().name()),
+            )
+        })
     }
 
     fn prompt(
         session: &Session,
         ctx: &Ctx<'_>,
+        agent: &dyn Agent,
+        package: &Path,
         role: Role,
         slug: &str,
         extra: &str,
@@ -138,7 +145,13 @@ impl Launch {
             delivery: &wrap.delivery,
             instructions: &wrap.instructions,
         };
-        let mut text = Prompt::render(role, &vars, &session.config_home.join("rexomp"));
+        let mut text = Prompt::render(
+            role,
+            agent.prompt(role),
+            &vars,
+            &agent.words(package),
+            &session.config_home.join("rexomp"),
+        );
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
         let persona = session.config.persona();
         if matches!(role, Role::Master | Role::RexompTab | Role::Ask) && !persona.is_empty() {
@@ -164,79 +177,95 @@ impl Launch {
         Ok(file)
     }
 
-    /// `omp -e <package> --append-system-prompt <file> [--model m] [--config ask.yml]`.
-    pub(super) fn omp(
+    pub(super) fn configured(session: &Session) -> AgentKind {
+        AgentKind::resolve(
+            session
+                .config
+                .agent()
+                .as_deref()
+                .and_then(AgentKind::from_name),
+        )
+    }
+
+    /// `kind`'s argv for `role`, started as `start`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn argv(
         session: &Session,
         ctx: &Ctx<'_>,
+        kind: AgentKind,
         role: Role,
         slug: &str,
         model: Option<&str>,
         extra: &str,
+        start: Start<'_>,
     ) -> Result<Vec<String>, Failure> {
-        let package = Self::package(session)?;
-        let prompt = Self::prompt(session, ctx, role, slug, extra)?;
-        let models = session.config.models();
-        let configured = model.map_or_else(
-            || match role {
-                Role::Master => models.master.clone(),
-                Role::RexompTab => models.rexomp_tab.clone(),
-                Role::Ask => models.ask.clone(),
-                Role::Setup => models.setup.clone(),
-                Role::Dashboard => models.dashboard.clone(),
-                Role::Trigger => models.trigger.clone(),
-            },
-            str::to_owned,
-        );
-        let mut argv = vec![
-            "omp".to_owned(),
-            "-e".to_owned(),
-            package.display().to_string(),
-            "--append-system-prompt".to_owned(),
-            prompt.display().to_string(),
-        ];
-        if matches!(
-            role,
-            Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
-        ) {
-            argv.extend([
-                "--config".to_owned(),
-                package.join("ask.yml").display().to_string(),
-            ]);
+        let command = session.config.command_argv();
+        if kind == AgentKind::Command && command.is_empty() {
+            return Err(Failure::new(
+                1,
+                "agent.kind is command but agents.command.argv is empty: set it to the agent's command, for example [\"gemini\"]",
+            ));
         }
-        let deadline = session.config.timeouts().omp_config;
+        let agent = kind.agent();
+        let package = Self::package(session, agent)?;
+        let prompt = Self::prompt(session, ctx, agent, &package, role, slug, extra)?;
+        let models = session.config.models();
+        let omp = match role {
+            Role::Master => models.master,
+            Role::RexompTab => models.rexomp_tab,
+            Role::Ask => models.ask,
+            Role::Setup => models.setup,
+            Role::Dashboard => models.dashboard,
+            Role::Trigger => models.trigger,
+        };
+        let claude_model = session.config.claude_model(role.name());
+        let claude_effort = session.config.claude_effort(role.name());
         let cache = RolesCache::new(
             ctx.dir.path().join("cache").join("omp-roles.json"),
             &std::env::current_dir().unwrap_or_default(),
             ctx.clock.millis(),
         );
-        let chosen = ModelRoles::model(&System, deadline, &configured, &cache);
-        if let Some(model) = chosen {
-            argv.extend(["--model".to_owned(), model]);
-        }
-        Ok(argv)
+        let chosen = agent.model(&ModelSettings {
+            requested: model,
+            omp: &omp,
+            claude_model: claude_model.as_deref(),
+            claude_effort: claude_effort.as_deref(),
+            runner: &System,
+            deadline: session.config.timeouts().omp_config,
+            cache: &cache,
+        });
+        Ok(agent.argv(&rexomp_agent::Launch {
+            role,
+            package: &package,
+            prompt: &prompt,
+            model: chosen.model.as_deref(),
+            effort: chosen.effort.as_deref(),
+            start,
+            command: &command,
+        }))
     }
 
     /// Becomes the agent (omp, or the test hook) with the role's environment; returns only on error.
     pub(super) fn exec(
         ctx: &Ctx<'_>,
-        omp: Vec<String>,
+        agent: Vec<String>,
         cwd: &Path,
         role: Role,
         vars: &[(&str, String)],
     ) -> Failure {
-        let (program, mut command) = Self::command(ctx, omp, cwd, role, vars);
+        let (program, mut command) = Self::command(ctx, agent, cwd, role, vars);
         let error = command.exec();
         Failure::new(1, format!("cannot run {program}: {error}"))
     }
 
     fn command(
         ctx: &Ctx<'_>,
-        omp: Vec<String>,
+        agent: Vec<String>,
         cwd: &Path,
         role: Role,
         vars: &[(&str, String)],
     ) -> (String, std::process::Command) {
-        let argv = AgentCommand::from_env(omp);
+        let argv = AgentCommand::from_env(agent);
         let bin = ctx.env.bin.display().to_string();
         let path = match (ctx.env.bin.parent(), std::env::var("PATH")) {
             (Some(dir), Ok(path)) => format!("{}:{path}", dir.display()),
@@ -344,10 +373,15 @@ impl MasterCli {
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
         let state = ctx.state()?;
-        let resume = resume
-            .then(|| MasterCommand::resume_file(&state, &block))
+        let resumed = resume
+            .then(|| MasterCommand::resume_from(&state, &block))
             .flatten();
-        let master = MasterCommand::register(ctx, &block, resume.clone())?;
+        let resume = resumed.and_then(|m| m.session_file.clone());
+        let kind = resumed.map_or_else(
+            || Launch::configured(session),
+            |m| AgentKind::recorded(m.agent.as_deref()),
+        );
+        let master = MasterCommand::register(ctx, &block, resume.clone(), kind)?;
         match super::trigger::TriggerCli::files(session).clear_temp() {
             Ok(ids) => ids
                 .iter()
@@ -360,17 +394,23 @@ impl MasterCli {
         let _ = super::shared::Shared::nudge_core(ctx.dir);
         Self::rename(session, ctx, &master, &block);
         Launch::dashboard(ctx, &block);
-        let mut omp = Launch::omp(
+        let start = match resume.as_deref() {
+            Some(session_file) => Start::Resume {
+                session_file,
+                message: None,
+            },
+            None => Start::New { message: None },
+        };
+        let argv = Launch::argv(
             session,
             ctx,
+            kind,
             Role::Master,
             "",
             model,
             &Self::memory_context(&state),
+            start,
         )?;
-        if let Some(file) = resume {
-            omp.extend(["--resume".to_owned(), file]);
-        }
         let on_open = session.config.inbox_on_open();
         rexomp_config::migrate::write_all(&session.config_home)
             .into_iter()
@@ -425,7 +465,7 @@ impl MasterCli {
         }
         let (program, mut command) = Launch::command(
             ctx,
-            omp,
+            argv,
             &ctx.root,
             Role::Master,
             &[
@@ -648,8 +688,18 @@ impl MasterCli {
         } else {
             String::new()
         };
-        let mut omp = Launch::omp(session, ctx, role, "", model, &extra)?;
-        omp.extend(["--".to_owned(), text]);
+        let argv = Launch::argv(
+            session,
+            ctx,
+            Launch::configured(session),
+            role,
+            "",
+            model,
+            &extra,
+            Start::New {
+                message: Some(text.as_str()),
+            },
+        )?;
         // The setup agent's subagents and services open in the master's grid; an ask or
         // dashboard agent's in its own tab.
         let anchor = match role {
@@ -664,7 +714,7 @@ impl MasterCli {
         vars.extend(trigger.map(|id| ("REXOMP_TRIGGER", id.to_owned())));
         Err(Launch::exec(
             ctx,
-            omp,
+            argv,
             cwd.unwrap_or(&ctx.root),
             role,
             &vars,
@@ -745,7 +795,8 @@ impl MasterCli {
                         rex_session,
                         window,
                         pid: Some(register.pid),
-                        omp_session_file: register.omp_session_file,
+                        session_file: register.session_file,
+                        agent: None,
                         started_at: known.as_ref().map_or(now, |m| m.started_at),
                         last_active_at: now,
                         dashboard_block: None,

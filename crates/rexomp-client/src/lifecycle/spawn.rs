@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rexomp_agent::AgentKind;
 use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{FetchOutcome, Terminal, WorktreeStart};
@@ -23,6 +24,7 @@ pub struct SpawnArgs<'a> {
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
     pub model: Option<&'a str>,
+    pub agent: Option<&'a str>,
     pub issue: Option<&'a str>,
     pub branch_template: &'a str,
     /// `worktree.location` as resolved for the project, recorded on the rexompTab.
@@ -288,7 +290,12 @@ impl SpawnCommand {
                 })
                 .into_iter()
                 .collect(),
-            omp_session_file: None,
+            session_file: None,
+            agent: Some(
+                AgentKind::resolve(args.agent.and_then(AgentKind::from_name))
+                    .name()
+                    .to_owned(),
+            ),
             created_at: ctx.now(),
             wrapped_at: None,
             result: None,

@@ -222,8 +222,12 @@ pub struct MasterRegister {
     pub id: String,
     pub block: String,
     pub pid: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omp_session_file: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "omp_session_file"
+    )]
+    pub session_file: Option<String>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]

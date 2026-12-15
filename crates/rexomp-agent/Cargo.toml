@@ -1,6 +1,6 @@
 [package]
-name = "rexomp-omp"
-description = "omp port of rexomp: argv builder, model roles, usage and the embedded launch package."
+name = "rexomp-agent"
+description = "Agent adapters of rexomp: the agent trait, and omp's argv builder, model roles, role prompts and embedded launch package."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

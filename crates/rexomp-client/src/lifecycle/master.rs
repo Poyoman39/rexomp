@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use rexomp_agent::AgentKind;
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{Master, State};
 use rexomp_exec::Process;
@@ -12,20 +13,28 @@ use super::{Ctx, Failure};
 pub struct MasterCommand;
 
 impl MasterCommand {
-    /// The omp session to resume in `block`: the most recently active master's file that still
+    /// The master session to resume in `block`: the most recently active master whose file still
     /// exists and that no live process holds (omp moves a second writer to a sibling file anyway).
-    pub fn resume_file(state: &State, block: &str) -> Option<String> {
+    pub fn resume_from<'a>(state: &'a State, block: &str) -> Option<&'a Master> {
         let mut masters: Vec<&Master> = state.masters.iter().collect();
         masters.sort_by_key(|m| std::cmp::Reverse(m.last_active_at));
         masters
             .into_iter()
             .filter(|m| m.block == block || !m.pid.is_some_and(Process::alive))
-            .filter_map(|m| m.omp_session_file.clone())
-            .find(|file| Path::new(file).is_file())
+            .find(|m| {
+                m.session_file
+                    .as_deref()
+                    .is_some_and(|file| Path::new(file).is_file())
+            })
     }
 
     /// Records this pane as a master. The pid is this process's, which becomes omp by exec.
-    pub fn register(ctx: &Ctx<'_>, block: &str, resume: Option<String>) -> Result<Master, Failure> {
+    pub fn register(
+        ctx: &Ctx<'_>,
+        block: &str,
+        resume: Option<String>,
+        agent: AgentKind,
+    ) -> Result<Master, Failure> {
         let (rex_session, window) = ctx
             .rex
             .block_inspect(block)
@@ -37,7 +46,8 @@ impl MasterCommand {
             rex_session,
             window,
             pid: Some(std::process::id()),
-            omp_session_file: resume,
+            session_file: resume,
+            agent: Some(agent.name().to_owned()),
             started_at: now,
             last_active_at: now,
             dashboard_block: None,
