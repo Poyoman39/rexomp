@@ -270,7 +270,8 @@ fn the_triggers_preview_shows_rows_and_load_errors_and_offers_create_trigger_whe
         serde_json::from_str(r#"{ "items": [] }"#).unwrap(),
     );
     let screen = render_screen(&mut dash);
-    assert!(screen.contains("Create trigger"), "{screen}");
+    assert!(screen.contains("Triggers +"), "{screen}");
+    assert!(!screen.contains("Create trigger"), "{screen}");
     assert!(matches!(
         dash.key("c"),
         Some(Request::Run { argv, .. })
