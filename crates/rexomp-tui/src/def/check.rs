@@ -201,6 +201,11 @@ impl Definitions {
                 Template::check(&part.text)
                     .err()
                     .or_else(|| Self::style_ok(part.style.as_ref()))
+                    .or_else(|| {
+                        part.action
+                            .as_ref()
+                            .map(|_| "a column part takes no action".to_owned())
+                    })
                     .map(|message| (part.text.as_str(), message))
             }) {
                 bad(text, format!("column {}: {message}", column.field));
@@ -278,9 +283,11 @@ impl Definitions {
     fn check_panel_actions(def: &Definition, panel: &Panel, bad: &mut dyn FnMut(&str, String)) {
         let buttons: Vec<ActionSpec> = panel.buttons.iter().map(Button::spec).collect();
         let icons: Vec<ActionSpec> = panel.row_icons.iter().map(RowIcon::spec).collect();
+        let titles = panel.title.actions();
         let actions = panel
             .keys
             .values()
+            .chain(titles.into_iter().flatten())
             .chain(panel.row_action.iter())
             .chain(buttons.iter())
             .chain(icons.iter());
@@ -358,6 +365,20 @@ impl Definitions {
                         format!("views.{name}.header: {e}"),
                     ));
                 }
+            }
+            if [&view.header.left, &view.header.right, &footer]
+                .into_iter()
+                .flat_map(Segments::actions)
+                .any(|action| action.is_some())
+            {
+                out.push((
+                    "views",
+                    name.clone(),
+                    None,
+                    format!(
+                        "views.{name}: a header or footer part takes no action (only a panel title part does)"
+                    ),
+                ));
             }
             for (key, action) in &view.keys {
                 if let Err(message) = Self::action_ok(def, action) {

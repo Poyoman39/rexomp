@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use rexomp_domain::expr::{Expr, Scope};
 use serde_json::Value;
 
@@ -184,7 +184,7 @@ struct Built {
     title: Line,
     /// The plain title, for a frame's top border.
     title_text: String,
-    title_parts: Vec<(String, Option<Style>)>,
+    title_parts: Vec<TitlePart>,
     /// Drawn as a btop box: borders take a column on each side and the footer sits in the bottom one.
     frame: bool,
     /// No title and no border: only the content (`frame = "none"`).
@@ -644,6 +644,8 @@ pub(crate) fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
 
 type Shown<'r> = (Cow<'r, Row>, &'r [Row]);
 
+type TitlePart = (String, Option<Style>, Option<Bound>);
+
 fn get_bounds<'r>((row, folded): &'r Shown<'_>) -> impl Iterator<Item = &'r Bound> {
     folded
         .iter()
@@ -739,13 +741,43 @@ fn filled<'t>(text: &'t str, vars: &PanelVars<'_>) -> Cow<'t, str> {
     }
 }
 
-fn to_title_line(parts: &[(String, Option<Style>)], default: Style) -> Line {
+fn to_title_line(parts: &[TitlePart], default: Style) -> Line {
     Line {
         spans: parts
             .iter()
-            .map(|(text, style)| (text.clone(), style.unwrap_or(default)))
+            .map(|(text, style, bound)| {
+                let underline = if bound.is_some() {
+                    Modifier::UNDERLINED
+                } else {
+                    Modifier::empty()
+                };
+                (
+                    text.clone(),
+                    style.unwrap_or(default).add_modifier(underline),
+                )
+            })
             .collect(),
     }
+}
+
+fn get_title_hits(parts: &[TitlePart], line: &Line, x: u16, y: u16, columns: u16) -> Vec<Hit> {
+    line.spans
+        .iter()
+        .zip(parts)
+        .scan(0u16, |end, ((text, _), (_, _, bound))| {
+            let start = *end;
+            *end = end.saturating_add(u16::try_from(text::width(text)).unwrap_or(u16::MAX));
+            Some((start, *end, bound))
+        })
+        .filter_map(|(start, end, bound)| {
+            let width = end.min(columns).saturating_sub(start);
+            bound.as_ref().filter(|_| width > 0).map(|bound| Hit {
+                area: Rect::new(x.saturating_add(start), y, width, 1),
+                bound: bound.clone(),
+                row: None,
+            })
+        })
+        .collect()
 }
 
 fn unindexed<'r>(records: &[(usize, &'r Record)]) -> Vec<&'r Record> {

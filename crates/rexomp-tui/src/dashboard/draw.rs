@@ -8,7 +8,8 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
 use super::{
     Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, covers,
-    fill_overflow, filled, get_bounds, get_section_offset, get_window, to_title_line, wrap,
+    fill_overflow, filled, get_bounds, get_section_offset, get_title_hits, get_window,
+    to_title_line, wrap,
 };
 use crate::button::images::Images;
 use crate::button::{self, Compact, Face, Look, State};
@@ -89,11 +90,13 @@ impl Dashboard {
         let mut bottom = rect.y + rect.height;
         let mut footer = built.footer.as_ref();
         if built.frame && rect.height >= 2 && rect.width >= 4 {
-            Self::frame(built, rect, buf);
+            self.hits.extend(Self::frame(built, rect, buf));
             (x, w, bottom, footer) = (x + 1, w - 2, bottom - 1, None);
             y += 1;
         } else if !built.bare {
             built.title.draw(buf, x, y, w, Style::default());
+            self.hits
+                .extend(get_title_hits(&built.title_parts, &built.title, x, y, w));
             y += 1;
         }
         if let Some(header) = &built.header
@@ -557,7 +560,7 @@ impl Dashboard {
     }
 
     /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯` (eclips).
-    fn frame(built: &Built, rect: Rect, buf: &mut Buffer) {
+    fn frame(built: &Built, rect: Rect, buf: &mut Buffer) -> Vec<Hit> {
         let border = built.border.unwrap_or_else(Theme::border);
         let (x, w) = (rect.x, usize::from(rect.width));
         let last_y = rect.y + rect.height - 1;
@@ -569,6 +572,13 @@ impl Dashboard {
             full
         };
         let title_width = title.width();
+        let title_hits = get_title_hits(
+            &built.title_parts,
+            &title,
+            x.saturating_add(2),
+            rect.y,
+            u16::try_from(room).unwrap_or(u16::MAX),
+        );
         let mut top = Line::new();
         top.push("╭─", border);
         top.spans.extend(title.spans);
@@ -619,6 +629,7 @@ impl Dashboard {
             border,
         );
         bottom.draw(buf, x, last_y, rect.width, Style::default());
+        title_hits
     }
 
     pub(super) fn draw_confirm(

@@ -77,11 +77,6 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
         dash.key("Enter"),
         Some(Request::OpenEditor("/w/fix-login".to_owned()))
     );
-    assert_eq!(dash.key("Right"), None);
-    assert_eq!(
-        dash.key("Enter"),
-        Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()))
-    );
     assert_eq!(dash.key("b"), None, "Rebase asks first");
     assert!(
         dash.confirm
@@ -126,6 +121,23 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
     let screen = render(&mut dash, 80, 30);
     assert!(screen.contains(" ▸ test"), "{screen}");
     assert_eq!(dash.key("q"), Some(Request::Quit));
+}
+
+#[test]
+fn the_pr_number_in_the_pr_title_and_p_open_the_pr() {
+    let mut dash = work_pane();
+    let screen = render(&mut dash, 80, 40);
+    let y = screen
+        .lines()
+        .position(|l| l.starts_with("PR #7 ·"))
+        .unwrap_or_else(|| panic!("{screen}"));
+    let y = u16::try_from(y).unwrap();
+    let pr = Some(Request::OpenUrl("https://github.com/o/r/pull/7".to_owned()));
+    dash.press(4, y);
+    assert_eq!(dash.release(4, y, NOW), pr);
+    dash.press(6, y);
+    assert_eq!(dash.release(6, y, NOW), None);
+    assert_eq!(dash.key("p"), pr);
 }
 
 #[test]

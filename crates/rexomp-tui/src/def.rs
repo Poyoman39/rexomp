@@ -235,6 +235,8 @@ pub struct Segment {
     pub text: String,
     #[serde(default)]
     pub style: Option<StyleRule>,
+    #[serde(default)]
+    pub action: Option<ActionSpec>,
 }
 
 impl Segments {
@@ -246,6 +248,13 @@ impl Segments {
                 .iter()
                 .map(|p| (p.text.as_str(), p.style.as_ref()))
                 .collect(),
+        }
+    }
+
+    pub fn actions(&self) -> Vec<Option<&ActionSpec>> {
+        match self {
+            Segments::Text(_) => vec![None],
+            Segments::Parts(parts) => parts.iter().map(|p| p.action.as_ref()).collect(),
         }
     }
 }

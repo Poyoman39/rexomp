@@ -93,7 +93,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "work_buttons",
         since: "1.0.0-rc.1",
-        revision: 3,
+        revision: 4,
         changes: &[
             (
                 2,
@@ -102,6 +102,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 3,
                 "The `v` Review button runs `rexomp review {slug} --diff both`, opening dinoculus on the Both diff",
+            ),
+            (
+                4,
+                "The `p` Open PR button (id `open_pr`) is removed: the PR section (panel pr_feedbacks) opens the PR from its title and its `p` key; the `p` Create PR button stays",
             ),
         ],
     },
@@ -114,7 +118,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "pr_feedbacks",
         since: "1.23.0",
-        revision: 3,
+        revision: 4,
         changes: &[
             (
                 2,
@@ -123,6 +127,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 3,
                 "The title says `1 feedback` instead of `1 feedbacks` (new source meta `feedbacks_plural`), and a PR with no feedback shows only the header, with no blank line under it",
+            ),
+            (
+                4,
+                "`PR #N` in the title opens the PR: the title's first part `{ text = \"PR #{meta.number} · \" }` becomes `{ text = \"PR #{meta.number}\", action = { action = \"open_url\", target = \"{meta.url}\" } }` then `{ text = \" · \" }`, and the panel gets `keys = { p = { action = \"open_url\", target = \"{meta.url}\" } }` (replacing work_buttons' Open PR button)",
             ),
         ],
     },

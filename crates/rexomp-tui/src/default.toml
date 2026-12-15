@@ -184,7 +184,6 @@ buttons = [
   { id = "open_editor", key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "open_editor", target = "{source:rexomp_tab.task/meta.worktree}", when = "{source:rexomp_tab.task/meta.editor_ready} == true" },
   { id = "setup_editor", key = "e", label = "{source:rexomp_tab.task/meta.editor_label}", kind = "{source:rexomp_tab.task/meta.editor_kind}", action = "run", command = ["rexomp", "onboard", "--pane", "--step", "settings", "--zoom"], when = "{source:rexomp_tab.task/meta.editor_ready} != true" },
   { id = "open_ticket", key = "o", label = "Open ticket", kind = "ticket", action = "open_url", target = "{source:rexomp_tab.task/meta.issue_url}", when = "'{source:rexomp_tab.task/meta.issue_url}' != ''" },
-  { id = "open_pr", key = "p", label = "Open PR", kind = "pr", action = "open_url", target = "{meta.url}", when = "meta.url != null" },
   { id = "create_pr", key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { id = "address_review", key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
   { id = "review", key = "v", label = "Review", kind = "{source:rexomp_tab.task/meta.review_kind}", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}", "--diff", "both"] },
@@ -219,7 +218,8 @@ columns = [
 
 [panels.pr_feedbacks]
 title = [
-  { text = "PR #{meta.number} · " },
+  { text = "PR #{meta.number}", action = { action = "open_url", target = "{meta.url}" } },
+  { text = " · " },
   { text = "{meta.state}", style = { by = "state", map = { open = "green", merged = "magenta", closed = "red" }, default = "dim" } },
   { text = " · {meta.feedbacks_total} feedback{meta.feedbacks_plural|s}, {meta.feedbacks_open} open" },
 ]
@@ -228,6 +228,7 @@ frame = "rule"
 source = "builtin:rexomp_tab.pr"
 hide_when = "meta.number == null"
 empty = ""
+keys = { p = { action = "open_url", target = "{meta.url}" } }
 buttons = [
   { id = "wrap", key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)", when = "meta.state == 'merged'" },
 ]
