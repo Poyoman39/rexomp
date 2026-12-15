@@ -318,18 +318,29 @@ fn load_worktree(
         name: owner.map_or_else(|| branch.clone(), |w| w.slug.clone()),
         branch,
     };
-    let pr = ctx
-        .gh
-        .pr_for_branch(worktree, &review.branch)
-        .ok()
+    let found = ctx.gh.pr_for_branch(worktree, &review.branch);
+    let known = found
+        .is_err()
+        .then(|| find_known_pr(owner))
         .flatten();
+    let pr = found.ok().flatten();
     let open = pr
         .as_ref()
         .filter(|pr| pr.state == PrState::Open)
         .and_then(|pr| PrRef::parse(&pr.url).map(|open| (open, pr.head.as_str())));
-    match open {
-        Some((open, head)) => load_named(git, gh, ctx, &review, &open, head, selected),
-        None => load_single(
+    match (open, known) {
+        (Some((open, head)), _) => load_named(git, gh, ctx, &review, &open, head, selected),
+        (None, Some(known)) => load_named(
+            git,
+            gh,
+            ctx,
+            &review,
+            &known,
+            &to_pushed(&review.branch),
+            selected,
+        )
+        .or_else(|_| load_single(git, gh, ctx, &review, !status.clean(), None)),
+        (None, None) => load_single(
             git,
             gh,
             ctx,
@@ -338,6 +349,12 @@ fn load_worktree(
             pr.and_then(|pr| PrRef::parse(&pr.url)),
         ),
     }
+}
+
+fn find_known_pr(owner: Option<&RexompTab>) -> Option<PrRef> {
+    owner
+        .and_then(|w| w.pr.as_ref())
+        .and_then(|pr| PrRef::parse(&pr.url))
 }
 
 fn load_single(
@@ -739,7 +756,7 @@ fn submit_worktree(
     }
     let status = ctx.git.status(worktree)?;
     let branch = find_branch(&status);
-    let (pr, head) = find_pr(ctx, worktree, &branch)?;
+    let (pr, head) = find_pr(ctx, owner, worktree, &branch)?;
     let (both, local) = if is_on(BOTH_DIFF) {
         let merge_base = git.merge_base(worktree, "HEAD", &find_base(ctx, worktree, owner)?)?;
         let head_sha = find_pr_head(ctx.git, worktree, &head)?;
@@ -767,11 +784,20 @@ fn send_before_review(
     Ok((!statuses.is_empty()).then(|| statuses.join(" · ")))
 }
 
-fn find_pr(ctx: &Ctx<'_>, worktree: &Path, branch: &str) -> Result<(PrRef, String), Failure> {
-    ctx.gh
-        .pr_for_branch(worktree, branch)?
-        .and_then(|pr| PrRef::parse(&pr.url).map(|found| (found, pr.head)))
-        .ok_or_else(|| Failure::new(1, format!("no PR for branch {branch}")))
+fn find_pr(
+    ctx: &Ctx<'_>,
+    owner: Option<&RexompTab>,
+    worktree: &Path,
+    branch: &str,
+) -> Result<(PrRef, String), Failure> {
+    match ctx.gh.pr_for_branch(worktree, branch) {
+        Ok(pr) => pr
+            .and_then(|pr| PrRef::parse(&pr.url).map(|found| (found, pr.head)))
+            .ok_or_else(|| Failure::new(1, format!("no PR for branch {branch}"))),
+        Err(error) => find_known_pr(owner)
+            .map(|known| (known, to_pushed(branch)))
+            .ok_or_else(|| error.into()),
+    }
 }
 
 fn split_comments(

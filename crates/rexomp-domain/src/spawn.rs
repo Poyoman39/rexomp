@@ -160,6 +160,7 @@ mod tests {
             wrap: None,
             branch_preexisting: false,
             parent: None,
+            pr: None,
         }
     }
 

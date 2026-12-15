@@ -296,6 +296,7 @@ impl SpawnCommand {
             wrap: None,
             branch_preexisting: preexisting,
             parent: parent.map(str::to_owned),
+            pr: None,
         };
         ctx.queue(Op::RexompTabSpawned {
             rexomp_tab: Box::new(rexomp_tab.clone()),

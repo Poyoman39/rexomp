@@ -169,6 +169,14 @@ pub struct RexompTab {
     /// The rexompTab that spawned this one; `None` for a tab spawned by the master.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<TabPr>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct TabPr {
+    pub number: u64,
+    pub url: String,
 }
 
 impl RexompTab {

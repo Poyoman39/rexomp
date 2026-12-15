@@ -6,7 +6,7 @@ use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
 use crate::memory::MemoryKit;
 use crate::state::{
-    Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus, State,
+    Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus, State, TabPr,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -104,6 +104,7 @@ fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
         wrap: None,
         branch_preexisting: false,
         parent: None,
+        pr: None,
     })
 }
 
@@ -351,6 +352,10 @@ fn wrap_op() -> impl Strategy<Value = Op> {
         (key(), step).prop_map(|(slug, step)| Op::WrapStepDone { slug, step }),
         (key(), key()).prop_map(|(slug, block)| Op::RexompTabRexTabClosed { slug, block }),
         (key(), key()).prop_map(|(slug, file)| Op::RexompTabTranscript { slug, file }),
+        (key(), key(), 0..4u64).prop_map(|(slug, url, number)| Op::RexompTabPr {
+            slug,
+            pr: TabPr { number, url }
+        }),
         (key(), result, 0..4u64).prop_map(|(slug, result, at)| Op::RexompTabWrapped {
             slug,
             result,

@@ -80,6 +80,7 @@ fn rexomp_tab() -> Box<RexompTab> {
         wrap: None,
         branch_preexisting: false,
         parent: None,
+        pr: None,
     })
 }
 
