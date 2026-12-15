@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::OpId;
 use crate::memory::{MemoryConflict, MemoryKit};
 use crate::state::{
-    Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, WrapProgress,
+    Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, TabPr, WrapProgress,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -82,6 +82,10 @@ pub enum Op {
     RexompTabTranscript {
         slug: String,
         file: String,
+    },
+    RexompTabPr {
+        slug: String,
+        pr: TabPr,
     },
     /// Before the point of no return: stores the result for a resumed run.
     WrapStarted {
@@ -165,6 +169,7 @@ impl Op {
             | Op::RexompTabRenamed { .. }
             | Op::RexompTabRexTabClosed { .. }
             | Op::RexompTabTranscript { .. }
+            | Op::RexompTabPr { .. }
             | Op::WrapStarted { .. }
             | Op::WrapCommitted { .. }
             | Op::WrapStepDone { .. }
@@ -190,6 +195,7 @@ impl Op {
             Op::RexompTabRenamed { .. } => "RexompTabRenamed",
             Op::RexompTabRexTabClosed { .. } => "RexompTabRexTabClosed",
             Op::RexompTabTranscript { .. } => "RexompTabTranscript",
+            Op::RexompTabPr { .. } => "RexompTabPr",
             Op::WrapStarted { .. } => "WrapStarted",
             Op::WrapCommitted { .. } => "WrapCommitted",
             Op::WrapStepDone { .. } => "WrapStepDone",
@@ -358,6 +364,10 @@ impl Reducer {
                     &mut rexomp_tab.omp_session_file,
                     Some(file.clone()),
                 ))
+            }
+            Op::RexompTabPr { slug, pr } => {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                Ok(Self::set(&mut rexomp_tab.pr, Some(pr.clone())))
             }
             Op::WrapStarted { slug, result, at } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
