@@ -4,8 +4,6 @@ use clap::{Parser, Subcommand};
 
 mod cli;
 
-use cli::legacy::Legacy;
-
 /// Your AI dev workspace in Rex: a master agent per project, rexompTabs in their own worktrees,
 /// one shared memory and a dashboard you can reshape.
 #[derive(Parser)]
@@ -14,7 +12,7 @@ use cli::legacy::Legacy;
     version = concat!(env!("CARGO_PKG_VERSION"), " — ", env!("REXOMP_RELEASE_NAME"))
 )]
 struct Cli {
-    /// Without a command: show this project's master, or start one in this Rex pane.
+    /// Without a command: start a new master for this project.
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -26,7 +24,6 @@ enum Command {
     Debug(cli::debug::Args),
     Doctor(cli::doctor::Args),
     Memory(cli::memory::Args),
-    Import(cli::import::Args),
     Project(cli::project::Args),
     Plugin(cli::plugin::Args),
     Trigger(cli::trigger::Args),
@@ -37,13 +34,12 @@ enum Command {
     #[command(flatten)]
     Panes(cli::panes::PaneCommand),
     /// Update rexomp to the newest release of its channel now; a launch does it in the background
-    #[command(alias = "upgrade")]
     Update(cli::update::Args),
     #[command(
         about = "Update rexomp, wait for working agents to finish, then restart the core, the masters, their dashboards and the active rexompTabs"
     )]
     Restart(cli::update::RestartArgs),
-    /// What changed in this version (and since rexomp 0.x)
+    /// What changed in this version
     #[command(name = "whats-new")]
     WhatsNew {
         #[arg(
@@ -58,19 +54,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let argv = match Legacy::translate(std::env::args_os().collect()) {
-        Legacy::Run(argv, hint) => {
-            if let Some(hint) = hint {
-                eprintln!("rexomp: {hint}");
-            }
-            argv
-        }
-        Legacy::Gone(message) => {
-            eprintln!("rexomp: {message}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let Some(command) = Cli::parse_from(argv).command else {
+    let Some(command) = Cli::parse().command else {
         return cli::lifecycle::launch();
     };
     match command {
@@ -79,7 +63,6 @@ fn main() -> ExitCode {
         Command::Debug(args) => cli::debug::run(args),
         Command::Doctor(args) => cli::doctor::Doctor::run(args),
         Command::Memory(args) => cli::memory::run(args),
-        Command::Import(args) => cli::import::run(args),
         Command::Project(args) => cli::project::run(args),
         Command::Plugin(args) => cli::plugin::run(args),
         Command::Trigger(args) => cli::trigger::run(args),

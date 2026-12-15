@@ -8,7 +8,7 @@ use super::host::DashHost;
 
 impl DashHost {
     /// The model of the last assistant message (else the last `model_change`) in the tail of the
-    /// agent's transcript, as eclips reads it.
+    /// agent's transcript.
     pub(super) fn transcript_model(&self, path: &str) -> Option<String> {
         let (assistant, change) = self.models.scan(Path::new(path), |seen, line| {
             if !line.contains("model") {
@@ -163,7 +163,7 @@ impl DashHost {
         }
     }
 
-    /// Image paths in the agent's last report (`write agent://…`), as rexomp 0.x lists them.
+    /// Image paths in the agent's last report (`write agent://…`).
     pub(super) fn screenshots(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let Some(path) = rexomp_tab.omp_session_file.as_deref() else {

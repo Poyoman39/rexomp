@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use rexomp_domain::ids::OpId;
 use rexomp_exec::{Cmd, Runner, System};
-use rexomp_store::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 
 use super::{Ctx, Failure};
 

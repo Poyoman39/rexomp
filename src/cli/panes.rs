@@ -87,9 +87,6 @@ pub enum LayoutAction {
         #[arg(long, default_value_t = 0)]
         delay_ms: u64,
     },
-    /// Print what opening each kind would do beside `anchor` (default `REX_BLOCK`), and the
-    /// pending resizes.
-    Plan { anchor: Option<String> },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -153,7 +150,7 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
             key,
             cmd,
         } => {
-            let anchor = anchor()?;
+            let anchor = Shared::get_anchor_block(ctx)?;
             let block = match kind {
                 Kind::Service => {
                     let term = new_term(ctx, &label, &Shared::quote_line(&cmd), None)?;
@@ -189,7 +186,7 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         PaneAction::Restart { dir } => {
-            let anchor = anchor()?;
+            let anchor = Shared::get_anchor_block(ctx)?;
             let old = TermDir::open(&dir);
             let meta = old
                 .meta()
@@ -216,20 +213,6 @@ pub fn layout(ctx: &Ctx<'_>, action: LayoutAction) -> Result<ExitCode, Failure> 
             std::thread::sleep(Duration::from_millis(delay_ms));
             LayoutExec::equalize(ctx, &anchor)?;
         }
-        LayoutAction::Plan { anchor } => {
-            let anchor = match anchor {
-                Some(anchor) => anchor,
-                None => var("REX_BLOCK").ok_or_else(|| Failure::new(1, "no REX_BLOCK"))?,
-            };
-            for (what, ops) in LayoutExec::plan(ctx, &anchor)? {
-                if ops.is_empty() {
-                    println!("{what}: nothing");
-                }
-                for op in ops {
-                    println!("{what}: {op:?}");
-                }
-            }
-        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -247,7 +230,7 @@ fn term(ctx: &Ctx<'_>, label: &str, cmd: &str) -> Result<ExitCode, Failure> {
             .map_err(|e| Failure::new(1, format!("signals: {e}")))?;
     }
     let term = new_term(ctx, label, cmd, Some(std::process::id()))?;
-    let opened = anchor().and_then(|anchor| Term::open(ctx, &term, &anchor));
+    let opened = Shared::get_anchor_block(ctx).and_then(|anchor| Term::open(ctx, &term, &anchor));
     if let Err(error) = opened {
         eprintln!("rexomp: no service pane ({}); running here", error.message);
         let _ = std::fs::remove_dir_all(term.path());
@@ -320,12 +303,6 @@ fn view(transcript: &Path, done_key: Option<&str>) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => Shared::fail(error),
     }
-}
-
-fn anchor() -> Result<String, Failure> {
-    var("REXOMP_ANCHOR_BLOCK")
-        .or_else(|| var("REX_BLOCK"))
-        .ok_or_else(|| Failure::new(1, "run this inside a Rex pane (no REX_BLOCK)"))
 }
 
 fn var(key: &str) -> Option<String> {

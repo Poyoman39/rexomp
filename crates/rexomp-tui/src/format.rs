@@ -47,7 +47,7 @@ impl Format {
             "time" => Self::local(value, "%H:%M:%S"),
             "hm" => Self::local(value, "%H:%M"),
             "date" => Self::local(value, "%a %b %-d"),
-            // `↻ HH:MM` today, else `↻ Ddd HH:MM` (eclips' reset column).
+            // `↻ HH:MM` today, else `↻ Ddd HH:MM`.
             "reset" => {
                 let Some(ms) = Self::number(value) else {
                     return String::new();
@@ -145,7 +145,7 @@ impl Format {
         }
     }
 
-    /// `45s 12m 2h14 3d4h` (eclips).
+    /// `45s 12m 2h14 3d4h`.
     pub fn duration(secs: u64) -> String {
         match secs {
             0..60 => format!("{secs}s"),
@@ -344,9 +344,10 @@ mod tests {
 
     impl Vars for Fixed {
         fn value(&self, path: &str) -> Value {
-            crate::data::lookup(&self.0, path)
-                .cloned()
-                .unwrap_or(Value::Null)
+            self.0
+                .as_object()
+                .and_then(|record| crate::data::lookup_record(record, path))
+                .map_or(Value::Null, std::borrow::Cow::into_owned)
         }
         fn now(&self) -> u64 {
             1_000_000

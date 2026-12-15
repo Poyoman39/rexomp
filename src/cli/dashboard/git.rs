@@ -61,7 +61,7 @@ impl DashHost {
         Some((code.next()?, code.next()?, path))
     }
 
-    /// rexomp 0.x's In progress: staged, not staged and untracked files under their headings.
+    /// Staged, not staged and untracked files under their headings.
     pub(super) fn git_status(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let out = self.worktree_status(&rexomp_tab.worktree)?;

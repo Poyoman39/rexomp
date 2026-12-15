@@ -187,14 +187,6 @@ fn config_reads_single_keys_and_patterns() {
         &["config", "branch.feat/a.b.description", "two\nlines"],
     );
     let git_port = cli();
-    assert_eq!(
-        git_port
-            .config_get(&repo, "branch.feat/a.b.rexomp-ticket")
-            .unwrap()
-            .as_deref(),
-        Some("https://t/1")
-    );
-    assert_eq!(git_port.config_get(&repo, "branch.none.x").unwrap(), None);
     let found = git_port
         .config_regexp(&repo, r"^branch\..*\.(rexomp-|description$)")
         .unwrap();

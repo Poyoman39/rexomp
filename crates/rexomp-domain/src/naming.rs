@@ -63,19 +63,9 @@ impl Naming {
     }
 }
 
-pub fn role_from_env(role: Option<String>) -> Option<String> {
-    role.map(|role| {
-        if role == "worker" {
-            ROLE_REXOMP_TAB.to_owned()
-        } else {
-            role
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Naming, role_from_env};
+    use super::Naming;
 
     #[test]
     fn slugs() {
@@ -105,18 +95,5 @@ mod tests {
         assert_eq!(Naming::branch("{slug}", "x", None), "x");
         assert_eq!(Naming::branch("{type}/{slug}", "x", Some("Feat")), "feat/x");
         assert_eq!(Naming::tab("Fix", "Login"), "[Fix] Login");
-    }
-
-    #[test]
-    fn legacy_role_reads_as_rexomp_tab() {
-        assert_eq!(
-            role_from_env(Some("worker".to_owned())).as_deref(),
-            Some("rexomp_tab")
-        );
-        assert_eq!(
-            role_from_env(Some("master".to_owned())).as_deref(),
-            Some("master")
-        );
-        assert_eq!(role_from_env(None), None);
     }
 }

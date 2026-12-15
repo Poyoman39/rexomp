@@ -12,5 +12,13 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+fastrand.workspace = true
 libc.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+# Tests of dependent crates only: never in a shipped build.
+test-no-fsync = []

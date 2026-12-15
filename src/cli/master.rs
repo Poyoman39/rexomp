@@ -25,7 +25,7 @@ use rexomp_omp::prompt::{Prompt, PromptVars, Role};
 use rexomp_omp::roles::{ModelRoles, RolesCache};
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
-use rexomp_store::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use rexomp_store::clock::Millis;
 use rexomp_store::triggers::TriggerRecord;
 
@@ -97,8 +97,7 @@ impl Launch {
         );
     }
 
-    /// `$XDG_DATA_HOME/rexomp/omp/<version>-<hash>/`, beside the `rexomp` install and
-    /// apart from 0.x's `~/.local/share/rexomp`.
+    /// `$XDG_DATA_HOME/rexomp/omp/<version>-<hash>/`, beside the `rexomp` install.
     fn package(session: &Session) -> Result<PathBuf, Failure> {
         let data = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -358,7 +357,7 @@ impl MasterCli {
                 eprintln!("rexomp: warning: temporary triggers not cleared: {error}")
             }
         }
-        let _ = super::shared::Shared::nudge_core(ctx.dir, true);
+        let _ = super::shared::Shared::nudge_core(ctx.dir);
         Self::rename(session, ctx, &master, &block);
         Launch::dashboard(ctx, &block);
         let mut omp = Launch::omp(
@@ -442,13 +441,7 @@ impl MasterCli {
             }
         }
         println!("rexomp: run `rexomp resume` to resume this session");
-        let code = {
-            use std::os::unix::process::ExitStatusExt;
-            status
-                .code()
-                .or_else(|| status.signal().map(|signal| 128 + signal))
-                .unwrap_or(1)
-        };
+        let code = rexomp_exec::exit_code(status);
         Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
     }
 

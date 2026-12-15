@@ -13,7 +13,6 @@ workspace = true
 
 [dependencies]
 fastrand.workspace = true
-json5.workspace = true
 libc.workspace = true
 rexomp-config = { path = "../rexomp-config" }
 rexomp-domain = { path = "../rexomp-domain" }
@@ -30,5 +29,7 @@ signal-hook.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-rexomp-store = { path = "../rexomp-store", features = ["test-no-fsync"] }
+rexomp-domain = { path = "../rexomp-domain", features = ["test-support"] }
+rexomp-exec = { path = "../rexomp-exec", features = ["test-no-fsync"] }
+rexomp-store = { path = "../rexomp-store", features = ["test-support"] }
 tempfile.workspace = true

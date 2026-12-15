@@ -126,7 +126,7 @@ Every section and sequence diagram is checked against these.
 | Polling every 2, 5 and 30 s | **Dropped** | P5 |
 | Scraping omp jsonl at a guessed path | **Dropped** | The extension pushes the transcript path, status and todos (§14) |
 | `update::run()` on every subcommand | **Dropped** | Latency and network on agent calls (Study §6.5) |
-| Per-branch metadata in `git config branch.<b>.*` | **Dropped**; imported once (§12.6) | One schema-versioned store, owned by the core |
+| Per-branch metadata in `git config branch.<b>.*` | **Dropped** | One schema-versioned store, owned by the core |
 | "First file wins" config | **Replaced** by a layered merge (§12.3) | Study §4 |
 | Single binary crate | **Replaced** by a Cargo workspace (§11) | Updates `decisions/tech/language.md` |
 | macOS-only `open` | **Replaced** by `open` or `xdg-open` | Study §6.5 |
@@ -647,14 +647,14 @@ Each step reports `wrap refused at <step>: <reason>; no ping sent` (Spec lesson 
    - non-empty body of at most 5 paragraphs;
    - a last line `omp session: <id>` is recommended, and its absence only warns;
    - a parent's summary mentions every child's slug (§7.7).
-4. PR check when the result is `success`: `gh pr list --head <branch> --state all --limit 1 --json number,state` in the root, 5 s deadline. It only acts when the branch has a PR; no PR passes.
+4. PR check when the result is `success`: the batched GraphQL lookup `_pr-refresh` uses (`pullRequests(headRefName: <branch>, first: 5)`) in the root, 5 s deadline; it picks the open PR, else the merged one, else the latest. It only acts when the branch has a PR; no PR passes.
    - `OPEN` → refuse, exit 2: `PR #N is still open: merge it, or wrap with --result cancelled`. Never close the PR.
    - `CLOSED` → refuse, exit 2: `closed without merge: use --result cancelled`.
    - gh failure or timeout → warn and continue (Spec §2.4).
 5. Worktree checks, when the worktree exists. For projects without PRs, the unpushed check is the guard: commits must reach a remote, or the base branch when the repo has no remote.
    - `git status --porcelain` non-empty → print it and exit 2.
    - Unpushed = `git log --oneline HEAD --not --remotes` (or `base..HEAD` with no remote).
-     - Skipped when `gh pr view <branch> --json state` says `MERGED` (by branch, never HEAD; Spec lesson 9).
+     - Skipped when the PR of step 4 is `MERGED` (by branch, never HEAD; Spec lesson 9).
      - If gh fails and commits look unpushed: exit 2 with `could not confirm the PR is merged (gh: <err>); retry or push`.
    - If the worktree is already gone, or half removed (the path exists without `<wt>/.git`): check the local branch for unpushed commits from the root and print `already gone; finishing the interrupted wrap`.
 6. `pre_wrap` hooks (§16.4), with a 5 s deadline each:
@@ -718,7 +718,6 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
 | `rexomp memory get/put/rm/mv` | §6.5 | new |
-| `rexomp import rexomp09` | §12.6 | new |
 | `rexomp doctor [--json] [--reset-tty]` | One read-only pass, each probe with its own deadline, side by side (about 1 s at worst, core down or hung): versions (rexomp, omp, the Rex CLI), install kind (release receipt or dev) with update channel and auto-update state; core status (as `core status`); every plugin's state (running, stopped, crashed, broken by the breaker, not loaded, disabled) with why one is not loaded (manifest error, API major, command missing, not installed) and a crashed plugin's last stderr line; the last 20 `warn`/`error` lines of `core.log`; the config files loaded and invalid values (`file:line:col`); whether the terminal was left raw, with the `--reset-tty` hint; the state, config, log and socket paths. `--json` for machines. Exit 0 when healthy, 1 when something is wrong now (rejected intents and the last error are shown, not counted). `--reset-tty` puts a terminal left raw back (echo, line editing, cursor, main screen) and changes nothing else | new |
 | `rexomp core status` | Pending intents (count, oldest age), rejected intents, core pid and version, last crash and log tail; works with the core down | new |
 
@@ -906,7 +905,7 @@ sequenceDiagram
   W->>CLI: rexomp wrap --result success
   CLI->>FS: read overlay (entry active? pending WrapStarted/Committed?)
   CLI->>CLI: role, entry, summary format
-  CLI->>GH: pr list --head branch
+  CLI->>GH: graphql pullRequests(headRefName: branch)
   alt OPEN / CLOSED
     CLI-->>W: exit 2 (no ping)
   else timeout
@@ -986,10 +985,10 @@ Cargo.toml                (workspace + the `rexomp` bin package, whose code is `
 crates/
   rexomp-domain/          pure: ids, Op reducer and state, layout planner, wrap/spawn state machines, naming rules, inbox, memory and trigger rules, expressions, ports (`Git`, `Gh`, `Rex` traits and `PortError`)
   rexomp-proto/           serde types: client↔core JSON-RPC, protocol and plugin API versions
-  rexomp-store/           state dir, intents (append, overlay read), core apply loop + journal + applied index, atomic writes, schema migrations, imports
+  rexomp-store/           state dir, intents (append, overlay read), core apply loop + journal + applied index, schema migrations
   rexomp-memory/          memory tree, index generation, rev/3-way merge, history, budgets
   rexomp-config/          layered TOML, typed views per module
-  rexomp-exec/            subprocess with deadlines, process groups, kill-on-drop, detached spawn
+  rexomp-exec/            subprocess with deadlines, process groups, kill-on-drop, detached spawn, atomic file writes
   rexomp-pty/             pty runner (§15), terminal check and reset for `doctor --reset-tty`
   rexomp-rex/             Rex port: CLI driver, `rex events` stream, View parser
   rexomp-git/             git port: porcelain v2, worktree, merge-base, fetch, ff
@@ -1006,11 +1005,11 @@ tests/                    dependency_rules.rs
 
 **Dependency rules**, enforced by a test that reads `cargo metadata` (`tests/dependency_rules.rs`: `RULES` lists the internal crates each crate may depend on, `PURE_EXTERNAL` the only external crates of the pure layers):
 
-- `domain` depends on no internal crate and does no IO: no `std::fs`, `std::process` or tokio. Its only external crates are `serde` and `thiserror`. It takes a `Clock` parameter where time matters.
+- `domain` depends on no internal crate and does no IO: no `std::fs`, `std::process` or tokio. Its only external crates are `serde`, `semver` and `thiserror`. It takes a `Clock` parameter where time matters.
 - `proto` depends on no internal crate; its only external crates are `serde` and `serde_json`.
 - `exec` depends on no internal crate; `pty` depends only on `exec`.
 - Ports `rex`, `git` and `gh` depend on `domain` and `exec`, and implement the traits of `domain::ports` (`Rex`, `Git`, `Gh`); tests implement the same traits with fakes. `omp` depends only on `exec` and has no trait in `domain`.
-- `store`, `memory` and `config` depend only on `domain`.
+- `store` and `config` depend only on `domain` and `exec`; `memory` depends only on `domain`.
 - `plugin` depends on `domain`, `proto` and `exec`.
 - `core` depends on `domain`, `proto`, `store`, `memory`, `config`, `exec`, `rex`, `git`, `gh`, `plugin` and `client`; not on `pty`, `omp` or `tui`.
 - `client` depends on `domain`, `proto`, `store`, `memory`, `config`, `exec`, `pty`, `omp` and `plugin`, and **not** on `core`, `rex`, `git` or `gh`: it reaches git, gh and Rex through the `domain::ports` traits its caller passes in (`lifecycle::Ctx`). Writes are queue-only, so the client performs worktree and Rex effects and runs hooks itself, whether or not the core is up.
@@ -1101,8 +1100,8 @@ tests/                    dependency_rules.rs
 **Versioning (`v`)**:
 
 - Every config file carries a root key `v`, the rexomp version (`"major.minor"`) it was written for. A file without `v` predates versioning. `v` is not a user setting: not settable, not listed.
-- Migrations are ordered `(version, step)` pairs; a step runs when the file's `v` is absent or older. The first one (1.4) renames `models.worker` to `models.rexomp_tab` and `[worker]` to `[rexomp_tab]`, inside `[projects."<root>"]` tables too. Steps edit through `toml_edit`, so comments and layout survive; then `v` is set to the current version. A current or newer `v` is left untouched.
-- Load migrates every layer in memory before validation, so old files keep working. Each interactive launch (`rexomp`, `rexomp master`, `rexomp resume`) writes the migrated global and `projects/*/config.toml` files back in place (old text kept as `.bak`) and prints a one-line warning per failure. The repo `.rexomp/config.toml` is migrated in memory only, never written.
+- A file whose `v` is absent or older gets `v` set to the current version, through `toml_edit`, so comments and layout survive. A current or newer `v` is left untouched.
+- Each interactive launch (`rexomp`, `rexomp master`, `rexomp resume`) stamps `v` on the global and `projects/*/config.toml` files in place (old text kept as `.bak`) and prints a one-line warning per failure. The repo `.rexomp/config.toml` is never migrated.
 - Every rexomp write (`config set|unset|undo`, `plugin enable|disable`) stamps `v`.
 
 **Sharing the file with rexomp 0.x**: the global file is the one rexomp 0.x read.
@@ -1129,7 +1128,7 @@ location = "auto"               # auto | sibling | zed
 # dir = "~/worktrees"           # optional base dir of either layout, `~` or relative to the root
 
 [timeouts]                      # §12.1 deadlines, in ms: rex_ms, git_ms, git_worktree_ms, fetch_interactive_ms,
-rex_ms = 3000                   # fetch_background_ms, review_status_ms, gh_ms, omp_config_ms, omp_usage_ms
+rex_ms = 3000                   # fetch_background_ms, git_status_ms, gh_ms, omp_config_ms
 
 [ui]
 button_style = "two-tone"       # two-tone | left-bar | outline | marker
@@ -1236,13 +1235,13 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
 | `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
 | `asks/<id>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
-| `cache/` | `pr.json`, `usage.json`, `rex-view.json`, `omp-roles.json` (§7.6), `panels/<plugin>/<panel>.json` | core; `omp-roles.json` by the launcher | TUIs (first frame), CLI |
+| `cache/` | `pr.json` (branch → PR, or `null` when looked up and none found; pruned after each refresh to the branches of rexompTabs in state), `omp-roles.json` (§7.6), `sources/<view>/`, `plugins/<plugin>.panels.toml`, `dinoculus/<sha>/…` | `pr.json` by `_pr-refresh`; `omp-roles.json` by the launcher | TUIs (first frame), CLI |
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
 | `triggers/<id>.json` | `{schema, seen?: [≤500 event ids], last_run_ms?, last_error?, fired, fired_since, events: [≤3 {at_ms, title, target}]}` (§16.9) | core | core, `rexomp trigger list` |
 | `sync-main.json` | `{at,result,reason,old,new}` | sync-main | dashboard |
 | `memory/…` | §6 | §6 | §6 |
 | `memory.json` | `{schema,seq,done:{<week>:{<slug>:line}}}`: commit point of every memory op; the markdown under `memory/` is written just before it | core | core, overlay |
-| `core.lock` (leader election only), `layout-<session>.lock` (advisory, effects only), `locks/pr-refresh.lock` (one `_pr-refresh` at a time), `core.spawn`, `core.sock`, `applied.idx`, `names-migrated` (below), `logs/` | — | — | — |
+| `core.lock` (leader election only), `layout-<session>.lock` (advisory, effects only), `locks/pr-refresh.lock` (one `_pr-refresh` at a time), `core.spawn`, `core.sock`, `applied.idx`, `logs/` | — | — | — |
 
 **Retention**: rexomp removes what nobody reads any more.
 
@@ -1257,17 +1256,6 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 **Migrations**: `store::migrate` upgrades each file N→N+1 in order at load, keeping a `.bak` of the previous version. A newer schema than the binary knows makes it read-only, with one warning; it never crashes.
 - Before loading or replaying anything, the core renames `workers.json` to `rexomp-tabs.json` when the new file does not exist yet.
 - Schema 1 → 2 renames the `workers` key of `rexomp-tabs.json` to `rexomp_tabs`; other files are unchanged.
-- `journal.jsonl` (and its rotated files), `intents/*.json` and `intents/rejected/*` are rewritten atomically and idempotently: op `type` strings `Worker*` become `RexompTab*` (`WorkerTab` → `RexompTabRexTab`, `WorkerTabClosed` → `RexompTabRexTabClosed`), the `worker` field of `RexompTabSpawned` becomes `rexomp_tab`, an intent `client.role` `"worker"` becomes `"rexomp_tab"`. Existing entries show up as rexompTabs, with no alias in the serde types.
-- The core then writes a `names-migrated` marker in the state dir, and never renames the journal or the rejected intents again. Pending intents are still renamed at every open, since older clients may still write them.
-- Agents launched before the upgrade still report `REXOMP_ROLE=worker`; every role read from a process env or an extension report goes through `rexomp_domain::naming::role_from_env`, which maps `worker` to `rexomp_tab`. It is the only alias.
-
-### 12.6 Imports
-
-- `rexomp import rexomp09`: for each worktree with `git config branch.<b>.rexomp-*`, create an `active` rexompTab:
-  - the description becomes the brief;
-  - `rexomp-ticket` becomes a `links[]` entry with source `url`;
-  - `rexomp-tab` becomes the window;
-  - `rexomp-prepared` becomes `prepared`.
 
 ### 12.7 IPC protocol (clients ↔ core)
 
@@ -1283,7 +1271,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | Method (client → core) | Params → result | When the core is unreachable |
 |---|---|---|
 | `hello` | see above | the client stops using RPC |
-| `subscribe` | `{topics, master?, tab?}` → keeps the connection open for notifications. Topics: `state`, `inbox`, `memory`, `agents`, `plugins` (`agents` is defined but nothing publishes it yet) | the master's inbox link polls the inbox, the extension watches `inbox/new/`, the dashboard retries with backoff |
+| `subscribe` | `{topics, master?, tab?}` → keeps the connection open for notifications. Topics: `state`, `inbox`, `memory`, `plugins` | the master's inbox link polls the inbox, the extension watches `inbox/new/`, the dashboard retries with backoff |
 | `intents.kick` (notification, no reply) | no params: apply now | the core's `intents/` watch on its next start |
 | `master.register` (notification) | `{id, block, pid, omp_session_file?}` | the extension runs `rexomp _ext master.register …` |
 | `agent.report` (notification) | `{block, role?, slug?, state?, activity?, todo?, transcript?}` | dropped, except the transcript path, which the extension hands to `rexomp _ext agent.report …` |
@@ -1292,7 +1280,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `plugin.command` | `{plugin, name, args, tty, deadline_ms}` → `{code, output}` | the client runs the plugin itself |
 | `plugin.status` | → the core's plugins: running, crashes, broken (read by `rexomp plugin` and `doctor`) | no core view of the plugins |
 | `plugin.reload` | → the core rebuilds its plugins (sent by `rexomp plugin enable\|disable`) | nothing to reload |
-| `core.status` | → `{version, pid, pending, oldest_pending_age_ms?, rejected, last_error?, masters, subscribers}` | `rexomp core status` reads the state dir directly |
+| `core.status` | → `{version, pid, pending, masters, subscribers}` | `rexomp core status` reads the state dir directly |
 
 | Notification (core → client) | Payload |
 |---|---|
@@ -1647,7 +1635,6 @@ pub trait Plugin: Send + Sync {
 | `data/invalidate {source}` | the core drops the plugin's cached fetches and sends `plugin.invalidate` to subscribed dashboards, which refetch |
 | `inbox/post {text, ref?}` | message to the master (`kind: "plugin"`) |
 | `log {level, msg}` | goes to `core.log` at that level, with the plugin's name |
-| `work/changed`, `progress` | no consumer yet: the core only logs them at `debug` |
 
 **Framing**: newline-delimited JSON-RPC 2.0 on stdin and stdout, as MCP stdio does, so a bash plugin can use `jq`. stderr goes to `logs/plugins/<name>.log`.
 
@@ -1983,8 +1970,8 @@ Kept from rexomp (Study §5). It is the `views.rexomp_tab` part of the same defi
   - footer `←→ choose · ⏎ press · Tab next · / filter tasks · q quit`.
 - Every part is a built-in source (`rexomp_tab.task`, `rexomp_tab.upstream`, `agent.todo`, `git.commits`, `git.status`, `rexomp_tab.tasks`, `rexomp_tab.pr`, `rexomp_tab.screenshots`, `rexomp_tab.children`) and a panel of the default definition; the `Work` panel is the generic `sections` widget.
 - Placement: alone beside its agent, the band is the whole right column (as in 0.x); once panes open below it, it gets an equal share of the height (§13.2).
-- **Refresh**: git sources every 10 s, the todo every 2 s, the PR every 60 s and also on `state.changed`, like the state sources (§18.4); transcripts are read incrementally.
-  - `git.status` and `rexomp_tab.upstream` share one `git status --porcelain=v2 --branch` per worktree (deadline `timeouts.review_status_ms`), run again when the worktree's index or HEAD changes, else at most every 60 s; a failed status is not run again for 60 s, doubling up to 5 min until one succeeds, and the last good data stays on screen marked stale.
+- **Refresh**: git sources every 10 s (every 300 s while the worktree watch is active), the todo every 2 s, the PR every 60 s and also on `state.changed`, like the state sources (§18.4); transcripts are read incrementally.
+  - `git.status` and `rexomp_tab.upstream` share one `git status --porcelain=v2 --branch` per worktree (deadline `timeouts.git_status_ms`), run again when the worktree's index or HEAD changes, else at most every 60 s; a failed status is not run again for 60 s, doubling up to 5 min until one succeeds, and the last good data stays on screen marked stale.
   - The Work pane watches its worktree and git dirs: changes to HEAD, the index, refs or a file `git check-ignore` does not ignore refresh both sources after 2 s of quiet, at most every 10 s, with a safety refresh every 5 min instead of every 10 s; without a watch they refresh every 10 s.
   - `git.commits` runs one `rev-parse HEAD <base>` per refresh, and runs `log`, `diff --shortstat` and `rev-list` only when HEAD or the base moved.
 
@@ -2048,7 +2035,7 @@ The dashboard (master panes) and the Work pane (rexompTab band) are **user-edita
 - Panels and sources merge by id. A table sets or overrides keys.
 - `remove = true` deletes an entry from lower layers.
 - `views.<v>.layouts` replaces as a whole when present (layouts are hard to merge meaningfully).
-- An array replaces the lower layers' array at its key, unless it holds the string `"..."`: each `"..."` stands for the lower layers' array (empty when there is none), in place. `buttons = ["...", { key = "t", … }]` keeps the inherited buttons and adds one after them; a table item whose `id` equals an inherited item's `id` is merged into that item field by field, in place (its keys overwrite, the others stay inherited), and is not added again: `buttons = ["...", { id = "create_pr", text = "/commit-push-pr" }]` changes only the text of the built-in Create PR button. A button it adds whose `key` an inherited button already uses is an error, located in the layer's file; a button whose `id` matches no inherited button is added, with a warning (same location) shown in the header badge. Built-in button ids: `whats_new`; `go_through`, `dismiss`; `open_editor`, `setup_editor`, `open_ticket`, `open_pr`, `create_pr`, `address_review`, `review`, `rebase`, `reinit`, `wrap`, `delete`; `search`.
+- An array replaces the lower layers' array at its key, unless it holds the string `"..."`: each `"..."` stands for the lower layers' array (empty when there is none), in place. `buttons = ["...", { key = "t", … }]` keeps the inherited buttons and adds one after them; a table item whose `id` equals an inherited item's `id` is merged into that item field by field, in place (its keys overwrite, the others stay inherited), and is not added again: `buttons = ["...", { id = "create_pr", text = "/commit-push-pr" }]` changes only the text of the built-in Create PR button. A button it adds whose `key` an inherited button already uses is an error, located in the layer's file; a button whose `id` matches no inherited button is added, with a warning (same location) shown in the header badge. Built-in button ids: `whats_new`; `go_through`, `dismiss`; `open_editor`, `setup_editor`, `open_ticket`, `create_pr`, `address_review`, `review`, `rebase`, `reinit`, `wrap`, `delete`; `search`.
 
 **Hot reload:**
 
@@ -2056,7 +2043,7 @@ The dashboard (master panes) and the Work pane (rexompTab band) are **user-edita
 - They parse and validate in a background task, then swap the effective definition atomically on the UI thread.
 - A burst of file events leads to one reload, 200 ms after the first event. Events during a reload lead to one more reload after it, never two at once. Sources whose period and command did not change keep their schedule; the others are fetched again at once.
 
-**Versioning**: definition files carry `v` like config files (§12.3), replacing the old `version = 1` key. The 1.4 migration removes `version`, renames `[views.worker]`, the `workers.*` and `worker.*` source ids (in `source = …` and in templates) and the row field `worker` / `{worker}`, then stamps `v`. Non-embedded layers are migrated in memory at load; each interactive launch writes `dashboard.toml` and `projects/*.toml` back (old text kept as `.bak`), and `rexomp dashboard apply` migrates the text it writes.
+**Versioning**: definition files carry `v` like config files (§12.3), replacing the old `version = 1` key. Non-embedded layers are migrated in memory at load; each interactive launch writes `dashboard.toml` and `projects/*.toml` back (old text kept as `.bak`), and `rexomp dashboard apply` migrates the text it writes.
 
 ### 18.3 Definition schema (sketch)
 
@@ -2083,7 +2070,6 @@ title = "…"                                   # supports {meta.x} and {source:
 # a title part may take an action (`{ text = "PR #{meta.number}", action = { action = "open_url", target = "{meta.url}" } }`), bound to the panel source like keys: underlined, a click on it runs it; a view header or footer part takes none
 widget = "table"                              # table | list | kv | meter | sparkline | text | log | badges
 source = "builtin:rexomp_tabs.active"         # builtin:<id> | plugin:<plugin>/<id> | command:<id>
-params = {}                                   # passed to the source
 filter = "status == 'active'"                 # optional row filter (same expression language)
 keep = "state != null"                        # rows always shown: the `/` filter and a section's row cap skip them
 sort = [{ field = "created_at", order = "asc" }]
@@ -2113,11 +2099,10 @@ buttons_align = "right"                       # left (default) | right: the butt
 [sources.<id>]
 command = ["~/.config/rexomp/sources/my-prs.sh"]   # argv; no shell unless you write `sh -c`
 cwd = "root"                                  # root | worktree | config
-every = "2m"                                  # refresh period; also refreshed on `on` events
-on = ["wrap", "spawn", "push"]                # core events that trigger a refresh
+every = "2m"                                  # refresh period
 timeout = "10s"                               # hard cap 60 s
 env = ["GITHUB_TOKEN"]                        # allowlist; plus PATH HOME LANG
-shape = "records"                             # records | meters | text | lines (log tail)
+shape = "lines"                               # optional: a log tail; otherwise the output's form gives its shape
 ```
 
 **Widget catalog** (fixed and generic; each takes its options from the panel):
@@ -2165,7 +2150,7 @@ shape = "records"                             # records | meters | text | lines 
 - `prs` (cached gh by branch: number, state, draft, review decision, CI checks; refreshed by a detached `rexomp _pr-refresh`, one at a time through `locks/pr-refresh.lock`, in one GitHub query for the tabs' branches without a PR yet or with an open one; merged or closed PRs and wrapped tabs without a PR are never asked again);
 - `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
 - `rex.panes`;
-- rexompTab view: `rexomp_tab.task` (meta `init_failed`: the worktree's init script exited non-zero; `review_kind`: the Review button's kind, `review` when `dinoculus` is on `PATH`, else `editor_kind`, the editor `rexomp review` falls back to), `rexomp_tab.children` (fields: `slug name branch pr pr_state status dot report tab rexomp_tab created_at`; one row per child, active or wrapped this week; `report` is the newest report in the tab's inbox), `rexomp_tab.pr` (records with fields `status tone icon author place file text at url fix` and meta `checked number url title state summary checks checks_title badge threads comments review_message feedbacks_open feedbacks_total feedbacks_plural` (without a PR only `checked` and `badge` = `no PR`; `feedbacks_plural` is true unless `feedbacks_total` is 1), where `threads` and `review_message` cover open and blocking threads only; status is open|answered|resolved|outdated|blocking; icon is ● ↩ ✓ ◌ ✖ respectively; tone equals status, except blocking for a blocking thread whose last comment is by the viewer (status answered); rows are ordered and counted by tone; author is `@login`; place is `path:line` or `path` or empty for a review row; file is absolute `<worktree>/<path>:<line>` or `<worktree>/<path>` or null; text is last comment body whitespace-collapsed; at is ms of last comment's createdAt; url is thread first comment or review url; fix is one-line Fix message; the PR comes from the shared PR cache (`cache/pr.json`, no `gh pr view`), and its review feedbacks are fetched again only when the PR's number or `updatedAt` changed), `agent.todo`, `git.status`, `git.commits`, `rexomp_tab.links`, `tasks.zed`;
+- rexompTab view: `rexomp_tab.task` (meta `init_failed`: the worktree's init script exited non-zero; `review_kind`: the Review button's kind, `review` when `dinoculus` is on `PATH`, else `editor_kind`, the editor `rexomp review` falls back to), `rexomp_tab.children` (fields: `slug name branch pr pr_state status dot report tab rexomp_tab created_at`; one row per child, active or wrapped this week; `report` is the newest report in the tab's inbox), `rexomp_tab.pr` (records with fields `status tone icon author place file text at url fix` and meta `checked number url title state summary checks checks_title badge threads comments review_message feedbacks_open feedbacks_total feedbacks_plural` (`checked` stays `false` until `_pr-refresh` has looked the branch up; without a PR only `checked` and `badge` = `no PR`; `feedbacks_plural` is true unless `feedbacks_total` is 1), where `threads` and `review_message` cover open and blocking threads only; status is open|answered|resolved|outdated|blocking; icon is ● ↩ ✓ ◌ ✖ respectively; tone equals status, except blocking for a blocking thread whose last comment is by the viewer (status answered); rows are ordered and counted by tone; author is `@login`; place is `path:line` or `path` or empty for a review row; file is absolute `<worktree>/<path>:<line>` or `<worktree>/<path>` or null; text is last comment body whitespace-collapsed; at is ms of last comment's createdAt; url is thread first comment or review url; fix is one-line Fix message; the PR comes from the shared PR cache (`cache/pr.json`, no `gh pr view`), and its review feedbacks are fetched again only when the PR's number or `updatedAt` changed), `agent.todo`, `git.status`, `git.commits`, `rexomp_tab.links`, `tasks.zed`;
 - `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin);
 - `setup.new` (config keys and built-in templates new since the last version the user went through, §19; records `group` = `Settings`|`Templates`|`Upgraded templates`, `name`, `since`, `description` (the schema description for a setting; for an upgraded template, that it was merged into your panel and `rexomp dashboard undo` restores the previous one); meta `seen`, `settings`, `templates` (the two counts)).
 - `triggers` (the `rexomp trigger list` listing, §16.9: a record per trigger with `id`, `source`, `action`, `every`, `file`, `last_run` (ms, null if never run), `next_run` (ms, `last_run` + `every`, null if never run), `error` (the last error), `seen` (null if not seeded) and `fired` (events posted this session), then a record per file that does not load with `id`, `file` and `error`).
@@ -2174,14 +2159,13 @@ shape = "records"                             # records | meters | text | lines 
 
 ```json
 { "items": [ { "any": "field", "url": "https://…" } ],
-  "meta":  { "free": "values for templates" },
-  "shape": "records" }
+  "meta":  { "free": "values for templates" } }
 ```
 
-- Shortcuts: a bare JSON array means `records`. `{"text": "…"}` means `text`. For `shape = "lines"`, the command streams lines and the core keeps the last N.
+- A bare JSON array means items. `{"text": "…"}` means text. With `shape = "lines"`, the command streams lines and the core keeps the last N.
 - Sources receive `REXOMP_PROJECT`, `REXOMP_ROOT_PATH` and `REXOMP_SOURCE_PARAMS` (JSON).
 - **Execution**: in the core scheduler, at most 4 concurrent, with `timeout` and `every`. Without the core, each dashboard runs its visible sources itself in background tasks with the same limits (P1).
-- **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; every other built-in 10 s, including `git.status`, `git.commits`, `rexomp_tab.upstream`, `rexomp_tabs.worktrees` and `system.stats`.
+- **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; `git.status` and `rexomp_tab.upstream` 300 s while the worktree watch is active; every other built-in 10 s, including `git.status` and `rexomp_tab.upstream` without a watch, `git.commits`, `rexomp_tabs.worktrees` and `system.stats`.
   - The worktree diff stats of `rexomp_tabs.worktrees` are recomputed when HEAD or the base moves, or after 60 s, so uncommitted edits can take up to 60 s to show.
   - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `rexomp_tab.children`, `rexomp_tab.pr`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback. `rexomp_tab.pr` is in the list because a tab getting a new PR changes the state.
   - A refetch for a source the view does not show is ignored; the source is fetched when it appears. A burst leads to at most one more fetch after the running one.
@@ -2345,7 +2329,6 @@ and the diff applied to `dashboard.toml`:
 +command = ["~/.config/rexomp/sources/my-prs.sh"]
 +every = "5m"
 +timeout = "15s"
-+on = ["wrap"]
 +
 +[panels.my_prs]
 +title = "⁵ my open PRs"
@@ -2388,8 +2371,7 @@ This diff assumes the global file already overrides the layouts. If it does not,
    - the editor (`$VISUAL`/`$EDITOR`, `zed` on PATH);
    - Zed `.zed/tasks.json`, Zed's user `tasks.json` (`$XDG_CONFIG_HOME/zed/tasks.json`, suggested for `worktree.tasks.zed_tasks`) and the worktree directory;
    - the default branch;
-   - `gh auth status`;
-   - rexomp 0.x state to import.
+   - `gh auth status`.
 3. **Steps**, in order (step names are these exact strings):
    - `settings`: the scalar config keys (kinds Str, Bool, Enum; Int, lists, tables and plugins are left to `/rx-config`). Bool toggles, Enum cycles its values, Str is typed inline. Each change is written at once through the `rexomp config set` path (global scope, validated, with history). A dim line under the list shows the selected key's schema description, and its values for an Enum. The step opens in simple mode, listing only the keys the schema flags `simple` (every Bool and Enum key, plus `user.name` and `user.language`; Bool plugin settings too); `a` toggles advanced mode, which lists every key. Three buttons sit at the left of the bottom button row: `c` Open config opens the global config file in the editor (`editor.command`), creating it empty when missing; `d` Open defaults writes a read-only `defaults.toml` in the project's state dir, regenerated each time from the schema and the built-in defaults (`v`, then each table with every key under its description, a key without a default commented out), and opens it the same way; `i` opens the setup agent (as `rexomp setup` does) stacked with the master, labelled `Heeey, it's <year>, forms are so <year - 1>: Configure with an Agent`, or `It's <year>, forms are so <year - 1>: Configure with an Agent` when that does not fit before Continue, else `Configure with an Agent`.
    - `templates`: the built-in dashboard templates, with an instant live preview of the highlighted one by the real renderer. The picked fragments are written through the dashboard staging, `check` and `apply` path with history (§18.6), in the background: leaving the step shows the next one at once while the footer shows a Pistache spinner, and the result lands in the status line; the step counts as done only when the apply succeeds, and finishing or quitting waits for it. A template whose command sources fail their dry run is left staged and handed to the dashboard agent to fill the user values; that tab closes itself once `apply` succeeds and stays open otherwise.
@@ -2422,13 +2404,12 @@ All unit tests are fast: no sleeps, a `Clock` trait, no real subprocesses.
 | Layer | What | How |
 |---|---|---|
 | `domain` | reducer, layout planner, spawn and wrap state machines (including resume after each step), naming (slug, type, title, sentenceCase), activity fallback, width helpers, deploy JSON → records, dashboard expression language | plain unit tests; `proptest` for layout invariants (§13.6) |
-| `store` / `memory` | atomic writes, journal replay, intents drain, migrations N→N+1 with fixtures, 3-way merge and conflicts, rexomp09 import | tempdir fixtures |
+| `store` / `memory` | atomic writes, journal replay, intents drain, migrations N→N+1 with fixtures, 3-way merge and conflicts | tempdir fixtures |
 | ports | porcelain-v2 parsing, `rex` JSON fixtures (captured from the real Rex), gh JSON | fixture files; `FakeRex`, `FakeGit`, `FakeGh` |
 | `core` | inbox exactly-once (two fake masters, crash between claim and send), two cores racing on the lock, plugin timeout, crash and circuit breaker, hook guarantees (§16.4) | in-process with fakes and a scripted fake plugin |
 | `pty` | signal defaults (child sees SIGINT), SIGWINCH propagation, exit codes 129 and 143, owner death → HUP | real pty, with `sh -c` children; runs in about 1 s |
-| `tui` | the default definition at 80, 129, 130 and 200 columns (eclips parity); narrow and wide; overflow; stale and offline headers; every widget type; definition merge and `remove`; an invalid definition keeps the last good one and shows the badge; the §18.7 example | ratatui `TestBackend` + `insta` snapshots |
+| `tui` | the default definition at 80, 129, 130 and 200 columns (eclips parity); narrow and wide; overflow; stale and offline headers; every widget type; definition merge and `remove`; an invalid definition keeps the last good one and shows the badge; the §18.7 example | rendered to text and asserted |
 | extension | type check, plus unit tests of `writeTargets`, `insideRoot`, the rewrite and `sentenceCase` | `bun build --target=bun`, `bun test` |
-| integration (opt-in, `REXOMP_IT=1`) | launch master, spawn with init, subagent pane reuse and close, service Ctrl-C, ping, wrap, respawn, core kill -9 and recovery | a scratch Rex session (`rex new rexomp-it-<rand>`), `REXOMP_TEST_AGENT_CMD` scripts instead of omp, assertions on `session.view`; cleanup with `rex kill` |
 
 ### 20.2 CI
 
@@ -2436,12 +2417,9 @@ CI is a GitHub Actions workflow run by hand only (`workflow_dispatch`, see [`ci-
 
 - `cargo fmt --check`;
 - `cargo clippy --workspace --all-targets -- -D warnings`;
-- `cargo test --workspace`;
-- the dependency-rule test;
+- `cargo test --workspace` (including the dependency-rule test);
 - `bun build` and `bun test` for `omp-extension/`;
 - `cargo deny` (licenses: LGPL-3.0-compatible).
-
-Integration tests are local only until a headless Rex server runs on CI (OQ-10).
 
 ### 20.3 Release and self-update
 
@@ -2451,18 +2429,10 @@ Integration tests are local only until a headless Rex server runs on CI (OQ-10).
   - **The new version runs from the next launch.** At the next handshake (the next master launch, `rexomp core status` or `rexomp doctor`; never `intents.kick`), a newer client stops a running core of an older protocol major or an older build version, starts the new core, which migrates the state, and goes on with it once it answers; an old core that does not stop keeps serving (§12.7). Launch packages are version-hashed dirs, so a live omp keeps its own copy.
   - **Channel.** A pre-release (`-rc.N`) follows pre-releases (`LatestMaybePrerelease`: rc.2, rc.3, then 1.0.0); a release follows releases only (`Latest`). A candidate installs only when it is newer than the running version: never a downgrade or a reinstall.
   - **Receipt.** None (a cargo or dev install): no auto-update, and `rexomp update` explains and prints the installer line. A receipt for another copy: one warning (stderr, or the master's notice), never an update. A Homebrew binary (its canonical path contains `/Cellar/rexomp/`): no auto-update and no warning, `rexomp update` points to `brew upgrade poyoman39/tap/rexomp`. A reinstall line names a pre-release's own tag (`/releases/download/v<version>/`), since GitHub's `latest` never points at a pre-release.
-  - **Opt-out.** `update.auto = false` (config, `/rx-config`, since 1.0.0-rc.2) or `REXOMP_NO_UPDATE=1`. `REXOMP_UPDATED` (set by rexomp 0.x when it re-runs the binary it just installed) skips that launch's check.
-  - `rexomp update` (0.x alias `upgrade`) runs the same policy in the foreground, with the installer's output.
+  - **Opt-out.** `update.auto = false` (config, `/rx-config`, since 1.0.0-rc.2) or `REXOMP_NO_UPDATE=1`.
+  - `rexomp update` runs the same policy in the foreground, with the installer's output.
   - `rexomp restart` runs it detached, then restarts the core, the masters and the active rexompTabs so the new version runs now, after the working agents finish (`--now`: at once; §9).
-- **rexomp 0.x migration.** 0.16's updater installs 1.0 and re-runs the same argv with `REXOMP_UPDATED=1`. Every 0.x command line is accepted (`src/cli/legacy.rs`, a test per row):
-
-  | 0.x | 1.0 |
-  |---|---|
-  | `rexomp`, `repair` | launch (`repair` prints that it is now plain `rexomp`) |
-  | `doctor`, `setup`, `view <transcript>`, `update`, `upgrade` | the same command |
-  | `preview`, `worktree …`, `report`, `status`, `clean`, `ticket …`, `setup slack`, `project start\|open`, `loading-demo`, `eclips-demo` | one line on stderr naming what replaces it, exit 1 |
-
-  0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.
+- **rexomp 0.x migration.** 0.16's updater installs 1.0. 0.x state (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) is never written, and its `config.toml` tables are ignored, never rewritten.
 - **What's new** is §19's: the `whats_new` line opens the full-screen what's new view listing the settings and templates new since `seen`, `o` goes through them, `x` dismisses; a migrated 0.x user gets the same first-launch notice as a fresh install. On top of it, never blocking: the master shows a dim display-only line at start while something is new (`REXOMP_NOTICES`, excluded from context, never a turn), `rexomp whats-new` prints the list in a terminal and marks nothing, and `rexomp whats-new --pane` opens the view.
 - axoupdater costs +5.4 MB and about +14 s of build (OQ-8, closed: kept; a curl adapter behind the `Updater` port is the fallback).
 
@@ -2503,7 +2473,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 | Phase | PRs | Content | Acceptance criteria | Parity rows |
 |---|---|---|---|---|
 | **0. Prerequisites** | 0a license, 0b skeleton | **License stays LGPL v3** (Apache-2.0 was tried, then reverted at the owner's request; OQ-2). Workspace skeleton, CI (§20.2), dependency-rule test, `rexomp` bin, memory decision updates | CI green on macOS and Linux; `rexomp` 0.x behavior unchanged | E-T1 |
-| **1. Memory + store + config + minimal core** | 1a domain + reducer (idempotent ops), 1b store: intents, overlay reads, apply loop, journal, applied index, leader lock, autostart, 1c memory, 1d config, 1e imports | §6, §12.3–§12.6, §5.1 | Overlay read-your-writes tests; fault injection at each apply step (crash → replay → identical state); dup and late intents; rejected-op path; `memory get/put` concurrent-merge tests; eclips import of a real state dir copy produces the tree; config layering tests | E-M1…E-M4, E-C1, R-C1, R-C2 |
+| **1. Memory + store + config + minimal core** | 1a domain + reducer (idempotent ops), 1b store: intents, overlay reads, apply loop, journal, applied index, leader lock, autostart, 1c memory, 1d config | §6, §12.3–§12.5, §5.1 | Overlay read-your-writes tests; fault injection at each apply step (crash → replay → identical state); dup and late intents; rejected-op path; `memory get/put` concurrent-merge tests; config layering tests | E-M1…E-M4, E-C1, R-C1, R-C2 |
 | **2. Spawn + wrap (+ init, sync-main, respawn, reinit, init-wait, rename, ls)** | 2a exec + git + gh + minimal rex (window, split, block close, inspect), 2b spawn + init, 2c wrap, 2d the rest | §7–§9, hooks surface (Rust only), ping written to `inbox/new/` | Every refusal of Spec §1.1 and §2.4 reproduced by tests; interrupted wrap resumable at each step (fault injection); wrap never hangs with gh blackholed; spawn returns ≤500 ms + git; **with the core killed**: spawn, `ls` and wrap still work through intents and the overlay, and apply in order on restart | E-W1…E-W10, R-W1, R-W2 |
 | **3. Layout, pty, panes** | 3a full rex port + events + fixtures, 3b layout planner, 3c pane host + runner + term + view | §13, §15; confirm the `program_status` event name | Property tests green; in a scratch session: open L/R/band, reuse within 12 s, close at 15 s, equalize; service Ctrl-C exits 130; resize propagates; `kill -9` of term → pane HUP 129 | E-L1…E-L5, E-S1…E-S3 |
 | **4. Full core + IPC + inbox** | 4a core actor + socket + `intents.kick`, 4b subscriptions + `core status`, 4c inbox exactly-once + recovery, 4d `rex events` | §5, §6.4, §12.7, §10.8 | Kill -9 the core at random under a scripted spawn/wrap load: zero lost pings, zero duplicates, zero lost intents, zero user-visible errors; `core offline · N pending` shown; two cores racing converge; budgets of §5.2 hold in a benchmark run | E-I1…E-I3 |

@@ -453,7 +453,6 @@ fn styles_come_from_the_config_and_an_unknown_one_warns_and_falls_back() {
             style
         );
     }
-    // rexomp 0.x's default.
     assert_eq!(
         Look::from_config(None, None, None, None),
         (

@@ -1,4 +1,4 @@
-# rexomp's built-in dashboard (§18.5): eclips' panels, rexomp 0.15's grouping by state, and the
+# rexomp's built-in dashboard (§18.5): panels grouped by state, and the
 # Work pane. Every line here can be overridden, removed or extended in
 # ~/.config/rexomp/dashboard/dashboard.toml (or projects/<project>.toml): `/rx-dashboard` does it.
 
@@ -131,7 +131,7 @@ columns = [
 [panels.deploy]
 title = "⁴ next deploy"
 widget = "list"
-# The `scripts` plugin runs the project's deploy.sh (eclips' contract); d1-d9 mark a todo done.
+# The `scripts` plugin runs the project's deploy.sh; d1-d9 mark a todo done.
 source = "plugin:scripts/deploy"
 hide_when = "source_missing"
 header = " prod {meta.prod.sha} · deployed {meta.deployed_ms|ago} ago · {meta.base} +{meta.ahead}"
@@ -150,12 +150,12 @@ widget = "meter"
 source = "plugin:usage/claude"
 hide_when = "source_missing"
 header = " {meta.account}"
-# eclips gives the claude panel its full height first.
+# The claude panel gets its full height first.
 height = { min = 2, max = "rows+2", priority = 4 }
 keys = { c = { action = "refresh" } }
 footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"
 
-# The Work pane (§17.3): rexomp 0.x's, in every rexompTab. A tall column right of the agent
+# The Work pane (§17.3), in every rexompTab. A tall column right of the agent
 # while nothing else runs there; an equal share of the height once panes open below it.
 [views.rexomp_tab]
 frame = "rounded"

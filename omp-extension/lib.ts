@@ -19,7 +19,7 @@ export function sentenceCase(id: string): string {
 }
 
 // The path with its longest existing prefix resolved through symlinks (`/tmp` is `/private/tmp` on macOS).
-export function realPath(path: string): string {
+function realPath(path: string): string {
 	let head = path;
 	const tail: string[] = [];
 	while (!existsSync(head) && dirname(head) !== head) {
@@ -106,9 +106,9 @@ export function writeTargets(tool: string, input: Record<string, unknown>): stri
 	}
 }
 
-export interface GuardScope {
+interface GuardScope {
 	role: string;
-	/** The main checkout: masters and asks never write there (§14.4, P10). */
+	/** The main checkout (§14.4, P10). */
 	root?: string;
 	/** `$REXOMP_STATE/memory`: written only through `rexomp memory`. */
 	memory: string;
@@ -131,7 +131,7 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 	if (!targets) return undefined;
 	const repoGuarded =
 		(scope.role === "master" || scope.role === "ask" || scope.role === "trigger" || scope.role === "setup") && scope.root;
-	if (!targets.length && tool !== "generate_image" && repoGuarded) {
+	if (!targets.length && tool !== "generate_image" && (repoGuarded || scope.role === "dashboard")) {
 		return `rexomp ${scope.role}: cannot tell which files this ${tool} writes; refused.`;
 	}
 	const own =
@@ -146,9 +146,6 @@ export function guard(tool: string, input: Record<string, unknown>, scope: Guard
 		// The dashboard agent writes its staged definition and source scripts, and nothing else.
 		const allowed = scope.config ? [join(scope.config, "dashboard", ".staging"), join(scope.config, "sources")] : [];
 		const outside = targets.filter(t => !allowed.some(dir => insideRoot(t, dir, scope.cwd)));
-		if (!targets.length && tool !== "generate_image") {
-			return `rexomp dashboard: cannot tell which files this ${tool} writes; refused.`;
-		}
 		return outside.length
 			? `rexomp dashboard: only the staged definition (${allowed[0] ?? "dashboard/.staging"}) and source scripts (${allowed[1] ?? "sources/"}) may be written; refused: ${outside.join(", ")}. Run rexomp dashboard check, then apply.`
 			: undefined;
@@ -203,7 +200,7 @@ export function termRewrite(
 }
 
 /** A plugin's omp command (`[[omp_commands]]`), as `rexomp plugin omp-commands` lists it. */
-export interface PluginCommand {
+interface PluginCommand {
 	plugin: string;
 	name: string;
 	description: string;
@@ -275,7 +272,7 @@ export function capIndex(index: string, max = 2048): string {
 }
 
 /** File metadata the end-of-turn diff compares: a change of either marks the file changed. */
-export interface FileStamp {
+interface FileStamp {
 	size: number;
 	mtimeMs: number;
 }

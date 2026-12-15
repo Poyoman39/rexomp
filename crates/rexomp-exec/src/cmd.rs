@@ -102,10 +102,6 @@ impl Cmd {
     pub fn argv(&self) -> &[OsString] {
         &self.args
     }
-
-    pub fn current_dir(&self) -> Option<&Path> {
-        self.cwd.as_deref()
-    }
 }
 
 /// The command line, for messages: `git -C /repo status`.
@@ -254,12 +250,7 @@ impl System {
     }
 
     fn kill_group(pgid: u32) {
-        if let Ok(pgid) = libc::pid_t::try_from(pgid) {
-            // SAFETY: kill(2) on the process group this runner created; no memory is shared.
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
-        }
+        let _ = crate::Process::signal_group(pgid, libc::SIGKILL);
     }
 }
 

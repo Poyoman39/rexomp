@@ -25,8 +25,10 @@ impl<C: Clock + ?Sized> Millis for C {
 }
 
 /// A clock stopped at the given Unix milliseconds, for tests.
+#[cfg(any(test, feature = "test-support"))]
 pub struct FixedClock(pub u64);
 
+#[cfg(any(test, feature = "test-support"))]
 impl Clock for FixedClock {
     fn now(&self) -> SystemTime {
         UNIX_EPOCH + std::time::Duration::from_millis(self.0)

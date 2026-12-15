@@ -15,7 +15,7 @@ use rexomp_domain::layout::Layout;
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, PaneState};
 use rexomp_exec::{Detached, Foreground};
-use rexomp_store::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use rexomp_store::paths::{STATE_ENV, StateDir};
 use serde::{Deserialize, Serialize};
 
@@ -237,13 +237,7 @@ impl Host {
             }
         };
         Foreground::reclaim();
-        status.map_or(127, |status| {
-            use std::os::unix::process::ExitStatusExt;
-            status
-                .code()
-                .or_else(|| status.signal().map(|signal| 128 + signal))
-                .unwrap_or(1)
-        })
+        status.map_or(127, rexomp_exec::exit_code)
     }
 
     /// Waits up to `ms` for a handoff, a key (when `any_key`) or a hangup, keys not echoed.

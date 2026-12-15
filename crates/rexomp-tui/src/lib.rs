@@ -15,5 +15,5 @@ pub mod templates;
 pub mod text;
 pub mod theme;
 
-/// Pistache, from rexomp 0.x (§17.5): an overlay after idle minutes.
+/// Pistache (§17.5): an overlay after idle minutes.
 pub mod screensaver;

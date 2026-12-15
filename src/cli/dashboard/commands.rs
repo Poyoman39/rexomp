@@ -30,6 +30,7 @@ use super::apply::{
 use super::host::DashHost;
 use super::prompt::sample;
 use crate::cli::master::{Launch, MasterCli};
+use crate::cli::shared::Shared;
 
 pub(super) fn run_band(
     session: &Session,
@@ -334,9 +335,7 @@ pub(super) fn edit(
     // From a rexompTab's Rex tab, "the pane" is that rexompTab's Work pane.
     let text = match std::env::var("REXOMP_SLUG") {
         Ok(slug)
-            if rexomp_domain::naming::role_from_env(std::env::var("REXOMP_ROLE").ok())
-                .as_deref()
-                == Some("rexomp_tab") =>
+            if std::env::var("REXOMP_ROLE").ok().as_deref() == Some("rexomp_tab") =>
         {
             format!(
                 "{text}\n\n(Asked from the Rex tab of rexompTab {slug}: unless the request names the dashboard, it is about the Work pane, `[views.rexomp_tab]`; `rexomp dashboard render --staging --view rexomp_tab --slug {slug} --width 80 --height 30` shows it.)"
@@ -498,11 +497,7 @@ pub(super) fn show(
     slug: Option<String>,
     console: &mut dyn Console,
 ) -> Result<ExitCode, Failure> {
-    let block = std::env::var("REXOMP_ANCHOR_BLOCK")
-        .ok()
-        .filter(|block| !block.is_empty())
-        .or_else(|| ctx.env.rex_block.clone())
-        .ok_or_else(|| Failure::new(1, "run it inside a Rex pane (no REX_BLOCK)"))?;
+    let block = Shared::get_anchor_block(ctx)?;
     let mut args = vec!["--view".to_owned(), view.to_owned(), "--staging".to_owned()];
     let label = if view == "rexomp_tab" {
         let slug = slug

@@ -22,6 +22,7 @@ use rexomp_tui::onboarding::{
 use rexomp_tui::templates::{self, TEMPLATES};
 
 use super::master::MasterCli;
+use super::shared::Shared;
 use rexomp_core::session::Session;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -112,7 +113,7 @@ impl OnboardCli {
         step: Option<String>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
-        let block = get_anchor_block(ctx)?;
+        let block = Shared::get_anchor_block(ctx)?;
         let label = if new {
             "Onboarding: what's new"
         } else {
@@ -146,14 +147,6 @@ impl OnboardCli {
         console.out(&format!("{label} opened beside the master"));
         Ok(ExitCode::SUCCESS)
     }
-}
-
-pub(super) fn get_anchor_block(ctx: &Ctx<'_>) -> Result<String, Failure> {
-    std::env::var("REXOMP_ANCHOR_BLOCK")
-        .ok()
-        .filter(|block| !block.is_empty())
-        .or_else(|| ctx.env.rex_block.clone())
-        .ok_or_else(|| Failure::new(1, "run this inside a Rex pane (no REX_BLOCK)"))
 }
 
 pub(super) fn get_key_pairs() -> Vec<(String, String, String)> {
@@ -221,7 +214,7 @@ fn to_setting_choice(choice: Choice) -> Option<SettingChoice> {
 }
 
 fn get_look(session: &Session) -> Look {
-    super::shared::Shared::look(&session.config).0
+    Shared::look(&session.config).0
 }
 
 fn get_current(session: &Session, path: &str) -> Option<String> {
@@ -325,7 +318,7 @@ impl OnboardingHost for Host<'_, '_, '_> {
     }
 
     fn open_setup(&mut self) -> Result<String, String> {
-        let block = get_anchor_block(self.ctx).map_err(|e| e.message)?;
+        let block = Shared::get_anchor_block(self.ctx).map_err(|e| e.message)?;
         AgentPane::open(self.ctx, &block, Role::Setup.name(), "Config", "", &[])
             .map(|()| "the setup agent opened beside the master".to_owned())
             .map_err(|e| e.message)

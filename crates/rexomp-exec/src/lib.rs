@@ -1,6 +1,7 @@
 //! Subprocesses of rexomp (architecture §11, §12.1): deadlines, process groups and detached
 //! spawn.
 
+pub mod atomic;
 pub mod cmd;
 
 pub use cmd::{Cmd, ExecError, Output, Runner, System};

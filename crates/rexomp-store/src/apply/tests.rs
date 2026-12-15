@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use super::{Applier, Drained};
 use rexomp_memory::Kit;
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::clock::FixedClock;
 use crate::files::StateFiles;
 use crate::intents::Intents;
@@ -372,7 +372,7 @@ fn a_newer_state_file_makes_the_core_read_only() {
     .unwrap();
     link(&dir, &intent(1, note("a", "1")));
     let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
-    assert_eq!(applier.newer(), [Doc::Panes]);
+    assert_eq!(applier.newer, [Doc::Panes]);
     let drained = applier.drain().unwrap();
     assert_eq!(drained.changed, 0);
     assert!(drained.blocked.is_some());
@@ -613,7 +613,6 @@ fn history_keeps_the_last_fifty_versions() {
 #[test]
 fn a_1_4_state_dir_opens_with_its_rexomp_tabs() {
     let (_tmp, dir) = state_dir();
-    let client = serde_json::json!({"kind": "ext", "pid": 7, "role": "worker"});
     let spawned = serde_json::json!({
         "slug": "s", "type": "Feat", "title": "S", "branch": "feat/s", "base": "main",
         "worktree": "/wt/s", "location_policy": "sibling", "status": "active", "created_at": 1,
@@ -623,57 +622,12 @@ fn a_1_4_state_dir_opens_with_its_rexomp_tabs() {
         serde_json::json!({"schema": 1, "seq": 1, "workers": [spawned]}).to_string(),
     )
     .unwrap();
-    let journaled = serde_json::json!({
-        "seq": 2, "changed": true, "id": OpId::next(2, 0, None), "at": 2, "client": client,
-        "op": {"type": "WorkerTab", "slug": "s", "rex_session": "r", "block": "b", "window": "w", "tab": "t"},
-    });
-    fs::write(dir.journal(), format!("{journaled}\n")).unwrap();
-    let pending = OpId::next(3, 0, None);
-    fs::write(
-        dir.intents().join(format!("{pending}.json")),
-        serde_json::json!({
-            "id": pending, "at": 3, "client": client,
-            "op": {"type": "WorkerRenamed", "slug": "s", "kind": "Fix", "title": "Renamed"},
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let rejected = OpId::next(1, 0, None);
-    fs::create_dir_all(dir.rejected()).unwrap();
-    fs::write(
-        dir.rejected().join(format!("{rejected}.json")),
-        serde_json::json!({
-            "reason": "x", "rejected_at": 1,
-            "intent": {"id": rejected, "at": 1, "client": client, "op": {"type": "WorkerSpawned", "worker": spawned}},
-        })
-        .to_string(),
-    )
-    .unwrap();
 
-    let mut applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
-    let drained = applier.drain().unwrap();
-    assert_eq!((drained.changed, drained.blocked), (1, None));
-    let tab = &applier.state().rexomp_tabs[0];
-    assert_eq!(
-        (tab.tab.as_deref(), tab.title.as_str()),
-        (Some("t"), "Renamed")
-    );
+    let applier = Applier::open(&dir, &CLOCK, &Kit).unwrap();
+    assert_eq!(applier.state().rexomp_tabs[0].slug, "s");
     assert!(!dir.path().join("workers.json").exists());
     let loaded = StateFiles::load(&dir, false).unwrap();
     assert_eq!(loaded.state.rexomp_tabs, applier.state().rexomp_tabs);
-    let journal = Journal::read(&dir.journal()).unwrap();
-    assert_eq!(
-        journal
-            .entries
-            .iter()
-            .map(|entry| entry.intent.client.role.as_deref())
-            .collect::<Vec<_>>(),
-        [Some("rexomp_tab"); 2]
-    );
-    let (_, record) = &Intents::rejected(&dir).unwrap()[0];
-    assert_eq!(record.intent["op"]["type"], "RexompTabSpawned");
-    assert_eq!(record.intent["op"]["rexomp_tab"], spawned);
-    assert_eq!(record.intent["client"]["role"], "rexomp_tab");
 }
 
 #[test]

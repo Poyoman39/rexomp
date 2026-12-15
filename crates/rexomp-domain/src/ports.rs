@@ -120,8 +120,6 @@ pub trait Git {
     fn fast_forward(&self, repo: &Path, rev: &str) -> PortResult<()>;
     /// `origin/HEAD`, then `origin/main`, `origin/master`, else the main checkout's branch (§7.4).
     fn default_base(&self, repo: &Path) -> PortResult<String>;
-    /// `git config --get <key>`; `None` when unset.
-    fn config_get(&self, repo: &Path, key: &str) -> PortResult<Option<String>>;
     /// `git config --get-regexp <pattern>`: `(key, value)` pairs, keys lower-cased by git.
     fn config_regexp(&self, repo: &Path, pattern: &str) -> PortResult<Vec<(String, String)>>;
 }

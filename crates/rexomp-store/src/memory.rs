@@ -14,7 +14,7 @@ use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::memory::{MemoryConflict, MemoryKit};
 use rexomp_domain::state::State;
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::clock::Millis;
 use crate::error::{At, Result};
 use crate::inbox::Inbox;

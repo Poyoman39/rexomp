@@ -7,6 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rexomp_exec::atomic::Atomic;
+
 /// Versions kept per file.
 const KEEP: usize = 50;
 /// The marker of "the file did not exist before this write".
@@ -64,11 +66,8 @@ impl Versioned {
     pub(crate) fn replace(&self, text: &str, executable: bool) -> io::Result<()> {
         let parent = self.file.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
-        let tmp = parent.join(format!(".{}.tmp", std::process::id()));
-        fs::write(&tmp, text)?;
         let mode = if executable { 0o755 } else { 0o644 };
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
-        fs::rename(&tmp, &self.file)
+        Atomic::write_mode(parent, &self.file, text.as_bytes(), mode)
     }
 
     /// Removes the file after saving its current version; a missing file is not an error.
@@ -145,12 +144,12 @@ impl Versioned {
             let executable =
                 fs::metadata(&self.file).is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
             let parent = self.file.parent().unwrap_or(Path::new("."));
-            let tmp = parent.join(format!(".{}.tmp", std::process::id()));
-            fs::copy(&last.path, &tmp)?;
-            if executable || self.file.extension().is_some_and(|ext| ext == "sh") {
-                fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
-            }
-            fs::rename(&tmp, &self.file)?;
+            let mode = if executable || self.file.extension().is_some_and(|ext| ext == "sh") {
+                0o755
+            } else {
+                fs::metadata(&last.path)?.permissions().mode()
+            };
+            Atomic::write_mode(parent, &self.file, &fs::read(&last.path)?, mode)?;
         }
         fs::remove_file(&last.path)?;
         Ok(Some(last))

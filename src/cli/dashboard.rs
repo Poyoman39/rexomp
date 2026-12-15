@@ -105,8 +105,6 @@ pub enum DashboardCommand {
     },
     /// Every button design in every state, side by side, to choose `ui.button_style`.
     Demo {
-        #[arg(value_parser = ["buttons"])]
-        what: String,
         /// No colors, for pasting.
         #[arg(long)]
         plain: bool,
@@ -220,7 +218,7 @@ pub(super) fn run(
         DashboardCommand::Edit { model, stdin, text } => {
             commands::edit(ctx, &files, model, stdin, text, console)
         }
-        DashboardCommand::Demo { what: _, plain } => commands::demo(session, ctx, plain, console),
+        DashboardCommand::Demo { plain } => commands::demo(session, ctx, plain, console),
         DashboardCommand::Templates { name: None } => commands::list_templates(console),
         DashboardCommand::Templates { name: Some(name) } => {
             print!("{}", get_template(&name)?.toml);

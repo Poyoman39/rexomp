@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use rexomp_domain::naming::{ROLE_CORE, ROLE_MASTER, ROLE_REXOMP_TAB, role_from_env};
+use rexomp_domain::naming::{ROLE_CORE, ROLE_MASTER, ROLE_REXOMP_TAB};
 use rexomp_domain::ops::{ClientInfo, ClientKind, Op};
 use rexomp_domain::state::Master;
 use rexomp_proto::rpc::{
-    AgentReport, AgentStatus, CoreStatus, Hello, HelloResult, INVALID_PARAMS, METHOD_NOT_FOUND,
+    AgentReport, AgentStatus, CoreStatus, HelloResult, INVALID_PARAMS, METHOD_NOT_FOUND,
     MasterRegister, Message, Subscribe, Version, method,
 };
 use rexomp_store::clock::{Millis, SystemClock};
@@ -238,7 +238,6 @@ impl Server {
         let invalid = || id.map(|id| Message::failure(id, INVALID_PARAMS, "invalid params"));
         match method {
             method::HELLO => {
-                let _hello: Option<Hello> = message.params();
                 reply(json!(HelloResult {
                     protocol: Version::CURRENT,
                     core_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -300,18 +299,10 @@ impl Server {
     }
 
     fn status(&self) -> CoreStatus {
-        let disk = DiskStatus::read(&self.dir).ok();
-        let now = SystemClock.millis();
         CoreStatus {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             pid: std::process::id(),
-            pending: disk.as_ref().map_or(0, |d| d.pending),
-            oldest_pending_age_ms: disk
-                .as_ref()
-                .and_then(|d| d.oldest_pending)
-                .map(|id| now.saturating_sub(id.millis())),
-            rejected: disk.as_ref().map_or(0, |d| d.rejected.len()),
-            last_error: disk.and_then(|d| d.last_error),
+            pending: DiskStatus::read(&self.dir).map_or(0, |d| d.pending),
             masters: self.hub.masters().len(),
             subscribers: self.hub.subscribers(),
         }
@@ -338,10 +329,6 @@ impl Server {
     }
 
     fn report(&self, report: AgentReport) {
-        let report = AgentReport {
-            role: role_from_env(report.role),
-            ..report
-        };
         if let (Some(slug), Some(file), Some(ROLE_REXOMP_TAB)) =
             (&report.slug, &report.transcript, report.role.as_deref())
         {
@@ -382,7 +369,7 @@ impl Server {
 
     pub(crate) fn queue(&self, op: Op) {
         let client = ClientInfo {
-            kind: ClientKind::Ext,
+            kind: ClientKind::Core,
             pid: std::process::id(),
             role: Some(ROLE_CORE.to_owned()),
             block: None,

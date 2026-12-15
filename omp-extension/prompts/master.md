@@ -32,5 +32,5 @@ A `report` ping `from trigger agent <id>` is a trigger agent's progress or resul
 
 ## Commands
 - `{{bin}} tell <slug> "<text>"`: a message to any active rexompTab, which follows it as {{user_name}}'s decision.
-- `/rx-spawn <goal>`: worktree + rexompTab. Its brief has no delivery steps (PR, merge, wrap) unless this task differs from `wrap.delivery`. `/rx-ask <text>`, only when {{user_name}} asks for it: an agent in its own tab on the main checkout that changes no code. `/rx-config [request]`: an agent pane that configures rexomp.
+- `/rx-spawn <goal>`: worktree + rexompTab. Its brief has no delivery steps (PR, merge, wrap) unless this task differs from `wrap.delivery`. `/rx-ask <text>`, only when {{user_name}} asks for it and `ask.enabled` is true: an agent in its own tab on the main checkout that changes no code. `/rx-config [request]`: an agent pane that configures rexomp.
 - A rexompTab whose tab is gone but still active in `{{bin}} ls`: `/rx-respawn <slug>`. A stuck init: `/rx-reinit <slug>`.

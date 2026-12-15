@@ -11,6 +11,7 @@ use rexomp_config::Config;
 use rexomp_config::scripts::{ProjectScripts, ScriptName};
 use rexomp_exec::{Cmd, Process, Runner};
 use rexomp_omp::roles::ModelRoles;
+use rexomp_plugin::builtin::zed::Zed;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -146,21 +147,10 @@ impl Detect {
 
     /// Zed tasks that run when Zed creates a worktree (`"hooks": ["create_worktree"]`).
     fn zed(file: &Path) -> Vec<ZedTask> {
-        let Some(tasks) = fs::read_to_string(file)
-            .ok()
-            .and_then(|text| json5::from_str::<Value>(&text).ok())
-        else {
-            return Vec::new();
-        };
-        tasks
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|task| {
-                task["hooks"]
-                    .as_array()
-                    .is_some_and(|hooks| hooks.iter().any(|hook| hook == "create_worktree"))
-            })
+        Zed::read(file)
+            .unwrap_or_default()
+            .iter()
+            .filter(|task| Zed::is_init(task))
             .filter_map(|task| {
                 let command = task["command"].as_str()?.to_owned();
                 Some(ZedTask {

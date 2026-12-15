@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::error::Category;
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::clock::Millis;
 use crate::error::{At, Result};
 use crate::paths::StateDir;

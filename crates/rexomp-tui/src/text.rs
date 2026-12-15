@@ -189,7 +189,7 @@ pub fn plain(buf: &Buffer) -> String {
     out
 }
 
-/// A buffer with its colors as ANSI escapes, for a terminal (`dashboard demo buttons`).
+/// A buffer with its colors as ANSI escapes, for a terminal (`dashboard demo`).
 pub fn ansi(buf: &Buffer) -> String {
     use ratatui::style::{Color, Modifier};
     let color = |color: Color, fg: bool| -> String {

@@ -28,14 +28,14 @@ impl Zed {
         Zed { manifest, ctx }
     }
 
-    fn read(file: &Path) -> Result<Vec<Value>, String> {
+    pub fn read(file: &Path) -> Result<Vec<Value>, String> {
         match std::fs::read_to_string(file) {
             Ok(text) => json5::from_str(&text).map_err(|e| format!("{}: {e}", file.display())),
             Err(_) => Ok(Vec::new()),
         }
     }
 
-    fn is_init(task: &Value) -> bool {
+    pub fn is_init(task: &Value) -> bool {
         task["hooks"]
             .as_array()
             .is_some_and(|hooks| hooks.iter().any(|h| h == "create_worktree"))

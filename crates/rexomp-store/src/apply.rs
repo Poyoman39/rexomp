@@ -16,7 +16,7 @@ use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::{Effect, Op, Reducer};
 use rexomp_domain::state::{Doc, RexompTab, RexompTabStatus, State};
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::clock::Millis;
 use crate::error::{At, Result};
 use crate::files::{DOCS, StateFiles};
@@ -171,11 +171,6 @@ impl<'c> Applier<'c> {
 
     pub fn state(&self) -> &State {
         &self.state
-    }
-
-    /// Files written by a newer rexomp; while any exists nothing is applied.
-    pub fn newer(&self) -> &[Doc] {
-        &self.newer
     }
 
     /// Applies every pending intent in id order, including intents linked late with older ids.

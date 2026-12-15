@@ -54,7 +54,7 @@ Actions: {actions}. jump target \"{{rexomp_tab}}\"; open_url target; run command
 send_to_master text; send_to_agent target (a block) + text; copy text; open_editor target (a path, editor.command); \
 quit; confirm = \"question\"; quit = true (any action that runs something: run it, then quit the view, which closes its pane; an error keeps it open). `when` may hold templates: \"{{source:git.commits/meta.behind}} > 0\".\n\n\
 [sources.<id>] command = [argv] (no shell unless `sh -c`), cwd = root|worktree|config, every = \"2m\", timeout = \"10s\" (max 60 s), \
-env = [allowed vars], shape = records|meters|text|lines. The command prints JSON: {{\"items\": [..], \"meta\": {{..}}}}, a bare array, \
+env = [allowed vars], shape = lines. The command prints JSON: {{\"items\": [..], \"meta\": {{..}}}}, a bare array, \
 or {{\"text\": \"..\"}}; it gets REXOMP_PROJECT, REXOMP_ROOT_PATH and REXOMP_STATE. Exit ≠ 0 or bad JSON → the panel keeps its last \
 data, marked stale.\n\nBuilt-in sources: {builtins}.",
         widgets = def::WIDGETS.join(", "),

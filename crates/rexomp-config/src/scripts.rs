@@ -59,10 +59,6 @@ impl ProjectScripts {
         })
     }
 
-    pub fn at(dir: impl Into<PathBuf>) -> ProjectScripts {
-        ProjectScripts { dir: dir.into() }
-    }
-
     pub fn dir(&self) -> &Path {
         &self.dir
     }

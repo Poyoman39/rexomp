@@ -13,7 +13,7 @@ Layers, later wins (architecture §12.3):
 5. `~/.config/rexomp/projects/<project>/config.toml`;
 6. `REXOMP_<SECTION>__<KEY>` environment variables.
 
-Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/rexomp/projects/<project>/`, or in the repo's `.rexomp/`, which mirrors that dir. A user script, when present, wins over the repo one. `rexomp config` and `rexomp project script` write only your files, never `.rexomp/`. rexomp 0.x's `.rexomp.toml` is ignored.
+Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/rexomp/projects/<project>/`, or in the repo's `.rexomp/`, which mirrors that dir. A user script, when present, wins over the repo one. `rexomp config` and `rexomp project script` write only your files, never `.rexomp/`.
 
 ## Trusting repo scripts
 

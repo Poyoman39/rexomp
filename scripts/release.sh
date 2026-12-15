@@ -57,7 +57,7 @@ trap 'rm -f "$body"' EXIT
 # Annotated, so it also works with `tag.gpgsign = true`.
 git tag -m "rexomp $version" "$tag"
 git push -q origin "$tag"
-# A version with a `-` (1.0.0-rc.1) is a pre-release: never "latest", so 0.x users are not moved.
+# A version with a `-` (1.0.0-rc.1) is a pre-release: never "latest".
 case "$version" in
 *-*)
   gh release create "$tag" --title "$tag — $name" --notes-file "$body" --prerelease $files

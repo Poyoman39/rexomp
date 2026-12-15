@@ -36,24 +36,15 @@ enum MemoryCommand {
         /// The rev the new content was based on; `none` for a new file.
         #[arg(long)]
         base: String,
-        #[arg(long, hide = true)]
-        no_autostart: bool,
     },
     /// Remove a file; refused (exit 2) when it changed since `--base`.
     Rm {
         path: String,
         #[arg(long)]
         base: String,
-        #[arg(long, hide = true)]
-        no_autostart: bool,
     },
     /// Rename a file.
-    Mv {
-        from: String,
-        to: String,
-        #[arg(long, hide = true)]
-        no_autostart: bool,
-    },
+    Mv { from: String, to: String },
     /// List a file's versions, newest first.
     Log { path: String },
     /// Print the memory directory.
@@ -68,23 +59,15 @@ pub fn run(args: Args) -> ExitCode {
     let result = match args.command {
         MemoryCommand::Ls => ls(&dir),
         MemoryCommand::Get { path, rev } => get(&dir, &path, rev.as_deref()),
-        MemoryCommand::Put {
-            path,
-            base,
-            no_autostart,
-        } => put(&dir, &path, &base, !no_autostart),
-        MemoryCommand::Rm {
-            path,
-            base,
-            no_autostart,
-        } => MemoryClient::rm(&dir, &SystemClock, Shared::client(), &path, &base)
-            .map(|_| queued(&dir, !no_autostart, &format!("removal of {path}"))),
-        MemoryCommand::Mv {
-            from,
-            to,
-            no_autostart,
-        } => MemoryClient::mv(&dir, &SystemClock, Shared::client(), &from, &to)
-            .map(|_| queued(&dir, !no_autostart, &format!("move of {from} to {to}"))),
+        MemoryCommand::Put { path, base } => put(&dir, &path, &base),
+        MemoryCommand::Rm { path, base } => {
+            MemoryClient::rm(&dir, &SystemClock, Shared::client(), &path, &base)
+                .map(|_| queued(&dir, &format!("removal of {path}")))
+        }
+        MemoryCommand::Mv { from, to } => {
+            MemoryClient::mv(&dir, &SystemClock, Shared::client(), &from, &to)
+                .map(|_| queued(&dir, &format!("move of {from} to {to}")))
+        }
         MemoryCommand::Log { path } => log(&dir, &path),
         MemoryCommand::Path => {
             println!("{}", dir.memory().display());
@@ -101,8 +84,8 @@ pub fn run(args: Args) -> ExitCode {
     }
 }
 
-fn queued(dir: &StateDir, autostart: bool, what: &str) -> ExitCode {
-    let core = Shared::nudge_core(dir, autostart);
+fn queued(dir: &StateDir, what: &str) -> ExitCode {
+    let core = Shared::nudge_core(dir);
     eprintln!("queued {what} ({core})");
     ExitCode::SUCCESS
 }
@@ -125,7 +108,7 @@ fn get(dir: &StateDir, path: &str, rev: Option<&str>) -> Result<ExitCode, Memory
     Ok(ExitCode::SUCCESS)
 }
 
-fn put(dir: &StateDir, path: &str, base: &str, autostart: bool) -> Result<ExitCode, MemoryError> {
+fn put(dir: &StateDir, path: &str, base: &str) -> Result<ExitCode, MemoryError> {
     let mut stdin = std::io::stdin();
     if stdin.is_terminal() {
         return Err(MemoryError::Invalid(
@@ -154,7 +137,7 @@ fn put(dir: &StateDir, path: &str, base: &str, autostart: bool) -> Result<ExitCo
             for warning in warnings {
                 eprintln!("rexomp: warning: {path}: {warning}");
             }
-            let core = Shared::nudge_core(dir, autostart);
+            let core = Shared::nudge_core(dir);
             eprintln!("queued ({core})");
         }
         PutOutcome::Conflict { markers, current } => {

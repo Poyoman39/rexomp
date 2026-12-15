@@ -30,4 +30,5 @@ toml_edit.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
+rexomp-exec = { path = "../rexomp-exec", features = ["test-no-fsync"] }
 tempfile.workspace = true

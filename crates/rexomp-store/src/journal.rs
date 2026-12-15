@@ -9,7 +9,7 @@ use rexomp_domain::ids::OpId;
 use rexomp_domain::ops::Intent;
 use serde::{Deserialize, Serialize};
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result};
 
 /// One line of the journal: `{seq, changed, id, at, client, op}`.

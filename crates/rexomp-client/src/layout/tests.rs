@@ -175,7 +175,7 @@ fn a_closed_block_is_pruned_and_the_column_equalized() {
     assert!((rect(&scratch, &c.block).h - 0.5).abs() < 1e-9);
     let state = Overlay::read(&scratch.dir, &Kit).unwrap().state;
     assert!(state.panes.iter().all(|p| p.pane_id != b.pane_id));
-    assert!(LayoutLock::acquire(&scratch.dir, SESSION).held());
+    assert!(LayoutLock::acquire(&scratch.dir, SESSION).0.is_some());
 }
 
 #[test]

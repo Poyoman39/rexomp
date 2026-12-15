@@ -54,7 +54,6 @@ pub mod topic {
     pub const STATE: &str = "state";
     pub const INBOX: &str = "inbox";
     pub const MEMORY: &str = "memory";
-    pub const AGENTS: &str = "agents";
     pub const PLUGINS: &str = "plugins";
 }
 
@@ -183,11 +182,6 @@ pub struct CoreStatus {
     pub version: String,
     pub pid: u32,
     pub pending: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub oldest_pending_age_ms: Option<u64>,
-    pub rejected: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_error: Option<String>,
     pub masters: usize,
     pub subscribers: usize,
 }

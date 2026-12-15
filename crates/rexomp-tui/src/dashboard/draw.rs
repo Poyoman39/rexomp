@@ -380,7 +380,7 @@ impl Dashboard {
                 None
             };
             match letter {
-                // eclips: ` d1 ` before a deploy todo, nothing before other lines.
+                // ` d1 ` before a deploy todo, nothing before other lines.
                 Some(_) if built.key_width == 0 => {
                     if let Some(key) = &key {
                         line.push(format!(" {key} "), Theme::get("cyan"));
@@ -559,7 +559,7 @@ impl Dashboard {
         })
     }
 
-    /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯` (eclips).
+    /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯`.
     fn frame(built: &Built, rect: Rect, buf: &mut Buffer) -> Vec<Hit> {
         let border = built.border.unwrap_or_else(Theme::border);
         let (x, w) = (rect.x, usize::from(rect.width));

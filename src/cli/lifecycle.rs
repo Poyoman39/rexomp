@@ -425,7 +425,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
     };
     if queues {
         // The intents are already durable; the core only applies them sooner.
-        let _ = Shared::nudge_core(&session.dir, true);
+        let _ = Shared::nudge_core(&session.dir);
     }
     code
 }
@@ -459,11 +459,9 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
         .collect();
     let branches: Vec<&str> = tabs
         .iter()
-        .filter(|(w, branch)| {
-            prs.get(*branch)
-                .map_or(w.status != RexompTabStatus::Wrapped, |pr| {
-                    pr.state == PrState::Open
-                })
+        .filter(|(w, branch)| match prs.get(*branch) {
+            Some(Some(pr)) => pr.state == PrState::Open,
+            _ => w.status != RexompTabStatus::Wrapped,
         })
         .map(|(_, branch)| *branch)
         .collect::<BTreeSet<_>>()
@@ -479,11 +477,16 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
                 .collect()
         })
         .unwrap_or_default();
-    prs.retain(|branch, _| !matches!(found.get(branch.as_str()), Some(None)));
+    let kept: BTreeSet<&str> = state
+        .rexomp_tabs
+        .iter()
+        .map(|w| w.current_branch(&worktrees))
+        .collect();
+    prs.retain(|branch, _| kept.contains(branch.as_str()));
     prs.extend(
         found
             .iter()
-            .filter_map(|(branch, pr)| pr.as_ref().map(|pr| ((*branch).to_owned(), pr.clone()))),
+            .map(|(branch, pr)| ((*branch).to_owned(), pr.clone())),
     );
     PrCache::write(ctx.dir, &prs)?;
     tabs.iter()

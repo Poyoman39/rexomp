@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+use rexomp_exec::atomic::Atomic;
 use rexomp_exec::{Cmd, Runner};
 use serde_json::{Map, Value, json};
 
@@ -146,15 +147,14 @@ impl RolesCache {
         let Some(dir) = self.file.parent() else {
             return;
         };
-        let tmp = self
-            .file
-            .with_extension(format!("{}.tmp", std::process::id()));
-        let written = std::fs::create_dir_all(dir)
-            .and_then(|()| std::fs::write(&tmp, Value::Object(entries).to_string()))
-            .and_then(|()| std::fs::rename(&tmp, &self.file));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        let _ = std::fs::create_dir_all(dir).and_then(|()| {
+            Atomic::write_mode(
+                dir,
+                &self.file,
+                Value::Object(entries).to_string().as_bytes(),
+                0o644,
+            )
+        });
     }
 }
 

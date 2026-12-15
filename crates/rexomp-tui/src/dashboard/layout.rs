@@ -138,7 +138,7 @@ impl Dashboard {
         }
     }
 
-    /// The width that shows every row of the node's panels whole (eclips' `need`).
+    /// The width that shows every row of the node's panels whole.
     fn need(&self, node: &Node, now: u64) -> u16 {
         let mut ids = Vec::new();
         Definitions::panel_ids(node, &mut ids);

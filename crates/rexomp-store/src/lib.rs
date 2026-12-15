@@ -3,11 +3,9 @@
 //! Clients only append intents and read the overlay; the core is the only committer.
 
 pub mod apply;
-pub mod atomic;
 pub mod clock;
 pub mod error;
 pub mod files;
-pub mod import;
 pub mod inbox;
 pub mod intents;
 pub mod journal;

@@ -53,10 +53,9 @@ pub struct Timeouts {
     pub git_worktree: Duration,
     pub fetch_interactive: Duration,
     pub fetch_background: Duration,
-    pub review_status: Duration,
+    pub git_status: Duration,
     pub gh: Duration,
     pub omp_config: Duration,
-    pub omp_usage: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,10 +99,6 @@ impl Config {
 
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
-    }
-
-    pub fn zed(&self) -> &Zed {
-        &self.zed
     }
 
     pub fn user(&self) -> User {
@@ -180,10 +175,9 @@ impl Config {
             git_worktree: millis("git_worktree_ms"),
             fetch_interactive: millis("fetch_interactive_ms"),
             fetch_background: millis("fetch_background_ms"),
-            review_status: millis("review_status_ms"),
+            git_status: millis("git_status_ms"),
             gh: millis("gh_ms"),
             omp_config: millis("omp_config_ms"),
-            omp_usage: millis("omp_usage_ms"),
         }
     }
 

@@ -13,7 +13,7 @@ rexomp updates itself when it was installed with the official installer. It neve
 
 ## Commands
 
-- `rexomp update`: update now (the 0.x name `rexomp upgrade` works too).
+- `rexomp update`: update now.
 - `rexomp restart`: update now, then, once the working agents have finished, restart the core, the masters with their dashboards and the active rexompTabs, each resuming its conversation. `rexomp restart --now` does not wait, or ends the wait of a restart already waiting. Its log is in `~/.local/state/rexomp/<project id>/logs/restart.log`.
 - `rexomp whats-new`: what changed in this version; `--pane` opens it full screen beside the master.
 
@@ -41,7 +41,6 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releas
 rexomp 0.16 installs 1.0 like any other update. Afterwards:
 
 - the first 1.0 launch opens on defaults and, as for a fresh install, shows one line offering onboarding (`rexomp onboard`: settings, dashboard templates and theme);
-- 0.x commands keep working where 1.0 has an equivalent (`doctor`, `setup`, `view`, `update` run the same command, `repair` runs `rexomp`); the others print one line saying what replaces them;
 - 0.x's files (`~/.local/state/rexomp/last-version`, `seen/`, `preview/`) and its tables in `config.toml` are left untouched and ignored.
 
 ## For maintainers

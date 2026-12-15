@@ -3,6 +3,7 @@
 //!
 //! Only IDs and the recorded kind are read (P3): labels travel to Rex but never decide anything.
 
+#[cfg(any(test, feature = "test-support"))]
 pub mod sim;
 
 #[cfg(test)]

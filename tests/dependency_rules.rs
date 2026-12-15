@@ -33,9 +33,9 @@ const RULES: &[(&str, &[&str])] = &[
     (GIT, &[DOMAIN, EXEC]),
     (GH, &[DOMAIN, EXEC]),
     (OMP, &[EXEC]),
-    (STORE, &[DOMAIN]),
+    (STORE, &[DOMAIN, EXEC]),
     (MEMORY, &[DOMAIN]),
-    (CONFIG, &[DOMAIN]),
+    (CONFIG, &[DOMAIN, EXEC]),
     (PLUGIN, &[DOMAIN, PROTO, EXEC]),
     (
         CORE,

@@ -8,7 +8,7 @@ use std::path::Path;
 use rexomp_domain::state::{Doc, State};
 use serde_json::{Map, Value};
 
-use crate::atomic::Atomic;
+use rexomp_exec::atomic::Atomic;
 use crate::error::{At, Result, StoreError};
 use crate::memory::MemoryFiles;
 use crate::migrate::{Migrate, Step};

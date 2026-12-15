@@ -44,8 +44,6 @@ pub enum SpawnRefusal {
     BranchCheckedOut { branch: String, worktree: String },
     #[error("no master here: run spawn inside a Rex pane")]
     NoMaster,
-    #[error("not inside a git repository")]
-    NoProject,
     #[error("parent rexompTab {0} does not exist")]
     ParentUnknown(String),
     #[error("parent rexompTab {0} is not active")]

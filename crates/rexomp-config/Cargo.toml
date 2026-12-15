@@ -11,6 +11,7 @@ license.workspace = true
 [dependencies]
 json5.workspace = true
 rexomp-domain = { path = "../rexomp-domain" }
+rexomp-exec = { path = "../rexomp-exec" }
 semver.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -18,6 +19,7 @@ toml.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+rexomp-exec = { path = "../rexomp-exec", features = ["test-no-fsync"] }
 tempfile.workspace = true
 
 [lints]
