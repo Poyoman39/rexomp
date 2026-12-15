@@ -20,6 +20,7 @@ pub struct GitDeadlines {
     pub worktree: Duration,
     pub fetch_interactive: Duration,
     pub fetch_background: Duration,
+    pub review_status: Duration,
 }
 
 impl Default for GitDeadlines {
@@ -30,6 +31,7 @@ impl Default for GitDeadlines {
             worktree: Duration::from_secs(60),
             fetch_interactive: Duration::from_secs(3),
             fetch_background: Duration::from_secs(30),
+            review_status: Duration::from_secs(30),
         }
     }
 }
@@ -59,6 +61,21 @@ impl GitCli {
         S: AsRef<std::ffi::OsStr>,
     {
         Self::cmd(repo, self.deadlines.local).args(args)
+    }
+
+    pub fn review_status(&self, worktree: &Path) -> PortResult<Status> {
+        self.status_within(worktree, self.deadlines.review_status)
+    }
+
+    fn status_within(&self, worktree: &Path, deadline: Duration) -> PortResult<Status> {
+        let cmd = Self::cmd(worktree, deadline).args([
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+        ]);
+        Ok(Parse::status(&self.ok(&cmd)?))
     }
 
     pub fn merge_base(&self, repo: &Path, rev: &str, other: &str) -> PortResult<String> {
@@ -225,17 +242,7 @@ impl Git for GitCli {
     }
 
     fn status(&self, worktree: &Path) -> PortResult<Status> {
-        let cmd = self.local(
-            worktree,
-            [
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "-z",
-                "--untracked-files=all",
-            ],
-        );
-        Ok(Parse::status(&self.ok(&cmd)?))
+        self.status_within(worktree, self.deadlines.local)
     }
 
     fn unpushed(&self, repo: &Path, rev: &str, base: Option<&str>) -> PortResult<Vec<String>> {

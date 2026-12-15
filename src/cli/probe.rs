@@ -46,6 +46,7 @@ impl Probe {
             worktree: timeouts.git_worktree,
             fetch_interactive: timeouts.fetch_interactive,
             fetch_background: timeouts.fetch_background,
+            review_status: timeouts.review_status,
         });
         let Some(root) = Self::root() else {
             return Shared::fail("not inside a git repository");

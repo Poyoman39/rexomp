@@ -52,6 +52,7 @@ fn rexomp09(dir: &StateDir, dry_run: bool) -> ExitCode {
         worktree: timeouts.git_worktree,
         fetch_interactive: timeouts.fetch_interactive,
         fetch_background: timeouts.fetch_background,
+        review_status: timeouts.review_status,
     });
     let client = Shared::client();
     let report = match Rexomp09Import::run(dir, &root, &git, &Kit, &SystemClock, &client, dry_run) {
