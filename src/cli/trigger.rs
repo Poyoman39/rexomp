@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use rexomp_config::triggers::TriggerFiles;
+use rexomp_config::triggers::{Layer, TriggerFiles};
 use rexomp_core::scheduler::TriggerSetup;
 use rexomp_memory::Kit;
 use rexomp_store::clock::{Millis, SystemClock};
@@ -42,13 +42,28 @@ enum Command {
             help = "This project only (triggers/projects/<project>/<id>.toml)"
         )]
         project: bool,
+        #[arg(
+            long,
+            help = "This project until its next master starts (triggers/projects/<project>/temp/<id>.toml)"
+        )]
+        temp: bool,
     },
     #[command(about = "Remove a trigger file; the previous version is kept")]
     Rm {
         id: String,
         #[arg(long, help = "This project's file")]
         project: bool,
+        #[arg(long, help = "This project's temporary file")]
+        temp: bool,
     },
+}
+
+fn to_layer(project: bool, temp: bool) -> Layer {
+    match (project, temp) {
+        (_, true) => Layer::Temp,
+        (true, false) => Layer::Project,
+        (false, false) => Layer::User,
+    }
 }
 
 #[derive(Serialize)]
@@ -58,6 +73,7 @@ pub struct Listed {
     pub action: &'static str,
     pub every: String,
     pub file: String,
+    pub temp: bool,
     pub last_run_ms: Option<u64>,
     pub next_run_ms: Option<u64>,
     pub last_error: Option<String>,
@@ -90,7 +106,7 @@ impl TriggerCli {
         })
     }
 
-    fn files(session: &Session) -> TriggerFiles {
+    pub(crate) fn files(session: &Session) -> TriggerFiles {
         TriggerFiles::new(&session.config_home.join("rexomp"), &session.project)
     }
 
@@ -109,6 +125,7 @@ impl TriggerCli {
                         action: defined.trigger.action.name(),
                         every: Shared::age(every),
                         file: defined.file.display().to_string(),
+                        temp: defined.layer == Layer::Temp,
                         fired: record.fired_in(session),
                         last_run_ms: record.last_run_ms,
                         next_run_ms: record.last_run_ms.map(|last| last.saturating_add(every)),
@@ -140,9 +157,10 @@ impl TriggerCli {
             let seen = listed
                 .seen
                 .map_or_else(|| "not seeded".to_owned(), |seen| format!("{seen} seen"));
+            let temp = if listed.temp { " (temp)" } else { "" };
             [
                 Some(format!(
-                    "{}: {} → {}, every {} · {run} · {seen}",
+                    "{}{temp}: {} → {}, every {} · {run} · {seen}",
                     listed.id, listed.source, listed.action, listed.every
                 )),
                 listed
@@ -195,7 +213,7 @@ pub fn run(args: Args) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Command::Set { id, project } => {
+        Command::Set { id, project, temp } => {
             let text = match std::io::read_to_string(std::io::stdin()) {
                 Ok(text) => text,
                 Err(error) => return Shared::fail(error),
@@ -203,7 +221,7 @@ pub fn run(args: Args) -> ExitCode {
             if text.trim().is_empty() {
                 return Shared::fail("no trigger on stdin");
             }
-            match TriggerCli::files(&session).set(&id, &text, project) {
+            match TriggerCli::files(&session).set(&id, &text, to_layer(project, temp)) {
                 Ok(file) => {
                     println!("wrote {}; the core picks it up", file.display());
                     ExitCode::SUCCESS
@@ -211,16 +229,19 @@ pub fn run(args: Args) -> ExitCode {
                 Err(error) => Shared::fail(format!("trigger {id}: {error}")),
             }
         }
-        Command::Rm { id, project } => match TriggerCli::files(&session).remove(&id, project) {
-            Ok(Some(file)) => {
-                println!("removed {}", file.display());
-                ExitCode::SUCCESS
+        Command::Rm { id, project, temp } => {
+            let layer = to_layer(project, temp);
+            match TriggerCli::files(&session).remove(&id, layer) {
+                Ok(Some(file)) => {
+                    println!("removed {}", file.display());
+                    ExitCode::SUCCESS
+                }
+                Ok(None) => Shared::fail(format!(
+                    "no trigger {id} at {}",
+                    TriggerCli::files(&session).file(&id, layer).display()
+                )),
+                Err(error) => Shared::fail(error),
             }
-            Ok(None) => Shared::fail(format!(
-                "no trigger {id} at {}",
-                TriggerCli::files(&session).file(&id, project).display()
-            )),
-            Err(error) => Shared::fail(error),
-        },
+        }
     }
 }

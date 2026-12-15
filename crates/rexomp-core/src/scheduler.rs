@@ -14,10 +14,11 @@ use rexomp_domain::ops::ClientInfo;
 use rexomp_domain::ports::WorktreeEntry;
 use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 use rexomp_domain::trigger::{self, Action, Event, Source, SpawnTemplates, Trigger};
+use rexomp_exec::{Cmd, Runner, System};
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
-use rexomp_store::triggers::{FIRED_EVENTS, FiredEvent, TriggerRecord};
+use rexomp_store::triggers::{FIRED_EVENTS, FiredEvent, TriggerRecord, hash_output};
 use serde_json::Value;
 
 use crate::plugins::Hosting;
@@ -149,9 +150,14 @@ impl Poller {
         let record = TriggerRecord::read(&self.dir, &trigger.id);
         let now = SystemClock.millis();
         let base = record.fired_in(session);
-        let next = match self.fetch(trigger.source) {
+        let next = match self.fetch(trigger) {
             Ok(events) => {
-                let (fresh, seen) = trigger::sift(record.seen.as_deref(), events);
+                let (fresh, seen) = match trigger.source {
+                    Source::Command => trigger::sift_latest(record.seen.as_deref(), events),
+                    Source::GithubPrReview | Source::GithubPrStatus | Source::NotionAssigned => {
+                        trigger::sift(record.seen.as_deref(), events)
+                    }
+                };
                 let fired = self.fire(trigger, &fresh, now);
                 let failures: BTreeMap<&String, &String> = fired
                     .iter()
@@ -204,8 +210,8 @@ impl Poller {
         }
     }
 
-    fn fetch(&self, source: Source) -> Result<Vec<Event>, String> {
-        match source {
+    fn fetch(&self, trigger: &Trigger) -> Result<Vec<Event>, String> {
+        match trigger.source {
             Source::GithubPrReview => self
                 .setup
                 .session
@@ -220,6 +226,10 @@ impl Poller {
                 .map_err(|error| error.to_string())
                 .and_then(|events| self.add_tabs(events)),
             Source::NotionAssigned => self.fetch_notion(),
+            Source::Command => self.fetch_command(
+                trigger.command.as_deref().unwrap_or_default(),
+                trigger.every,
+            ),
         }
     }
 
@@ -263,6 +273,24 @@ impl Poller {
         })
     }
 
+    fn fetch_command(&self, command: &str, deadline: Duration) -> Result<Vec<Event>, String> {
+        System
+            .run(
+                &Cmd::new("sh", deadline)
+                    .args(["-c", command])
+                    .cwd(&self.setup.session.root),
+            )
+            .map(|output| {
+                vec![trigger::build_command_event(
+                    command,
+                    output.code,
+                    &output.stdout,
+                    &hash_output(&output.stdout),
+                )]
+            })
+            .map_err(|error| error.to_string())
+    }
+
     fn fetch_notion(&self) -> Result<Vec<Event>, String> {
         let sources: Vec<String> = self
             .plugins
@@ -299,7 +327,7 @@ impl Poller {
                 .map(|event| {
                     let fired = match trigger.source {
                         Source::GithubPrReview => self.review_event(trigger, spawn, event),
-                        Source::GithubPrStatus | Source::NotionAssigned => {
+                        Source::GithubPrStatus | Source::NotionAssigned | Source::Command => {
                             self.spawn_event(trigger, spawn, event)
                         }
                     };

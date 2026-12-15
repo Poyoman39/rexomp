@@ -190,6 +190,7 @@ fn the_triggers_source_lists_each_trigger_then_each_file_that_does_not_load() {
             action: "spawn",
             every: "2m".to_owned(),
             file: "triggers/pr-reviews.toml".to_owned(),
+            temp: false,
             last_run_ms: Some(42),
             next_run_ms: Some(120_042),
             last_error: Some("gh: timed out".to_owned()),

@@ -11,13 +11,23 @@ use toml_edit::DocumentMut;
 use crate::history::Versioned;
 use crate::migrate::stamped;
 
-const KEYS: [&str; 7] = ["v", "source", "every", "action", "brief", "title", "type"];
+const KEYS: [&str; 8] = [
+    "v", "source", "command", "every", "action", "brief", "title", "type",
+];
 const SPAWN_KEYS: [&str; 3] = ["brief", "title", "type"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Defined {
     pub trigger: Trigger,
     pub file: PathBuf,
+    pub layer: Layer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    User,
+    Project,
+    Temp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,13 +52,16 @@ pub struct Loaded {
 pub struct TriggerFiles {
     user: PathBuf,
     project: PathBuf,
+    temp: PathBuf,
 }
 
 impl TriggerFiles {
     pub fn new(config_dir: &Path, project: &str) -> TriggerFiles {
         let user = config_dir.join("triggers");
+        let project = user.join("projects").join(project);
         TriggerFiles {
-            project: user.join("projects").join(project),
+            temp: project.join("temp"),
+            project,
             user,
         }
     }
@@ -57,26 +70,46 @@ impl TriggerFiles {
         &self.user
     }
 
-    pub fn file(&self, id: &str, project: bool) -> PathBuf {
-        let dir = if project { &self.project } else { &self.user };
-        dir.join(format!("{id}.toml"))
+    fn dir(&self, layer: Layer) -> &Path {
+        match layer {
+            Layer::User => &self.user,
+            Layer::Project => &self.project,
+            Layer::Temp => &self.temp,
+        }
+    }
+
+    pub fn file(&self, id: &str, layer: Layer) -> PathBuf {
+        self.dir(layer).join(format!("{id}.toml"))
+    }
+
+    pub fn clear_temp(&self) -> std::io::Result<Vec<String>> {
+        let ids: Vec<String> = toml_files(&self.temp)
+            .filter_map(|file| Some(file.file_stem()?.to_str()?.to_owned()))
+            .collect();
+        match std::fs::remove_dir_all(&self.temp) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(ids),
+            cleared => cleared.map(|()| ids),
+        }
     }
 
     pub fn load(&self) -> Loaded {
-        let files: BTreeMap<String, PathBuf> = [&self.user, &self.project]
+        let files: BTreeMap<String, (PathBuf, Layer)> = [Layer::User, Layer::Project, Layer::Temp]
             .into_iter()
-            .flat_map(|dir| toml_files(dir))
-            .filter_map(|file| Some((file.file_stem()?.to_str()?.to_owned(), file)))
+            .flat_map(|layer| toml_files(self.dir(layer)).map(move |file| (file, layer)))
+            .filter_map(|(file, layer)| {
+                Some((file.file_stem()?.to_str()?.to_owned(), (file, layer)))
+            })
             .collect();
         let (triggers, errors): (Vec<_>, Vec<_>) = files
             .into_iter()
-            .map(|(id, file)| {
+            .map(|(id, (file, layer))| {
                 std::fs::read_to_string(&file)
                     .map_err(|error| error.to_string())
                     .and_then(|text| parse(&id, &text))
                     .map(|trigger| Defined {
                         trigger,
                         file: file.clone(),
+                        layer,
                     })
                     .map_err(|message| TriggerError { id, file, message })
             })
@@ -87,22 +120,22 @@ impl TriggerFiles {
         }
     }
 
-    pub fn set(&self, id: &str, text: &str, project: bool) -> Result<PathBuf, String> {
+    pub fn set(&self, id: &str, text: &str, layer: Layer) -> Result<PathBuf, String> {
         let doc = text
             .parse::<DocumentMut>()
             .map_err(|error| format!("invalid TOML: {}", error.message().trim()))?;
         let text = stamped(doc).to_string();
         parse(id, &text)?;
-        let file = self.file(id, project);
+        let file = self.file(id, layer);
         Versioned::new(&file)
             .write(&text, false)
             .map_err(|error| format!("{}: {error}", file.display()))?;
         Ok(file)
     }
 
-    pub fn remove(&self, id: &str, project: bool) -> Result<Option<PathBuf>, String> {
+    pub fn remove(&self, id: &str, layer: Layer) -> Result<Option<PathBuf>, String> {
         check_id(id)?;
-        let file = self.file(id, project);
+        let file = self.file(id, layer);
         Versioned::new(&file)
             .remove()
             .map(|removed| removed.then_some(file.clone()))
@@ -144,6 +177,20 @@ pub fn parse(id: &str, text: &str) -> Result<Trigger, String> {
             Source::parse(&name)
                 .ok_or_else(|| format!("unknown source {name:?} (one of {})", names()))
         })?;
+    let command = match (source, text_of(&table, "command")?) {
+        (Source::Command, command) => Some(
+            command
+                .filter(|command| !command.trim().is_empty())
+                .ok_or_else(|| format!("{} needs a `command`", source.name()))?,
+        ),
+        (_, Some(_)) => {
+            return Err(format!(
+                "`command` is only for source = \"{}\"",
+                Source::Command.name()
+            ));
+        }
+        (_, None) => None,
+    };
     let every = text_of(&table, "every")?
         .map(|every| {
             rexomp_domain::duration::parse(&every)
@@ -164,6 +211,7 @@ pub fn parse(id: &str, text: &str) -> Result<Trigger, String> {
     Ok(Trigger {
         id: id.to_owned(),
         source,
+        command,
         every,
         action,
     })
@@ -233,7 +281,7 @@ mod tests {
 
     use rexomp_domain::trigger::{Action, Source, SpawnTemplates};
 
-    use super::{TriggerFiles, parse};
+    use super::{Layer, TriggerFiles, parse};
     use crate::version::current;
 
     const SPAWN: &str = r#"
@@ -314,6 +362,25 @@ type = "Fix"
                 .action,
             Action::Notify
         );
+        assert!(error("x", "source = \"builtin:command\"").contains("needs a `command`"));
+        assert!(
+            error("x", "source = \"builtin:command\"\ncommand = \" \"")
+                .contains("needs a `command`")
+        );
+        assert!(
+            error(
+                "x",
+                "source = \"builtin:notion.assigned\"\ncommand = \"ls\""
+            )
+            .contains("only for source = \"builtin:command\"")
+        );
+        assert_eq!(
+            parse("x", "source = \"builtin:command\"\ncommand = \"ls\"")
+                .unwrap()
+                .command
+                .as_deref(),
+            Some("ls")
+        );
     }
 
     #[test]
@@ -321,19 +388,27 @@ type = "Fix"
         let config = tempfile::tempdir().unwrap();
         let files = TriggerFiles::new(config.path(), "app");
         files
-            .set("reviews", "source = \"builtin:github.pr_review\"", false)
+            .set(
+                "reviews",
+                "source = \"builtin:github.pr_review\"",
+                Layer::User,
+            )
             .unwrap();
         files
-            .set("tickets", "source = \"builtin:notion.assigned\"", false)
+            .set(
+                "tickets",
+                "source = \"builtin:notion.assigned\"",
+                Layer::User,
+            )
             .unwrap();
         files
             .set(
                 "reviews",
                 "source = \"builtin:github.pr_review\"\nevery = \"10m\"",
-                true,
+                Layer::Project,
             )
             .unwrap();
-        std::fs::write(files.file("broken", false), "source = 1").unwrap();
+        std::fs::write(files.file("broken", Layer::User), "source = 1").unwrap();
         let loaded = files.load();
         let ids: Vec<(&str, Duration)> = loaded
             .triggers
@@ -347,18 +422,53 @@ type = "Fix"
                 ("tickets", Duration::from_secs(120))
             ]
         );
-        assert_eq!(loaded.triggers[0].file, files.file("reviews", true));
+        assert_eq!(
+            loaded.triggers[0].file,
+            files.file("reviews", Layer::Project)
+        );
         assert_eq!(loaded.errors.len(), 1);
         assert_eq!(loaded.errors[0].id, "broken");
-        let written = std::fs::read_to_string(files.file("tickets", false)).unwrap();
+        let written = std::fs::read_to_string(files.file("tickets", Layer::User)).unwrap();
         assert!(written.starts_with(&format!("v = \"{}\"", current())));
-        assert!(files.set("bad", "source = \"nope\"", false).is_err());
-        assert!(!files.file("bad", false).exists());
+        assert!(files.set("bad", "source = \"nope\"", Layer::User).is_err());
+        assert!(!files.file("bad", Layer::User).exists());
         assert_eq!(
-            files.remove("tickets", false).unwrap(),
-            Some(files.file("tickets", false))
+            files.remove("tickets", Layer::User).unwrap(),
+            Some(files.file("tickets", Layer::User))
         );
-        assert_eq!(files.remove("tickets", false).unwrap(), None);
+        assert_eq!(files.remove("tickets", Layer::User).unwrap(), None);
+    }
+
+    #[test]
+    fn a_temporary_trigger_replaces_the_same_id_until_the_temp_layer_is_cleared() {
+        let config = tempfile::tempdir().unwrap();
+        let files = TriggerFiles::new(config.path(), "app");
+        files
+            .set(
+                "reviews",
+                "source = \"builtin:github.pr_review\"",
+                Layer::Project,
+            )
+            .unwrap();
+        files
+            .set(
+                "reviews",
+                "source = \"builtin:command\"\ncommand = \"git status\"",
+                Layer::Temp,
+            )
+            .unwrap();
+        let layers = |files: &TriggerFiles| {
+            files
+                .load()
+                .triggers
+                .into_iter()
+                .map(|defined| (defined.trigger.source, defined.layer))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(layers(&files), [(Source::Command, Layer::Temp)]);
+        assert_eq!(files.clear_temp().unwrap(), ["reviews"]);
+        assert!(files.clear_temp().unwrap().is_empty());
+        assert_eq!(layers(&files), [(Source::GithubPrReview, Layer::Project)]);
     }
 
     #[test]
@@ -367,7 +477,7 @@ type = "Fix"
         let files = TriggerFiles::new(config.path(), "app");
         let outside = config.path().join("config.toml");
         std::fs::write(&outside, "v = 1").unwrap();
-        let error = files.remove("../config", false).unwrap_err();
+        let error = files.remove("../config", Layer::User).unwrap_err();
         assert!(error.contains("trigger id"));
         assert!(outside.exists());
     }

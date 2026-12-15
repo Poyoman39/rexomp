@@ -229,7 +229,7 @@ fn the_actions_bar_asks_edits_the_dashboard_and_opens_the_settings_step() {
 }
 
 #[test]
-fn the_triggers_preview_shows_rows_and_load_errors_and_explains_the_feature_when_empty() {
+fn the_triggers_preview_shows_rows_and_load_errors_and_offers_create_trigger_when_empty() {
     let text = plain(
         &get_template("triggers")
             .unwrap()
@@ -270,7 +270,12 @@ fn the_triggers_preview_shows_rows_and_load_errors_and_explains_the_feature_when
         serde_json::from_str(r#"{ "items": [] }"#).unwrap(),
     );
     let screen = render_screen(&mut dash);
-    assert!(screen.contains("rexomp trigger set <id>"), "{screen}");
+    assert!(screen.contains("Create trigger"), "{screen}");
+    assert!(matches!(
+        dash.key("c"),
+        Some(Request::Run { argv, .. })
+            if argv[..2] == ["rexomp", "setup"] && argv[2].contains("rexomp trigger set <id> --temp")
+    ));
 }
 
 #[test]

@@ -10,6 +10,7 @@ pub enum Source {
     GithubPrReview,
     GithubPrStatus,
     NotionAssigned,
+    Command,
 }
 
 struct SourceInfo {
@@ -34,11 +35,17 @@ const NOTION_ASSIGNED: SourceInfo = SourceInfo {
     fields: &["id", "title", "url", "source"],
 };
 
+const COMMAND: SourceInfo = SourceInfo {
+    name: "builtin:command",
+    fields: &["command", "exit", "output", "title"],
+};
+
 impl Source {
-    pub const ALL: [Source; 3] = [
+    pub const ALL: [Source; 4] = [
         Source::GithubPrReview,
         Source::GithubPrStatus,
         Source::NotionAssigned,
+        Source::Command,
     ];
 
     fn info(self) -> &'static SourceInfo {
@@ -46,6 +53,7 @@ impl Source {
             Source::GithubPrReview => &GITHUB_PR_REVIEW,
             Source::GithubPrStatus => &GITHUB_PR_STATUS,
             Source::NotionAssigned => &NOTION_ASSIGNED,
+            Source::Command => &COMMAND,
         }
     }
 
@@ -88,6 +96,7 @@ impl Action {
 pub struct Trigger {
     pub id: String,
     pub source: Source,
+    pub command: Option<String>,
     pub every: Duration,
     pub action: Action,
 }
@@ -147,6 +156,41 @@ pub fn sift(seen: Option<&[String]>, events: Vec<Event>) -> (Vec<Event>, Vec<Str
             .collect()
     });
     (fresh, kept)
+}
+
+pub fn sift_latest(seen: Option<&[String]>, events: Vec<Event>) -> (Vec<Event>, Vec<String>) {
+    let kept: Vec<String> = events.iter().map(|event| event.id.clone()).collect();
+    let fresh = seen.map_or_else(Vec::new, |seen| {
+        events
+            .into_iter()
+            .filter(|event| !seen.contains(&event.id))
+            .collect()
+    });
+    (fresh, kept)
+}
+
+pub fn build_command_event(command: &str, exit: i32, stdout: &str, stdout_hash: &str) -> Event {
+    let output = stdout.trim();
+    let title = output
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map_or_else(|| format!("exit {exit}"), str::to_owned);
+    let fields = [
+        ("command", command.to_owned()),
+        ("exit", exit.to_string()),
+        ("output", output.to_owned()),
+        ("title", title.clone()),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect();
+    Event {
+        id: format!("{exit}:{stdout_hash}"),
+        url: String::new(),
+        summary: title,
+        fields,
+    }
 }
 
 pub fn message(trigger: &Trigger, event: &Event) -> String {
@@ -298,6 +342,7 @@ mod tests {
         Trigger {
             id: "pr-comments".to_owned(),
             source,
+            command: None,
             every: DEFAULT_EVERY,
             action: Action::Notify,
         }
@@ -400,6 +445,41 @@ mod tests {
         assert_eq!(
             missing_worktree(&build_trigger(Source::GithubPrReview), &pr),
             "trigger pr-comments: no worktree for branch fix-login (PR #12); a read-only trigger agent opened on the main checkout"
+        );
+    }
+
+    #[test]
+    fn a_command_fires_on_each_change_even_back_to_an_earlier_output() {
+        let outputs =
+            ["a", "b", "a", "a"].map(|stdout| build_command_event("x", 0, stdout, stdout));
+        let (fired, _) =
+            outputs
+                .into_iter()
+                .fold((Vec::new(), None::<Vec<String>>), |(fired, seen), event| {
+                    let (fresh, kept) = sift_latest(seen.as_deref(), vec![event]);
+                    (
+                        fired.into_iter().chain(fresh).collect::<Vec<_>>(),
+                        Some(kept),
+                    )
+                });
+        assert_eq!(
+            fired
+                .iter()
+                .map(|event| event.fields["output"].as_str())
+                .collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        let silent = build_command_event("x", 3, "\n  \n", "h");
+        assert_eq!(
+            (
+                silent.fields["title"].as_str(),
+                silent.fields["output"].as_str()
+            ),
+            ("exit 3", "")
+        );
+        assert_ne!(
+            build_command_event("x", 1, "a", "a").id,
+            build_command_event("x", 0, "a", "a").id
         );
     }
 

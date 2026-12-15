@@ -67,11 +67,13 @@ Notion setup, when the user asks. Show this plan first, announce each step, ask 
 A trigger polls a built-in source and posts each new event to the master's inbox (`notify`) or spawns a rexompTab for it in the core (`spawn`); none runs until the user asks for one ("tell me when someone comments on my PRs", "open a rexompTab for each new Notion ticket"). One TOML file per trigger, its id the file name (`[a-z0-9_-]+`): `~/.config/rexomp/triggers/<id>.toml`, or `--project` for `triggers/projects/<project>/<id>.toml`, which replaces a global trigger with the same id. The core reloads them on change.
 - `rexomp trigger list [--json]`: every trigger with its last run, last error and seen count, and the files that do not load.
 - `rexomp trigger set <id> [--project]` with the TOML on stdin: validated (an invalid file is refused, nothing written), stamped with `v`, previous version kept. `rexomp trigger rm <id> [--project]`.
+- `--temp` on `set` and `rm`: a temporary trigger for this project, in `triggers/projects/<project>/temp/<id>.toml`, replacing any trigger with the same id; it lives until the next master start of the project. `list` marks it temporary (`temp: true` in `--json`).
 - Keys: `source` (required), `every` (`30s`, `2m`, `1h`; default `2m`), `action` (`notify`, the default: the master tells the user and proposes what to do; `spawn`: rexomp opens a rexompTab right away, without going through the master), and for `spawn` only `brief` (required), `title` and `type` (`Feat`, `Fix`, `Chore`, `Refactor`, `Docs`, `Test`, `Perf`), templates with `{field}` placeholders from the event.
 - Sources and their fields:
   - `builtin:github.pr_review`: new reviews and review or issue comments by others on the user's open PRs in this repo (`gh`). Fields `number`, `title`, `url`, `pr_url`, `author`, `kind` (`review`|`comment`), `state`, `body`.
   - `builtin:github.pr_status`: one of the user's open PRs in this repo became ready (not a draft, review approved, every check passed) or has a failed check, once per PR, commit and status (`gh`). `notify` only (`spawn` is refused). Fields `number`, `title`, `url`, `branch`, `status` (`ready`|`failed`), `tab`.
   - `builtin:notion.assigned`: new tickets in the Issues plugin's Notion sources (set those up first, see Issues plugin). Fields `id`, `title`, `url`, `source`.
+  - `builtin:command`: runs the key `command` (required, this source only) with `sh -c` in the main checkout; fires when its exit code or stdout changes from the previous poll (a non-zero exit is not an error). Fields `command`, `exit`, `output` (stdout trimmed), `title` (first non-empty output line, else `exit <code>`). `spawn` opens a rexompTab like `notion.assigned`.
 - The first poll only records the events already there, so nothing old is posted.
 ```sh
 rexomp trigger set pr-comments <<'EOF'
@@ -80,6 +82,10 @@ action = "spawn"
 brief = "Address the new {kind} by {author} on PR #{number} ({url}):\n{body}"
 title = "Address review on PR #{number}"
 type = "Fix"
+EOF
+rexomp trigger set ci-red --temp <<'EOF'
+source = "builtin:command"
+command = "gh run list --limit 1 --json conclusion --jq '.[0].conclusion'"
 EOF
 ```
 
