@@ -27,6 +27,7 @@ use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
 use rexomp_store::atomic::Atomic;
 use rexomp_store::clock::Millis;
+use rexomp_store::triggers::TriggerRecord;
 
 use super::shared::Shared;
 use super::update::UpdateCli;
@@ -348,6 +349,15 @@ impl MasterCli {
             .then(|| MasterCommand::resume_file(&state, &block))
             .flatten();
         let master = MasterCommand::register(ctx, &block, resume.clone())?;
+        match super::trigger::TriggerCli::files(session).clear_temp() {
+            Ok(ids) => ids
+                .iter()
+                .filter_map(|id| TriggerRecord::remove(ctx.dir, id).err())
+                .for_each(|error| eprintln!("rexomp: warning: {error}")),
+            Err(error) => {
+                eprintln!("rexomp: warning: temporary triggers not cleared: {error}")
+            }
+        }
         let _ = super::shared::Shared::nudge_core(ctx.dir, true);
         Self::rename(session, ctx, &master, &block);
         Launch::dashboard(ctx, &block);

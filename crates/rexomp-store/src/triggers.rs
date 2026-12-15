@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::atomic::Atomic;
 use crate::error::{At, Result};
@@ -76,6 +77,14 @@ impl TriggerRecord {
             .unwrap_or_default()
     }
 
+    pub fn remove(dir: &StateDir, id: &str) -> Result<()> {
+        let path = Self::file(dir, id);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            removed => removed.at(&path),
+        }
+    }
+
     pub fn write(&self, dir: &StateDir, id: &str) -> Result<()> {
         let path = Self::file(dir, id);
         let parent = dir.triggers();
@@ -84,4 +93,11 @@ impl TriggerRecord {
         let bytes = serde_json::to_vec_pretty(self).at(&path)?;
         Atomic::write(&dir.tmp(), &path, &bytes).at(&path)
     }
+}
+
+pub fn hash_output(output: &str) -> String {
+    Sha256::digest(output.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
