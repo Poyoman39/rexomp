@@ -9,7 +9,10 @@ use cli::legacy::Legacy;
 /// Your AI dev workspace in Rex: a master agent per project, rexompTabs in their own worktrees,
 /// one shared memory and a dashboard you can reshape.
 #[derive(Parser)]
-#[command(name = "rexomp", version)]
+#[command(
+    name = "rexomp",
+    version = concat!(env!("CARGO_PKG_VERSION"), " — ", env!("REXOMP_RELEASE_NAME"))
+)]
 struct Cli {
     /// Without a command: show this project's master, or start one in this Rex pane.
     #[command(subcommand)]

@@ -131,7 +131,7 @@ impl UpdateCli {
             return ExitCode::SUCCESS;
         }
         let running = updates::running();
-        println!("rexomp {running}");
+        println!("rexomp {running} — {}", env!("REXOMP_RELEASE_NAME"));
         Self::report_outcome(&SelfUpdate::run(&mut Axo::new(true), &running), &running)
     }
 

@@ -2,18 +2,20 @@
 set -eu
 
 usage() {
-  echo "usage: scripts/release.sh <version> --name <name> --notes-file <file>" >&2
+  echo "usage: scripts/release.sh <version> --notes-file <file>" >&2
   exit 2
 }
 
-[ $# -eq 5 ] && [ "$2" = "--name" ] && [ "$4" = "--notes-file" ] || usage
+[ $# -eq 3 ] && [ "$2" = "--notes-file" ] || usage
 version=$1
-name=$3
-notes=$5
+notes=$3
 tag="v$version"
 [ -f "$notes" ] || { echo "notes file not found: $notes" >&2; exit 1; }
 
 cd "$(dirname "$0")/.."
+
+name=$(sed -n 's/^REXOMP_RELEASE_NAME = "\(.*\)"$/\1/p' .cargo/config.toml)
+[ -n "$name" ] || { echo "REXOMP_RELEASE_NAME is not set in .cargo/config.toml" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || { echo "the working tree is not clean" >&2; exit 1; }
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || { echo "not on main" >&2; exit 1; }
