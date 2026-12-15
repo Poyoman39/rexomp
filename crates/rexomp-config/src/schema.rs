@@ -37,6 +37,7 @@ const V1_25_0: &str = "1.25.0";
 const V1_26_0: &str = "1.26.0";
 const V1_29_0: &str = "1.29.0";
 const V1_31_0: &str = "1.31.0";
+const V1_46_0: &str = "1.46.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -337,7 +338,7 @@ pub(crate) const ROOT: Fields = &[
             (
                 "review_status_ms",
                 TIMEOUT,
-                RC1,
+                V1_46_0,
                 false,
                 "Deadline of the review's git status, in ms; defaults to 30000.",
             ),
