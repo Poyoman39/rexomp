@@ -264,7 +264,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/triggers.toml"),
         panels: &["triggers"],
         since: "1.6.0",
-        revision: 7,
+        revision: 8,
         changes: &[
             (
                 2,
@@ -286,6 +286,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 7,
                 "The list shows at most 10 rows and scrolls past them, with `… N more`",
+            ),
+            (
+                8,
+                "A `Create trigger` button opens the setup agent to create a temporary trigger, replacing the empty hint",
             ),
         ],
         overview: true,
