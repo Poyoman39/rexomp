@@ -49,7 +49,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **One tab and one worktree per rexompTab.** Each rexompTab gets its own git worktree and Rex tab, with a `Work` pane showing its task, todo, commits, pull request and review feedbacks, and buttons to `Wrap`, `Rebase`, `Address review` or `Reinit` it.
 
-- **Code review with dinoculus.** `rexomp review` opens a rexompTab, a worktree or a GitHub PR URL in [dinoculus](https://github.com/Poyoman39/dinoculus); your comments go back to the rexompTab's agent or to the PR's threads.
+- **Code review with dinoculus.** `rexomp review` opens a rexompTab, a worktree or a GitHub PR URL in [dinoculus](https://github.com/Poyoman39/dinoculus); on a rexompTab with a PR, you pick at submit where your comments go: its agent, a GitHub review on the PR, or both; a PR URL review goes to the PR's threads.
 
 - **Create a tab from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Create tab` asks the master for a rexompTab.
 

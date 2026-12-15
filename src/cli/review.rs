@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 
 use clap::ValueEnum;
 use rexomp_client::editor::Editor;
@@ -181,23 +181,80 @@ pub(super) fn open(
         ));
         return Ok(ExitCode::SUCCESS);
     };
-    let bin = Shared::quote(&ctx.env.bin.to_string_lossy());
-    let argument = Shared::quote(&target.argument());
-    let diff = selected.map_or_else(String::new, |selected| {
-        format!(" --diff {}", selected.flag())
-    });
-    let load = format!("{bin} _review-load {argument}{diff}");
-    let submit = format!("{bin} _review-submit {argument}");
+    let (program, args) = match &target {
+        Target::Worktree(_) => (
+            ctx.env.bin.clone(),
+            ["_review-run".to_owned(), target.argument()]
+                .into_iter()
+                .chain(
+                    selected
+                        .into_iter()
+                        .flat_map(|selected| ["--diff".to_owned(), selected.flag().to_owned()]),
+                )
+                .collect::<Vec<_>>(),
+        ),
+        Target::Pr(_) => (
+            dinoculus,
+            vec![
+                "--load".to_owned(),
+                build_load_command(ctx, &target, selected),
+                "--submit".to_owned(),
+                build_submit_command(ctx, &target),
+            ],
+        ),
+    };
     ctx.dir.create()?;
     Detached::spawn(
-        &dinoculus,
-        ["--load", load.as_str(), "--submit", submit.as_str()],
+        &program,
+        &args,
         &[],
         &cwd,
         &ctx.dir.logs().join("dinoculus.log"),
     )
     .map_err(|e| Failure::new(1, format!("dinoculus did not start: {e}")))?;
     console.out(&format!("opened dinoculus on {}", target.argument()));
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(super) fn run(
+    ctx: &Ctx<'_>,
+    target: &str,
+    selected: Option<SelectedDiff>,
+    console: &mut dyn Console,
+) -> Result<ExitCode, Failure> {
+    let state = ctx.state()?;
+    let target = Target::parse(target, &state.rexomp_tabs);
+    let Target::Worktree(worktree) = &target else {
+        return Err(Failure::new(1, "_review-run reviews a worktree"));
+    };
+    let dinoculus = find_dinoculus()
+        .ok_or_else(|| Failure::new(1, format!("dinoculus is not installed ({INSTALL})")))?;
+    let owner = find_owner(&state.rexomp_tabs, worktree);
+    let submit = find_known_pr(owner).map(|_| build_submit_command(ctx, &target));
+    let output = Command::new(&dinoculus)
+        .args([
+            "--load",
+            &build_load_command(ctx, &target, selected),
+            "--stdout",
+        ])
+        .args(
+            submit
+                .iter()
+                .flat_map(|submit| ["--submit", submit.as_str()]),
+        )
+        .current_dir(worktree)
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| Failure::new(1, format!("dinoculus did not start: {e}")))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    if text.trim().is_empty() {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let submission: Submission = serde_json::from_str(&text)
+        .map_err(|e| Failure::new(1, format!("bad review submission: {e}")))?;
+    let status = send_feedback(ctx, owner, worktree, &submission)?;
+    console.out(&status.unwrap_or_else(|| "no feedback to send".to_owned()));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -268,6 +325,25 @@ pub(super) fn submit(
     console
         .out(&status.unwrap_or_else(|| format!("replied on {} threads", submission.replies.len())));
     Ok(ExitCode::SUCCESS)
+}
+
+fn build_load_command(ctx: &Ctx<'_>, target: &Target, selected: Option<SelectedDiff>) -> String {
+    let diff = selected.map_or_else(String::new, |selected| {
+        format!(" --diff {}", selected.flag())
+    });
+    format!(
+        "{} _review-load {}{diff}",
+        Shared::quote(&ctx.env.bin.to_string_lossy()),
+        Shared::quote(&target.argument())
+    )
+}
+
+fn build_submit_command(ctx: &Ctx<'_>, target: &Target) -> String {
+    format!(
+        "{} _review-submit {}",
+        Shared::quote(&ctx.env.bin.to_string_lossy()),
+        Shared::quote(&target.argument())
+    )
 }
 
 pub(super) fn find_dinoculus() -> Option<PathBuf> {
@@ -378,6 +454,7 @@ fn load_single(
             "empty_hint": format!("Click a line to comment. Feedback goes to {name}."),
             "submit_label": "Send feedback",
             "events": [],
+            "outputs": pr.as_ref().map(|_| build_outputs()),
         },
         "refs": { "head": review.branch, "base": if local { "HEAD" } else { review.base.as_str() } },
         "link": pr.as_ref().map(build_link),
@@ -472,14 +549,19 @@ fn build_named_load(load: NamedLoad<'_>) -> Value {
         "mode": {
             "label": format!("🦖 Agent · {name}"),
             "accent": "violet",
-            "empty_hint": format!("Click a line to comment. Local feedback goes to {name}, PR feedback becomes a GitHub review on #{number}."),
+            "empty_hint": format!("Click a line to comment. On submit, pick where feedback goes: {name}, a GitHub review on #{number}, or both."),
             "submit_label": "Send feedback",
             "events": ["COMMENT", "REQUEST_CHANGES"],
+            "outputs": build_outputs(),
         },
         "link": build_link(load.pr),
         "diffs": diffs,
         "selected": selected,
     })
+}
+
+fn build_outputs() -> Value {
+    json!({ "stdout": "omp", "submit": "GitHub" })
 }
 
 fn find_branch(status: &Status) -> String {
@@ -749,7 +831,7 @@ fn submit_worktree(
     let comments = &submission.comments;
     let is_on = |name: &str| comments.iter().any(|c| c.diff.as_deref() == Some(name));
     if !is_on(PR_DIFF) && !is_on(BOTH_DIFF) {
-        return send_comments(ctx, owner, worktree, comments);
+        return Ok(None);
     }
     let status = ctx.git.status(worktree)?;
     let branch = find_branch(&status);
@@ -764,21 +846,13 @@ fn submit_worktree(
     } else {
         (Vec::new(), Vec::new())
     };
-    let (agent, github) = split_comments(comments, &both, &local);
-    send_before_review(
-        || send_comments(ctx, owner, worktree, &agent),
-        || submit_review(gh, worktree, &pr, submission.event.as_deref(), &github),
+    submit_review(
+        gh,
+        worktree,
+        &pr,
+        submission.event.as_deref(),
+        &to_github_comments(comments, &both, &local),
     )
-}
-
-fn send_before_review(
-    send: impl FnOnce() -> Result<Option<String>, Failure>,
-    review: impl FnOnce() -> Result<Option<String>, Failure>,
-) -> Result<Option<String>, Failure> {
-    let sent = send()?;
-    let reviewed = review()?;
-    let statuses: Vec<String> = [reviewed, sent].into_iter().flatten().collect();
-    Ok((!statuses.is_empty()).then(|| statuses.join(" · ")))
 }
 
 fn find_pr(
@@ -797,21 +871,15 @@ fn find_pr(
     }
 }
 
-fn split_comments(
+fn to_github_comments(
     comments: &[DraftComment],
     both: &[DiffFile],
     local: &[DiffFile],
-) -> (Vec<DraftComment>, Vec<DraftComment>) {
-    comments.iter().fold(
-        (Vec::new(), Vec::new()),
-        |(mut agent, mut github), comment| {
-            match to_github_comment(comment, both, local) {
-                Some(routed) => github.push(routed),
-                None => agent.push(comment.clone()),
-            }
-            (agent, github)
-        },
-    )
+) -> Vec<DraftComment> {
+    comments
+        .iter()
+        .filter_map(|comment| to_github_comment(comment, both, local))
+        .collect()
 }
 
 fn to_github_comment(
@@ -838,13 +906,13 @@ fn to_github_comment(
     }
 }
 
-fn send_comments(
+fn send_feedback(
     ctx: &Ctx<'_>,
     owner: Option<&RexompTab>,
     worktree: &Path,
-    comments: &[DraftComment],
+    submission: &Submission,
 ) -> Result<Option<String>, Failure> {
-    if comments.is_empty() {
+    if submission.comments.is_empty() && submission.replies.is_empty() {
         return Ok(None);
     }
     let owner = owner
@@ -856,7 +924,7 @@ fn send_comments(
         "dinoculus",
         Some(&owner.slug),
         block,
-        &build_message(comments),
+        &build_message(submission),
     )
     .map_err(|error| Failure::new(1, error))?;
     Ok(Some(
@@ -897,11 +965,24 @@ fn to_draft_threads(comments: &[DraftComment]) -> Vec<DraftThread> {
         .collect()
 }
 
-fn build_message(comments: &[DraftComment]) -> String {
-    let entries: Vec<String> = comments.iter().map(format_entry).collect();
+fn build_message(submission: &Submission) -> String {
+    let entries: Vec<String> = submission
+        .comments
+        .iter()
+        .map(format_entry)
+        .chain(submission.replies.iter().map(format_reply))
+        .collect();
     format!(
         "Apply these review comments from dinoculus: {}",
         entries.join(" · ")
+    )
+}
+
+fn format_reply(reply: &Reply) -> String {
+    format!(
+        "reply on thread {}: {}",
+        reply.thread,
+        Shared::collapse_whitespace(&reply.body)
     )
 }
 
@@ -924,12 +1005,10 @@ fn canonical(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use rexomp_client::lifecycle::Failure;
     use rexomp_domain::state::RexompTab;
     use rexomp_gh::{GhCli, PrRef};
     use rexomp_git::{GitCli, GitDeadlines};
@@ -939,7 +1018,7 @@ mod tests {
     use super::{
         NamedLoad, SelectedDiff, Submission, Target, WorktreeDiff, WorktreeReview, build_images,
         build_message, build_named_load, find_from, find_pr_head, is_image, parse_diff,
-        send_before_review, split_comments, to_draft_threads,
+        to_draft_threads, to_github_comments,
     };
 
     fn rexomp_tab(slug: &str, worktree: &str) -> RexompTab {
@@ -990,12 +1069,13 @@ mod tests {
     }
 
     #[test]
-    fn agent_comments_become_one_line_with_removed_lines_marked() {
+    fn agent_feedback_becomes_one_line_with_removed_lines_marked_and_replies_last() {
         assert_eq!(
-            build_message(&submission().comments),
+            build_message(&submission()),
             "Apply these review comments from dinoculus: \
              src/a.rs:12 `let total = sum(values);` Rename this variable · \
-             src/b.rs:40 (removed) `fn legacy() {}` Keep it"
+             src/b.rs:40 (removed) `fn legacy() {}` Keep it · \
+             reply on thread PRRT_1: Fixed"
         );
     }
 
@@ -1073,7 +1153,7 @@ mod tests {
 ";
 
     #[test]
-    fn comments_are_routed_by_diff_with_both_lines_mapped_back_for_github() {
+    fn github_gets_pr_and_mapped_both_comments_and_skips_the_rest() {
         let submission: Submission = serde_json::from_value(json!({
             "event": "COMMENT",
             "comments": [
@@ -1086,14 +1166,12 @@ mod tests {
             ],
         }))
         .unwrap();
-        let (agent, github) =
-            split_comments(&submission.comments, &parse_diff(BOTH), &parse_diff(LOCAL));
-        let agent: Vec<(&str, u64)> = agent.iter().map(|c| (c.body.as_str(), c.line)).collect();
+        let github =
+            to_github_comments(&submission.comments, &parse_diff(BOTH), &parse_diff(LOCAL));
         let github: Vec<(&str, u64, &str)> = github
             .iter()
             .map(|c| (c.body.as_str(), c.line, c.side.as_str()))
             .collect();
-        assert_eq!(agent, [("local", 3), ("both mixed", 2), ("single", 9)]);
         assert_eq!(
             github,
             [
@@ -1143,6 +1221,10 @@ mod tests {
         assert_eq!(
             load["mode"]["events"],
             json!(["COMMENT", "REQUEST_CHANGES"])
+        );
+        assert_eq!(
+            load["mode"]["outputs"],
+            json!({ "stdout": "omp", "submit": "GitHub" })
         );
         assert_eq!(load["link"]["url"], "https://github.com/o/r/pull/7");
         let diffs = load["diffs"].as_array().unwrap();
@@ -1258,20 +1340,6 @@ mod tests {
             run_git(&worktree, &["show", &format!("{head}:a.txt")]),
             "two"
         );
-    }
-
-    #[test]
-    fn a_failed_agent_send_posts_no_github_review() {
-        let reviewed = Cell::new(false);
-        let result = send_before_review(
-            || Err(Failure::new(1, "no rexompTab owns /w")),
-            || {
-                reviewed.set(true);
-                Ok(Some("review submitted on #7".to_owned()))
-            },
-        );
-        assert!(result.is_err());
-        assert!(!reviewed.get());
     }
 
     #[test]
