@@ -6,6 +6,7 @@ use rexomp_store::inbox::InboxTarget;
 use super::super::fakes::MASTER;
 use super::super::message::MessageCommand;
 use super::*;
+use rexomp_domain::naming::ROLE_MASTER;
 
 fn spawn_child(
     scratch: &Scratch,
@@ -186,11 +187,46 @@ fn report_reaches_the_parent_and_tell_the_child_only_between_them() {
         "{}",
         stranger.message
     );
+    let outsider = MessageCommand::tell(&scratch.shell(), "c", "hi", lines).unwrap_err();
+    assert!(
+        outsider.message.contains("the master"),
+        "{}",
+        outsider.message
+    );
     assert!(MessageCommand::tell(&pane("c"), "p", "hi", lines).is_err());
     assert!(MessageCommand::tell(&pane("p"), "ghost", "hi", lines).is_err());
     assert_eq!(inbox(&scratch, InboxTarget::Tab("p".to_owned())).len(), 1);
     assert_eq!(inbox(&scratch, InboxTarget::Tab("c".to_owned())).len(), 1);
     assert_eq!(pings(&scratch), 0);
+}
+
+#[test]
+fn the_master_tells_any_active_rexomp_tab_but_not_a_wrapped_one() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "p").unwrap();
+    spawn(&scratch, "old").unwrap();
+    let master = scratch.agent(ROLE_MASTER, None);
+    let lines = &mut Lines::default();
+
+    MessageCommand::tell(&master, "p", "merge it", lines).unwrap();
+    let tells = inbox(&scratch, InboxTarget::Tab("p".to_owned()));
+    assert_eq!(
+        tells
+            .iter()
+            .map(|message| (message.kind, message.from.as_str(), message.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(MessageKind::Tell, "master", "merge it")]
+    );
+
+    put_summary(&scratch.master(), "old", SUMMARY);
+    wrap(&scratch, "old", WrapResult::Success).unwrap();
+    let wrapped = MessageCommand::tell(&master, "old", "hi", lines).unwrap_err();
+    assert!(
+        wrapped.message.contains("already wrapped"),
+        "{}",
+        wrapped.message
+    );
+    assert!(MessageCommand::tell(&master, "ghost", "hi", lines).is_err());
 }
 
 #[test]

@@ -221,6 +221,7 @@ title = [
   { text = "PR #{meta.number}", action = { action = "open_url", target = "{meta.url}" } },
   { text = " · " },
   { text = "{meta.state}", style = { by = "state", map = { open = "green", merged = "magenta", closed = "red" }, default = "dim" } },
+  { text = "{meta.checks_title| · {meta.checks_title}}" },
   { text = " · {meta.feedbacks_total} feedback{meta.feedbacks_plural|s}, {meta.feedbacks_open} open" },
 ]
 widget = "table"

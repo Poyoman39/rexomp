@@ -70,6 +70,7 @@ A trigger polls a built-in source and posts each new event to the master's inbox
 - Keys: `source` (required), `every` (`30s`, `2m`, `1h`; default `2m`), `action` (`notify`, the default: the master tells the user and proposes what to do; `spawn`: rexomp opens a rexompTab right away, without going through the master), and for `spawn` only `brief` (required), `title` and `type` (`Feat`, `Fix`, `Chore`, `Refactor`, `Docs`, `Test`, `Perf`), templates with `{field}` placeholders from the event.
 - Sources and their fields:
   - `builtin:github.pr_review`: new reviews and review or issue comments by others on the user's open PRs in this repo (`gh`). Fields `number`, `title`, `url`, `pr_url`, `author`, `kind` (`review`|`comment`), `state`, `body`.
+  - `builtin:github.pr_status`: one of the user's open PRs in this repo became ready (not a draft, review approved, every check passed) or has a failed check, once per PR, commit and status (`gh`). `notify` only (`spawn` is refused). Fields `number`, `title`, `url`, `branch`, `status` (`ready`|`failed`), `tab`.
   - `builtin:notion.assigned`: new tickets in the Issues plugin's Notion sources (set those up first, see Issues plugin). Fields `id`, `title`, `url`, `source`.
 - The first poll only records the events already there, so nothing old is posted.
 ```sh

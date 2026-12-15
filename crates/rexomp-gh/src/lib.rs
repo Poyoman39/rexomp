@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use rexomp_domain::checks::{CheckState, Checks};
 use rexomp_domain::ports::{Gh, PortError, PortResult, Pr, PrState};
 use rexomp_domain::trigger::Event;
 use rexomp_exec::{Cmd, ExecError, Runner, System};
@@ -119,6 +120,21 @@ impl GhCli {
         ])
     }
 
+    fn pr_status_cmd(&self, repo: &Path) -> Cmd {
+        self.gh(repo).args([
+            "pr",
+            "list",
+            "--author",
+            "@me",
+            "--state",
+            "open",
+            "--limit",
+            "100",
+            "--json",
+            "number,title,url,headRefName,headRefOid,isDraft,reviewDecision,statusCheckRollup",
+        ])
+    }
+
     fn gh(&self, repo: &Path) -> Cmd {
         Cmd::gh(self.deadline).cwd(repo)
     }
@@ -126,6 +142,11 @@ impl GhCli {
     pub fn pr_activity(&self, repo: &Path) -> PortResult<Vec<Event>> {
         let prs: Vec<Value> = self.json(&self.pr_activity_cmd(repo))?;
         Ok(prs.iter().flat_map(to_activity).collect())
+    }
+
+    pub fn pr_status(&self, repo: &Path) -> PortResult<Vec<Event>> {
+        let prs: Vec<Value> = self.json(&self.pr_status_cmd(repo))?;
+        Ok(prs.iter().filter_map(to_status).collect())
     }
 
     fn json<T: DeserializeOwned>(&self, cmd: &Cmd) -> PortResult<T> {
@@ -333,6 +354,55 @@ fn encode_path(path: &str) -> String {
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
+}
+
+pub fn to_checks(pr: &Value) -> Checks {
+    Checks::tally(
+        pr["statusCheckRollup"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|check| {
+                check["conclusion"]
+                    .as_str()
+                    .filter(|conclusion| !conclusion.is_empty())
+                    .or(check["state"].as_str())
+                    .unwrap_or_default()
+            }),
+    )
+}
+
+fn to_status(pr: &Value) -> Option<Event> {
+    let checks = to_checks(pr);
+    let approved = !pr["isDraft"].as_bool().unwrap_or(false) && pr["reviewDecision"] == "APPROVED";
+    let (status, detail) = match checks.state() {
+        CheckState::Failed => Some((
+            "failed",
+            format!("checks failed: {}/{} failed", checks.failed, checks.total),
+        )),
+        CheckState::Passed if approved => {
+            Some(("ready", "ready: checks passed, review approved".to_owned()))
+        }
+        CheckState::Passed | CheckState::Pending => None,
+    }?;
+    let number = pr["number"].as_u64().unwrap_or_default().to_string();
+    let (title, url) = (text(&pr["title"]), text(&pr["url"]));
+    let fields = [
+        ("number", number.clone()),
+        ("title", title.clone()),
+        ("url", url.clone()),
+        ("branch", text(&pr["headRefName"])),
+        ("status", status.to_owned()),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect();
+    Some(Event {
+        id: format!("{url}:{status}:{}", text(&pr["headRefOid"])),
+        summary: format!("PR #{number} \"{title}\" {detail}"),
+        url,
+        fields,
+    })
 }
 
 fn to_activity(pr: &Value) -> Vec<Event> {
@@ -560,5 +630,47 @@ mod tests {
         );
         assert_eq!(events[1].fields["body"], "why?");
         assert_eq!(events[1].fields["branch"], "fix-login");
+    }
+
+    #[test]
+    fn pr_status_fires_on_ready_and_failed_prs_only() {
+        let json = r#"[
+            {"number":1,"title":"Ready","url":"https://x/pull/1","headRefName":"ready","headRefOid":"a1","isDraft":false,"reviewDecision":"APPROVED",
+             "statusCheckRollup":[{"conclusion":"SUCCESS"},{"conclusion":"SKIPPED"},{"state":"SUCCESS"}]},
+            {"number":2,"title":"Broken","url":"https://x/pull/2","headRefName":"broken","headRefOid":"b2","isDraft":true,"reviewDecision":"",
+             "statusCheckRollup":[{"conclusion":"FAILURE"},{"conclusion":""},{"conclusion":"SUCCESS"},{"state":"ERROR"}]},
+            {"number":3,"title":"Pending","url":"https://x/pull/3","headRefName":"p","headRefOid":"c3","isDraft":false,"reviewDecision":"APPROVED",
+             "statusCheckRollup":[{"conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""}]},
+            {"number":4,"title":"Draft","url":"https://x/pull/4","headRefName":"d","headRefOid":"d4","isDraft":true,"reviewDecision":"APPROVED",
+             "statusCheckRollup":[]},
+            {"number":5,"title":"Changes","url":"https://x/pull/5","headRefName":"c","headRefOid":"e5","isDraft":false,"reviewDecision":"CHANGES_REQUESTED",
+             "statusCheckRollup":[{"conclusion":"SUCCESS"}]},
+            {"number":6,"title":"No checks","url":"https://x/pull/6","headRefName":"n","headRefOid":"f6","isDraft":false,"reviewDecision":"APPROVED",
+             "statusCheckRollup":[]}]"#;
+        let prs: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
+        let events: Vec<_> = prs.iter().filter_map(super::to_status).collect();
+        let seen: Vec<(&str, &str)> = events
+            .iter()
+            .map(|event| (event.id.as_str(), event.summary.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "https://x/pull/1:ready:a1",
+                    "PR #1 \"Ready\" ready: checks passed, review approved"
+                ),
+                (
+                    "https://x/pull/2:failed:b2",
+                    "PR #2 \"Broken\" checks failed: 2/4 failed"
+                ),
+                (
+                    "https://x/pull/6:ready:f6",
+                    "PR #6 \"No checks\" ready: checks passed, review approved"
+                ),
+            ]
+        );
+        assert_eq!(events[1].fields["branch"], "broken");
+        assert_eq!(events[1].fields["status"], "failed");
     }
 }

@@ -38,6 +38,28 @@ fn the_review_message_covers_only_open_threads() {
 }
 
 #[test]
+fn the_checks_title_counts_pending_checks_and_a_failure_wins() {
+    let checks = |results: &[&str]| {
+        DashHost::build_checks(rexomp_domain::checks::Checks::tally(
+            results.iter().copied(),
+        ))
+    };
+    assert_eq!(
+        checks(&["SUCCESS", "IN_PROGRESS", "", "SKIPPED"]),
+        (Some("checks …"), Some("checks ⏳ 2/4".to_owned()))
+    );
+    assert_eq!(
+        checks(&["FAILURE", "IN_PROGRESS"]),
+        (Some("checks ✖"), Some("checks ❌".to_owned()))
+    );
+    assert_eq!(
+        checks(&["SUCCESS", "NEUTRAL"]),
+        (Some("checks ✔"), Some("checks ✅".to_owned()))
+    );
+    assert_eq!(checks(&[]), (None, None));
+}
+
+#[test]
 fn a_thread_is_classified_by_resolution_review_state_badge_and_last_author() {
     let thread = |resolved: bool, outdated: bool, state: &str, comments: &[(&str, &str)]| {
         let nodes: Vec<_> = comments

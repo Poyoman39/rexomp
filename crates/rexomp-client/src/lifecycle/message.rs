@@ -3,7 +3,7 @@
 
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
-use rexomp_domain::naming::ROLE_REXOMP_TAB;
+use rexomp_domain::naming::{ROLE_MASTER, ROLE_REXOMP_TAB};
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
@@ -63,24 +63,36 @@ impl MessageCommand {
         }
     }
 
-    /// From a parent: posts `text` to its child `child`'s inbox.
+    /// From a parent: posts `text` to its child `child`'s inbox; from the master, to any active rexompTab's.
     pub fn tell(
         ctx: &Ctx<'_>,
         child: &str,
         text: &str,
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
-        let caller = Self::caller(ctx, "tell")?;
         let target = ctx.rexomp_tab(&ctx.state()?, child)?;
-        if target.parent.as_deref() != Some(caller.slug.as_str()) {
-            return Err(Failure::new(
-                1,
-                format!(
-                    "{child} is not a child of {}: only its parent may tell it",
-                    caller.slug
-                ),
-            ));
-        }
+        let from = match ctx.env.role.as_deref() {
+            Some(ROLE_MASTER) => ROLE_MASTER.to_owned(),
+            Some(ROLE_REXOMP_TAB) => {
+                let caller = Self::caller(ctx, "tell")?;
+                if target.parent.as_deref() != Some(caller.slug.as_str()) {
+                    return Err(Failure::new(
+                        1,
+                        format!(
+                            "{child} is not a child of {}: only its parent or the master may tell it",
+                            caller.slug
+                        ),
+                    ));
+                }
+                format!("parent:{}", caller.slug)
+            }
+            _ => {
+                return Err(Failure::new(
+                    1,
+                    "tell runs in a parent rexompTab (to its child) or the master (to any active rexompTab)",
+                ));
+            }
+        };
         if target.status == RexompTabStatus::Wrapped {
             return Err(Failure::new(1, format!("{child} is already wrapped")));
         }
@@ -89,7 +101,7 @@ impl MessageCommand {
             ctx.now(),
             &InboxTarget::Tab(child.to_owned()),
             MessageKind::Tell,
-            format!("parent:{}", caller.slug),
+            from,
             text,
         )?;
         console.out(&format!("told {child}"));

@@ -29,3 +29,5 @@ With a parent, you are its child:
 - Report milestones to your parent with `{{bin}} report "<text>"`: a PR opened (with its link), a PR merged, being blocked or having a question for it, a change of plan.
 - Messages from your parent arrive as `REXOMP-PING <id> tell from your parent tab {{parent}}: …`: follow them as you follow your brief, and tell {{user_name}} in one line.
 - You cannot spawn children: when the work needs another tab, ask your parent with `{{bin}} report`.
+
+A `REXOMP-PING <id> tell from the master: …` ping is {{user_name}}'s decision relayed by the master: follow it as you follow your brief, and tell {{user_name}} in one line.

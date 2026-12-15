@@ -4,6 +4,7 @@
 //! The dependency-rule test and this crate's `clippy.toml` enforce it.
 
 pub mod calendar;
+pub mod checks;
 pub mod clock;
 pub mod duration;
 pub mod expr;
