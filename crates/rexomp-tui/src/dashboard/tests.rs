@@ -121,7 +121,8 @@ fn work_pane() -> Dashboard {
     );
     dash.set_data(
         "builtin:git.commits",
-        data(json!({"items": [{"line": "acf5e3e fix(auth): keep the session"}, {"line": "5b58c0e test(auth): expired sessions"}],
+        data(json!({"items": [{"hash": "acf5e3e", "subject": "fix(auth): keep the session", "pushed": false},
+            {"hash": "5b58c0e", "subject": "test(auth): expired sessions", "pushed": true}],
             "meta": {"count": 2, "stat": "3 files changed, 40 insertions(+), 2 deletions(-)", "behind": 3, "base": "origin/main"}})),
     );
     dash.set_data("builtin:git.status", data(json!({"items": []})));

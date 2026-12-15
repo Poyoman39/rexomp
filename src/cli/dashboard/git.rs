@@ -102,10 +102,21 @@ impl DashHost {
     pub(super) fn git_commits(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let branch = self.branch(&rexomp_tab.worktree, &rexomp_tab.base)?;
+        let ahead = self
+            .worktree_status(&rexomp_tab.worktree)
+            .ok()
+            .and_then(|out| Self::get_ahead(&out))
+            .map_or(usize::MAX, |ahead| {
+                usize::try_from(ahead).unwrap_or(usize::MAX)
+            });
         let items: Vec<Value> = branch
             .log
             .lines()
-            .map(|line| json!({"line": line}))
+            .enumerate()
+            .map(|(i, line)| {
+                let (hash, subject) = line.split_once(' ').unwrap_or((line, ""));
+                json!({"hash": hash, "subject": subject, "pushed": i >= ahead})
+            })
             .collect();
         let mut data = Self::records(items);
         let count = data.items.len();
@@ -162,16 +173,32 @@ impl DashHost {
             } else if let Some(upstream) = line.strip_prefix("# branch.upstream ") {
                 meta["upstream"] = json!(upstream);
             } else if let Some(ab) = line.strip_prefix("# branch.ab ") {
-                let mut parts = ab.split_whitespace();
-                let num = |p: Option<&str>| {
-                    p.and_then(|p| p.get(1..))
-                        .and_then(|p| p.parse::<u64>().ok())
-                        .unwrap_or(0)
-                };
-                meta["ahead"] = json!(num(parts.next()));
-                meta["behind"] = json!(num(parts.next()));
+                let (ahead, behind) = Self::get_ahead_behind(ab);
+                meta["ahead"] = json!(ahead);
+                meta["behind"] = json!(behind);
             }
         }
         Ok(Self::meta(meta))
+    }
+
+    fn get_ahead_behind(ab: &str) -> (u64, u64) {
+        let mut parts = ab.split_whitespace();
+        let num = |p: Option<&str>| {
+            p.and_then(|p| p.get(1..))
+                .and_then(|p| p.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        (num(parts.next()), num(parts.next()))
+    }
+
+    fn get_ahead(status: &str) -> Option<u64> {
+        let has_upstream = status
+            .lines()
+            .any(|line| line.starts_with("# branch.upstream "));
+        status
+            .lines()
+            .filter(|_| has_upstream)
+            .find_map(|line| line.strip_prefix("# branch.ab "))
+            .map(|ab| Self::get_ahead_behind(ab).0)
     }
 }
