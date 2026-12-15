@@ -34,6 +34,43 @@ Rexomp updates itself in the background at launch. `update.auto = false`, or `RE
 
 `wrap.delivery` tells rexompTabs how work lands: `pr` (default) commits, pushes and opens a pull request, and the tab wraps once it is merged; `trunk` rebases on `origin/main`, merges the branch into `main` with `--no-ff`, pushes, then wraps. `wrap.instructions` adds free text to that rule. Both follow the layers above; set them for one project with `rexomp config set wrap.delivery trunk --project`. A brief that says otherwise wins.
 
+## Agents
+
+omp is the default and the fully supported agent. rexomp also runs Claude Code (a recent version), or any other terminal agent command. When `agent.kind` is unset, rexomp picks the first one installed, omp first.
+
+```toml
+[agent]
+kind = "claude"            # "omp" | "claude" | "command"
+
+[agents.claude.models]     # Claude Code models per role: master, rexomp_tab, ask, setup, dashboard, trigger
+master = "opus"
+rexomp_tab = "sonnet"
+[agents.claude.effort]     # low | medium | high | xhigh | max, per role
+master = "high"
+
+[agents.command]
+argv = ["gemini"]          # the agent command to run
+```
+
+`[models]` stays omp's model roles. Each master and rexompTab remembers the agent it started with, so a respawn or `rexomp resume` keeps it even if the config changed.
+
+With Claude Code, rexomp loads its own plugin for each session and never writes to `~/.claude`. Claude Code's own one-time prompts (trusting the workspace, the bypass-permissions warning the first time an ask, setup, dashboard or trigger agent starts) are yours to answer.
+
+With `command`, rexomp types its messages into the agent when it is idle and you are not typing.
+
+| Feature | omp | Claude Code | Any command |
+|---|---|---|---|
+| Masters, rexompTabs, spawn, wrap, pings, memory | yes | yes | yes |
+| `/rx-*` slash commands | yes | yes | no (the agent is pointed to the command files to follow) |
+| Session resume (respawn, `rexomp resume`) | yes | yes | no (a respawn starts over from the brief) |
+| Write guards (master, ask and trigger agents can't edit the main checkout; memory only through rexomp) | yes | yes | no (the prompt asks, nothing enforces it) |
+| Work pane todo | yes | yes | no |
+| Model and token counts per tab | yes | yes (no cost) | no |
+| Usage meters | yes | no | no |
+| Work pane screenshots | yes | no | no |
+| Subagent panes | yes | no | no |
+| Service panes (named bash commands) | yes | no | no |
+
 ## Ask agent
 
 `ask.enabled = true` enables `/rx-ask` and `rexomp ask`: an ask agent in its own tab, opened only on demand, and the Ask button of the `actions` template. Off by default.
@@ -52,4 +89,4 @@ Plugins live in `~/.config/rexomp/plugins/<name>/`. The built-ins `issues` (the 
 
 ## State
 
-`~/.local/state/rexomp/<project>-<hash>/` (`$XDG_STATE_HOME`) holds the project's state, and its memory in `memory/`; `~/.local/share/rexomp/omp/` the omp package rexomp writes at launch.
+`~/.local/state/rexomp/<project>-<hash>/` (`$XDG_STATE_HOME`) holds the project's state, and its memory in `memory/`; `~/.local/share/rexomp/omp/` and `~/.local/share/rexomp/claude/` the omp and Claude Code packages rexomp writes at launch.
