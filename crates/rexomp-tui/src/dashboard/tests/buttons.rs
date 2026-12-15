@@ -226,8 +226,12 @@ fn the_work_pane_buttons_wrap_left_aligned_and_hit_where_they_are_drawn() {
         lines[5].starts_with(" ▗") && text::width(lines[5]) < 78,
         "{screen}"
     );
-    dash.press(57, 3);
-    assert_eq!(dash.release(57, 3, NOW), None);
+    let x = lines[3]
+        .find("Rebase")
+        .map(|b| lines[3][..b].chars().count())
+        .unwrap_or_else(|| panic!("{screen}")) as u16;
+    dash.press(x, 3);
+    assert_eq!(dash.release(x, 3, NOW), None);
     assert_eq!(
         dash.confirm.as_ref().unwrap().question,
         "Ask the agent to rebase on origin/main (3 commits behind)?"

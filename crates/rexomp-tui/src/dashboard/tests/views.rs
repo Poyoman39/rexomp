@@ -159,15 +159,8 @@ fn the_work_pane_reproduces_rexomp_0x() {
         lines[0], "fix-login → origin/fix-login ↑2 ↓0 · ↓3 · PR #7 open · checks ✔",
         "{screen}"
     );
-    // Buttons: the editor, Open PR, Rebase (3 behind), Wrap, Delete, then pinned task 1.
-    for label in [
-        "Open in Zed e",
-        "Open PR p",
-        "Rebase b",
-        "Wrap w",
-        "Delete d",
-        "dev 1",
-    ] {
+    // Buttons: the editor, Rebase (3 behind), Wrap, Delete, then pinned task 1.
+    for label in ["Open in Zed e", "Rebase b", "Wrap w", "Delete d", "dev 1"] {
         assert!(
             lines[1..=6].iter().any(|l| l.contains(label)),
             "{label}\n{screen}"

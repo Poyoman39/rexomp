@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
-use ratatui::style::Style;
-
 use super::scope::PanelVars;
 use super::{
-    Bound, Built, BuiltButton, Dashboard, Press, Request, Row, SectionWindow, compare,
+    Bound, Built, BuiltButton, Dashboard, Press, Request, Row, SectionWindow, TitlePart, compare,
     contains_ignore_case, filled, to_title_line, unindexed, wrap,
 };
 use crate::button::{self, Compact, Face};
@@ -57,7 +55,10 @@ impl Dashboard {
             Some("never") | None => false,
             Some(expr) => self.holds_expr(expr, &vars),
         };
-        let (title_text, title_parts, title) = self.title_line(panel, source, &vars, width);
+        // A section's buttons and keys are not drawn: only its rows join the outer panel.
+        let chrome = !measure && !nested;
+        let (title_text, title_parts, title) =
+            self.title_line(panel, source, &vars, width, chrome, now);
         let (header, footer) = Self::header_and_footer(panel, source, &vars);
         let row_keys = panel.row_keys.clone().unwrap_or_else(|| "none".to_owned());
         let number = panel.number_rows || row_keys == "digits";
@@ -91,8 +92,6 @@ impl Dashboard {
             _ => Vec::new(),
         };
         let rows = self.filter_rows(panel, rows, now);
-        // A section's buttons and keys are not drawn: only its rows join the outer panel.
-        let chrome = !measure && !nested;
         let keys = panel
             .keys
             .iter()
@@ -231,26 +230,36 @@ impl Dashboard {
         source: &SourceData,
         vars: &PanelVars<'_>,
         width: u16,
-    ) -> (String, Vec<(String, Option<Style>)>, Line) {
-        let rendered: Vec<(String, Option<Style>)> = panel
+        clickable: bool,
+        now: u64,
+    ) -> (String, Vec<TitlePart>, Line) {
+        let rendered: Vec<TitlePart> = panel
             .title
             .parts()
             .into_iter()
-            .map(|(text, rule)| {
+            .zip(panel.title.actions())
+            .map(|((text, rule), action)| (Template::render(text, vars), rule, action))
+            .filter(|(text, _, _)| !text.is_empty())
+            .map(|(text, rule, action)| {
                 (
-                    Template::render(text, vars),
+                    text,
                     rule.map(|r| Self::cell_style(Some(r), &source.meta)),
+                    action
+                        .filter(|_| clickable)
+                        .and_then(|spec| self.bind(spec, None, source, panel.source.as_ref(), now)),
                 )
             })
-            .filter(|(text, _)| !text.is_empty())
             .collect();
         let icon = panel
             .icon
             .as_ref()
             .filter(|_| self.look.icons && !rendered.is_empty())
-            .map(|icon| (format!("{icon} "), None));
-        let title_parts: Vec<(String, Option<Style>)> = icon.into_iter().chain(rendered).collect();
-        let title_text: String = title_parts.iter().map(|(text, _)| text.as_str()).collect();
+            .map(|icon| (format!("{icon} "), None, None));
+        let title_parts: Vec<TitlePart> = icon.into_iter().chain(rendered).collect();
+        let title_text: String = title_parts
+            .iter()
+            .map(|(text, _, _)| text.as_str())
+            .collect();
         let title = {
             let mut line = to_title_line(&title_parts, Theme::title());
             let rule = usize::from(width).saturating_sub(text::width(&title_text) + 1);
