@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
+use rexomp_agent::Start;
+use rexomp_agent::prompt::Role;
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
 use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
@@ -19,7 +21,6 @@ use rexomp_domain::ops::Op;
 use rexomp_domain::ports::PrState;
 use rexomp_domain::state::{RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
-use rexomp_omp::prompt::Role;
 
 use super::master::{Launch, MasterCli};
 use super::shared::Shared;
@@ -530,7 +531,6 @@ fn run_rexomp_tab(
     }
     let state = ctx.state()?;
     let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
-    let mut omp = Launch::omp(session, ctx, Role::RexompTab, slug, model, "")?;
     let bin = ctx
         .env
         .bin
@@ -538,19 +538,35 @@ fn run_rexomp_tab(
         .map_or_else(|| "rexomp".into(), |n| n.to_string_lossy().into_owned());
     let brief_path = TabFiles::brief(&rexomp_tab);
     let get = format!("`{bin} memory get {brief_path}`");
-    let brief = match state.memory.get(&brief_path) {
-        Some(text) => format!("Your brief (re-read it any time with {get}):\n\n{text}"),
-        None => format!(
-            "Read your brief with {get} first, then start. If it finds nothing, ask the user for your brief."
-        ),
-    };
     let resume = rexomp_tab
-        .omp_session_file
+        .session_file
         .as_deref()
         .filter(|file| respawn && Path::new(file).is_file());
+    let (sep, note) = if respawn && resume.is_none() {
+        ("\n\n", RESPAWN_NOTE)
+    } else {
+        ("", "")
+    };
+    let brief = match state.memory.get(&brief_path) {
+        Some(text) => {
+            format!("Your brief (re-read it any time with {get}):\n\n{text}{sep}{note}")
+        }
+        None => format!(
+            "Read your brief with {get} first, then start. If it finds nothing, ask the user for your brief.{sep}{note}"
+        ),
+    };
     let silent = session.config.respawn_note() != "message";
-    let (args, quiet_note) = start_args(&brief, resume, respawn, silent);
-    omp.extend(args);
+    let (start, quiet_note) = start_args(&brief, resume, respawn, silent);
+    let argv = Launch::argv(
+        session,
+        ctx,
+        Launch::configured(session),
+        Role::RexompTab,
+        slug,
+        model,
+        "",
+        start,
+    )?;
     let work_band = session.config.work_band();
     if let (true, Some(block)) = (work_band, ctx.env.rex_block.as_deref()) {
         Launch::band(ctx, block, &["--view", "rexomp_tab", "--slug", slug]);
@@ -570,7 +586,7 @@ fn run_rexomp_tab(
     }
     Err(Launch::exec(
         ctx,
-        omp,
+        argv,
         Path::new(&rexomp_tab.worktree),
         Role::RexompTab,
         &vars,
@@ -580,37 +596,37 @@ fn run_rexomp_tab(
 const RESPAWN_NOTE: &str =
     "rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.";
 
-/// How a rexompTab's omp starts: a spawn sends the brief (that is the task); a respawn resumes its
+/// How a rexompTab's agent starts: a spawn sends the brief (that is the task); a respawn resumes its
 /// session without a first message, the note joining its context silently
 /// (`rexomp_tab.respawn_note = "message"` sends it instead, which starts a turn).
-///
-/// omp's trailing arguments, and the note for the extension to add as silent context.
-fn start_args(
-    brief: &str,
-    resume: Option<&str>,
+fn start_args<'a>(
+    brief: &'a str,
+    resume: Option<&'a str>,
     respawn: bool,
     silent: bool,
-) -> (Vec<String>, Option<String>) {
+) -> (Start<'a>, Option<String>) {
     match (respawn, resume) {
-        (true, Some(file)) if silent => (
-            vec!["--resume".to_owned(), file.to_owned()],
+        (true, Some(session_file)) if silent => (
+            Start::Resume {
+                session_file,
+                message: None,
+            },
             Some(RESPAWN_NOTE.to_owned()),
         ),
-        (true, Some(file)) => (
-            vec![
-                "--resume".to_owned(),
-                file.to_owned(),
-                "--".to_owned(),
-                RESPAWN_NOTE.to_owned(),
-            ],
+        (true, Some(session_file)) => (
+            Start::Resume {
+                session_file,
+                message: Some(RESPAWN_NOTE),
+            },
             None,
         ),
         // No session to resume: the agent starts over from its brief.
-        (true, None) => (
-            vec!["--".to_owned(), format!("{brief}\n\n{RESPAWN_NOTE}")],
+        (true, None) | (false, _) => (
+            Start::New {
+                message: Some(brief),
+            },
             None,
         ),
-        (false, _) => (vec!["--".to_owned(), brief.to_owned()], None),
     }
 }
 
@@ -630,25 +646,45 @@ fn init_run(ctx: &Ctx<'_>, slug: &str) -> Result<ExitCode, Failure> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use rexomp_agent::omp::Omp;
+    use rexomp_agent::prompt::Role;
+    use rexomp_agent::{Agent, Launch, Start};
+
     use super::{RESPAWN_NOTE, start_args};
+
+    fn argv(start: Start<'_>) -> Vec<String> {
+        Omp.argv(&Launch {
+            role: Role::RexompTab,
+            package: Path::new("/pkg"),
+            prompt: Path::new("/prompt.md"),
+            model: None,
+            start,
+        })
+        .split_off(5)
+    }
 
     #[test]
     fn a_respawn_resumes_without_a_first_message_unless_configured() {
-        let (args, note) = start_args("brief", Some("/s.jsonl"), true, true);
-        assert_eq!(args, ["--resume", "/s.jsonl"]);
+        let (start, note) = start_args("brief", Some("/s.jsonl"), true, true);
+        assert_eq!(argv(start), ["--resume", "/s.jsonl"]);
         assert_eq!(note.as_deref(), Some(RESPAWN_NOTE));
-        let (args, note) = start_args("brief", Some("/s.jsonl"), true, false);
-        assert_eq!(args, ["--resume", "/s.jsonl", "--", RESPAWN_NOTE]);
+        let (start, note) = start_args("brief", Some("/s.jsonl"), true, false);
+        assert_eq!(argv(start), ["--resume", "/s.jsonl", "--", RESPAWN_NOTE]);
         assert_eq!(note, None);
     }
 
     #[test]
     fn a_spawn_sends_the_brief_and_a_respawn_without_a_session_starts_over_from_it() {
+        let (start, note) = start_args("brief", None, false, true);
         assert_eq!(
-            start_args("brief", None, false, true),
+            (argv(start), note),
             (vec!["--".to_owned(), "brief".to_owned()], None)
         );
-        let (args, note) = start_args("brief", None, true, true);
+        let restart = format!("brief\n\n{RESPAWN_NOTE}");
+        let (start, note) = start_args(&restart, None, true, true);
+        let args = argv(start);
         assert_eq!(args[0], "--");
         assert!(args[1].starts_with("brief\n\nrexomp: your tab was reopened"));
         assert_eq!(note, None);

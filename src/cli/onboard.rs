@@ -6,13 +6,13 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
+use rexomp_agent::prompt::Role;
 use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_client::setup::Detected;
 use rexomp_config::edit::{ConfigEdit, Scope};
 use rexomp_config::{Choice, SetupProgress, Sources, Value};
-use rexomp_omp::prompt::Role;
 use rexomp_plugin::builtin;
 use rexomp_plugin::manifest::SettingKind;
 use rexomp_tui::button::Look;

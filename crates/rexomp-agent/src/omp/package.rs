@@ -8,54 +8,57 @@ use std::path::{Path, PathBuf};
 const FILES: &[(&str, &str)] = &[
     (
         "package.json",
-        include_str!("../../../omp-extension/package.json"),
+        include_str!("../../../../omp-extension/package.json"),
     ),
     (
         "rexomp.ts",
-        include_str!("../../../omp-extension/rexomp.ts"),
+        include_str!("../../../../omp-extension/rexomp.ts"),
     ),
-    ("lib.ts", include_str!("../../../omp-extension/lib.ts")),
-    ("inbox.ts", include_str!("../../../omp-extension/inbox.ts")),
-    ("ask.yml", include_str!("../../../omp-extension/ask.yml")),
+    ("lib.ts", include_str!("../../../../omp-extension/lib.ts")),
+    (
+        "inbox.ts",
+        include_str!("../../../../omp-extension/inbox.ts"),
+    ),
+    ("ask.yml", include_str!("../../../../omp-extension/ask.yml")),
     (
         "commands/rx-spawn.md",
-        include_str!("../../../omp-extension/commands/rx-spawn.md"),
+        include_str!("../../../../omp-extension/commands/rx-spawn.md"),
     ),
     (
         "commands/rx-wrap.md",
-        include_str!("../../../omp-extension/commands/rx-wrap.md"),
+        include_str!("../../../../omp-extension/commands/rx-wrap.md"),
     ),
     (
         "commands/rx-ask.md",
-        include_str!("../../../omp-extension/commands/rx-ask.md"),
+        include_str!("../../../../omp-extension/commands/rx-ask.md"),
     ),
     (
         "commands/rx-respawn.md",
-        include_str!("../../../omp-extension/commands/rx-respawn.md"),
+        include_str!("../../../../omp-extension/commands/rx-respawn.md"),
     ),
     (
         "commands/rx-reinit.md",
-        include_str!("../../../omp-extension/commands/rx-reinit.md"),
+        include_str!("../../../../omp-extension/commands/rx-reinit.md"),
     ),
     (
         "commands/rx-dashboard.md",
-        include_str!("../../../omp-extension/commands/rx-dashboard.md"),
+        include_str!("../../../../omp-extension/commands/rx-dashboard.md"),
     ),
     (
         "commands/rx-config.md",
-        include_str!("../../../omp-extension/commands/rx-config.md"),
+        include_str!("../../../../omp-extension/commands/rx-config.md"),
     ),
     (
         "skills/rx-cli/SKILL.md",
-        include_str!("../../../omp-extension/skills/rx-cli/SKILL.md"),
+        include_str!("../../../../omp-extension/skills/rx-cli/SKILL.md"),
     ),
     (
         "skills/rx-cli/wrap.md",
-        include_str!("../../../omp-extension/skills/rx-cli/wrap.md"),
+        include_str!("../../../../omp-extension/skills/rx-cli/wrap.md"),
     ),
     (
         "skills/rx-config/SKILL.md",
-        include_str!("../../../omp-extension/skills/rx-config/SKILL.md"),
+        include_str!("../../../../omp-extension/skills/rx-config/SKILL.md"),
     ),
 ];
 

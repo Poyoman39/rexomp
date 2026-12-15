@@ -288,7 +288,7 @@ impl SpawnCommand {
                 })
                 .into_iter()
                 .collect(),
-            omp_session_file: None,
+            session_file: None,
             created_at: ctx.now(),
             wrapped_at: None,
             result: None,

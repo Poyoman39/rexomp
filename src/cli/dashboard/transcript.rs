@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::Path;
 
+use rexomp_agent::omp::Omp;
+use rexomp_agent::{Agent, TranscriptEntry};
 use rexomp_tui::data::SourceData;
 use serde_json::{Value, json};
 
@@ -14,18 +16,13 @@ impl DashHost {
             if !line.contains("model") {
                 return;
             }
-            let Ok(entry) = serde_json::from_str::<Value>(line) else {
-                return;
-            };
-            if entry["message"]["role"] == "assistant"
-                && let Some(model) = entry["message"]["model"].as_str()
-            {
-                seen.0 = Some(model.to_owned());
-            } else if entry["type"] == "model_change"
-                && let Some(model) = entry["model"].as_str()
-            {
-                seen.1 = Some(model.to_owned());
-            }
+            Self::transcript_entries(line)
+                .into_iter()
+                .for_each(|entry| match entry {
+                    TranscriptEntry::Model(model) => seen.0 = Some(model),
+                    TranscriptEntry::ModelChange(model) => seen.1 = Some(model),
+                    _ => {}
+                });
         })?;
         assistant.or(change)
     }
@@ -39,7 +36,7 @@ impl DashHost {
         let report = status.report(&block);
         let transcript = report
             .and_then(|r| r.transcript.clone())
-            .or_else(|| rexomp_tab.omp_session_file.clone());
+            .or_else(|| rexomp_tab.session_file.clone());
         let todo = report
             .and_then(|r| r.todo.clone())
             .filter(|todo| !todo.is_null())
@@ -72,18 +69,21 @@ impl DashHost {
                 if !line.contains("todo") {
                     return;
                 }
-                let Ok(entry) = serde_json::from_str::<Value>(line) else {
-                    return;
-                };
-                let message = &entry["message"];
-                if message["role"] == "toolResult"
-                    && message["toolName"] == "todo"
-                    && !message["details"].is_null()
-                {
-                    *seen = Some(message["details"].clone());
-                }
+                Self::transcript_entries(line)
+                    .into_iter()
+                    .for_each(|entry| {
+                        if let TranscriptEntry::Todo(todo) = entry {
+                            *seen = Some(todo);
+                        }
+                    });
             })
             .flatten()
+    }
+
+    fn transcript_entries(line: &str) -> Vec<TranscriptEntry> {
+        serde_json::from_str::<Value>(line)
+            .map(|entry| Omp.transcript_entries(&entry))
+            .unwrap_or_default()
     }
 
     /// Tokens and dollars of a transcript and its subagents' (`<session>/*.jsonl`), read
@@ -101,16 +101,14 @@ impl DashHost {
                     if !line.contains("usage") {
                         return;
                     }
-                    let Ok(line) = serde_json::from_str::<Value>(line) else {
-                        return;
-                    };
-                    let usage = if line["usage"].is_object() {
-                        &line["usage"]
-                    } else {
-                        &line["message"]["usage"]
-                    };
-                    seen.0 += usage["totalTokens"].as_u64().unwrap_or(0);
-                    seen.1 += usage["cost"]["total"].as_f64().unwrap_or(0.0);
+                    Self::transcript_entries(line)
+                        .into_iter()
+                        .for_each(|entry| {
+                            if let TranscriptEntry::Usage { tokens, cost } = entry {
+                                seen.0 += tokens;
+                                seen.1 += cost;
+                            }
+                        });
                 })
             })
             .fold((0u64, 0f64), |(tokens, cost), seen| {
@@ -166,7 +164,7 @@ impl DashHost {
     /// Image paths in the agent's last report (`write agent://…`).
     pub(super) fn screenshots(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
-        let Some(path) = rexomp_tab.omp_session_file.as_deref() else {
+        let Some(path) = rexomp_tab.session_file.as_deref() else {
             return Ok(SourceData::default());
         };
         fs::metadata(path).map_err(|e| e.to_string())?;
@@ -176,26 +174,13 @@ impl DashHost {
                 if !line.contains("agent://") {
                     return;
                 }
-                let Ok(entry) = serde_json::from_str::<Value>(line) else {
-                    return;
-                };
-                let message = &entry["message"];
-                if message["role"] != "assistant" {
-                    return;
-                }
-                let written = message["content"].as_array().and_then(|content| {
-                    content.iter().rev().find_map(|c| {
-                        let to_agent = c["arguments"]["path"]
-                            .as_str()
-                            .is_some_and(|p| p.starts_with("agent://"));
-                        (c["type"] == "toolCall" && c["name"] == "write" && to_agent)
-                            .then(|| c["arguments"]["content"].as_str().map(str::to_owned))
-                            .flatten()
-                    })
-                });
-                if written.is_some() {
-                    *seen = written;
-                }
+                Self::transcript_entries(line)
+                    .into_iter()
+                    .for_each(|entry| {
+                        if let TranscriptEntry::Report(report) = entry {
+                            *seen = Some(report);
+                        }
+                    });
             })
             .flatten();
         let items = report

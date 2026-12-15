@@ -61,6 +61,7 @@ diffy.workspace = true
 fastrand.workspace = true
 jiff.workspace = true
 notify.workspace = true
+rexomp-agent = { path = "crates/rexomp-agent" }
 rexomp-client = { path = "crates/rexomp-client" }
 rexomp-config = { path = "crates/rexomp-config" }
 rexomp-core = { path = "crates/rexomp-core" }
@@ -69,7 +70,6 @@ rexomp-exec = { path = "crates/rexomp-exec" }
 rexomp-gh = { path = "crates/rexomp-gh" }
 rexomp-git = { path = "crates/rexomp-git" }
 rexomp-memory = { path = "crates/rexomp-memory" }
-rexomp-omp = { path = "crates/rexomp-omp" }
 rexomp-plugin = { path = "crates/rexomp-plugin" }
 rexomp-proto = { path = "crates/rexomp-proto" }
 rexomp-pty = { path = "crates/rexomp-pty" }

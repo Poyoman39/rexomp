@@ -15,7 +15,7 @@ const PTY: &str = "rexomp-pty";
 const REX: &str = "rexomp-rex";
 const GIT: &str = "rexomp-git";
 const GH: &str = "rexomp-gh";
-const OMP: &str = "rexomp-omp";
+const AGENT: &str = "rexomp-agent";
 const PLUGIN: &str = "rexomp-plugin";
 const CORE: &str = "rexomp-core";
 const CLIENT: &str = "rexomp-client";
@@ -32,7 +32,7 @@ const RULES: &[(&str, &[&str])] = &[
     (REX, &[DOMAIN, EXEC]),
     (GIT, &[DOMAIN, EXEC]),
     (GH, &[DOMAIN, EXEC]),
-    (OMP, &[EXEC]),
+    (AGENT, &[EXEC]),
     (STORE, &[DOMAIN, EXEC]),
     (MEMORY, &[DOMAIN]),
     (CONFIG, &[DOMAIN, EXEC]),
@@ -45,13 +45,15 @@ const RULES: &[(&str, &[&str])] = &[
     ),
     (
         CLIENT,
-        &[DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, PTY, OMP, PLUGIN],
+        &[
+            DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, PTY, AGENT, PLUGIN,
+        ],
     ),
     (TUI, &[DOMAIN, CONFIG, EXEC]),
     (
         BIN,
         &[
-            DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, PTY, REX, GIT, GH, OMP, PLUGIN, CORE,
+            DOMAIN, PROTO, STORE, MEMORY, CONFIG, EXEC, PTY, REX, GIT, GH, AGENT, PLUGIN, CORE,
             CLIENT, TUI,
         ],
     ),

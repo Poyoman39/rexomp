@@ -38,6 +38,7 @@ const V1_26_0: &str = "1.26.0";
 const V1_29_0: &str = "1.29.0";
 const V1_31_0: &str = "1.31.0";
 const V1_47_0: &str = "1.47.0";
+const V1_48_0: &str = "1.48.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -81,6 +82,19 @@ pub(crate) const ROOT: Fields = &[
         RC1,
         false,
         "Who you are, for the agents' prompts.",
+    ),
+    (
+        "agent",
+        Kind::Table(&[(
+            "kind",
+            Kind::Enum(&["omp"]),
+            V1_48_0,
+            true,
+            "The coding agent rexomp runs; defaults to omp.",
+        )]),
+        V1_48_0,
+        false,
+        "The coding agent rexomp runs.",
     ),
     (
         "models",

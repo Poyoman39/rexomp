@@ -115,6 +115,10 @@ impl Config {
         }
     }
 
+    pub fn agent(&self) -> Option<String> {
+        self.optional_string(&["agent", "kind"])
+    }
+
     pub fn models(&self) -> Models {
         Models {
             master: self.string(&["models", "master"]),

@@ -20,7 +20,7 @@ impl MasterCommand {
         masters
             .into_iter()
             .filter(|m| m.block == block || !m.pid.is_some_and(Process::alive))
-            .filter_map(|m| m.omp_session_file.clone())
+            .filter_map(|m| m.session_file.clone())
             .find(|file| Path::new(file).is_file())
     }
 
@@ -37,7 +37,7 @@ impl MasterCommand {
             rex_session,
             window,
             pid: Some(std::process::id()),
-            omp_session_file: resume,
+            session_file: resume,
             started_at: now,
             last_active_at: now,
             dashboard_block: None,

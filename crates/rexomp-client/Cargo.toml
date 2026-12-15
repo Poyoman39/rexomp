@@ -14,11 +14,11 @@ workspace = true
 [dependencies]
 fastrand.workspace = true
 libc.workspace = true
+rexomp-agent = { path = "../rexomp-agent" }
 rexomp-config = { path = "../rexomp-config" }
 rexomp-domain = { path = "../rexomp-domain" }
 rexomp-exec = { path = "../rexomp-exec" }
 rexomp-memory = { path = "../rexomp-memory" }
-rexomp-omp = { path = "../rexomp-omp" }
 rexomp-plugin = { path = "../rexomp-plugin" }
 rexomp-pty = { path = "../rexomp-pty" }
 rexomp-proto = { path = "../rexomp-proto" }

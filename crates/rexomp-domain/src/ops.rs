@@ -358,10 +358,7 @@ impl Reducer {
             }
             Op::RexompTabTranscript { slug, file } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
-                Ok(Self::set(
-                    &mut rexomp_tab.omp_session_file,
-                    Some(file.clone()),
-                ))
+                Ok(Self::set(&mut rexomp_tab.session_file, Some(file.clone())))
             }
             Op::RexompTabPr { slug, pr } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;

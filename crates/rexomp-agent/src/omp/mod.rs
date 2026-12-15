@@ -1,0 +1,131 @@
+pub mod package;
+pub mod roles;
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::prompt::Role;
+use crate::{Agent, AgentKind, Launch, ModelSettings, Start, TranscriptEntry};
+use package::LaunchPackage;
+use roles::ModelRoles;
+
+pub struct Omp;
+
+impl Agent for Omp {
+    fn kind(&self) -> AgentKind {
+        AgentKind::Omp
+    }
+
+    fn installed(&self) -> bool {
+        AgentKind::on_path("omp")
+    }
+
+    fn package(&self, data: &Path) -> io::Result<PathBuf> {
+        LaunchPackage::ensure(&data.join("rexomp").join("omp"))
+    }
+
+    fn argv(&self, launch: &Launch<'_>) -> Vec<String> {
+        let config = matches!(
+            launch.role,
+            Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
+        )
+        .then(|| {
+            [
+                "--config".to_owned(),
+                launch.package.join("ask.yml").display().to_string(),
+            ]
+        });
+        let (resume, message) = match launch.start {
+            Start::New { message } => (None, message),
+            Start::Resume {
+                session_file,
+                message,
+            } => (Some(session_file), message),
+        };
+        [
+            "omp".to_owned(),
+            "-e".to_owned(),
+            launch.package.display().to_string(),
+            "--append-system-prompt".to_owned(),
+            launch.prompt.display().to_string(),
+        ]
+        .into_iter()
+        .chain(config.into_iter().flatten())
+        .chain(
+            launch
+                .model
+                .into_iter()
+                .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
+        )
+        .chain(
+            resume
+                .into_iter()
+                .flat_map(|file| ["--resume".to_owned(), file.to_owned()]),
+        )
+        .chain(
+            message
+                .into_iter()
+                .flat_map(|text| ["--".to_owned(), text.to_owned()]),
+        )
+        .collect()
+    }
+
+    fn model(&self, settings: &ModelSettings<'_>) -> Option<String> {
+        ModelRoles::model(
+            settings.runner,
+            settings.deadline,
+            settings.requested.unwrap_or(settings.omp),
+            settings.cache,
+        )
+    }
+
+    fn prompt(&self, role: Role) -> &'static str {
+        role.template()
+    }
+
+    fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry> {
+        let message = &line["message"];
+        let model = if message["role"] == "assistant"
+            && let Some(model) = message["model"].as_str()
+        {
+            Some(TranscriptEntry::Model(model.to_owned()))
+        } else if line["type"] == "model_change"
+            && let Some(model) = line["model"].as_str()
+        {
+            Some(TranscriptEntry::ModelChange(model.to_owned()))
+        } else {
+            None
+        };
+        let todo = (message["role"] == "toolResult"
+            && message["toolName"] == "todo"
+            && !message["details"].is_null())
+        .then(|| TranscriptEntry::Todo(message["details"].clone()));
+        let usage = if line["usage"].is_object() {
+            &line["usage"]
+        } else {
+            &message["usage"]
+        };
+        let usage = usage.is_object().then(|| TranscriptEntry::Usage {
+            tokens: usage["totalTokens"].as_u64().unwrap_or(0),
+            cost: usage["cost"]["total"].as_f64().unwrap_or(0.0),
+        });
+        let report = (message["role"] == "assistant")
+            .then(|| {
+                message["content"].as_array().and_then(|content| {
+                    content.iter().rev().find_map(|c| {
+                        let to_agent = c["arguments"]["path"]
+                            .as_str()
+                            .is_some_and(|p| p.starts_with("agent://"));
+                        (c["type"] == "toolCall" && c["name"] == "write" && to_agent)
+                            .then(|| c["arguments"]["content"].as_str().map(str::to_owned))
+                            .flatten()
+                    })
+                })
+            })
+            .flatten()
+            .map(TranscriptEntry::Report);
+        [model, todo, usage, report].into_iter().flatten().collect()
+    }
+}

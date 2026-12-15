@@ -26,7 +26,7 @@ impl Role {
         }
     }
 
-    fn template(self) -> &'static str {
+    pub fn template(self) -> &'static str {
         match self {
             Role::Master => include_str!("../../../omp-extension/prompts/master.md"),
             Role::RexompTab => include_str!("../../../omp-extension/prompts/rexomp_tab.md"),
@@ -60,10 +60,10 @@ pub struct Prompt;
 
 impl Prompt {
     /// The prompt for `role`, with the user's overrides from `config_dir` when present.
-    pub fn render(role: Role, vars: &PromptVars<'_>, config_dir: &Path) -> String {
+    pub fn render(role: Role, template: &str, vars: &PromptVars<'_>, config_dir: &Path) -> String {
         let dir = config_dir.join("prompts");
         let base = fs::read_to_string(dir.join(format!("{}.md", role.name())))
-            .unwrap_or_else(|_| role.template().to_owned());
+            .unwrap_or_else(|_| template.to_owned());
         let mut text = Self::fill(&base, vars);
         if let Ok(extra) = fs::read_to_string(dir.join(format!("{}.append.md", role.name()))) {
             text.push('\n');
@@ -119,6 +119,8 @@ impl Prompt {
 #[cfg(test)]
 mod tests {
     use super::{Prompt, PromptVars, Role};
+    use crate::Agent;
+    use crate::omp::Omp;
 
     const VARS: PromptVars<'static> = PromptVars {
         user_name: "Jonas",
@@ -136,13 +138,19 @@ mod tests {
     #[test]
     fn renders_the_embedded_prompt_and_honors_overrides() {
         let tmp = tempfile::tempdir().unwrap();
-        let rexomp_tab = Prompt::render(Role::RexompTab, &VARS, tmp.path());
+        let rexomp_tab = Prompt::render(
+            Role::RexompTab,
+            Omp.prompt(Role::RexompTab),
+            &VARS,
+            tmp.path(),
+        );
         assert!(rexomp_tab.contains("slug `fix-x`"));
         assert!(rexomp_tab.contains("Talk to Jonas in French"));
         assert!(rexomp_tab.contains("`rexomp memory get briefs/fix-x.md`"));
         assert!(!rexomp_tab.contains("{{"));
         let child = Prompt::render(
             Role::RexompTab,
+            Omp.prompt(Role::RexompTab),
             &PromptVars {
                 parent: "big-x",
                 ..VARS
@@ -156,6 +164,7 @@ mod tests {
         );
         let trunk = Prompt::render(
             Role::RexompTab,
+            Omp.prompt(Role::RexompTab),
             &PromptVars {
                 delivery: "trunk",
                 instructions: "Run `just ship` first.",
@@ -168,10 +177,13 @@ mod tests {
         let prompts = tmp.path().join("prompts");
         std::fs::create_dir_all(&prompts).unwrap();
         std::fs::write(prompts.join("ask.append.md"), "Always cite {{project}}.").unwrap();
-        assert!(Prompt::render(Role::Ask, &VARS, tmp.path()).ends_with("Always cite demo."));
+        assert!(
+            Prompt::render(Role::Ask, Omp.prompt(Role::Ask), &VARS, tmp.path())
+                .ends_with("Always cite demo.")
+        );
         std::fs::write(prompts.join("master.md"), "Mine, {{user_name}}.").unwrap();
         assert_eq!(
-            Prompt::render(Role::Master, &VARS, tmp.path()),
+            Prompt::render(Role::Master, Omp.prompt(Role::Master), &VARS, tmp.path()),
             "Mine, Jonas."
         );
     }

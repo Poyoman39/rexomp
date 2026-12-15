@@ -102,8 +102,12 @@ pub struct Master {
     pub window: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omp_session_file: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "omp_session_file"
+    )]
+    pub session_file: Option<String>,
     pub started_at: u64,
     pub last_active_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -151,8 +155,12 @@ pub struct RexompTab {
     pub prepared: bool,
     #[serde(default)]
     pub links: Vec<Link>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omp_session_file: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "omp_session_file"
+    )]
+    pub session_file: Option<String>,
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_at: Option<u64>,

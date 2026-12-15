@@ -56,7 +56,7 @@ impl DashHost {
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| {
-                        report.and_then(|r| r.transcript.as_deref()).or(w.omp_session_file.as_deref()).and_then(|path| self.transcript_model(path))
+                        report.and_then(|r| r.transcript.as_deref()).or(w.session_file.as_deref()).and_then(|path| self.transcript_model(path))
                     }),
                     "activity": activity,
                     "rexomp_tab": Self::jump_target(w),
@@ -199,7 +199,7 @@ impl DashHost {
             .map_or_else(|_| (String::new(), 0), |stats| (*stats).clone());
         let usage = report
             .and_then(|r| r.transcript.as_deref())
-            .or(rexomp_tab.omp_session_file.as_deref())
+            .or(rexomp_tab.session_file.as_deref())
             .and_then(|path| self.usage_of(Path::new(path)))
             .map(|(tokens, cost)| Self::usage_text(tokens, cost));
         let task = (row.get("status").and_then(Value::as_str) == Some("working"))
@@ -253,7 +253,7 @@ impl DashHost {
                     "tab": "closed",
                     "result": w.result.clone(),
                     "age": wrapped.saturating_sub(w.created_at) / 1000,
-                    "model": w.model.clone().or_else(|| w.omp_session_file.as_deref().and_then(|path| self.transcript_model(path))),
+                    "model": w.model.clone().or_else(|| w.session_file.as_deref().and_then(|path| self.transcript_model(path))),
                     "wrapped_at": wrapped,
                     "rexomp_tab": Self::jump_target(w),
                 }))

@@ -318,7 +318,7 @@ impl Server {
             rex_session: session.0,
             window: session.1,
             pid: Some(register.pid),
-            omp_session_file: register.omp_session_file,
+            session_file: register.session_file,
             started_at: now,
             last_active_at: now,
             dashboard_block: None,
@@ -468,7 +468,7 @@ mod tests {
         call(Message::request(4, method::SUBSCRIBE, subscribe));
         assert_eq!(hub.masters(), ["m1"]);
         let register =
-            json!({"id": "m1", "block": "block:m", "pid": 7, "omp_session_file": "/t.jsonl"});
+            json!({"id": "m1", "block": "block:m", "pid": 7, "session_file": "/t.jsonl"});
         call(Message::request(5, method::MASTER_REGISTER, register));
         let queued = Intents::list(&dir).unwrap();
         assert_eq!(queued.len(), 1);
