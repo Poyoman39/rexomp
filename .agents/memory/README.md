@@ -2,7 +2,7 @@
 
 Decisions and context gathered while designing the project. One idea per file.
 
-rexomp 1.0's architecture is described in [`docs/architecture.md`](../../docs/architecture.md). A decision 1.0 changed states the 1.0 rule first and keeps the rule rexomp 0.x follows under a `Superseded: rexomp 0.x` heading; a decision about a 0.x-only feature starts with a `Status in rexomp 1.0:` line naming what replaces it.
+rexomp 1.0's architecture is described in [`docs/architecture.md`](../../docs/architecture.md). A decision 1.0 changed states the 1.0 rule first and keeps the rule rexomp 0.x follows under a `Superseded: rexomp 0.x` heading; a decision about a 0.x-only feature starts with a `Status in rexomp 1.0:` line naming what replaces it. Since rexomp dropped 0.x compatibility (2026-12-15), such a note also starts with a `Status: stale (rexomp 0.x only, compatibility removed 2026-12-15).` line and describes nothing that still exists.
 
 ## Goal
 
