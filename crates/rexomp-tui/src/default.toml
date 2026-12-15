@@ -285,10 +285,12 @@ row_action = { action = "open_url", target = "{path}" }
 [panels.work_done]
 title = "Done · {meta.count} commits{meta.stat| · {meta.stat}}"
 icon = "\U000F0718"
-widget = "list"
+widget = "table"
 source = "builtin:git.commits"
-line = " {line}"
-style = "dark-gray"
+columns = [
+  { field = "hash", format = " {}", style = { by = "pushed", map = { true = "green" }, default = "light-green" } },
+  { field = "subject", flex = 1 },
+]
 empty = ""
 height = { max = 10 }
 

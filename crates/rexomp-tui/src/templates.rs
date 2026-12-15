@@ -165,11 +165,17 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "work_done",
         since: "1.0.0-rc.1",
-        revision: 2,
-        changes: &[(
-            2,
-            "The section shows the latest 10 commits and scrolls past them, with `… N more`",
-        )],
+        revision: 3,
+        changes: &[
+            (
+                2,
+                "The section shows the latest 10 commits and scrolls past them, with `… N more`",
+            ),
+            (
+                3,
+                "Commit rows show the short hash in light-green (local) or green (pushed, from the upstream's ahead count) and the subject in the default color, instead of all dark-gray: the section is a `table` with `hash` and `subject` columns, and the source `git.commits` gives `hash`, `subject` and `pushed` instead of `line`",
+            ),
+        ],
     },
     BuiltinPanel {
         id: "work_changes",

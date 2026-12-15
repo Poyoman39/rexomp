@@ -245,7 +245,7 @@ fn the_tasks_section_shows_ten_rows_and_the_selection_scrolls_to_the_others() {
 fn the_done_section_shows_the_latest_ten_commits() {
     let mut dash = work_pane();
     let commits: Vec<Value> = (1..=12)
-        .map(|n| json!({"line": format!("c{n:02} commit {n:02}")}))
+        .map(|n| json!({"hash": format!("c{n:02}"), "subject": format!("commit {n:02}"), "pushed": false}))
         .collect();
     dash.set_data(
         "builtin:git.commits",
