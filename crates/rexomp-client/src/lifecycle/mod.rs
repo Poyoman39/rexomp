@@ -209,10 +209,11 @@ impl TabFiles {
         }
     }
 
-    /// `[Type] Title`, or `↳ [Type] Title` for a child.
-    pub fn label(kind: &str, title: &str, child: bool) -> String {
-        let label = Naming::tab(kind, title);
-        if child { format!("↳ {label}") } else { label }
+    /// `[Type] Title`, or `↳ [Type] Title` for a child, with `status` before `[Type]`.
+    pub fn label(kind: &str, title: &str, child: bool, status: Option<&str>) -> String {
+        let arrow = if child { "↳ " } else { "" };
+        let status = status.map(|s| format!("{s} ")).unwrap_or_default();
+        format!("{arrow}{status}{}", Naming::tab(kind, title))
     }
 
     /// Where its wrap ping goes: its parent's inbox for a child, else the masters'.

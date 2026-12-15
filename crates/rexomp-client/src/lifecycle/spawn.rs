@@ -363,6 +363,7 @@ impl SpawnCommand {
                 &rexomp_tab.kind,
                 &rexomp_tab.title,
                 rexomp_tab.parent.is_some(),
+                None,
             ),
             cwd: PathBuf::from(&rexomp_tab.worktree),
             argv: ctx.pane_argv(&extra, &args),

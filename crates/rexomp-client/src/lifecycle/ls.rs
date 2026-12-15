@@ -157,6 +157,7 @@ impl LsCommand {
                     &rexomp_tab.kind,
                     &rexomp_tab.title,
                     rexomp_tab.parent.is_some(),
+                    None,
                 ),
                 rexomp_tab.current_branch(&worktrees).to_owned(),
                 status.to_owned(),
