@@ -105,6 +105,19 @@ impl GhCli {
             .args(["--json", "number,state,url,title,headRefOid"]))
     }
 
+    fn prs_cmd(&self, repo: &Path) -> Cmd {
+        self.gh(repo).args([
+            "pr",
+            "list",
+            "--state",
+            "all",
+            "--limit",
+            "200",
+            "--json",
+            "number,state,url,title,headRefOid,headRefName",
+        ])
+    }
+
     fn pr_activity_cmd(&self, repo: &Path) -> Cmd {
         self.gh(repo).args([
             "pr",
@@ -339,6 +352,29 @@ impl Gh for GhCli {
         let prs = self.json(&self.pr_list_cmd(repo, branch)?)?;
         Ok(Self::preferred(prs))
     }
+
+    fn prs_by_branch(&self, repo: &Path) -> PortResult<BTreeMap<String, Pr>> {
+        let prs: Vec<HeadPr> = self.json(&self.prs_cmd(repo))?;
+        let grouped = prs.into_iter().fold(
+            BTreeMap::<String, Vec<Pr>>::new(),
+            |mut grouped, HeadPr { branch, pr }| {
+                grouped.entry(branch).or_default().push(pr);
+                grouped
+            },
+        );
+        Ok(grouped
+            .into_iter()
+            .filter_map(|(branch, prs)| Self::preferred(prs).map(|pr| (branch, pr)))
+            .collect())
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct HeadPr {
+    #[serde(rename = "headRefName")]
+    branch: String,
+    #[serde(flatten)]
+    pr: Pr,
 }
 
 fn encode_path(path: &str) -> String {

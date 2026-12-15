@@ -81,6 +81,14 @@ impl Gh for FakeGh {
         assert_ne!(branch, "HEAD");
         self.0.lock().unwrap().clone()
     }
+
+    fn prs_by_branch(&self, _: &Path) -> PortResult<BTreeMap<String, Pr>> {
+        self.0
+            .lock()
+            .unwrap()
+            .clone()
+            .map(|pr| pr.map(|pr| (pr.head.clone(), pr)).into_iter().collect())
+    }
 }
 
 /// One Rex session holding live blocks, each window's layout simulated by [`Sim`]; records
