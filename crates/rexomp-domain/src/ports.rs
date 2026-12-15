@@ -4,6 +4,7 @@
 //! The traits are synchronous: every adapter call already has a deadline (§12.1), and the
 //! one-shot CLI has no runtime to run futures on.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,7 @@ pub trait Gh {
     /// The latest PR whose head is `branch`, any state (§8.2 step 4). Always by branch name,
     /// never `HEAD`, so a wrap from the main checkout asks about the rexompTab's branch.
     fn pr_for_branch(&self, repo: &Path, branch: &str) -> PortResult<Option<Pr>>;
+    fn prs_by_branch(&self, repo: &Path) -> PortResult<BTreeMap<String, Pr>>;
 }
 
 // ---- Rex

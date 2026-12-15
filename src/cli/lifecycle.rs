@@ -457,15 +457,16 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
         .map(|w| (w, w.current_branch(&worktrees)))
         .collect();
     let branches: BTreeSet<&str> = tabs.iter().map(|(_, branch)| *branch).collect();
-    let found: BTreeMap<&str, _> = branches
-        .iter()
-        .filter_map(|branch| {
-            ctx.gh
-                .pr_for_branch(&ctx.root, branch)
-                .ok()
-                .map(|pr| (*branch, pr))
+    let found: BTreeMap<&str, _> = ctx
+        .gh
+        .prs_by_branch(&ctx.root)
+        .map(|mut all| {
+            branches
+                .iter()
+                .map(|branch| (*branch, all.remove(*branch)))
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
     prs.retain(|branch, _| !matches!(found.get(branch.as_str()), Some(None)));
     prs.extend(found.iter().filter_map(|(branch, pr)| {
         pr.as_ref().map(|pr| {
