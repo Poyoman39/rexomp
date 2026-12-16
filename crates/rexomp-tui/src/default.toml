@@ -218,7 +218,7 @@ columns = [
 
 [panels.pr_feedbacks]
 title = [
-  { text = "PR #{meta.number}", action = { action = "open_url", target = "{meta.url}" } },
+  { text = "PR #{meta.number}", kind = "pr", key = "p", action = { action = "open_url", target = "{meta.url}" } },
   { text = " · " },
   { text = "{meta.state}", style = { by = "state", map = { open = "green", merged = "magenta", closed = "red" }, default = "dim" } },
   { text = "{meta.checks_title| · {meta.checks_title}}" },
@@ -229,7 +229,6 @@ frame = "rule"
 source = "builtin:rexomp_tab.pr"
 hide_when = "meta.number == null"
 empty = ""
-keys = { p = { action = "open_url", target = "{meta.url}" } }
 buttons = [
   { id = "wrap", key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)", when = "meta.state == 'merged'" },
 ]

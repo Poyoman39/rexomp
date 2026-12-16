@@ -66,7 +66,7 @@ impl Dashboard {
                     .spans
                     .into_iter()
                     .zip(&sub.title_parts)
-                    .filter(|(_, (_, _, _, kind))| kind.is_none())
+                    .filter(|(_, (_, _, _, chip))| chip.is_none())
                     .map(|(span, _)| span),
             );
             let icons: Vec<BuiltIcon> = sub

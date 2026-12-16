@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
+use ratatui::layout::Rect;
+
 use super::scope::PanelVars;
 use super::{
-    Bound, Built, BuiltButton, Dashboard, Press, Request, Row, SectionWindow, TitlePart, compare,
-    contains_ignore_case, filled, to_title_line, unindexed, wrap,
+    Bound, Built, BuiltButton, Dashboard, Press, Request, Row, SectionWindow, TitleButton,
+    TitlePart, compare, contains_ignore_case, filled, to_title_line, unindexed, wrap,
 };
-use crate::button::{self, Compact, Face};
+use crate::button::{self, Compact, Face, Look};
 use crate::data::{Record, SourceData};
 use crate::def::{ActionSpec, ButtonItems, Node, Panel};
 use crate::format::Template;
@@ -92,13 +94,22 @@ impl Dashboard {
             _ => Vec::new(),
         };
         let rows = self.filter_rows(panel, rows, now);
+        let title_keys = panel.title.keys();
+        let title_actions = panel.title.actions();
         let keys = panel
             .keys
             .iter()
+            .map(|(key, spec)| (key.as_str(), spec))
+            .chain(
+                title_keys
+                    .into_iter()
+                    .zip(title_actions)
+                    .filter_map(|(key, spec)| key.zip(spec)),
+            )
             .filter(|_| chrome)
             .filter_map(|(key, spec)| {
                 self.bind(spec, None, source, panel.source.as_ref(), now)
-                    .map(|bound| (key.clone(), bound))
+                    .map(|bound| (key.to_owned(), bound))
             })
             .collect();
         let mut buttons = self.panel_buttons(panel, source, &vars, now, measure);
@@ -233,29 +244,51 @@ impl Dashboard {
         clickable: bool,
         now: u64,
     ) -> (String, Vec<TitlePart>, Line) {
+        let compact = Look {
+            compact: Compact::Always,
+            ..self.get_look()
+        };
         let rendered: Vec<TitlePart> = panel
             .title
             .parts()
             .into_iter()
             .zip(panel.title.actions())
             .zip(panel.title.kinds())
-            .map(|(((text, rule), action), kind)| {
-                let kind = kind.map(|k| button_kind(Some(Template::render(k, vars))));
-                let text = kind.map_or_else(
-                    || Template::render(text, vars),
-                    |_| " ".repeat(usize::from(button::ICON_WIDTH) + 1),
-                );
-                (text, rule, action, kind)
+            .zip(panel.title.keys())
+            .map(|((((text, rule), action), kind), key)| {
+                let chip = kind.map(|k| TitleButton {
+                    kind: button_kind(Some(Template::render(k, vars))),
+                    label: Template::render(text, vars),
+                    key: key.unwrap_or_default().to_owned(),
+                });
+                let text = match &chip {
+                    None => Template::render(text, vars),
+                    Some(chip) if chip.label.is_empty() => {
+                        " ".repeat(usize::from(button::ICON_WIDTH) + 1)
+                    }
+                    Some(chip) => {
+                        let face = Face {
+                            key: &chip.key,
+                            label: &chip.label,
+                            kind: chip.kind,
+                        };
+                        let width = button::place(Rect::new(0, 0, u16::MAX, 1), compact, &[face])
+                            [0]
+                        .map_or(0, |rect| rect.width);
+                        " ".repeat(usize::from(width) + 1)
+                    }
+                };
+                (text, rule, action, chip)
             })
             .filter(|(text, _, _, _)| !text.is_empty())
-            .map(|(text, rule, action, kind)| {
+            .map(|(text, rule, action, chip)| {
                 (
                     text,
                     rule.map(|r| Self::cell_style(Some(r), &source.meta)),
                     action
                         .filter(|_| clickable)
                         .and_then(|spec| self.bind(spec, None, source, panel.source.as_ref(), now)),
-                    kind,
+                    chip,
                 )
             })
             .collect();
@@ -267,8 +300,7 @@ impl Dashboard {
         let title_parts: Vec<TitlePart> = icon.into_iter().chain(rendered).collect();
         let title_text: String = title_parts
             .iter()
-            .filter(|(_, _, _, kind)| kind.is_none())
-            .map(|(text, _, _, _)| text.as_str())
+            .map(|(text, _, _, chip)| chip.as_ref().map_or(text.as_str(), |c| c.label.as_str()))
             .collect();
         let title = {
             let mut line = to_title_line(&title_parts, Theme::title());

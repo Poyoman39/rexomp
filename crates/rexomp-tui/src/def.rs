@@ -240,6 +240,8 @@ pub struct Segment {
     pub action: Option<ActionSpec>,
     #[serde(default)]
     pub kind: Option<String>,
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 impl Segments {
@@ -265,6 +267,13 @@ impl Segments {
         match self {
             Segments::Text(_) => vec![None],
             Segments::Parts(parts) => parts.iter().map(|p| p.kind.as_deref()).collect(),
+        }
+    }
+
+    pub fn keys(&self) -> Vec<Option<&str>> {
+        match self {
+            Segments::Text(_) => vec![None],
+            Segments::Parts(parts) => parts.iter().map(|p| p.key.as_deref()).collect(),
         }
     }
 }

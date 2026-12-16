@@ -2104,7 +2104,8 @@ root = { col = ["active", "done", "deploy", "usage"] }
 title = "…"                                   # supports {meta.x} and {source:… } templates
 # title may also be a list of styled parts like a view header's left/right; a part's style.by reads the panel source's meta
 # a title part may take an action (`{ text = "PR #{meta.number}", action = { action = "open_url", target = "{meta.url}" } }`), bound to the panel source like keys: underlined, a click on it runs it; a view header or footer part takes none
-# a title part with a button kind (`{ kind = "new", action = { … } }`) is drawn as an icon button of that kind instead of text; a section heading drops it
+# a title part with a button kind is drawn as a button of that kind instead of text: with a text (`{ text = "PR #{meta.number}", kind = "pr", action = { … } }`), a compact button labeled with the text; without (`{ kind = "new", action = { … } }`), an icon button; a section heading drops it
+# a title part may take a `key` (`key = "p"`): shown on its button and bound to its action, like the panel's keys
 widget = "table"                              # table | list | kv | meter | sparkline | text | log | badges
 source = "builtin:rexomp_tabs.active"         # builtin:<id> | plugin:<plugin>/<id> | command:<id>
 filter = "status == 'active'"                 # optional row filter (same expression language)
