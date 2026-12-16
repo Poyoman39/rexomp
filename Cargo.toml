@@ -78,6 +78,7 @@ rexomp-store = { path = "crates/rexomp-store" }
 rexomp-tui = { path = "crates/rexomp-tui" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 signal-hook.workspace = true
 sysinfo.workspace = true
 toml_edit.workspace = true

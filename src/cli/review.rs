@@ -17,6 +17,7 @@ use rexomp_store::paths::StateDir;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::review_attention::add_attention;
 use super::review_hunks::{
     DiffFile, Side, build_origins, find_github_line, parse_diff, remap_threads,
 };
@@ -278,6 +279,7 @@ pub(super) fn load(
         )?,
         Target::Pr(pr) => load_pr(gh, ctx, &pr)?,
     };
+    let review = add_attention(review, ctx.dir);
     console.out(&review.to_string());
     Ok(ExitCode::SUCCESS)
 }
@@ -439,10 +441,18 @@ fn load_single(
     pr: Option<PrRef>,
 ) -> Result<Value, Failure> {
     let from = find_from(git, review, local)?;
+    if local {
+        eprintln!("step: Computing local diff");
+    } else {
+        eprintln!("step: Computing diff against base");
+    }
     let changes = build_worktree_diff(git, ctx.dir, review, &from)?;
     let threads = pr
         .as_ref()
-        .and_then(|pr| gh.review_threads(review.worktree, pr).ok())
+        .and_then(|pr| {
+            eprintln!("step: Fetching PR threads");
+            gh.review_threads(review.worktree, pr).ok()
+        })
         .unwrap_or_default();
     let name = &review.name;
     Ok(json!({
@@ -476,14 +486,18 @@ fn load_named(
     let worktree = review.worktree;
     let pushed = to_pushed(&review.branch);
     let pushed_sha = find_pr_head(ctx.git, worktree, head)?;
+    eprintln!("step: Computing local diff");
     let local = build_worktree_diff(git, ctx.dir, review, &pushed_sha)?;
     let both = if local.diff.is_empty() {
         None
     } else {
+        eprintln!("step: Computing diff against base");
         let merge_base = git.merge_base(worktree, "HEAD", &review.base)?;
         Some(build_worktree_diff(git, ctx.dir, review, &merge_base)?)
     };
+    eprintln!("step: Fetching PR diff");
     let pr_diff = gh.pr_diff(worktree, &pr.url())?;
+    eprintln!("step: Fetching PR threads");
     let threads = gh
         .review_threads(worktree, pr)
         .map(|threads| threads.iter().map(to_thread).collect())
@@ -591,6 +605,7 @@ fn find_pr_head(git: &dyn Git, worktree: &Path, head: &str) -> Result<String, Fa
     match git.rev(worktree, head)? {
         Some(sha) => Ok(sha),
         None => {
+            eprintln!("step: Fetching PR head");
             git.fetch(worktree, head, false);
             git.rev(worktree, head)?
                 .ok_or_else(|| Failure::new(1, format!("PR head {head} is not on origin")))
@@ -657,7 +672,9 @@ fn load_pr(gh: &GhCli, ctx: &Ctx<'_>, pr: &PrRef) -> Result<Value, Failure> {
     let repo = ctx.root.as_path();
     let url = pr.url();
     let view = gh.pr_view(repo, &url)?;
+    eprintln!("step: Fetching PR diff");
     let diff = gh.pr_diff(repo, &url)?;
+    eprintln!("step: Fetching PR threads");
     let threads = gh.review_threads(repo, pr)?;
     let field = |key: &str| view[key].as_str().unwrap_or_default();
     let author = view["author"]["login"].as_str().unwrap_or("ghost");

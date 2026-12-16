@@ -22,10 +22,17 @@ pub(super) struct Span {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub(super) struct HunkLine {
+    pub(super) kind: LineKind,
+    pub(super) text: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Hunk {
+    pub(super) header: String,
     pub(super) old: Span,
     pub(super) new: Span,
-    pub(super) lines: Vec<LineKind>,
+    pub(super) lines: Vec<HunkLine>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,10 +42,10 @@ pub(super) struct DiffFile {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct NumberedLine {
-    kind: LineKind,
-    old: u64,
-    new: u64,
+pub(super) struct NumberedLine {
+    pub(super) kind: LineKind,
+    pub(super) old: u64,
+    pub(super) new: u64,
 }
 
 enum Located {
@@ -113,6 +120,7 @@ impl Hunk {
         let old = Span::parse(words.next()?.strip_prefix('-')?)?;
         let new = Span::parse(words.next()?.strip_prefix('+')?)?;
         Some(Hunk {
+            header: line.to_owned(),
             old,
             new,
             lines: Vec::new(),
@@ -167,7 +175,10 @@ impl Parser {
                 .new_left
                 .saturating_sub(u64::from(kind != LineKind::Removed));
             if let Some(hunk) = self.files.last_mut().and_then(|file| file.hunks.last_mut()) {
-                hunk.lines.push(kind);
+                hunk.lines.push(HunkLine {
+                    kind,
+                    text: line.get(1..).unwrap_or_default().to_owned(),
+                });
             }
         }
     }
@@ -266,18 +277,18 @@ fn to_path(text: &str, prefix: &str) -> Option<String> {
     (path != "/dev/null").then(|| path.strip_prefix(prefix).unwrap_or(path).to_owned())
 }
 
-fn number_lines(hunk: &Hunk) -> impl Iterator<Item = NumberedLine> + '_ {
+pub(super) fn number_lines(hunk: &Hunk) -> impl Iterator<Item = NumberedLine> + '_ {
     hunk.lines
         .iter()
-        .scan((hunk.old.first(), hunk.new.first()), |(old, new), kind| {
-            let line = NumberedLine {
-                kind: *kind,
+        .scan((hunk.old.first(), hunk.new.first()), |(old, new), line| {
+            let numbered = NumberedLine {
+                kind: line.kind,
                 old: *old,
                 new: *new,
             };
-            *old += u64::from(*kind != LineKind::Added);
-            *new += u64::from(*kind != LineKind::Removed);
-            Some(line)
+            *old += u64::from(line.kind != LineKind::Added);
+            *new += u64::from(line.kind != LineKind::Removed);
+            Some(numbered)
         })
 }
 
@@ -329,7 +340,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        LineKind, Span, build_origins, find_file, parse_diff, remap_threads, to_new_line,
+        Hunk, LineKind, Span, build_origins, find_file, parse_diff, remap_threads, to_new_line,
         to_old_line,
     };
 
@@ -364,8 +375,9 @@ deleted file mode 100644
         assert_eq!(hunks.len(), 2);
         assert_eq!(hunks[0].old, Span { start: 1, count: 3 });
         assert_eq!(hunks[0].new, Span { start: 1, count: 4 });
+        assert_eq!(hunks[0].header, "@@ -1,3 +1,4 @@ fn main");
         assert_eq!(
-            hunks[0].lines,
+            to_kinds(&hunks[0]),
             [
                 LineKind::Context,
                 LineKind::Added,
@@ -373,6 +385,7 @@ deleted file mode 100644
                 LineKind::Context
             ]
         );
+        assert_eq!(hunks[0].lines[1].text, "inserted");
         assert_eq!(
             hunks[1].old,
             Span {
@@ -387,11 +400,15 @@ deleted file mode 100644
                 count: 0
             }
         );
-        assert_eq!(hunks[1].lines, [LineKind::Removed]);
+        assert_eq!(to_kinds(&hunks[1]), [LineKind::Removed]);
         assert_eq!(
-            find_file(&files, "gone.txt")[0].lines,
+            to_kinds(&find_file(&files, "gone.txt")[0]),
             [LineKind::Removed, LineKind::Removed]
         );
+    }
+
+    fn to_kinds(hunk: &Hunk) -> Vec<LineKind> {
+        hunk.lines.iter().map(|line| line.kind).collect()
     }
 
     const LOCAL: &str = "\
