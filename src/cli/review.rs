@@ -3,6 +3,7 @@ use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::thread;
 
 use clap::ValueEnum;
 use rexomp_client::editor::Editor;
@@ -17,7 +18,7 @@ use rexomp_store::paths::StateDir;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::review_attention::add_attention;
+use super::review_attention::{add_attention, warm_attention};
 use super::review_hunks::{
     DiffFile, Side, build_origins, find_github_line, parse_diff, remap_threads,
 };
@@ -277,6 +278,7 @@ pub(super) fn load(
             &worktree,
             find_owner(&state.rexomp_tabs, &worktree),
             selected,
+            language,
         )?,
         Target::Pr(pr) => load_pr(gh, ctx, &pr)?,
     };
@@ -383,9 +385,21 @@ fn load_worktree(
     worktree: &Path,
     owner: Option<&RexompTab>,
     selected: Option<SelectedDiff>,
+    language: &str,
 ) -> Result<Value, Failure> {
-    let status = git.git_status(worktree)?;
-    let branch = find_branch(&status);
+    let (status, branch_pr) = thread::scope(|scope| {
+        let status = scope.spawn(|| git.git_status(worktree));
+        let branch_pr = find_head_branch(git, worktree)
+            .map(|branch| (ctx.gh.pr_for_branch(worktree, &branch), branch));
+        (
+            status
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            branch_pr,
+        )
+    });
+    let status = status?;
+    let (found, branch) = branch_pr?;
     let review = WorktreeReview {
         worktree,
         untracked: &status.untracked,
@@ -393,7 +407,6 @@ fn load_worktree(
         name: owner.map_or_else(|| branch.clone(), |w| w.slug.clone()),
         branch,
     };
-    let found = ctx.gh.pr_for_branch(worktree, &review.branch);
     let known = found.is_err().then(|| find_known_pr(owner)).flatten();
     let pr = found.ok().flatten();
     let open = pr
@@ -401,7 +414,9 @@ fn load_worktree(
         .filter(|pr| pr.state == PrState::Open)
         .and_then(|pr| PrRef::parse(&pr.url).map(|open| (open, pr.head.as_str())));
     match (open, known) {
-        (Some((open, head)), _) => load_named(git, gh, ctx, &review, &open, head, selected),
+        (Some((open, head)), _) => {
+            load_named(git, gh, ctx, &review, &open, head, selected, language)
+        }
         (None, Some(known)) => load_named(
             git,
             gh,
@@ -410,6 +425,7 @@ fn load_worktree(
             &known,
             &to_pushed(&review.branch),
             selected,
+            language,
         )
         .or_else(|_| load_single(git, gh, ctx, &review, !status.clean(), None)),
         (None, None) => load_single(
@@ -471,6 +487,7 @@ fn load_single(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_named(
     git: &GitCli,
     gh: &GhCli,
@@ -479,26 +496,50 @@ fn load_named(
     pr: &PrRef,
     head: &str,
     selected: Option<SelectedDiff>,
+    language: &str,
 ) -> Result<Value, Failure> {
     let worktree = review.worktree;
+    let dir = ctx.dir;
     let pushed = to_pushed(&review.branch);
     let pushed_sha = find_pr_head(ctx.git, worktree, head)?;
-    eprintln!("step: Computing local diff");
-    let local = build_worktree_diff(git, ctx.dir, review, &pushed_sha)?;
-    let both = if local.diff.is_empty() {
-        None
-    } else {
-        eprintln!("step: Computing diff against base");
-        let merge_base = git.merge_base(worktree, "HEAD", &review.base)?;
-        Some(build_worktree_diff(git, ctx.dir, review, &merge_base)?)
-    };
-    eprintln!("step: Fetching PR diff");
-    let pr_diff = gh.pr_diff(worktree, &pr.url())?;
-    eprintln!("step: Fetching PR threads");
-    let threads = gh
-        .review_threads(worktree, pr)
-        .map(|threads| threads.iter().map(to_thread).collect())
-        .unwrap_or_default();
+    let (local, both, pr_diff, threads) = thread::scope(|scope| {
+        let pr_diff = scope.spawn(|| {
+            eprintln!("step: Fetching PR diff");
+            gh.pr_diff(worktree, &pr.url())
+                .inspect(|pr_diff| warm_attention(pr_diff, PR_DIFF, dir, language))
+        });
+        let threads = scope.spawn(|| {
+            eprintln!("step: Fetching PR threads");
+            gh.review_threads(worktree, pr)
+                .map(|threads| threads.iter().map(to_thread).collect::<Vec<_>>())
+                .unwrap_or_default()
+        });
+        eprintln!("step: Computing local diff");
+        let local = build_worktree_diff(git, dir, review, &pushed_sha)?;
+        let both = if local.diff.is_empty() {
+            None
+        } else {
+            eprintln!("step: Computing diff against base");
+            let merge_base = git.merge_base(worktree, "HEAD", &review.base)?;
+            Some(build_worktree_diff(git, dir, review, &merge_base)?)
+        };
+        if let Some(both) = &both {
+            thread::scope(|warming| {
+                warming.spawn(|| warm_attention(&local.diff, LOCAL_DIFF, dir, language));
+                warm_attention(&both.diff, BOTH_DIFF, dir, language);
+            });
+        }
+        Ok::<_, Failure>((
+            local,
+            both,
+            pr_diff
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+            threads
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        ))
+    })?;
     Ok(build_named_load(NamedLoad {
         name: &review.name,
         branch: &review.branch,
@@ -577,6 +618,12 @@ fn build_outputs() -> Value {
 
 fn find_branch(status: &Status) -> String {
     status.branch.clone().unwrap_or_else(|| "HEAD".to_owned())
+}
+
+fn find_head_branch(git: &GitCli, worktree: &Path) -> Result<String, Failure> {
+    let head = git.rev_parse(worktree, &["--symbolic-full-name", "HEAD"])?;
+    let head = head.trim();
+    Ok(head.strip_prefix("refs/heads/").unwrap_or(head).to_owned())
 }
 
 fn find_base(ctx: &Ctx<'_>, worktree: &Path, owner: Option<&RexompTab>) -> Result<String, Failure> {

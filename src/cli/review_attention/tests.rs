@@ -16,7 +16,7 @@ diff --git a/src/a.rs b/src/a.rs
  three
 ";
 
-const ANSWER: &str = "{\"attention\":[{\"path\":\"src/a.rs\",\"hunk\":0,\"score\":0.8}]}";
+const ANSWER: &str = "{\"attention\":[{\"file\":1,\"hunk\":0,\"score\":0.8},{\"file\":2,\"hunk\":0,\"score\":0.9}],\"steps\":[{\"step\":\"core\",\"why\":\"Renames two.\",\"files\":[1,2]}]}";
 
 fn add_counted(load: Value, cache: &std::path::Path, calls: &AtomicUsize) -> Value {
     add_attention_with(load, cache, None, &|_: &str| {
@@ -34,7 +34,7 @@ fn the_prompt_lists_each_hunk_with_numbered_signed_lines() {
     assert_eq!(
         hunks,
         Some(
-            "\npath: src/a.rs\nhunk: 0\n@@ -1,3 +1,3 @@ fn main\n   1  one\n   2 -two\n   2 +deux\n   3  three\n"
+            "files:\n1. src/a.rs\n\nfile: 1\nhunk: 0\n@@ -1,3 +1,3 @@ fn main\n   1  one\n   2 -two\n   2 +deux\n   3  three\n"
         )
     );
 }
@@ -77,13 +77,19 @@ fn only_diffs_with_hunks_get_attention_and_steps() {
         dir.path(),
         &calls,
     );
-    assert_eq!(named["diffs"][0]["attention"][0]["path"], "src/a.rs");
-    assert_eq!(named["diffs"][0]["steps"], json!([]));
+    assert_eq!(
+        named["diffs"][0]["attention"],
+        json!([{ "path": "src/a.rs", "hunk": 0, "score": 0.8 }])
+    );
+    assert_eq!(
+        named["diffs"][0]["steps"],
+        json!([{ "step": "core", "why": "Renames two.", "files": ["src/a.rs"] }])
+    );
     assert_eq!(named["diffs"][1].get("attention"), None);
     assert_eq!(named["diffs"][1].get("steps"), None);
     let single = add_counted(json!({ "diff": DIFF }), dir.path(), &calls);
     assert_eq!(single["attention"][0]["hunk"], 0);
-    assert_eq!(single["steps"], json!([]));
+    assert_eq!(single["steps"][0]["files"], json!(["src/a.rs"]));
 }
 
 #[test]

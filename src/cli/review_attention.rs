@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::review_hunks::{DiffFile, Hunk, LineKind, number_lines, parse_diff};
 
-const PROMPT_VERSION: &str = "2";
+const PROMPT_VERSION: &str = "3";
 const TAB: &str = "    ";
 const COMMANDS: [(&str, &str); 2] = [
     (
@@ -29,10 +29,10 @@ const COMMANDS: [(&str, &str); 2] = [
 
 const PROMPT: &str = "You help a human review a code diff. Score each hunk below from 0 to 1 by how much of a human reviewer's attention it deserves: 1 = risky or subtle, read it carefully; 0 = trivial or mechanical.
 Reply with raw JSON only: no markdown code fence, no prose, nothing else, in exactly this format:
-{\"attention\":[{\"path\":\"src/a.rs\",\"hunk\":0,\"score\":0.8,\"lines\":[{\"line\":12,\"side\":\"RIGHT\",\"reason\":\"Leaked secret\"}]}],\"steps\":[{\"step\":\"core\",\"group\":\"Parser\",\"why\":\"The parser now accepts tabs.\",\"files\":[\"src/a.rs\"]}]}
-`path` and `hunk` identify a hunk as given below; `hunk` is its 0-based index within its file. Each hunk line starts with its line number: the old one for a removed line, the new one otherwise.
+{\"attention\":[{\"file\":1,\"hunk\":0,\"score\":0.8,\"lines\":[{\"line\":12,\"side\":\"RIGHT\",\"reason\":\"Leaked secret\"}]}],\"steps\":[{\"step\":\"core\",\"group\":\"Parser\",\"why\":\"The parser now accepts tabs.\",\"files\":[1]}]}
+`file` and `hunk` identify a hunk as given below: `file` is the number of its file in the `files` list; `hunk` is its 0-based index within its file. Each hunk line starts with its line number: the old one for a removed line, the new one otherwise.
 Add `lines` only for a line that must not ship as is (leaked secret, debug output left in, destructive change, obvious bug): `line` is its number, `side` is \"LEFT\" for a removed line and \"RIGHT\" otherwise, `reason` is 2 to 5 words. Omit `lines` otherwise.
-Also sort every file of the diff into `steps`, so a reviewer reads related files together. `step` is one of: contract (types, interfaces, schemas, public signatures), usage (callers adapting to a changed API), core (the actual logic change), ai (files that steer coding agents: project rules, skills, agent context files such as .agents/rules/**, .agents/skills/**, AGENTS.md, CLAUDE.md, .cursor/rules, .omp/**), data (migrations, stored formats), removed (deleted files, dead code), mechanical (renames, moves, imports, formatting), tests, docs (docs, CI, dependencies, config; never agent files, those go in `ai`), generated (lockfiles, snapshots, generated code). List each file in exactly one entry. Add `group` (1 to 3 words) only when it helps split a step into 2 to 4 parts; those entries share the same `step`. `why` is one short sentence telling the reviewer what the entry changes.
+Also sort every file of the diff into `steps`, so a reviewer reads related files together. `step` is one of: contract (types, interfaces, schemas, public signatures), usage (callers adapting to a changed API), core (the actual logic change), ai (files that steer coding agents: project rules, skills, agent context files such as .agents/rules/**, .agents/skills/**, AGENTS.md, CLAUDE.md, .cursor/rules, .omp/**), data (migrations, stored formats), removed (deleted files, dead code), mechanical (renames, moves, imports, formatting), tests, docs (docs, CI, dependencies, config; never agent files, those go in `ai`), generated (lockfiles, snapshots, generated code). List each file in exactly one entry, by its number in the `files` list. Add `group` (1 to 3 words) only when it helps split a step into 2 to 4 parts; those entries share the same `step`. `why` is one short sentence telling the reviewer what the entry changes.
 ";
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -52,6 +52,24 @@ pub(super) fn add_attention(load: Value, dir: &StateDir, language: &str) -> Valu
         (language != "English").then_some(language),
         &|prompt: &str| run_command(command, prompt),
     )
+}
+
+pub(super) fn warm_attention(diff: &str, name: &str, dir: &StateDir, language: &str) {
+    let Some(command) = find_command() else {
+        return;
+    };
+    let language = (language != "English").then_some(language);
+    let files = parse_diff(diff);
+    if files.iter().any(|file| !file.hunks.is_empty()) {
+        get_output(
+            &dir.path().join("cache").join("attention"),
+            &to_cache_key(diff, language),
+            &format!(" ({name})"),
+            &files,
+            language,
+            &|prompt: &str| run_command(command, prompt),
+        );
+    }
 }
 
 fn add_attention_with(
@@ -129,7 +147,11 @@ fn get_outputs(
             .iter()
             .map(|(key, (diff, files))| {
                 scope.spawn(move || {
-                    get_output(cache, key, diff, files, language, run)
+                    let label = diff["name"]
+                        .as_str()
+                        .map(|name| format!(" ({name})"))
+                        .unwrap_or_default();
+                    get_output(cache, key, &label, files, language, run)
                         .map(|output| (key.clone(), output))
                 })
             })
@@ -143,26 +165,81 @@ fn get_outputs(
 fn get_output(
     cache: &Path,
     key: &str,
-    diff: &Value,
+    label: &str,
     files: &[DiffFile],
     language: Option<&str>,
     run: &(impl Fn(&str) -> Result<String, String> + Sync),
 ) -> Option<AttentionOutput> {
     let file = cache.join(format!("{key}.json"));
     read_cached(&file).or_else(|| {
-        let label = diff["name"]
-            .as_str()
-            .map(|name| format!(" ({name})"))
-            .unwrap_or_default();
         eprintln!("step: Scoring hunks{label}");
         run(&build_attention_prompt(files, language))
             .and_then(|answer| parse_attention_output(&answer))
+            .map(|output| map_file_numbers(output, files))
             .inspect(|output| {
                 let _ = write_cached(cache, &file, output);
             })
             .inspect_err(|error| eprintln!("rexomp: attention failed{label}: {error}"))
             .ok()
     })
+}
+
+fn map_file_numbers(output: AttentionOutput, files: &[DiffFile]) -> AttentionOutput {
+    AttentionOutput {
+        attention: output
+            .attention
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Value::Object(fields) => {
+                    let path = fields.get("file").and_then(|number| find_path(files, number))?;
+                    Some(Value::Object(
+                        fields
+                            .into_iter()
+                            .filter(|(field, _)| field != "file")
+                            .chain([("path".to_owned(), path)])
+                            .collect(),
+                    ))
+                }
+                _ => None,
+            })
+            .collect(),
+        steps: output
+            .steps
+            .into_iter()
+            .map(|entry| match entry {
+                Value::Object(fields) => Value::Object(
+                    fields
+                        .into_iter()
+                        .map(|(field, value)| {
+                            if field == "files" {
+                                let paths: Vec<Value> = value
+                                    .as_array()
+                                    .map(|numbers| {
+                                        numbers
+                                            .iter()
+                                            .filter_map(|number| find_path(files, number))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                (field, Value::from(paths))
+                            } else {
+                                (field, value)
+                            }
+                        })
+                        .collect(),
+                ),
+                other => other,
+            })
+            .collect(),
+    }
+}
+
+fn find_path(files: &[DiffFile], number: &Value) -> Option<Value> {
+    number
+        .as_u64()
+        .and_then(|number| usize::try_from(number).ok()?.checked_sub(1))
+        .and_then(|index| files.get(index))
+        .map(|file| Value::from(file.path.as_str()))
 }
 
 fn to_cache_key(diff: &str, language: Option<&str>) -> String {
@@ -270,24 +347,30 @@ fn extract_braced_span(text: &str) -> Option<&str> {
 }
 
 fn build_attention_prompt(files: &[DiffFile], language: Option<&str>) -> String {
+    let listed: String = files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| format!("{}. {}\n", index + 1, file.path))
+        .collect();
     let hunks: String = files
         .iter()
-        .flat_map(|file| {
+        .enumerate()
+        .flat_map(|(number, file)| {
             file.hunks
                 .iter()
                 .enumerate()
-                .map(move |(index, hunk)| format_hunk(&file.path, index, hunk))
+                .map(move |(index, hunk)| format_hunk(number + 1, index, hunk))
         })
         .collect();
     let translation = language
         .map(|language| format!("Write `why` and `group` in {language}. Add `label` to each `steps` entry: the title of its `step` translated into {language}, from these English titles: contract=Contract, usage=Usage, core=Core, ai=AI rules & skills, data=Data, removed=Removed, mechanical=Mechanical, tests=Tests, docs=Docs & config, generated=Generated.\n"))
         .unwrap_or_default();
     format!(
-        "{PROMPT}{translation}List only hunks scoring 0.4 or more and omit the others; an empty `attention` list is fine. Still list a hunk scoring below 0.4 when it has `lines`: flagged lines show whatever the hunk score.\n{hunks}"
+        "{PROMPT}{translation}List only hunks scoring 0.4 or more and omit the others; an empty `attention` list is fine. Still list a hunk scoring below 0.4 when it has `lines`: flagged lines show whatever the hunk score.\nfiles:\n{listed}{hunks}"
     )
 }
 
-fn format_hunk(path: &str, index: usize, hunk: &Hunk) -> String {
+fn format_hunk(number: usize, index: usize, hunk: &Hunk) -> String {
     let lines: String = hunk
         .lines
         .iter()
@@ -301,7 +384,7 @@ fn format_hunk(path: &str, index: usize, hunk: &Hunk) -> String {
             format!("{number:>4} {sign}{}\n", line.text.replace('\t', TAB))
         })
         .collect();
-    format!("\npath: {path}\nhunk: {index}\n{}\n{lines}", hunk.header)
+    format!("\nfile: {number}\nhunk: {index}\n{}\n{lines}", hunk.header)
 }
 
 #[cfg(test)]
