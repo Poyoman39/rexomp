@@ -20,7 +20,7 @@ impl Agent for Omp {
     }
 
     fn installed(&self) -> bool {
-        AgentKind::on_path("omp")
+        rexomp_exec::find_on_path("omp").is_some()
     }
 
     fn package(&self, data: &Path) -> io::Result<PathBuf> {

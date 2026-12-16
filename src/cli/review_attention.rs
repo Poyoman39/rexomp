@@ -6,12 +6,12 @@ use std::process::{Command, Stdio};
 use std::thread;
 
 use rexomp_exec::atomic::Atomic;
+use rexomp_exec::find_on_path;
 use rexomp_store::paths::StateDir;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::review::find_on_path;
 use super::review_hunks::{DiffFile, Hunk, LineKind, number_lines, parse_diff};
 
 const PROMPT_VERSION: &str = "1";

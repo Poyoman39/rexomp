@@ -10,7 +10,7 @@ use rexomp_client::lifecycle::{Console, Ctx, Failure};
 use rexomp_config::Config;
 use rexomp_domain::ports::{Git, PortResult, PrState, Status};
 use rexomp_domain::state::{RexompTab, RexompTabStatus};
-use rexomp_exec::Detached;
+use rexomp_exec::{Detached, find_on_path};
 use rexomp_gh::{DraftThread, GhCli, PrRef};
 use rexomp_git::GitCli;
 use rexomp_store::paths::StateDir;
@@ -350,14 +350,6 @@ fn build_submit_command(ctx: &Ctx<'_>, target: &Target) -> String {
 
 pub(super) fn find_dinoculus() -> Option<PathBuf> {
     find_on_path("dinoculus")
-}
-
-pub(super) fn find_on_path(program: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(program))
-            .find(|file| file.is_file())
-    })
 }
 
 fn open_fallback(ctx: &Ctx<'_>, config: &Config, target: &Target) -> Result<String, Failure> {
