@@ -8,8 +8,8 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
 use super::{
     Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, covers,
-    fill_overflow, filled, get_bounds, get_section_offset, get_title_hits, get_window,
-    to_title_line, wrap,
+    fill_overflow, filled, get_bounds, get_section_offset, get_title_chips, get_title_hits,
+    get_window, to_title_line, wrap,
 };
 use crate::button::images::Images;
 use crate::button::{self, Compact, Face, Look, State};
@@ -18,7 +18,7 @@ use crate::def::{ActionSpec, Button};
 use crate::dropdown::Dropdown;
 use crate::format::Template;
 use crate::text::{self, Line, fit};
-use crate::theme::Theme;
+use crate::theme::{ButtonKind, Theme};
 
 impl Dashboard {
     fn window_sections<'r>(
@@ -90,11 +90,16 @@ impl Dashboard {
         let mut bottom = rect.y + rect.height;
         let mut footer = built.footer.as_ref();
         if built.frame && rect.height >= 2 && rect.width >= 4 {
-            self.hits.extend(Self::frame(built, rect, buf));
+            let hits = self.frame(built, rect, buf);
+            self.hits.extend(hits);
             (x, w, bottom, footer) = (x + 1, w - 2, bottom - 1, None);
             y += 1;
         } else if !built.bare {
             built.title.draw(buf, x, y, w, Style::default());
+            self.paint_chips(
+                &get_title_chips(&built.title_parts, &built.title, x, y, w),
+                buf,
+            );
             self.hits
                 .extend(get_title_hits(&built.title_parts, &built.title, x, y, w));
             y += 1;
@@ -403,6 +408,35 @@ impl Dashboard {
         line
     }
 
+    fn paint_chips(&mut self, chips: &[(Rect, ButtonKind)], buf: &mut Buffer) {
+        let look = Look {
+            compact: Compact::Always,
+            ..self.get_look()
+        };
+        let covered = self.covered();
+        chips.iter().for_each(|(area, kind)| {
+            let state = State {
+                hover: !covered && covers(*area, self.hover),
+                pressed: covers(*area, self.pressed),
+                ..State::default()
+            };
+            let face = Face {
+                key: "",
+                label: "",
+                kind: *kind,
+            };
+            button::paint(
+                buf,
+                *area,
+                &face,
+                look,
+                button::Size::Icon,
+                state,
+                self.images.as_mut(),
+            );
+        });
+    }
+
     fn icon_texts<'r>(&self, row: &'r Row, compact: Look) -> Vec<(String, Style, &'r BuiltIcon)> {
         let icons: Vec<(String, Style, &BuiltIcon)> = row
             .icons
@@ -560,7 +594,7 @@ impl Dashboard {
     }
 
     /// btop's box: `╭─title ──╮`, `│` down both sides, and `╰─ hint footer ──╯`.
-    fn frame(built: &Built, rect: Rect, buf: &mut Buffer) -> Vec<Hit> {
+    fn frame(&mut self, built: &Built, rect: Rect, buf: &mut Buffer) -> Vec<Hit> {
         let border = built.border.unwrap_or_else(Theme::border);
         let (x, w) = (rect.x, usize::from(rect.width));
         let last_y = rect.y + rect.height - 1;
@@ -572,12 +606,20 @@ impl Dashboard {
             full
         };
         let title_width = title.width();
+        let columns = u16::try_from(room).unwrap_or(u16::MAX);
         let title_hits = get_title_hits(
             &built.title_parts,
             &title,
             x.saturating_add(2),
             rect.y,
-            u16::try_from(room).unwrap_or(u16::MAX),
+            columns,
+        );
+        let chips = get_title_chips(
+            &built.title_parts,
+            &title,
+            x.saturating_add(2),
+            rect.y,
+            columns,
         );
         let mut top = Line::new();
         top.push("╭─", border);
@@ -587,6 +629,7 @@ impl Dashboard {
             border,
         );
         top.draw(buf, x, rect.y, rect.width, Style::default());
+        self.paint_chips(&chips, buf);
         for y in rect.y + 1..last_y {
             Line::new()
                 .push("│", border)

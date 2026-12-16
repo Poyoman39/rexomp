@@ -61,9 +61,14 @@ impl Dashboard {
                 .and_then(|p| p.title_style.as_deref())
                 .map_or_else(Theme::section_title, Theme::get);
             let window = section.and_then(|p| self.get_section_window(id, p, &sub, now));
-            heading
-                .spans
-                .extend(to_title_line(&sub.title_parts, heading_style).spans);
+            heading.spans.extend(
+                to_title_line(&sub.title_parts, heading_style)
+                    .spans
+                    .into_iter()
+                    .zip(&sub.title_parts)
+                    .filter(|(_, (_, _, _, kind))| kind.is_none())
+                    .map(|(span, _)| span),
+            );
             let icons: Vec<BuiltIcon> = sub
                 .buttons
                 .into_iter()

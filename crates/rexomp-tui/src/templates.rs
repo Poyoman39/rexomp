@@ -270,7 +270,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/triggers.toml"),
         panels: &["triggers"],
         since: "1.6.0",
-        revision: 9,
+        revision: 10,
         changes: &[
             (
                 2,
@@ -300,6 +300,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 9,
                 "The `Create trigger` button bar is replaced by a clickable `+` after the Triggers title; `c` still creates a trigger",
+            ),
+            (
+                10,
+                "The `+` after the Triggers title is an icon button (`kind = \"new\"` on the title part) instead of underlined text",
             ),
         ],
         overview: true,

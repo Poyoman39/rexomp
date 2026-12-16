@@ -270,8 +270,19 @@ fn the_triggers_preview_shows_rows_and_load_errors_and_offers_create_trigger_whe
         serde_json::from_str(r#"{ "items": [] }"#).unwrap(),
     );
     let screen = render_screen(&mut dash);
-    assert!(screen.contains("Triggers +"), "{screen}");
+    assert!(!screen.contains("Triggers +"), "{screen}");
     assert!(!screen.contains("Create trigger"), "{screen}");
+    let (y, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("Triggers"))
+        .unwrap();
+    let chip = width(&line[..line.find("Triggers").unwrap() + "Triggers".len()]) + 2;
+    assert!(matches!(
+        dash.click(u16::try_from(chip).unwrap(), u16::try_from(y).unwrap(), NOW),
+        Some(Request::Run { argv, .. })
+            if argv[..3] == ["rexomp", "setup", "--"] && argv[3].contains("rexomp trigger set <id> --temp")
+    ));
     assert!(matches!(
         dash.key("c"),
         Some(Request::Run { argv, .. })

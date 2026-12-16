@@ -152,6 +152,13 @@ impl Definitions {
         {
             bad("title", format!("title: {message}"));
         }
+        panel
+            .title
+            .kinds()
+            .into_iter()
+            .flatten()
+            .filter_map(|kind| Self::kind_ok(kind).map(|message| (kind, message)))
+            .for_each(|(kind, message)| bad(kind, format!("title: {message}")));
         for (name, text) in [
             ("header", panel.header.as_ref()),
             ("footer", panel.footer.as_ref()),
@@ -245,20 +252,22 @@ impl Definitions {
         }
     }
 
+    fn kind_ok(kind: &str) -> Option<String> {
+        (!kind.contains('{') && crate::theme::Theme::button_kind(kind).is_none()).then(|| {
+            let known: Vec<&str> = crate::theme::BUTTON_KINDS.iter().map(|(n, _)| *n).collect();
+            format!(
+                "unknown button kind \"{kind}\" (one of {})",
+                known.join(", ")
+            )
+        })
+    }
+
     fn check_buttons(panel: &Panel, bad: &mut dyn FnMut(&str, String)) {
         for button in &panel.buttons {
-            if let Some(kind) = &button.kind
-                && !kind.contains('{')
-                && crate::theme::Theme::button_kind(kind).is_none()
+            if let Some(kind) = button.kind.as_deref()
+                && let Some(message) = Self::kind_ok(kind)
             {
-                let known: Vec<&str> = crate::theme::BUTTON_KINDS.iter().map(|(n, _)| *n).collect();
-                bad(
-                    kind,
-                    format!(
-                        "unknown button kind \"{kind}\" (one of {})",
-                        known.join(", ")
-                    ),
-                );
+                bad(kind, message);
             }
             if let Some(enabled) = &button.enabled
                 && let Err(e) = check_expr(enabled)
@@ -368,15 +377,17 @@ impl Definitions {
             }
             if [&view.header.left, &view.header.right, &footer]
                 .into_iter()
-                .flat_map(Segments::actions)
-                .any(|action| action.is_some())
+                .any(|segments| {
+                    segments.actions().iter().any(Option::is_some)
+                        || segments.kinds().iter().any(Option::is_some)
+                })
             {
                 out.push((
                     "views",
                     name.clone(),
                     None,
                     format!(
-                        "views.{name}: a header or footer part takes no action (only a panel title part does)"
+                        "views.{name}: a header or footer part takes no action or kind (only a panel title part does)"
                     ),
                 ));
             }
