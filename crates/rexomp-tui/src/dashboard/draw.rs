@@ -166,7 +166,8 @@ impl Dashboard {
         };
         let tail = footer_height
             + if size == button::Size::Icon {
-                button::get_icon_bar_height(w, buttons.len()).saturating_sub(u16::from(built.flush))
+                button::get_icon_bar_height(w, buttons.len())
+                    .saturating_sub(u16::from(built.flush) + u16::from(built.lift))
             } else {
                 built.button_height
             };
@@ -501,7 +502,9 @@ impl Dashboard {
         } else {
             button::get_bar_height(w, built.look, &faces)
         };
-        let top = bottom.saturating_sub(u16::from(footer.is_some()) + height.saturating_sub(trim));
+        let lift = u16::from(built.lift);
+        let top =
+            bottom.saturating_sub(u16::from(footer.is_some()) + height.saturating_sub(trim + lift));
         if let Some(footer) = footer
             && top < bottom
         {
@@ -509,7 +512,12 @@ impl Dashboard {
         }
         let y = top + u16::from(footer.is_some());
         if !buttons.is_empty() && y < bottom {
-            let area = button::get_bar_area(Rect::new(x, y, w, bottom - y + trim));
+            let area = button::get_bar_area(Rect::new(
+                x,
+                y.saturating_sub(lift),
+                w,
+                bottom - y + trim + lift,
+            ));
             let natural = if size == button::Size::Icon {
                 button::place_icons(area, faces.len())
             } else {

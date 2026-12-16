@@ -208,6 +208,7 @@ struct Built {
     narrow: bool,
     look: Look,
     flush: bool,
+    lift: bool,
     keys: Vec<(String, Bound)>,
     row_keys: String,
     number: bool,

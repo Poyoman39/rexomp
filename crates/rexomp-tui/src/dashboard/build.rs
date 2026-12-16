@@ -164,6 +164,7 @@ impl Dashboard {
             button_height,
             look,
             flush,
+            lift: false,
             keys,
             row_keys,
             number,
