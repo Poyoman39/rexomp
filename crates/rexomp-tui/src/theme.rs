@@ -239,7 +239,7 @@ const COLOR_TOKENS: [&str; 13] = [
     "light-cyan",
 ];
 
-const KIND_TOKENS: [(&str, &str); 15] = [
+const KIND_TOKENS: [(&str, &str); 16] = [
     ("action", "dark-gray"),
     ("editor", "blue"),
     ("vscode", "blue"),
@@ -249,6 +249,7 @@ const KIND_TOKENS: [(&str, &str); 15] = [
     ("review", "light-cyan"),
     ("tab", "magenta"),
     ("new", "cyan"),
+    ("trigger", "light-magenta"),
     ("remove", "red"),
     ("task", "yellow"),
     ("start", "light-magenta"),
@@ -516,7 +517,7 @@ pub struct ButtonKind {
 }
 
 /// The button palette, plus `action` for buttons of no particular kind.
-pub const BUTTON_KINDS: [(&str, ButtonKind); 15] = [
+pub const BUTTON_KINDS: [(&str, ButtonKind); 16] = [
     (
         "action",
         ButtonKind {
@@ -578,6 +579,13 @@ pub const BUTTON_KINDS: [(&str, ButtonKind); 15] = [
         ButtonKind {
             icon: '\u{f0415}',
             rgb: (32, 128, 150),
+        },
+    ),
+    (
+        "trigger",
+        ButtonKind {
+            icon: '\u{f0415}',
+            rgb: (150, 70, 172),
         },
     ),
     (
