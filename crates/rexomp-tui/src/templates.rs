@@ -118,7 +118,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "pr_feedbacks",
         since: "1.23.0",
-        revision: 5,
+        revision: 6,
         changes: &[
             (
                 2,
@@ -135,6 +135,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 5,
                 "The title shows the PR's checks after its state: a part `{ text = \"{meta.checks_title| · {meta.checks_title}}\" }` is inserted after the state part, with new source meta `checks_title` (`checks ⏳ 3/7` while running, 3 of 7 passed; `checks ✅` when all passed; `checks ❌` when one failed; absent when the PR has no checks)",
+            ),
+            (
+                6,
+                "`PR #N` in the title is a compact `pr` button keyed `p`: the title's first part gets `kind = \"pr\"` and `key = \"p\"` (a title part with a kind and a text is drawn as a compact button of that kind, labeled with the text; its key is shown on the button and bound to its action), and the panel's `keys = { p = { action = \"open_url\", target = \"{meta.url}\" } }` is removed",
             ),
         ],
     },

@@ -644,7 +644,14 @@ pub(crate) fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
 
 type Shown<'r> = (Cow<'r, Row>, &'r [Row]);
 
-type TitlePart = (String, Option<Style>, Option<Bound>, Option<ButtonKind>);
+type TitlePart = (String, Option<Style>, Option<Bound>, Option<TitleButton>);
+
+#[derive(Clone, Debug)]
+struct TitleButton {
+    kind: ButtonKind,
+    label: String,
+    key: String,
+}
 
 fn get_bounds<'r>((row, folded): &'r Shown<'_>) -> impl Iterator<Item = &'r Bound> {
     folded
@@ -776,17 +783,25 @@ fn get_title_areas<'p>(
             Some((start, *end, part))
         })
         .filter_map(move |(start, end, part)| {
-            let area = if part.3.is_some() {
-                (end <= columns && end.saturating_sub(start) > button::ICON_WIDTH)
-                    .then(|| Rect::new(x.saturating_add(start + 1), y, button::ICON_WIDTH, 1))
-            } else {
-                Some(Rect::new(
+            let area = match &part.3 {
+                Some(chip) if chip.label.is_empty() => (end <= columns
+                    && end.saturating_sub(start) > button::ICON_WIDTH)
+                    .then(|| Rect::new(x.saturating_add(start + 1), y, button::ICON_WIDTH, 1)),
+                Some(_) => (end <= columns && end.saturating_sub(start) > 1).then(|| {
+                    Rect::new(
+                        x.saturating_add(start + 1),
+                        y,
+                        end.saturating_sub(start) - 1,
+                        1,
+                    )
+                }),
+                None => Some(Rect::new(
                     x.saturating_add(start),
                     y,
                     end.min(columns).saturating_sub(start),
                     1,
                 ))
-                .filter(|area| area.width > 0)
+                .filter(|area| area.width > 0),
             };
             area.map(|area| (area, part))
         })
@@ -804,15 +819,15 @@ fn get_title_hits(parts: &[TitlePart], line: &Line, x: u16, y: u16, columns: u16
         .collect()
 }
 
-fn get_title_chips(
-    parts: &[TitlePart],
+fn get_title_chips<'p>(
+    parts: &'p [TitlePart],
     line: &Line,
     x: u16,
     y: u16,
     columns: u16,
-) -> Vec<(Rect, ButtonKind)> {
+) -> Vec<(Rect, &'p TitleButton)> {
     get_title_areas(parts, line, x, y, columns)
-        .filter_map(|(area, (_, _, _, kind))| kind.map(|kind| (area, kind)))
+        .filter_map(|(area, (_, _, _, chip))| chip.as_ref().map(|chip| (area, chip)))
         .collect()
 }
 

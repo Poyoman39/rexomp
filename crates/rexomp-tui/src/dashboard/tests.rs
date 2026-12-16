@@ -196,7 +196,7 @@ fn pr_section_without_feedback_draws_only_its_header() {
         .position(|line| line.contains("PR #7"))
         .unwrap_or_else(|| panic!("{screen}"));
     assert!(
-        lines[at].contains("PR #7 · open · 1 feedback, 0 open"),
+        lines[at].contains("PR #7 p█ · open · 1 feedback, 0 open"),
         "{screen}"
     );
     assert!(lines[at + 1].trim().is_empty(), "{screen}");
@@ -217,7 +217,7 @@ fn pr_section_title_shows_the_checks_after_the_state() {
     );
     let screen = render(&mut dash, 80, 40);
     assert!(
-        screen.contains("PR #7 · open · checks ⏳ 3/7 · 2 feedbacks, 1 open"),
+        screen.contains("PR #7 p█ · open · checks ⏳ 3/7 · 2 feedbacks, 1 open"),
         "{screen}"
     );
 }

@@ -7,8 +7,8 @@ use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
 use super::{
-    Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, covers,
-    fill_overflow, filled, get_bounds, get_section_offset, get_title_chips, get_title_hits,
+    Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, TitleButton,
+    covers, fill_overflow, filled, get_bounds, get_section_offset, get_title_chips, get_title_hits,
     get_window, to_title_line, wrap,
 };
 use crate::button::images::Images;
@@ -18,7 +18,7 @@ use crate::def::{ActionSpec, Button};
 use crate::dropdown::Dropdown;
 use crate::format::Template;
 use crate::text::{self, Line, fit};
-use crate::theme::{ButtonKind, Theme};
+use crate::theme::Theme;
 
 impl Dashboard {
     fn window_sections<'r>(
@@ -408,32 +408,29 @@ impl Dashboard {
         line
     }
 
-    fn paint_chips(&mut self, chips: &[(Rect, ButtonKind)], buf: &mut Buffer) {
+    fn paint_chips(&mut self, chips: &[(Rect, &TitleButton)], buf: &mut Buffer) {
         let look = Look {
             compact: Compact::Always,
             ..self.get_look()
         };
         let covered = self.covered();
-        chips.iter().for_each(|(area, kind)| {
+        chips.iter().for_each(|(area, chip)| {
             let state = State {
                 hover: !covered && covers(*area, self.hover),
                 pressed: covers(*area, self.pressed),
                 ..State::default()
             };
             let face = Face {
-                key: "",
-                label: "",
-                kind: *kind,
+                key: &chip.key,
+                label: &chip.label,
+                kind: chip.kind,
             };
-            button::paint(
-                buf,
-                *area,
-                &face,
-                look,
-                button::Size::Icon,
-                state,
-                self.images.as_mut(),
-            );
+            let size = if chip.label.is_empty() {
+                button::Size::Icon
+            } else {
+                button::Size::Compact
+            };
+            button::paint(buf, *area, &face, look, size, state, self.images.as_mut());
         });
     }
 
