@@ -349,9 +349,13 @@ fn build_submit_command(ctx: &Ctx<'_>, target: &Target) -> String {
 }
 
 pub(super) fn find_dinoculus() -> Option<PathBuf> {
+    find_on_path("dinoculus")
+}
+
+pub(super) fn find_on_path(program: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|path| {
         std::env::split_paths(&path)
-            .map(|dir| dir.join("dinoculus"))
+            .map(|dir| dir.join(program))
             .find(|file| file.is_file())
     })
 }

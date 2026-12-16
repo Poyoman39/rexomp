@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::review::find_on_path;
 use super::review_hunks::{DiffFile, Hunk, LineKind, number_lines, parse_diff};
 
 const PROMPT_VERSION: &str = "1";
@@ -62,10 +63,9 @@ fn add_attention_with(
 }
 
 fn find_command() -> Option<&'static str> {
-    let path = std::env::var_os("PATH")?;
     COMMANDS
         .iter()
-        .find(|(program, _)| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+        .find(|(program, _)| find_on_path(program).is_some())
         .map(|(_, command)| *command)
 }
 
