@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,6 +8,7 @@ use rexomp_client::updates::{self, UpdateFiles};
 use rexomp_config::{LayerState, Loaded, Loader, Severity, Sources};
 use rexomp_domain::update::{Channel, Receipt};
 use rexomp_exec::cmd::{Cmd, Runner, System};
+use rexomp_exec::{find_in_path, is_executable};
 use rexomp_plugin::catalog::Catalog;
 use rexomp_plugin::manifest::Manifest;
 use rexomp_proto::rpc::method;
@@ -342,19 +342,13 @@ impl Doctor {
     /// Why the plugin's command cannot start: run in its directory, a bare name found on `PATH`.
     pub fn missing_command(manifest: &Manifest, path: Option<&std::ffi::OsStr>) -> Option<String> {
         let program = manifest.command.first()?;
-        let executable = |file: &Path| {
-            file.metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        };
         let found = if program.contains('/') {
             manifest
                 .dir
                 .as_ref()
-                .is_some_and(|dir| executable(&dir.join(program)))
+                .is_some_and(|dir| is_executable(&dir.join(program)))
         } else {
-            path.is_some_and(|path| {
-                std::env::split_paths(path).any(|dir| executable(&dir.join(program)))
-            })
+            path.is_some_and(|path| find_in_path(program, path).is_some())
         };
         (!found).then(|| format!("command `{program}` not found or not executable"))
     }

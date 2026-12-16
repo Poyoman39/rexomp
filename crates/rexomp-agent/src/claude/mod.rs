@@ -18,7 +18,7 @@ impl Agent for Claude {
     }
 
     fn installed(&self) -> bool {
-        AgentKind::on_path("claude")
+        rexomp_exec::find_on_path("claude").is_some()
     }
 
     fn package(&self, data: &Path) -> io::Result<PathBuf> {

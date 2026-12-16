@@ -6,9 +6,7 @@ pub mod command;
 pub mod omp;
 pub mod prompt;
 
-use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -59,15 +57,6 @@ impl AgentKind {
 
     pub fn recorded(name: Option<&str>) -> AgentKind {
         name.and_then(Self::from_name).unwrap_or(AgentKind::Omp)
-    }
-
-    fn on_path(program: &str) -> bool {
-        std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|dir| {
-                fs::metadata(dir.join(program))
-                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            })
-        })
     }
 }
 
