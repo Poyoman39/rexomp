@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::review_hunks::{DiffFile, Hunk, LineKind, number_lines, parse_diff};
 
-const PROMPT_VERSION: &str = "1";
+const PROMPT_VERSION: &str = "2";
 const TAB: &str = "    ";
 const COMMANDS: [(&str, &str); 2] = [
     (
@@ -32,7 +32,7 @@ Reply with raw JSON only: no markdown code fence, no prose, nothing else, in exa
 {\"attention\":[{\"path\":\"src/a.rs\",\"hunk\":0,\"score\":0.8,\"lines\":[{\"line\":12,\"side\":\"RIGHT\",\"reason\":\"Leaked secret\"}]}],\"steps\":[{\"step\":\"core\",\"group\":\"Parser\",\"why\":\"The parser now accepts tabs.\",\"files\":[\"src/a.rs\"]}]}
 `path` and `hunk` identify a hunk as given below; `hunk` is its 0-based index within its file. Each hunk line starts with its line number: the old one for a removed line, the new one otherwise.
 Add `lines` only for a line that must not ship as is (leaked secret, debug output left in, destructive change, obvious bug): `line` is its number, `side` is \"LEFT\" for a removed line and \"RIGHT\" otherwise, `reason` is 2 to 5 words. Omit `lines` otherwise.
-Also sort every file of the diff into `steps`, so a reviewer reads related files together. `step` is one of: contract (types, interfaces, schemas, public signatures), usage (callers adapting to a changed API), core (the actual logic change), data (migrations, stored formats), removed (deleted files, dead code), mechanical (renames, moves, imports, formatting), tests, docs (docs, CI, dependencies, config), generated (lockfiles, snapshots, generated code). List each file in exactly one entry. Add `group` (1 to 3 words) only when it helps split a step into 2 to 4 parts; those entries share the same `step`. `why` is one short sentence telling the reviewer what the entry changes.
+Also sort every file of the diff into `steps`, so a reviewer reads related files together. `step` is one of: contract (types, interfaces, schemas, public signatures), usage (callers adapting to a changed API), core (the actual logic change), ai (files that steer coding agents: project rules, skills, agent context files such as .agents/rules/**, .agents/skills/**, AGENTS.md, CLAUDE.md, .cursor/rules, .omp/**), data (migrations, stored formats), removed (deleted files, dead code), mechanical (renames, moves, imports, formatting), tests, docs (docs, CI, dependencies, config; never agent files, those go in `ai`), generated (lockfiles, snapshots, generated code). List each file in exactly one entry. Add `group` (1 to 3 words) only when it helps split a step into 2 to 4 parts; those entries share the same `step`. `why` is one short sentence telling the reviewer what the entry changes.
 ";
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -42,13 +42,14 @@ struct AttentionOutput {
     steps: Vec<Value>,
 }
 
-pub(super) fn add_attention(load: Value, dir: &StateDir) -> Value {
+pub(super) fn add_attention(load: Value, dir: &StateDir, language: &str) -> Value {
     let Some(command) = find_command() else {
         return load;
     };
     add_attention_with(
         load,
         &dir.path().join("cache").join("attention"),
+        (language != "English").then_some(language),
         &|prompt: &str| run_command(command, prompt),
     )
 }
@@ -56,10 +57,11 @@ pub(super) fn add_attention(load: Value, dir: &StateDir) -> Value {
 fn add_attention_with(
     load: Value,
     cache: &Path,
+    language: Option<&str>,
     run: &(impl Fn(&str) -> Result<String, String> + Sync),
 ) -> Value {
-    let outputs = get_outputs(&load, cache, run);
-    place_outputs(load, &outputs)
+    let outputs = get_outputs(&load, cache, language, run);
+    place_outputs(load, &outputs, language)
 }
 
 fn find_command() -> Option<&'static str> {
@@ -108,6 +110,7 @@ fn find_diffs(load: &Value) -> &[Value] {
 fn get_outputs(
     load: &Value,
     cache: &Path,
+    language: Option<&str>,
     run: &(impl Fn(&str) -> Result<String, String> + Sync),
 ) -> HashMap<String, AttentionOutput> {
     let pending: HashMap<String, (&Value, Vec<DiffFile>)> = find_diffs(load)
@@ -118,7 +121,7 @@ fn get_outputs(
             files
                 .iter()
                 .any(|file| !file.hunks.is_empty())
-                .then(|| (to_cache_key(text), (diff, files)))
+                .then(|| (to_cache_key(text, language), (diff, files)))
         })
         .collect();
     thread::scope(|scope| {
@@ -126,7 +129,8 @@ fn get_outputs(
             .iter()
             .map(|(key, (diff, files))| {
                 scope.spawn(move || {
-                    get_output(cache, key, diff, files, run).map(|output| (key.clone(), output))
+                    get_output(cache, key, diff, files, language, run)
+                        .map(|output| (key.clone(), output))
                 })
             })
             .collect::<Vec<_>>()
@@ -141,6 +145,7 @@ fn get_output(
     key: &str,
     diff: &Value,
     files: &[DiffFile],
+    language: Option<&str>,
     run: &(impl Fn(&str) -> Result<String, String> + Sync),
 ) -> Option<AttentionOutput> {
     let file = cache.join(format!("{key}.json"));
@@ -150,7 +155,7 @@ fn get_output(
             .map(|name| format!(" ({name})"))
             .unwrap_or_default();
         eprintln!("step: Scoring hunks{label}");
-        run(&build_attention_prompt(files))
+        run(&build_attention_prompt(files, language))
             .and_then(|answer| parse_attention_output(&answer))
             .inspect(|output| {
                 let _ = write_cached(cache, &file, output);
@@ -160,9 +165,14 @@ fn get_output(
     })
 }
 
-fn to_cache_key(diff: &str) -> String {
+fn to_cache_key(diff: &str, language: Option<&str>) -> String {
     Sha256::new()
         .chain_update(PROMPT_VERSION)
+        .chain_update(
+            language
+                .map(|language| format!("\n{language}"))
+                .unwrap_or_default(),
+        )
         .chain_update("\n")
         .chain_update(diff)
         .finalize()
@@ -182,7 +192,11 @@ fn write_cached(cache: &Path, file: &Path, output: &AttentionOutput) -> io::Resu
     Atomic::write(cache, file, &serde_json::to_vec(output)?)
 }
 
-fn place_outputs(load: Value, outputs: &HashMap<String, AttentionOutput>) -> Value {
+fn place_outputs(
+    load: Value,
+    outputs: &HashMap<String, AttentionOutput>,
+    language: Option<&str>,
+) -> Value {
     match load {
         Value::Object(fields) if fields.get("diffs").is_some_and(Value::is_array) => Value::Object(
             fields
@@ -192,21 +206,25 @@ fn place_outputs(load: Value, outputs: &HashMap<String, AttentionOutput>) -> Val
                         field,
                         diffs
                             .into_iter()
-                            .map(|diff| attach_output(diff, outputs))
+                            .map(|diff| attach_output(diff, outputs, language))
                             .collect(),
                     ),
                     value => (field, value),
                 })
                 .collect(),
         ),
-        diff => attach_output(diff, outputs),
+        diff => attach_output(diff, outputs, language),
     }
 }
 
-fn attach_output(diff: Value, outputs: &HashMap<String, AttentionOutput>) -> Value {
+fn attach_output(
+    diff: Value,
+    outputs: &HashMap<String, AttentionOutput>,
+    language: Option<&str>,
+) -> Value {
     let output = diff["diff"]
         .as_str()
-        .and_then(|text| outputs.get(&to_cache_key(text)));
+        .and_then(|text| outputs.get(&to_cache_key(text, language)));
     match (diff, output) {
         (Value::Object(fields), Some(output)) => Value::Object(
             fields
@@ -251,7 +269,7 @@ fn extract_braced_span(text: &str) -> Option<&str> {
     (start < end).then(|| &text[start..=end])
 }
 
-fn build_attention_prompt(files: &[DiffFile]) -> String {
+fn build_attention_prompt(files: &[DiffFile], language: Option<&str>) -> String {
     let hunks: String = files
         .iter()
         .flat_map(|file| {
@@ -261,8 +279,11 @@ fn build_attention_prompt(files: &[DiffFile]) -> String {
                 .map(move |(index, hunk)| format_hunk(&file.path, index, hunk))
         })
         .collect();
+    let translation = language
+        .map(|language| format!("Write `why` and `group` in {language}. Add `label` to each `steps` entry: the title of its `step` translated into {language}, from these English titles: contract=Contract, usage=Usage, core=Core, ai=AI rules & skills, data=Data, removed=Removed, mechanical=Mechanical, tests=Tests, docs=Docs & config, generated=Generated.\n"))
+        .unwrap_or_default();
     format!(
-        "{PROMPT}List only hunks scoring 0.4 or more and omit the others; an empty `attention` list is fine. Still list a hunk scoring below 0.4 when it has `lines`: flagged lines show whatever the hunk score.\n{hunks}"
+        "{PROMPT}{translation}List only hunks scoring 0.4 or more and omit the others; an empty `attention` list is fine. Still list a hunk scoring below 0.4 when it has `lines`: flagged lines show whatever the hunk score.\n{hunks}"
     )
 }
 

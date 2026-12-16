@@ -407,9 +407,15 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         ),
         LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),
-        LifecycleCommand::ReviewLoad { target, diff } => {
-            super::review::load(&session.git, &session.gh, &ctx, &target, diff, console)
-        }
+        LifecycleCommand::ReviewLoad { target, diff } => super::review::load(
+            &session.git,
+            &session.gh,
+            &ctx,
+            &target,
+            diff,
+            &session.config.user().language,
+            console,
+        ),
         LifecycleCommand::ReviewRun { target, diff } => {
             super::review::run(&ctx, &target, diff, console)
         }

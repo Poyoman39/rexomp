@@ -19,7 +19,7 @@ diff --git a/src/a.rs b/src/a.rs
 const ANSWER: &str = "{\"attention\":[{\"path\":\"src/a.rs\",\"hunk\":0,\"score\":0.8}]}";
 
 fn add_counted(load: Value, cache: &std::path::Path, calls: &AtomicUsize) -> Value {
-    add_attention_with(load, cache, &|_: &str| {
+    add_attention_with(load, cache, None, &|_: &str| {
         calls.fetch_add(1, Ordering::SeqCst);
         Ok(ANSWER.to_owned())
     })
@@ -27,7 +27,7 @@ fn add_counted(load: Value, cache: &std::path::Path, calls: &AtomicUsize) -> Val
 
 #[test]
 fn the_prompt_lists_each_hunk_with_numbered_signed_lines() {
-    let prompt = build_attention_prompt(&parse_diff(DIFF));
+    let prompt = build_attention_prompt(&parse_diff(DIFF), None);
     let hunks = prompt
         .split_once("flagged lines show whatever the hunk score.\n")
         .map(|(_, hunks)| hunks);
@@ -89,7 +89,7 @@ fn only_diffs_with_hunks_get_attention_and_steps() {
 #[test]
 fn a_failed_run_adds_nothing_and_is_not_cached() {
     let dir = tempfile::tempdir().unwrap();
-    let failed = add_attention_with(json!({ "diff": DIFF }), dir.path(), &|_: &str| {
+    let failed = add_attention_with(json!({ "diff": DIFF }), dir.path(), None, &|_: &str| {
         Err("boom".to_owned())
     });
     assert_eq!(failed, json!({ "diff": DIFF }));
