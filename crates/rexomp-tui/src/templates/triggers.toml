@@ -1,5 +1,5 @@
 [panels.triggers]
-title = [{ text = "Triggers" }, { kind = "new", action = { action = "run", command = ["rexomp", "setup", "--", "The user wants a temporary trigger: ask them what to watch and what to do, then create it with `rexomp trigger set <id> --temp`."] } }]
+title = [{ text = "Triggers" }, { kind = "trigger", action = { action = "run", command = ["rexomp", "setup", "--", "The user wants a temporary trigger: ask them what to watch and what to do, then create it with `rexomp trigger set <id> --temp`."] } }]
 keys = { c = { action = "run", command = ["rexomp", "setup", "--", "The user wants a temporary trigger: ask them what to watch and what to do, then create it with `rexomp trigger set <id> --temp`."] } }
 widget = "table"
 source = "builtin:triggers"

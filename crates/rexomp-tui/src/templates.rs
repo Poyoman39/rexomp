@@ -270,7 +270,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/triggers.toml"),
         panels: &["triggers"],
         since: "1.6.0",
-        revision: 10,
+        revision: 11,
         changes: &[
             (
                 2,
@@ -304,6 +304,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 10,
                 "The `+` after the Triggers title is an icon button (`kind = \"new\"` on the title part) instead of underlined text",
+            ),
+            (
+                11,
+                "The `+` after the Triggers title is violet like the title (`kind = \"trigger\"`) instead of teal",
             ),
         ],
         overview: true,
