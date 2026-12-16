@@ -46,6 +46,47 @@ impl Dashboard {
                     b.gap = u16::from(above && rule(b));
                     above = rule(b);
                 }
+                let ends_with_bar =
+                    |b: &Built| b.bare && !b.buttons.is_empty() && b.footer.is_none();
+                let is_bar = |b: &Built| {
+                    ends_with_bar(b)
+                        && b.rows.is_empty()
+                        && b.header.is_none()
+                        && b.labels.is_none()
+                };
+                let lifts: Vec<bool> = col
+                    .iter()
+                    .zip(&built)
+                    .scan(false, |above, (child, b)| match (child, b) {
+                        (_, Some(b)) => {
+                            let lift = *above && is_bar(b);
+                            *above = ends_with_bar(b);
+                            Some(lift)
+                        }
+                        (Node::Panel(_), None) => Some(false),
+                        _ => {
+                            *above = false;
+                            Some(false)
+                        }
+                    })
+                    .collect();
+                let mut built: Vec<Option<Built>> = built
+                    .into_iter()
+                    .zip(lifts)
+                    .map(|(b, lift)| {
+                        b.map(|b| {
+                            if lift {
+                                Built {
+                                    lift: true,
+                                    button_height: b.button_height.saturating_sub(1),
+                                    ..b
+                                }
+                            } else {
+                                b
+                            }
+                        })
+                    })
+                    .collect();
                 let heights = Self::heights(&built, area.height);
                 let last = (0..col.len()).rev().find(|i| heights[*i] > 0);
                 if let Some(Some(b)) = last.and_then(|i| built.get_mut(i)) {

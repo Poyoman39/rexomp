@@ -299,5 +299,65 @@ root = { col = ["wide", "narrow"] }
     assert!(!screen.contains(['▗', '▝']), "{screen}");
     assert!(lines[1].contains("A first wide button"), "{screen}");
     assert!(lines[2].contains("A second wide button"), "{screen}");
-    assert!(lines[5].contains("Narrow"), "{screen}");
+    assert!(lines[3].trim().is_empty(), "{screen}");
+    assert!(lines[4].contains("Narrow"), "{screen}");
+}
+
+#[test]
+fn two_stacked_bare_bars_share_one_blank_row_and_the_lower_one_stays_clickable() {
+    let bars = LayerText {
+        file: None,
+        text: r#"
+[panels.top]
+widget = "buttons"
+frame = "none"
+buttons = [{ key = "a", label = "Upper", action = "open_url", target = "https://a" }]
+
+[panels.bottom]
+widget = "buttons"
+frame = "none"
+buttons = [{ key = "b", label = "Lower", action = "open_url", target = "https://b" }]
+
+[panels.gone]
+widget = "buttons"
+frame = "none"
+hide_when = "true"
+buttons = [{ key = "g", label = "Gone", action = "open_url", target = "https://g" }]
+
+[views.master]
+panes = []
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["top", "gone", "bottom"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        bars,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    let screen = render(&mut dash, 40, 12);
+    let lines: Vec<&str> = screen.lines().collect();
+    let upper = lines.iter().position(|l| l.contains("Upper")).unwrap();
+    let lower = lines.iter().position(|l| l.contains("Lower")).unwrap();
+    assert_eq!(lower, upper + 4, "{screen}");
+    assert!(lines[upper + 2].trim().is_empty(), "{screen}");
+    let row = u16::try_from(lower).unwrap();
+    let x = u16::try_from(
+        lines[lower][..lines[lower].find("Lower").unwrap()]
+            .chars()
+            .count(),
+    )
+    .unwrap();
+    dash.press(x, row);
+    assert_eq!(
+        dash.release(x, row, NOW),
+        Some(Request::OpenUrl("https://b".to_owned()))
+    );
 }
