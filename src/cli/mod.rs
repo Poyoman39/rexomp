@@ -13,6 +13,7 @@ pub mod plugin;
 pub mod project;
 pub mod proxy;
 mod review;
+mod review_attention;
 mod review_hunks;
 mod shared;
 pub mod trigger;
