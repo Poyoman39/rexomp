@@ -13,7 +13,7 @@ use rexomp_domain::expr::{Expr, Scope};
 use serde_json::Value;
 
 use crate::button::images::Images;
-use crate::button::{Compact, Face, Look};
+use crate::button::{self, Compact, Face, Look};
 use crate::data::{Record, SourceData};
 use crate::def::{Button, Definition, Definitions, Node, Panel};
 use crate::dropdown::Dropdown;
@@ -644,7 +644,7 @@ pub(crate) fn covers(area: Rect, at: Option<(u16, u16)>) -> bool {
 
 type Shown<'r> = (Cow<'r, Row>, &'r [Row]);
 
-type TitlePart = (String, Option<Style>, Option<Bound>);
+type TitlePart = (String, Option<Style>, Option<Bound>, Option<ButtonKind>);
 
 fn get_bounds<'r>((row, folded): &'r Shown<'_>) -> impl Iterator<Item = &'r Bound> {
     folded
@@ -745,8 +745,8 @@ fn to_title_line(parts: &[TitlePart], default: Style) -> Line {
     Line {
         spans: parts
             .iter()
-            .map(|(text, style, bound)| {
-                let underline = if bound.is_some() {
+            .map(|(text, style, bound, kind)| {
+                let underline = if bound.is_some() && kind.is_none() {
                     Modifier::UNDERLINED
                 } else {
                     Modifier::empty()
@@ -760,23 +760,59 @@ fn to_title_line(parts: &[TitlePart], default: Style) -> Line {
     }
 }
 
-fn get_title_hits(parts: &[TitlePart], line: &Line, x: u16, y: u16, columns: u16) -> Vec<Hit> {
+fn get_title_areas<'p>(
+    parts: &'p [TitlePart],
+    line: &Line,
+    x: u16,
+    y: u16,
+    columns: u16,
+) -> impl Iterator<Item = (Rect, &'p TitlePart)> {
     line.spans
         .iter()
         .zip(parts)
-        .scan(0u16, |end, ((text, _), (_, _, bound))| {
+        .scan(0u16, |end, ((text, _), part)| {
             let start = *end;
             *end = end.saturating_add(u16::try_from(text::width(text)).unwrap_or(u16::MAX));
-            Some((start, *end, bound))
+            Some((start, *end, part))
         })
-        .filter_map(|(start, end, bound)| {
-            let width = end.min(columns).saturating_sub(start);
-            bound.as_ref().filter(|_| width > 0).map(|bound| Hit {
-                area: Rect::new(x.saturating_add(start), y, width, 1),
+        .filter_map(move |(start, end, part)| {
+            let area = if part.3.is_some() {
+                (end <= columns && end.saturating_sub(start) > button::ICON_WIDTH)
+                    .then(|| Rect::new(x.saturating_add(start + 1), y, button::ICON_WIDTH, 1))
+            } else {
+                Some(Rect::new(
+                    x.saturating_add(start),
+                    y,
+                    end.min(columns).saturating_sub(start),
+                    1,
+                ))
+                .filter(|area| area.width > 0)
+            };
+            area.map(|area| (area, part))
+        })
+}
+
+fn get_title_hits(parts: &[TitlePart], line: &Line, x: u16, y: u16, columns: u16) -> Vec<Hit> {
+    get_title_areas(parts, line, x, y, columns)
+        .filter_map(|(area, (_, _, bound, _))| {
+            bound.as_ref().map(|bound| Hit {
+                area,
                 bound: bound.clone(),
                 row: None,
             })
         })
+        .collect()
+}
+
+fn get_title_chips(
+    parts: &[TitlePart],
+    line: &Line,
+    x: u16,
+    y: u16,
+    columns: u16,
+) -> Vec<(Rect, ButtonKind)> {
+    get_title_areas(parts, line, x, y, columns)
+        .filter_map(|(area, (_, _, _, kind))| kind.map(|kind| (area, kind)))
         .collect()
 }
 

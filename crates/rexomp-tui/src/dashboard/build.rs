@@ -238,15 +238,24 @@ impl Dashboard {
             .parts()
             .into_iter()
             .zip(panel.title.actions())
-            .map(|((text, rule), action)| (Template::render(text, vars), rule, action))
-            .filter(|(text, _, _)| !text.is_empty())
-            .map(|(text, rule, action)| {
+            .zip(panel.title.kinds())
+            .map(|(((text, rule), action), kind)| {
+                let kind = kind.map(|k| button_kind(Some(Template::render(k, vars))));
+                let text = kind.map_or_else(
+                    || Template::render(text, vars),
+                    |_| " ".repeat(usize::from(button::ICON_WIDTH) + 1),
+                );
+                (text, rule, action, kind)
+            })
+            .filter(|(text, _, _, _)| !text.is_empty())
+            .map(|(text, rule, action, kind)| {
                 (
                     text,
                     rule.map(|r| Self::cell_style(Some(r), &source.meta)),
                     action
                         .filter(|_| clickable)
                         .and_then(|spec| self.bind(spec, None, source, panel.source.as_ref(), now)),
+                    kind,
                 )
             })
             .collect();
@@ -254,15 +263,16 @@ impl Dashboard {
             .icon
             .as_ref()
             .filter(|_| self.look.icons && !rendered.is_empty())
-            .map(|icon| (format!("{icon} "), None, None));
+            .map(|icon| (format!("{icon} "), None, None, None));
         let title_parts: Vec<TitlePart> = icon.into_iter().chain(rendered).collect();
         let title_text: String = title_parts
             .iter()
-            .map(|(text, _, _)| text.as_str())
+            .filter(|(_, _, _, kind)| kind.is_none())
+            .map(|(text, _, _, _)| text.as_str())
             .collect();
         let title = {
             let mut line = to_title_line(&title_parts, Theme::title());
-            let rule = usize::from(width).saturating_sub(text::width(&title_text) + 1);
+            let rule = usize::from(width).saturating_sub(line.width() + 1);
             if rule > 0 {
                 line.push(format!(" {}", "─".repeat(rule)), Theme::dim());
             }

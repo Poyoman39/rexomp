@@ -232,11 +232,14 @@ impl Default for Segments {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Segment {
+    #[serde(default)]
     pub text: String,
     #[serde(default)]
     pub style: Option<StyleRule>,
     #[serde(default)]
     pub action: Option<ActionSpec>,
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 impl Segments {
@@ -255,6 +258,13 @@ impl Segments {
         match self {
             Segments::Text(_) => vec![None],
             Segments::Parts(parts) => parts.iter().map(|p| p.action.as_ref()).collect(),
+        }
+    }
+
+    pub fn kinds(&self) -> Vec<Option<&str>> {
+        match self {
+            Segments::Text(_) => vec![None],
+            Segments::Parts(parts) => parts.iter().map(|p| p.kind.as_deref()).collect(),
         }
     }
 }
