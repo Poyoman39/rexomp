@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::review_hunks::{DiffFile, Hunk, LineKind, number_lines, parse_diff};
 
-const PROMPT_VERSION: &str = "3";
+const PROMPT_VERSION: &str = "4";
 const TAB: &str = "    ";
 const COMMANDS: [(&str, &str); 2] = [
     (
@@ -363,7 +363,7 @@ fn build_attention_prompt(files: &[DiffFile], language: Option<&str>) -> String 
         })
         .collect();
     let translation = language
-        .map(|language| format!("Write `why` and `group` in {language}. Add `label` to each `steps` entry: the title of its `step` translated into {language}, from these English titles: contract=Contract, usage=Usage, core=Core, ai=AI rules & skills, data=Data, removed=Removed, mechanical=Mechanical, tests=Tests, docs=Docs & config, generated=Generated.\n"))
+        .map(|language| format!("Write `why` and `group` in {language}. Add `label` to each `steps` entry: the title of its `step` translated into {language}, from these English titles: contract=Contract, usage=Usage, core=Core, ai=AI rules & skills, data=Data, removed=Removed, mechanical=Mechanical, tests=Tests, docs=Docs & config, generated=Generated. Never translate a name from the code (component, prop, function, variable, type, file, CSS class...): keep it verbatim in backticks, e.g. \"the `ellipsisMenus`\", not a translation of it.\n"))
         .unwrap_or_default();
     format!(
         "{PROMPT}{translation}List only hunks scoring 0.4 or more and omit the others; an empty `attention` list is fine. Still list a hunk scoring below 0.4 when it has `lines`: flagged lines show whatever the hunk score.\nfiles:\n{listed}{hunks}"
