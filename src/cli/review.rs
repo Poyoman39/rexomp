@@ -265,6 +265,7 @@ pub(super) fn load(
     ctx: &Ctx<'_>,
     target: &str,
     selected: Option<SelectedDiff>,
+    language: &str,
     console: &mut dyn Console,
 ) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
@@ -279,7 +280,7 @@ pub(super) fn load(
         )?,
         Target::Pr(pr) => load_pr(gh, ctx, &pr)?,
     };
-    let review = add_attention(review, ctx.dir);
+    let review = add_attention(review, ctx.dir, language);
     console.out(&review.to_string());
     Ok(ExitCode::SUCCESS)
 }
