@@ -6,12 +6,13 @@ use ratatui::style::{Color, Style};
 use unicode_width::UnicodeWidthChar;
 
 use super::scope::PanelVars;
-use super::{Bound, Built, Dashboard, FILTER_FIELD_WIDTH};
+use super::{Bound, Built, Dashboard, FILTER_FIELD_WIDTH, Hit, Request, covers};
+use crate::button::{self, Compact, Face, Look, Size, State};
 use crate::data::{Record, SourceData};
 use crate::def::{Header, Segments};
 use crate::format::Template;
 use crate::text::{self, Line, fit};
-use crate::theme::Theme;
+use crate::theme::{BUTTON_KINDS, Theme};
 
 impl Dashboard {
     /// Draws the whole view into `area` and remembers what each key and click does.
@@ -71,14 +72,21 @@ impl Dashboard {
         self.draw_overlay(area, buf, now);
     }
 
-    fn draw_header_and_footer(&self, area: Rect, buf: &mut Buffer, now: u64) -> Rect {
+    fn draw_header_and_footer(&mut self, area: Rect, buf: &mut Buffer, now: u64) -> Rect {
         let header = self.header(now);
         let top = u16::from(header.is_some());
         if let Some((left, right)) = header {
             let rw = u16::try_from(right.width())
                 .unwrap_or(u16::MAX)
                 .min(area.width);
-            right.draw(buf, area.x + area.width - rw, area.y, rw, Style::default());
+            let rx = area.x + area.width - rw;
+            right.draw(buf, rx, area.y, rw, Style::default());
+            if let Some((badge, _)) = right.spans.first().filter(|_| self.newer_install.is_some()) {
+                let x = rx.saturating_add(u16::try_from(text::width(badge)).unwrap_or(u16::MAX));
+                let (look, width) = self.get_restart_look();
+                let button = Rect::new(x.saturating_add(1), area.y, width, 1).intersection(area);
+                self.draw_restart(button, look, buf);
+            }
             left.draw(
                 buf,
                 area.x,
@@ -105,6 +113,61 @@ impl Dashboard {
             );
         }
         body
+    }
+
+    fn get_restart_look(&self) -> (Look, u16) {
+        let look = Look {
+            compact: Compact::Always,
+            ..self.get_look()
+        };
+        let width = button::place(
+            Rect::new(0, 0, u16::MAX, 1),
+            look,
+            &[Self::get_restart_face()],
+        )[0]
+        .map_or(0, |rect| rect.width);
+        (look, width)
+    }
+
+    fn get_restart_face() -> Face<'static> {
+        Face {
+            key: "u",
+            label: "Restart",
+            kind: Theme::button_kind("start").unwrap_or(BUTTON_KINDS[0].1),
+        }
+    }
+
+    fn draw_restart(&mut self, area: Rect, look: Look, buf: &mut Buffer) {
+        let state = State {
+            hover: !self.covered() && covers(area, self.hover),
+            pressed: covers(area, self.pressed),
+            ..State::default()
+        };
+        let face = Self::get_restart_face();
+        button::paint(
+            buf,
+            area,
+            &face,
+            look,
+            Size::Compact,
+            state,
+            self.images.as_mut(),
+        );
+        let bound = Bound {
+            request: Request::Run {
+                argv: vec!["rexomp".to_owned(), "restart".to_owned()],
+                pane: false,
+                zoom: false,
+                label: None,
+            },
+            confirm: None,
+        };
+        self.bindings.insert(face.key.to_owned(), bound.clone());
+        self.hits.push(Hit {
+            area,
+            bound,
+            row: None,
+        });
     }
 
     fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer, now: u64) {
@@ -165,7 +228,11 @@ impl Dashboard {
         let vars = self.vars(None, None, now, 0);
         let left = Self::segments(&view.left, &vars, Theme::title());
         let mut right = Line::new();
-        if let Some(badge) = badge {
+        if let Some(version) = &self.newer_install {
+            let (_, width) = self.get_restart_look();
+            right.push(format!("⚠ config needs rexomp v{version}"), Theme::warn());
+            right.push(" ".repeat(usize::from(width) + 3), Style::default());
+        } else if let Some(badge) = badge {
             right.push(format!("⚠ {badge}  "), Theme::warn());
         }
         right

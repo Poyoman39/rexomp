@@ -133,7 +133,34 @@ fn a_definition_problem_shows_in_the_corner_while_the_last_good_one_renders() {
             .contains("⚠ dashboard.toml:2: panels.active: unknown widget"),
         "{screen}"
     );
+    assert!(!screen.contains("Restart"), "{screen}");
     assert!(screen.contains("fix-login"), "{screen}");
+}
+
+#[test]
+fn a_config_for_a_newer_install_offers_a_restart() {
+    let mut dash = master();
+    dash.badge = Some("dashboard.toml:45: panels.actions: unknown field `zoom`".to_owned());
+    dash.newer_install = Some("1.53.0".to_owned());
+    let screen = render(&mut dash, 120, 18);
+    let header = screen.lines().next().unwrap();
+    assert!(header.contains("⚠ config needs rexomp v1.53.0"), "{screen}");
+    assert!(!header.contains("unknown field"), "{screen}");
+    let x = header
+        .find("Restart")
+        .map(|at| text::width(&header[..at]))
+        .unwrap();
+    let x = u16::try_from(x).unwrap();
+    dash.press(x, 0);
+    assert_eq!(
+        dash.release(x, 0, NOW),
+        Some(Request::Run {
+            argv: vec!["rexomp".to_owned(), "restart".to_owned()],
+            pane: false,
+            zoom: false,
+            label: None,
+        })
+    );
 }
 
 #[test]
