@@ -61,9 +61,12 @@ pub struct DraftThread {
 }
 
 const THREADS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
-repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { viewerDidAuthor \
 reviewThreads(first: 100) { nodes { id isResolved path line diffSide \
 comments(first: 100) { nodes { author { login } body createdAt } } } } } } }";
+
+const PR_NODE_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { id viewerDidAuthor } } }";
 
 const REPLY_MUTATION: &str = "mutation($thread: ID!, $body: String!) { \
 addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) \
@@ -204,7 +207,7 @@ impl GhCli {
         let cmd = self
             .gh(repo)
             .args(["pr", "view", url, "--json"])
-            .arg("id,number,title,url,author,headRefName,baseRefName,headRefOid,baseRefOid");
+            .arg("number,title,url,author,headRefName,baseRefName,headRefOid,baseRefOid");
         self.json(&cmd)
     }
 
@@ -257,8 +260,21 @@ impl GhCli {
         self.stdout(&self.gh(repo).args(["pr", "diff", url]))
     }
 
-    pub fn review_threads(&self, repo: &Path, pr: &PrRef) -> PortResult<Vec<Value>> {
-        let cmd = self.graphql(repo, THREADS_QUERY).args([
+    pub fn review_threads(&self, repo: &Path, pr: &PrRef) -> PortResult<(bool, Vec<Value>)> {
+        self.json(&self.pr_query(
+            repo,
+            pr,
+            THREADS_QUERY,
+            "[.viewerDidAuthor, .reviewThreads.nodes]",
+        ))
+    }
+
+    pub fn pr_node(&self, repo: &Path, pr: &PrRef) -> PortResult<(String, bool)> {
+        self.json(&self.pr_query(repo, pr, PR_NODE_QUERY, "[.id, .viewerDidAuthor]"))
+    }
+
+    fn pr_query(&self, repo: &Path, pr: &PrRef, query: &str, jq: &str) -> Cmd {
+        self.graphql(repo, query).args([
             "-f".to_owned(),
             format!("owner={}", pr.owner),
             "-f".to_owned(),
@@ -266,9 +282,8 @@ impl GhCli {
             "-F".to_owned(),
             format!("number={}", pr.number),
             "--jq".to_owned(),
-            ".data.repository.pullRequest.reviewThreads.nodes".to_owned(),
-        ]);
-        self.json(&cmd)
+            format!(".data.repository.pullRequest | {jq}"),
+        ])
     }
 
     pub fn reply_to_thread(&self, repo: &Path, thread: &str, body: &str) -> PortResult<()> {
@@ -286,16 +301,22 @@ impl GhCli {
         repo: &Path,
         pr_id: &str,
         event: &str,
+        body: Option<&str>,
         threads: &[DraftThread],
     ) -> PortResult<()> {
         let cmd = self
             .gh(repo)
             .args(["api", "graphql"])
-            .args(Self::review_args(pr_id, event, threads));
+            .args(Self::review_args(pr_id, event, body, threads));
         self.stdout(&cmd).map(drop)
     }
 
-    pub fn review_args(pr_id: &str, event: &str, threads: &[DraftThread]) -> Vec<String> {
+    pub fn review_args(
+        pr_id: &str,
+        event: &str,
+        body: Option<&str>,
+        threads: &[DraftThread],
+    ) -> Vec<String> {
         let declared: String = (0..threads.len())
             .map(|n| {
                 format!(
@@ -309,8 +330,8 @@ impl GhCli {
             })
             .collect();
         let query = format!(
-            "query=mutation($pr: ID!, $event: PullRequestReviewEvent!{declared}) {{ \
-             addPullRequestReview(input: {{ pullRequestId: $pr, event: $event, threads: [{}] }}) \
+            "query=mutation($pr: ID!, $event: PullRequestReviewEvent!, $body: String{declared}) {{ \
+             addPullRequestReview(input: {{ pullRequestId: $pr, event: $event, body: $body, threads: [{}] }}) \
              {{ pullRequestReview {{ id }} }} }}",
             inputs.join(", ")
         );
@@ -328,6 +349,7 @@ impl GhCli {
             ("-f", format!("event={event}")),
         ]
         .into_iter()
+        .chain(body.map(|body| ("-f", format!("body={body}"))))
         .chain(fields)
         .flat_map(|(flag, field)| [flag.to_owned(), field])
         .collect()
