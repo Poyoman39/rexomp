@@ -22,7 +22,7 @@ use rexomp_tui::onboarding::{
 use rexomp_tui::templates::{self, TEMPLATES};
 
 use super::master::MasterCli;
-use super::shared::Shared;
+use super::shared::{REX_AUTOBALANCE_WARNING, Shared};
 use rexomp_core::session::Session;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -59,6 +59,7 @@ impl OnboardCli {
         let found = MasterCli::get_detected(session, ctx, &sources)
             .map(get_found)
             .unwrap_or_default();
+        let autobalance = Shared::is_rex_autobalance_on();
         let settings = get_entries()
             .into_iter()
             .filter(|(path, ..)| path != "ui.panel_colors")
@@ -72,6 +73,8 @@ impl OnboardCli {
                     .and_then(|(_, value)| value.clone()),
                 since,
                 description,
+                warning: (autobalance && path == "ui.subagent_layout")
+                    .then(|| REX_AUTOBALANCE_WARNING.to_owned()),
                 path,
             })
             .collect();

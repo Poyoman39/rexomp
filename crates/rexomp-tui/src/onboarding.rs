@@ -29,6 +29,7 @@ pub struct Setting {
     pub current: Option<String>,
     pub detected: Option<String>,
     pub description: String,
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

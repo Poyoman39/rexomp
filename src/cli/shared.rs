@@ -1,5 +1,5 @@
 use std::fmt::Display;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use rexomp_client::core::{CoreProcess, Started};
@@ -16,6 +16,9 @@ use rexomp_store::inbox::InboxTarget;
 use rexomp_store::paths::StateDir;
 use rexomp_tui::button::Look;
 use rexomp_tui::theme::Theme;
+
+pub const REX_AUTOBALANCE_WARNING: &str =
+    "Rex autobalance is on: turn off \"Autobalance splits\" in Rex Settings > Splits & Focus";
 
 pub struct Shared;
 
@@ -107,6 +110,21 @@ impl Shared {
             .map(|word| Self::quote(word))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    pub fn is_rex_autobalance_on() -> bool {
+        cfg!(target_os = "macos")
+            && Command::new("defaults")
+                .args([
+                    "read",
+                    "com.superlogical.rex",
+                    "Workspace.balancesSplitsOnCreation",
+                ])
+                .output()
+                .is_ok_and(|output| {
+                    !output.status.success()
+                        || String::from_utf8_lossy(&output.stdout).trim() != "0"
+                })
     }
 
     pub fn collapse_whitespace(text: &str) -> String {

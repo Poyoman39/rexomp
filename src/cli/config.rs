@@ -13,6 +13,8 @@ use rexomp_config::{
     Diagnostic, LayerState, Loaded, Loader, Placement, Project, Severity, Sources, render,
 };
 
+use super::shared::{REX_AUTOBALANCE_WARNING, Shared};
+
 /// Past this, the config falls back to the defaults (P1).
 const DEADLINE: Duration = Duration::from_millis(500);
 
@@ -215,7 +217,12 @@ fn show(loaded: &Loaded, sources: &Sources, origin: bool) -> ExitCode {
         Some(project) => println!("# project {} ({})", project.name, project.root.display()),
         None => println!("# no project: not inside a git repository"),
     }
-    print!("{}", render(loaded.config.tree(), origin));
+    let notes = if Shared::is_rex_autobalance_on() {
+        vec![("ui.subagent_layout", REX_AUTOBALANCE_WARNING)]
+    } else {
+        Vec::new()
+    };
+    print!("{}", render(loaded.config.tree(), origin, &notes));
     if let Some(project) = loaded.config.project() {
         let placement = loaded
             .config

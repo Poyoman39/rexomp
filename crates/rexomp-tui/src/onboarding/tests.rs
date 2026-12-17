@@ -82,6 +82,7 @@ fn build_setting(
         current: current.map(str::to_owned),
         detected: detected.map(str::to_owned),
         description: format!("About {path}."),
+        warning: None,
     }
 }
 
@@ -581,6 +582,38 @@ fn a_mouse_move_over_a_preview_row_hovers_it_and_the_keyboard_row_keeps_its_tint
         (Color::Rgb(0x22, 0x25, 0x2e), Color::Rgb(0x28, 0x2c, 0x38))
     );
     assert_eq!(wizard.track_pointer(), Some(true));
+}
+
+#[test]
+fn a_setting_warning_is_drawn_at_the_end_of_its_line() {
+    let mut wizard = Wizard::new(OnboardingInput {
+        settings: vec![
+            Setting {
+                warning: Some("Rex autobalance is on".to_owned()),
+                ..build_setting(
+                    "ui.subagent_layout",
+                    SettingChoice::Text,
+                    Some("auto"),
+                    None,
+                )
+            },
+            build_setting("ui.icons", SettingChoice::Bool, Some("true"), None),
+        ],
+        templates: Vec::new(),
+        done: Vec::new(),
+        installed: Vec::new(),
+        seen: None,
+        look: Look::default(),
+        step: None,
+        current: "1.0.0-rc.1".to_owned(),
+    });
+    let text = render(&mut wizard, 100);
+    let line = text
+        .lines()
+        .find(|line| line.contains("ui.subagent_layout"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(line.contains("auto  Rex autobalance is on"), "{text}");
+    assert_eq!(text.matches("Rex autobalance is on").count(), 1, "{text}");
 }
 
 #[test]
