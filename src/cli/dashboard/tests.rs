@@ -19,6 +19,10 @@ fn only_a_newer_installed_version_is_reported() {
     );
     assert_eq!(newer("rexomp 1.52.0 — Happy Hadrosaurus\n"), None);
     assert_eq!(newer("rexomp 1.51.2 — Happy Hadrosaurus\n"), None);
+    assert_eq!(
+        newer("rexomp 1.53.0 — Happy Hadrosaurus\n\x1b[38;2;1;2;3m▀\x1b[0m\n"),
+        Some("1.53.0".to_owned())
+    );
     assert_eq!(newer("garbage"), None);
 }
 

@@ -39,7 +39,7 @@ cargo install --path "$repo" --root "$HOME/.local" --target-dir "$repo/target" -
 
 commit=$(git -C "$repo" rev-parse --short HEAD)
 if [ -n "$(git -C "$repo" status --porcelain)" ]; then commit="$commit (with uncommitted changes)"; fi
-echo "rexomp $("$bin" --version | cut -d' ' -f2) installed at $bin from $(git -C "$repo" rev-parse --abbrev-ref HEAD) $commit"
+echo "rexomp $("$bin" --version | head -n 1 | cut -d' ' -f2) installed at $bin from $(git -C "$repo" rev-parse --abbrev-ref HEAD) $commit"
 case ":$PATH:" in
 *":$HOME/.local/bin:"*)
 	first=$(command -v rexomp || true)
