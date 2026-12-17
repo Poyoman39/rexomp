@@ -49,6 +49,7 @@ button_style = "two-tone"
 button_compact = "auto"
 button_images = true
 icons = true
+tab_pr_emoji = true
 work_band = true
 subagent_pane_percent = 18
 subagent_layout = "auto"

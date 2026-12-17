@@ -64,6 +64,7 @@ pub(super) struct DashHost {
     pub(super) gh: GhCli,
     pub(super) tasks_config: TasksConfig,
     ask: bool,
+    pub(super) tab_pr_emoji: bool,
     /// Per transcript: tokens and dollars so far.
     pub(super) usage: Tails<(u64, f64, Option<String>)>,
     /// Per transcript: the details of the last `todo` result.
@@ -156,6 +157,7 @@ impl DashHost {
             gh: session.gh.clone(),
             tasks_config: TasksConfig::from(&session.config),
             ask: session.config.ask_enabled(),
+            tab_pr_emoji: session.config.tab_pr_emoji(),
             usage: Tails::new(u64::MAX),
             todos: Tails::new(u64::MAX),
             reports: Tails::new(u64::MAX),

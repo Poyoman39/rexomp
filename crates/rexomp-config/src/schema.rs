@@ -39,6 +39,7 @@ const V1_29_0: &str = "1.29.0";
 const V1_31_0: &str = "1.31.0";
 const V1_47_0: &str = "1.47.0";
 const V1_48_0: &str = "1.48.0";
+const V1_53_0: &str = "1.53.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -536,6 +537,13 @@ pub(crate) const ROOT: Fields = &[
                 RC1,
                 true,
                 "Nerd Font icons in the chrome; false shows the key letter instead; defaults to true.",
+            ),
+            (
+                "tab_pr_emoji",
+                Kind::Bool,
+                V1_53_0,
+                true,
+                "PR state emoji in rexompTab tab names (🔀 merged, ⏳ checks running, ✅ ready to merge); false keeps plain names; defaults to true.",
             ),
             (
                 "color_theme",
