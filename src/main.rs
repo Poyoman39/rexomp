@@ -9,7 +9,12 @@ mod cli;
 #[derive(Parser)]
 #[command(
     name = "rexomp",
-    version = concat!(env!("CARGO_PKG_VERSION"), " — ", env!("REXOMP_RELEASE_NAME"))
+    version = concat!(
+        env!("CARGO_PKG_VERSION"),
+        " — ",
+        env!("REXOMP_RELEASE_NAME"),
+        include_str!(concat!(env!("OUT_DIR"), "/release-art.ans"))
+    )
 )]
 struct Cli {
     /// Without a command: start a new master for this project.
