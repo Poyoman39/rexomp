@@ -11,9 +11,9 @@ use crate::version;
 /// Values under keys that look secret are replaced, so the output is safe to paste.
 const SECRET_HINTS: &[&str] = &["token", "secret", "password", "key"];
 
-pub fn render(tree: &Tree, origins: bool) -> String {
+pub fn render(tree: &Tree, origins: bool, notes: &[(&str, &str)]) -> String {
     let mut out = String::new();
-    section(&mut out, tree, &mut Vec::new(), origins);
+    section(&mut out, tree, &mut Vec::new(), origins, notes);
     out
 }
 
@@ -53,7 +53,13 @@ fn build_leaf(path: &[&str], name: &str, description: &str, tree: &Tree) -> Stri
     format!("# {description}\n{line}\n")
 }
 
-fn section(out: &mut String, table: &Tree, path: &mut Vec<String>, origins: bool) {
+fn section(
+    out: &mut String,
+    table: &Tree,
+    path: &mut Vec<String>,
+    origins: bool,
+    notes: &[(&str, &str)],
+) {
     let (tables, values): (Vec<_>, Vec<_>) = table
         .iter()
         .partition(|(_, node)| matches!(node.value, Value::Table(_)));
@@ -73,6 +79,18 @@ fn section(out: &mut String, table: &Tree, path: &mut Vec<String>, origins: bool
         if origins {
             let _ = write!(out, "  # {}", node.origin);
         }
+        let dotted = path
+            .iter()
+            .map(String::as_str)
+            .chain(iter::once(key.as_str()))
+            .collect::<Vec<_>>()
+            .join(".");
+        notes
+            .iter()
+            .filter(|(note_path, _)| *note_path == dotted)
+            .for_each(|(_, note)| {
+                let _ = write!(out, "  # {note}");
+            });
         out.push('\n');
     }
     for (key, node) in tables {
@@ -82,7 +100,7 @@ fn section(out: &mut String, table: &Tree, path: &mut Vec<String>, origins: bool
         } = node
         {
             path.push(bare_or_quoted(key));
-            section(out, child, path, origins);
+            section(out, child, path, origins, notes);
             path.pop();
         }
     }

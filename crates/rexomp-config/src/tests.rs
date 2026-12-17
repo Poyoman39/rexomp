@@ -428,7 +428,7 @@ fn a_rexomp_0x_file_loads_with_notes_only_and_keeps_shared_settings() {
         get(config.tree(), &["ui", "button_style"]).map(|node| &node.value),
         Some(&Value::String("left-bar".into()))
     );
-    let shown = render(config.tree(), false);
+    let shown = render(config.tree(), false, &[]);
     assert!(
         !shown.contains("secret_abc") && !shown.contains("xoxp"),
         "{shown}"
@@ -563,12 +563,26 @@ fn explicit_location_and_dir_override_zed_detection() {
 }
 
 #[test]
+fn render_appends_a_note_to_the_matching_line_only() {
+    let shown = render(
+        load(&MemFiles::default(), &[]).config.tree(),
+        true,
+        &[("ui.subagent_layout", "check Rex")],
+    );
+    assert!(
+        shown.contains("subagent_layout = \"auto\"  # default  # check Rex\n"),
+        "{shown}"
+    );
+    assert_eq!(shown.matches("check Rex").count(), 1, "{shown}");
+}
+
+#[test]
 fn render_shows_origins_and_redacts_secrets() {
     let files = MemFiles::default().with(
         GLOBAL,
         "[user]\nname = \"Jonas\"\n[plugins.deploy]\napi_token = \"t0p\"\nregions = [\"eu\", \"us\"]\n",
     );
-    let shown = render(load(&files, &[]).config.tree(), true);
+    let shown = render(load(&files, &[]).config.tree(), true, &[]);
     assert!(
         shown.contains(&format!("name = \"Jonas\"  # {GLOBAL}:2:8\n")),
         "{shown}"

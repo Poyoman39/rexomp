@@ -400,6 +400,12 @@ impl Wizard {
                     ),
                     value,
                 ])
+                .chain(
+                    setting
+                        .warning
+                        .as_ref()
+                        .map(|warning| (format!("  {warning}"), Theme::warn())),
+                )
                 .collect(),
         }
     }
