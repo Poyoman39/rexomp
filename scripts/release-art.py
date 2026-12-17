@@ -8,6 +8,8 @@ SCALE = 8
 BODY = (255, 246, 220, 255)
 OUTLINE = (46, 44, 74, 255)
 DARK = "#04020e"
+DARK_LUMINANCE = 50
+DARK_COVERAGE = 95
 BACKGROUND = ["#21144a", "#3a2a78", "#150c33"]
 PALETTE = {
     **{color: color for color in BACKGROUND},
@@ -37,12 +39,12 @@ def build_sprite(raw):
     quantized = quantize(raw)
     dino = find_dino(quantized)
     ring = ImageChops.subtract(dino.filter(ImageFilter.MaxFilter(3)), dino)
-    dark = list(PALETTE).index(DARK)
+    dark = raw.convert("L").point(lambda value: 255 * (value < DARK_LUMINANCE)).resize((GRID, GRID), Image.BOX)
     sprite = Image.new("RGBA", (GRID + 2, GRID + 2))
     sprite.putdata(
         [
             OUTLINE
-            if ring.getpixel((x, y)) or (dino.getpixel((x, y)) and quantized.getpixel((x - 1, y - 1)) == dark)
+            if ring.getpixel((x, y)) or (dino.getpixel((x, y)) and dark.getpixel((x - 1, y - 1)) > DARK_COVERAGE)
             else BODY
             if dino.getpixel((x, y))
             else (0, 0, 0, 0)
