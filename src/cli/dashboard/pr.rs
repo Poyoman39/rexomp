@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use rexomp_client::lifecycle::TabFiles;
-use rexomp_domain::checks::{CheckState, Checks};
+use rexomp_domain::checks::{CheckState, Checks, is_review_cleared};
 use rexomp_domain::ports::{Pr, PrState, Rex};
 use rexomp_domain::state::RexompTab;
 use rexomp_tui::data::SourceData;
@@ -70,7 +70,7 @@ impl DashHost {
     }
 
     fn get_pr_emoji(pr: &Pr, tab_pr_emoji: bool) -> Option<&'static str> {
-        let approved = pr.review_decision == "APPROVED";
+        let approved = is_review_cleared(&pr.review_decision);
         match (pr.state, pr.checks.state()) {
             (PrState::Merged, _) => Some("🔀"),
             (PrState::Open, CheckState::Pending) => Some("⏳"),
@@ -358,5 +358,20 @@ mod tests {
         let pr = build_merged_pr();
         assert_eq!(DashHost::get_pr_emoji(&pr, true), Some("🔀"));
         assert_eq!(DashHost::get_pr_emoji(&pr, false), None);
+    }
+
+    #[test]
+    fn ready_pr_without_required_review_gets_the_emoji() {
+        let pr = Pr {
+            state: PrState::Open,
+            checks: Checks::tally(["SUCCESS"]),
+            ..build_merged_pr()
+        };
+        let changes_requested = Pr {
+            review_decision: "CHANGES_REQUESTED".to_owned(),
+            ..pr.clone()
+        };
+        assert_eq!(DashHost::get_pr_emoji(&pr, true), Some("✅"));
+        assert_eq!(DashHost::get_pr_emoji(&changes_requested, true), None);
     }
 }
