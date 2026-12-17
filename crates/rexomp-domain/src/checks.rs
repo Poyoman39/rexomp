@@ -9,6 +9,10 @@ const FAILED: [&str; 5] = [
     "ACTION_REQUIRED",
 ];
 
+pub fn is_review_cleared(review_decision: &str) -> bool {
+    matches!(review_decision, "APPROVED" | "")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CheckState {
     Passed,

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rexomp_domain::checks::{CheckState, Checks};
+use rexomp_domain::checks::{CheckState, Checks, is_review_cleared};
 use rexomp_domain::ports::{Gh, PortError, PortResult, Pr, PrState};
 use rexomp_domain::trigger::Event;
 use rexomp_exec::{Cmd, ExecError, Runner, System};
@@ -458,7 +458,8 @@ fn to_checks(pr: &Value) -> Checks {
 
 fn to_status(pr: &Value) -> Option<Event> {
     let checks = to_checks(pr);
-    let approved = !pr["isDraft"].as_bool().unwrap_or(false) && pr["reviewDecision"] == "APPROVED";
+    let approved = !pr["isDraft"].as_bool().unwrap_or(false)
+        && is_review_cleared(pr["reviewDecision"].as_str().unwrap_or(""));
     let (status, detail) = match checks.state() {
         CheckState::Failed => Some((
             "failed",
@@ -768,7 +769,11 @@ mod tests {
             {"number":5,"title":"Changes","url":"https://x/pull/5","headRefName":"c","headRefOid":"e5","isDraft":false,"reviewDecision":"CHANGES_REQUESTED",
              "statusCheckRollup":[{"conclusion":"SUCCESS"}]},
             {"number":6,"title":"No checks","url":"https://x/pull/6","headRefName":"n","headRefOid":"f6","isDraft":false,"reviewDecision":"APPROVED",
-             "statusCheckRollup":[]}]"#;
+             "statusCheckRollup":[]},
+            {"number":7,"title":"No review","url":"https://x/pull/7","headRefName":"r","headRefOid":"g7","isDraft":false,"reviewDecision":"",
+             "statusCheckRollup":[{"conclusion":"SUCCESS"}]},
+            {"number":8,"title":"Null review","url":"https://x/pull/8","headRefName":"u","headRefOid":"h8","isDraft":false,"reviewDecision":null,
+             "statusCheckRollup":[{"conclusion":"SUCCESS"}]}]"#;
         let prs: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
         let events: Vec<_> = prs.iter().filter_map(super::to_status).collect();
         let seen: Vec<(&str, &str)> = events
@@ -789,6 +794,14 @@ mod tests {
                 (
                     "https://x/pull/6:ready:f6",
                     "PR #6 \"No checks\" ready: checks passed, review approved"
+                ),
+                (
+                    "https://x/pull/7:ready:g7",
+                    "PR #7 \"No review\" ready: checks passed, review approved"
+                ),
+                (
+                    "https://x/pull/8:ready:h8",
+                    "PR #8 \"Null review\" ready: checks passed, review approved"
                 ),
             ]
         );
