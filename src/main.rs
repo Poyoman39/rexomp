@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, error::ErrorKind};
 
 mod cli;
 
@@ -12,8 +12,7 @@ mod cli;
     version = concat!(
         env!("CARGO_PKG_VERSION"),
         " — ",
-        env!("REXOMP_RELEASE_NAME"),
-        include_str!(concat!(env!("OUT_DIR"), "/release-art.ans"))
+        env!("REXOMP_RELEASE_NAME")
     )
 )]
 struct Cli {
@@ -63,7 +62,16 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let Some(command) = Cli::parse().command else {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) if error.kind() == ErrorKind::DisplayVersion => {
+            let _ = error.print();
+            cli::version::print_details();
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => error.exit(),
+    };
+    let Some(command) = cli.command else {
         return cli::lifecycle::launch();
     };
     match command {

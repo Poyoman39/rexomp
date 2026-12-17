@@ -19,3 +19,4 @@ mod shared;
 pub mod trigger;
 pub mod trust;
 pub mod update;
+pub mod version;
