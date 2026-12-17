@@ -36,6 +36,9 @@ impl Host for NoHost {
         Vec::new()
     }
     fn watch(&self, _: Box<dyn Fn(String) + Send + Sync>) {}
+    fn get_newer_install(&self) -> Option<String> {
+        None
+    }
 }
 
 fn source(script: &str) -> CommandSource {
@@ -148,6 +151,9 @@ impl Host for CountingHost {
         Vec::new()
     }
     fn watch(&self, _: Box<dyn Fn(String) + Send + Sync>) {}
+    fn get_newer_install(&self) -> Option<String> {
+        None
+    }
 }
 
 #[test]

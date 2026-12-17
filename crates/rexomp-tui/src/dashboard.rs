@@ -267,6 +267,7 @@ pub struct Dashboard {
     data: HashMap<String, SourceData>,
     /// The definition problem shown in the corner, when the live one is not the last edit.
     pub badge: Option<String>,
+    pub newer_install: Option<String>,
     pub confirm: Option<Confirm>,
     /// The toast text and the time (ms) it disappears at.
     pub toast: Option<(String, u64)>,
@@ -322,6 +323,7 @@ impl Dashboard {
             project: project.to_owned(),
             data: HashMap::new(),
             badge: None,
+            newer_install: None,
             confirm: None,
             toast: None,
             help: false,

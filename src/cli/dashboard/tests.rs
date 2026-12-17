@@ -10,6 +10,19 @@ use crate::cli::trigger::{Broken, Listed, Listing};
 use serde_json::json;
 
 #[test]
+fn only_a_newer_installed_version_is_reported() {
+    let running = rexomp_domain::update::Version::new(1, 52, 0);
+    let newer = |output: &str| DashHost::parse_newer_install(output, &running);
+    assert_eq!(
+        newer("rexomp 1.53.0 — Happy Hadrosaurus\n"),
+        Some("1.53.0".to_owned())
+    );
+    assert_eq!(newer("rexomp 1.52.0 — Happy Hadrosaurus\n"), None);
+    assert_eq!(newer("rexomp 1.51.2 — Happy Hadrosaurus\n"), None);
+    assert_eq!(newer("garbage"), None);
+}
+
+#[test]
 fn the_review_message_covers_only_open_threads() {
     let thread = |path: &str, comments: &[(&str, &str)]| {
         let nodes: Vec<_> = comments

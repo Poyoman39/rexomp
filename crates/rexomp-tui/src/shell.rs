@@ -66,6 +66,7 @@ pub trait Host: Send + Sync + 'static {
     fn plugins(&self) -> Vec<String>;
     /// Called once: `refetch` gets each plugin source to fetch again now (`data/invalidate`).
     fn watch(&self, refetch: Box<dyn Fn(String) + Send + Sync>);
+    fn get_newer_install(&self) -> Option<String>;
 }
 
 pub struct ShellConfig {
@@ -103,7 +104,7 @@ enum Msg {
     Data(String, Result<SourceData, String>),
     Look(Look, Option<String>),
     Reload,
-    Definition(Result<Definition, String>),
+    Definition(Result<Definition, (String, Option<String>)>),
     Refetch(String),
     Toast(String),
 }
@@ -128,12 +129,12 @@ fn cache_file(dir: &Path, id: &str) -> PathBuf {
 }
 
 /// Loads the last good definition at start: an invalid file falls back to the default.
-pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String>) {
+pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Result<Option<String>, String>) {
     match Definitions::layers(files).and_then(|layers| Definitions::load(&layers)) {
         Ok(mut def) => {
             def.retain_plugins(plugins);
-            let badge = def.warnings.first().cloned();
-            (def, badge)
+            let warning = def.warnings.first().cloned();
+            (def, Ok(warning))
         }
         Err(errors) => {
             let fallback = Definitions::layers(&[])
@@ -147,7 +148,10 @@ pub fn load(files: &[PathBuf], plugins: &[String]) -> (Definition, Option<String
                 });
             let mut fallback = fallback;
             fallback.retain_plugins(plugins);
-            (fallback, errors.first().map(ToString::to_string))
+            (
+                fallback,
+                Err(errors.first().map(ToString::to_string).unwrap_or_default()),
+            )
         }
     }
 }
@@ -194,7 +198,7 @@ pub fn measure_panes(
 }
 
 pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
-    let (def, badge) = load(
+    let (def, loaded) = load(
         layers(&config.files, config.staged.as_ref()),
         &host.plugins(),
     );
@@ -202,7 +206,10 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
     if !config.panels.is_empty() {
         dash.isolate(&config.panels);
     }
-    dash.badge = badge;
+    (dash.badge, dash.newer_install) = match loaded {
+        Ok(warning) => (warning, None),
+        Err(error) => (Some(error), host.get_newer_install()),
+    };
     (dash.look, dash.warning) = host.look();
     // The first frame comes from the caches.
     read_caches(&mut dash, &config.cache);
@@ -389,7 +396,7 @@ impl Loop {
         dirty
     }
 
-    fn apply_definition(&mut self, result: Result<Definition, String>) {
+    fn apply_definition(&mut self, result: Result<Definition, (String, Option<String>)>) {
         self.reload.done(Instant::now());
         match result {
             Ok(def) => {
@@ -398,9 +405,12 @@ impl Loop {
                     self.plan();
                 }
                 self.dash.badge = self.dash.definition().warnings.first().cloned();
+                self.dash.newer_install = None;
             }
             // Keep the last good definition, and say why the new one was not taken.
-            Err(error) => self.dash.badge = Some(error),
+            Err((error, newer_install)) => {
+                (self.dash.badge, self.dash.newer_install) = (Some(error), newer_install);
+            }
         }
     }
 
@@ -442,7 +452,12 @@ impl Loop {
                     def.retain_plugins(&plugins);
                     def
                 })
-                .map_err(|errors| errors.first().map(ToString::to_string).unwrap_or_default());
+                .map_err(|errors| {
+                    (
+                        errors.first().map(ToString::to_string).unwrap_or_default(),
+                        host.get_newer_install(),
+                    )
+                });
             let _ = tx.send(Msg::Definition(result));
         });
     }

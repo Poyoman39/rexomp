@@ -2049,6 +2049,7 @@ The dashboard (master panes) and the Work pane (rexompTab band) are **user-edita
 3. **An invalid definition never breaks a running dashboard.**
    - The last valid effective definition stays in use.
    - The error appears as a corner badge `⚠ dashboard.toml:12: unknown widget "tabel"`, with the details in `rexomp dashboard check`.
+   - When the installed rexomp is newer than the running pane (after a self-update, the file may use fields the old parser does not know), the badge reads `⚠ config needs rexomp v<installed>` instead, with a `Restart` button (`u`) that runs `rexomp restart`.
 4. **Sources never block the render loop.**
    - Every source is fetched in the background with a timeout and cached (`$STATE/cache/sources/`). A cache file is rewritten only when its content changed, or 30 s after its last write, so at the next start a cached source can look stale until its first fetch returns.
    - Panels render the cache, with a `stale` marker after a failure or after 2 × `every`.
@@ -2077,6 +2078,7 @@ The dashboard (master panes) and the Work pane (rexompTab band) are **user-edita
 
 - Dashboards watch these paths (fs notify) and receive `dashboard.changed` from the core.
 - They parse and validate in a background task, then swap the effective definition atomically on the UI thread.
+- A definition that fails to load makes the task run the installed `rexomp --version` once, for the `config needs rexomp v<installed>` badge; a valid one clears that badge.
 - A burst of file events leads to one reload, 200 ms after the first event. Events during a reload lead to one more reload after it, never two at once. Sources whose period and command did not change keep their schedule; the others are fetched again at once.
 
 **Versioning**: definition files carry `v` like config files (§12.3), replacing the old `version = 1` key. Non-embedded layers are migrated in memory at load; each interactive launch writes `dashboard.toml` and `projects/*.toml` back (old text kept as `.bak`), and `rexomp dashboard apply` migrates the text it writes.

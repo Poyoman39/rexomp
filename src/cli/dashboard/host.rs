@@ -7,10 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
+use rexomp_client::updates;
 use rexomp_config::SetupProgress;
 use rexomp_core::session::Session;
 use rexomp_domain::ports::{Git, WorktreeEntry};
 use rexomp_domain::state::{RexompTab, State};
+use rexomp_domain::update::{Version, parse_version};
 use rexomp_exec::{Cmd, Runner, System};
 use rexomp_gh::GhCli;
 use rexomp_git::GitCli;
@@ -37,6 +39,7 @@ use crate::cli::trigger::TriggerCli;
 
 /// A plugin source with no `refresh_every` hint.
 const PLUGIN_EVERY: Duration = Duration::from_secs(60);
+const VERSION_DEADLINE: Duration = Duration::from_secs(2);
 
 /// Built-in sources and action effects for a band.
 pub(super) struct DashHost {
@@ -386,6 +389,15 @@ impl DashHost {
             Err(out.stderr.trim().to_owned())
         }
     }
+
+    pub(super) fn parse_newer_install(output: &str, running: &Version) -> Option<String> {
+        output
+            .split_whitespace()
+            .nth(1)
+            .and_then(parse_version)
+            .filter(|installed| installed > running)
+            .map(|installed| installed.to_string())
+    }
 }
 
 impl Host for DashHost {
@@ -612,6 +624,17 @@ impl Host for DashHost {
                 self.watching.store(true, Ordering::Relaxed);
             }
         }
+    }
+
+    fn get_newer_install(&self) -> Option<String> {
+        let exe = std::env::current_exe().ok()?;
+        let path = exe.to_str()?.trim_end_matches(" (deleted)");
+        let out = System
+            .run(&Cmd::new(path, VERSION_DEADLINE).arg("--version"))
+            .ok()?;
+        out.success()
+            .then(|| Self::parse_newer_install(&out.stdout, &updates::running()))
+            .flatten()
     }
 
     fn cwd(&self, kind: &str) -> PathBuf {
