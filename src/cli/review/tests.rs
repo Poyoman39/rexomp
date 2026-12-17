@@ -1,8 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rexomp_domain::state::RexompTab;
+use rexomp_exec::{Cmd, ExecError, Output, Runner};
 use rexomp_gh::{GhCli, PrRef};
 use rexomp_git::{GitCli, GitDeadlines};
 use rexomp_store::paths::StateDir;
@@ -10,8 +13,8 @@ use serde_json::json;
 
 use super::{
     NamedLoad, SelectedDiff, Submission, Target, WorktreeDiff, WorktreeReview, build_images,
-    build_message, build_named_load, find_from, find_pr_head, is_image, parse_diff,
-    to_draft_threads, to_github_comments,
+    build_message, build_named_load, find_events, find_from, find_pr_head, is_image, parse_diff,
+    submit_review, to_draft_threads, to_github_comments,
 };
 
 fn rexomp_tab(slug: &str, worktree: &str) -> RexompTab {
@@ -52,6 +55,7 @@ fn a_target_is_a_pr_url_then_a_slug_then_a_path() {
 fn submission() -> Submission {
     serde_json::from_value(json!({
         "event": "REQUEST_CHANGES",
+        "body": "Nearly   there",
         "comments": [
             { "path": "src/a.rs", "line": 12, "side": "RIGHT", "quote": "    let  total =\tsum(values);  ", "body": "Rename\nthis   variable" },
             { "path": "src/b.rs", "line": 40, "side": "LEFT", "quote": "fn legacy() {}", "body": "Keep it" },
@@ -65,7 +69,8 @@ fn submission() -> Submission {
 fn agent_feedback_becomes_one_line_with_removed_lines_marked_and_replies_last() {
     assert_eq!(
         build_message(&submission()),
-        "Apply these review comments from dinoculus: \
+        "Review from dinoculus. Verdict: Request changes. General comment: Nearly there. \
+         Apply these review comments: \
          src/a.rs:12 `let total = sum(values);` Rename this variable · \
          src/b.rs:40 (removed) `fn legacy() {}` Keep it · \
          reply on thread PRRT_1: Fixed"
@@ -74,10 +79,12 @@ fn agent_feedback_becomes_one_line_with_removed_lines_marked_and_replies_last() 
 
 #[test]
 fn pr_comments_become_one_review_with_a_variable_set_per_thread() {
+    let submission = submission();
     let args = GhCli::review_args(
         "PR_kw1",
         "REQUEST_CHANGES",
-        &to_draft_threads(&submission().comments),
+        submission.body.as_deref(),
+        &to_draft_threads(&submission.comments),
     );
     let fields: Vec<&str> = args.iter().skip(2).map(String::as_str).collect();
     assert_eq!(
@@ -87,6 +94,8 @@ fn pr_comments_become_one_review_with_a_variable_set_per_thread() {
             "pr=PR_kw1",
             "-f",
             "event=REQUEST_CHANGES",
+            "-f",
+            "body=Nearly   there",
             "-f",
             "path0=src/a.rs",
             "-F",
@@ -106,11 +115,71 @@ fn pr_comments_become_one_review_with_a_variable_set_per_thread() {
         ]
     );
     assert!(args[1].starts_with(
-        "query=mutation($pr: ID!, $event: PullRequestReviewEvent!, $path0: String!, $line0: Int!, $side0: DiffSide!, $body0: String!, $path1:"
+        "query=mutation($pr: ID!, $event: PullRequestReviewEvent!, $body: String, $path0: String!, $line0: Int!, $side0: DiffSide!, $body0: String!, $path1:"
     ));
     assert!(args[1].contains(
-        "threads: [{ path: $path0, line: $line0, side: $side0, body: $body0 }, { path: $path1, line: $line1, side: $side1, body: $body1 }]"
+        "body: $body, threads: [{ path: $path0, line: $line0, side: $side0, body: $body0 }, { path: $path1, line: $line1, side: $side1, body: $body1 }]"
     ));
+}
+
+struct FakeGh {
+    own: bool,
+    seen: Mutex<Vec<String>>,
+}
+
+impl Runner for FakeGh {
+    fn run(&self, cmd: &Cmd) -> Result<Output, ExecError> {
+        let line = cmd.to_string();
+        let stdout = if line.contains("viewerDidAuthor") {
+            json!(["PR_kw1", self.own]).to_string()
+        } else {
+            String::new()
+        };
+        self.seen.lock().unwrap().push(line);
+        Ok(Output {
+            code: 0,
+            stdout,
+            stderr: String::new(),
+        })
+    }
+}
+
+fn submit_approve(own: bool, body: Option<&str>) -> (Option<String>, Vec<String>) {
+    let runner = Arc::new(FakeGh {
+        own,
+        seen: Mutex::new(Vec::new()),
+    });
+    let gh = GhCli::with_runner(runner.clone(), Duration::from_secs(5));
+    let pr = PrRef {
+        owner: "o".to_owned(),
+        name: "r".to_owned(),
+        number: 7,
+    };
+    let submission: Submission =
+        serde_json::from_value(json!({ "event": "APPROVE", "body": body })).unwrap();
+    let status = submit_review(&gh, Path::new("/repo"), &pr, &submission, &[])
+        .ok()
+        .unwrap();
+    let seen = runner.seen.lock().unwrap().clone();
+    (status, seen)
+}
+
+#[test]
+fn a_bare_approve_reaches_github_but_my_own_pr_only_gets_a_comment_with_a_body() {
+    let (status, seen) = submit_approve(false, None);
+    assert_eq!(status.as_deref(), Some("review submitted on #7"));
+    assert!(seen[1].contains("-f pr=PR_kw1 -f event=APPROVE"));
+    let (status, seen) = submit_approve(true, None);
+    assert_eq!((status, seen.len()), (None, 1));
+    let (status, seen) = submit_approve(true, Some("Ship it"));
+    assert_eq!(status.as_deref(), Some("review submitted on #7"));
+    assert!(seen[1].contains("-f pr=PR_kw1 -f event=COMMENT -f body=Ship it"));
+}
+
+#[test]
+fn my_own_pr_only_offers_a_comment() {
+    assert_eq!(find_events(false), ["COMMENT", "APPROVE", "REQUEST_CHANGES"]);
+    assert_eq!(find_events(true), ["COMMENT"]);
 }
 
 const LOCAL: &str = "\
@@ -212,7 +281,7 @@ fn an_open_pr_loads_pr_local_and_both_diffs() {
     assert!(load["selected"].is_null());
     assert_eq!(
         load["mode"]["events"],
-        json!(["COMMENT", "REQUEST_CHANGES"])
+        json!(["COMMENT", "APPROVE", "REQUEST_CHANGES"])
     );
     assert_eq!(
         load["mode"]["outputs"],

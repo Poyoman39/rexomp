@@ -32,6 +32,7 @@ const NAMED_LOAD_VERSION: u64 = 2;
 const LOCAL_DIFF: &str = "Local";
 const BOTH_DIFF: &str = "Both";
 const PR_DIFF: &str = "PR";
+static EVENTS: [&str; 3] = ["COMMENT", "APPROVE", "REQUEST_CHANGES"];
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum SelectedDiff {
@@ -118,10 +119,17 @@ struct NamedLoad<'a> {
 #[derive(Deserialize)]
 struct Submission {
     event: Option<String>,
+    body: Option<String>,
     #[serde(default)]
     comments: Vec<DraftComment>,
     #[serde(default)]
     replies: Vec<Reply>,
+}
+
+impl Submission {
+    fn has_verdict(&self) -> bool {
+        self.body.is_some() || self.event.as_deref().is_some_and(|event| event != EVENTS[0])
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -314,13 +322,7 @@ pub(super) fn submit(
         ),
         Target::Pr(pr) => (
             ctx.root.clone(),
-            submit_review(
-                gh,
-                &ctx.root,
-                pr,
-                submission.event.as_deref(),
-                &submission.comments,
-            )?,
+            submit_review(gh, &ctx.root, pr, &submission, &submission.comments)?,
         ),
     };
     submission
@@ -466,6 +468,7 @@ fn load_single(
             eprintln!("step: Fetching PR threads");
             gh.review_threads(review.worktree, pr).ok()
         })
+        .map(|(_, threads)| threads)
         .unwrap_or_default();
     let name = &review.name;
     Ok(json!({
@@ -511,7 +514,7 @@ fn load_named(
         let threads = scope.spawn(|| {
             eprintln!("step: Fetching PR threads");
             gh.review_threads(worktree, pr)
-                .map(|threads| threads.iter().map(to_thread).collect::<Vec<_>>())
+                .map(|(_, threads)| threads.iter().map(to_thread).collect::<Vec<_>>())
                 .unwrap_or_default()
         });
         eprintln!("step: Computing local diff");
@@ -603,7 +606,7 @@ fn build_named_load(load: NamedLoad<'_>) -> Value {
             "accent": "violet",
             "empty_hint": format!("Click a line to comment. On submit, pick where feedback goes: {name}, a GitHub review on #{number}, or both."),
             "submit_label": "Send feedback",
-            "events": ["COMMENT", "REQUEST_CHANGES"],
+            "events": EVENTS,
             "outputs": build_outputs(),
         },
         "link": build_link(load.pr),
@@ -719,7 +722,7 @@ fn load_pr(gh: &GhCli, ctx: &Ctx<'_>, pr: &PrRef) -> Result<Value, Failure> {
     eprintln!("step: Fetching PR diff");
     let diff = gh.pr_diff(repo, &url)?;
     eprintln!("step: Fetching PR threads");
-    let threads = gh.review_threads(repo, pr)?;
+    let (own, threads) = gh.review_threads(repo, pr)?;
     let field = |key: &str| view[key].as_str().unwrap_or_default();
     let author = view["author"]["login"].as_str().unwrap_or("ghost");
     let images = gh
@@ -735,7 +738,7 @@ fn load_pr(gh: &GhCli, ctx: &Ctx<'_>, pr: &PrRef) -> Result<Value, Failure> {
             "accent": "green",
             "empty_hint": format!("Click a line to comment. Comments become a GitHub review on #{number}."),
             "submit_label": "Submit review",
-            "events": ["COMMENT", "REQUEST_CHANGES"],
+            "events": find_events(own),
         },
         "refs": { "head": field("headRefName"), "base": field("baseRefName") },
         "link": build_link(pr),
@@ -743,6 +746,10 @@ fn load_pr(gh: &GhCli, ctx: &Ctx<'_>, pr: &PrRef) -> Result<Value, Failure> {
         "threads": threads.iter().map(to_thread).collect::<Vec<_>>(),
         "images": images,
     }))
+}
+
+fn find_events(own: bool) -> &'static [&'static str] {
+    if own { &EVENTS[..1] } else { &EVENTS }
 }
 
 fn fetch_pr_images(
@@ -891,7 +898,7 @@ fn submit_worktree(
 ) -> Result<Option<String>, Failure> {
     let comments = &submission.comments;
     let is_on = |name: &str| comments.iter().any(|c| c.diff.as_deref() == Some(name));
-    if !is_on(PR_DIFF) && !is_on(BOTH_DIFF) {
+    if !is_on(PR_DIFF) && !is_on(BOTH_DIFF) && !submission.has_verdict() {
         return Ok(None);
     }
     let status = git.git_status(worktree)?;
@@ -911,7 +918,7 @@ fn submit_worktree(
         gh,
         worktree,
         &pr,
-        submission.event.as_deref(),
+        submission,
         &to_github_comments(comments, &both, &local),
     )
 }
@@ -973,7 +980,10 @@ fn send_feedback(
     worktree: &Path,
     submission: &Submission,
 ) -> Result<Option<String>, Failure> {
-    if submission.comments.is_empty() && submission.replies.is_empty() {
+    if submission.comments.is_empty()
+        && submission.replies.is_empty()
+        && !submission.has_verdict()
+    {
         return Ok(None);
     }
     let owner = owner
@@ -997,18 +1007,25 @@ fn submit_review(
     gh: &GhCli,
     repo: &Path,
     pr: &PrRef,
-    event: Option<&str>,
+    submission: &Submission,
     comments: &[DraftComment],
 ) -> Result<Option<String>, Failure> {
-    if comments.is_empty() {
+    if comments.is_empty() && !submission.has_verdict() {
         return Ok(None);
     }
-    let event = event.ok_or_else(|| Failure::new(1, "no review event"))?;
-    let view = gh.pr_view(repo, &pr.url())?;
+    let event = submission
+        .event
+        .as_deref()
+        .ok_or_else(|| Failure::new(1, "no review event"))?;
+    let (id, own) = gh.pr_node(repo, pr)?;
+    if own && comments.is_empty() && submission.body.is_none() {
+        return Ok(None);
+    }
     gh.add_review(
         repo,
-        view["id"].as_str().unwrap_or_default(),
-        event,
+        &id,
+        if own { EVENTS[0] } else { event },
+        submission.body.as_deref(),
         &to_draft_threads(comments),
     )?;
     Ok(Some(format!("review submitted on #{}", pr.number)))
@@ -1027,16 +1044,25 @@ fn to_draft_threads(comments: &[DraftComment]) -> Vec<DraftThread> {
 }
 
 fn build_message(submission: &Submission) -> String {
+    let verdict = match submission.event.as_deref() {
+        Some("APPROVE") => Some("Verdict: Approve".to_owned()),
+        Some("REQUEST_CHANGES") => Some("Verdict: Request changes".to_owned()),
+        _ => None,
+    };
+    let body = submission
+        .body
+        .as_deref()
+        .map(|body| format!("General comment: {}", Shared::collapse_whitespace(body)));
     let entries: Vec<String> = submission
         .comments
         .iter()
         .map(format_entry)
         .chain(submission.replies.iter().map(format_reply))
         .collect();
-    format!(
-        "Apply these review comments from dinoculus: {}",
-        entries.join(" · ")
-    )
+    let entries = (!entries.is_empty())
+        .then(|| format!("Apply these review comments: {}", entries.join(" · ")));
+    let parts: Vec<String> = [verdict, body, entries].into_iter().flatten().collect();
+    format!("Review from dinoculus. {}", parts.join(". "))
 }
 
 fn format_reply(reply: &Reply) -> String {
