@@ -218,7 +218,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             ),
             (
                 5,
-                "A `v` row button after `w` reviews a review request in Dinoculus, only on review rows: `{ key = \"v\", label = \"Review with Dinoculus\", kind = \"review\", row = true, action = \"run\", command = [\"rexomp\", \"review\", \"{url}\"], when = \"pr != null\" }`",
+                "A `v` row button after `w` reviews a review request in Dinoculus, only on review rows: `{ key = \"v\", label = \"Review\", kind = \"review\", row = true, action = \"run\", command = [\"rexomp\", \"review\", \"{url}\"], when = \"pr != null\" }`",
             ),
         ],
         overview: false,
