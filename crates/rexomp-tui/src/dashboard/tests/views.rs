@@ -138,8 +138,8 @@ fn a_definition_problem_shows_in_the_corner_while_the_last_good_one_renders() {
 }
 
 #[test]
-fn a_config_for_a_newer_install_offers_a_restart() {
-    let mut dash = master();
+fn a_config_for_a_newer_install_offers_a_restart_in_the_overview() {
+    let mut dash = isolated(&["status", "version"]);
     dash.badge = Some("dashboard.toml:45: panels.actions: unknown field `zoom`".to_owned());
     dash.newer_install = Some("1.53.0".to_owned());
     let screen = render(&mut dash, 120, 18);
@@ -154,6 +154,48 @@ fn a_config_for_a_newer_install_offers_a_restart() {
     dash.press(x, 0);
     assert_eq!(
         dash.release(x, 0, NOW),
+        Some(Request::Run {
+            argv: vec!["rexomp".to_owned(), "restart".to_owned()],
+            pane: false,
+            zoom: false,
+            label: None,
+        })
+    );
+}
+
+#[test]
+fn a_config_for_a_newer_install_shows_no_restart_outside_the_overview() {
+    let mut dash = isolated(&["active"]);
+    dash.badge = Some("dashboard.toml:45: panels.actions: unknown field `zoom`".to_owned());
+    dash.newer_install = Some("1.53.0".to_owned());
+    let screen = render(&mut dash, 120, 18);
+    let header = screen.lines().next().unwrap();
+    assert!(header.contains("⚠ config needs rexomp v1.53.0"), "{screen}");
+    assert!(!header.contains("Restart"), "{screen}");
+    assert!(!header.contains("unknown field"), "{screen}");
+}
+
+#[test]
+fn a_newer_version_offers_a_restart_in_the_overview() {
+    let mut dash = isolated(&["status", "version"]);
+    dash.set_data(
+        "builtin:core.health",
+        records(json!([{"online": true, "pending": 0, "banner": "", "held": 0, "version": "1.51.1", "latest": "1.52.0", "restart_waiting": null}])),
+    );
+    let screen = render(&mut dash, 120, 30);
+    let (y, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("New rexomp version: v1.51.1 → "))
+        .unwrap();
+    let x = line
+        .find("v1.52.0")
+        .map(|at| text::width(&line[..at]))
+        .unwrap();
+    let (x, y) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
+    dash.press(x, y);
+    assert_eq!(
+        dash.release(x, y, NOW),
         Some(Request::Run {
             argv: vec!["rexomp".to_owned(), "restart".to_owned()],
             pane: false,

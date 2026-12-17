@@ -23,6 +23,26 @@ fn only_a_newer_installed_version_is_reported() {
 }
 
 #[test]
+fn a_newer_core_version_is_offered_as_latest() {
+    let running = rexomp_domain::update::Version::new(1, 52, 0);
+    let checked = rexomp_domain::update::Version::new(1, 53, 0);
+    assert_eq!(
+        DashHost::get_latest(&running, None, Some("1.53.1")),
+        Some("1.53.1".to_owned())
+    );
+    assert_eq!(DashHost::get_latest(&running, None, Some("1.52.0")), None);
+    assert_eq!(DashHost::get_latest(&running, None, Some("1.51.0")), None);
+    assert_eq!(
+        DashHost::get_latest(&running, Some(checked.clone()), Some("1.54.0")),
+        Some("1.54.0".to_owned())
+    );
+    assert_eq!(
+        DashHost::get_latest(&running, Some(checked), Some("garbage")),
+        Some("1.53.0".to_owned())
+    );
+}
+
+#[test]
 fn the_review_message_covers_only_open_threads() {
     let thread = |path: &str, comments: &[(&str, &str)]| {
         let nodes: Vec<_> = comments

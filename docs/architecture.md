@@ -1964,7 +1964,7 @@ The **default definition** (§18.5) reproduces Spec §7.2. Everything below is d
   - left: ` <project>`;
   - right: `[N pending · i deliver]  N active · CPU N% · RAM N% · SSD N%` (the pending part only while pings are held; the percentages from `builtin:system.stats`);
   - `core offline · N pending` in dim when the core is unreachable (N = pending intents).
-- **Version line** (`version`, a one-row table over `builtin:core.health`): `Rexomp: v<running>`; when the daily update check saw a newer release, `New rexomp version: v<running> → ` and a `v<latest>` button that runs `rexomp restart`; while a restart waits for working agents, `Restarting: waiting for N rexomps to finish ` and a `Restart anyway` button that runs `rexomp restart --now`.
+- **Version line** (`version`, a one-row table over `builtin:core.health`): `Rexomp: v<running>`; when the daily update check saw a newer release, or the core runs a newer rexomp than the pane (a client restarts the core on version skew), `New rexomp version: v<running> → ` and a `v<latest>` button that runs `rexomp restart`; while a restart waits for working agents, `Restarting: waiting for N rexomps to finish ` and a `Restart anyway` button that runs `rexomp restart --now`.
 - **Panels** in the left column of the whole view (`dashboard check`, `dashboard render`): status, ¹ active, ² `done · this week`, ⁴ next deploy (shown only when `deploy.sh` exists), ³ usage. Plugin panels go where the definition's layout puts them.
   - **Wide** (≥130 columns): usage is the right column, width = 38% of the pane, capped at `width − need`, clamped to [46, 64].
   - Narrow: stacked.
@@ -2049,7 +2049,7 @@ The dashboard (master panes) and the Work pane (rexompTab band) are **user-edita
 3. **An invalid definition never breaks a running dashboard.**
    - The last valid effective definition stays in use.
    - The error appears as a corner badge `⚠ dashboard.toml:12: unknown widget "tabel"`, with the details in `rexomp dashboard check`.
-   - When the installed rexomp is newer than the running pane (after a self-update, the file may use fields the old parser does not know), the badge reads `⚠ config needs rexomp v<installed>` instead, with a `Restart` button (`u`) that runs `rexomp restart`.
+   - When the installed rexomp is newer than the running pane (after a self-update, the file may use fields the old parser does not know), the badge reads `⚠ config needs rexomp v<installed>` instead. In the master view's Overview pane it comes with a `Restart` button (`u`) that runs `rexomp restart`; other panes show the plain text.
 4. **Sources never block the render loop.**
    - Every source is fetched in the background with a timeout and cached (`$STATE/cache/sources/`). A cache file is rewritten only when its content changed, or 30 s after its last write, so at the next start a cached source can look stale until its first fetch returns.
    - Panels render the cache, with a `stale` marker after a failure or after 2 × `every`.
@@ -2226,7 +2226,7 @@ root = { row = [ { col = ["status", "version", "active", "whats_new", "done", "d
 when = "true"
 root = { col = ["status", "version", "active", "whats_new", "done", "deploy", "usage"] }
 # panels.status: a one-row table over builtin:core.health (online, pending, banner, held, version, latest, restart_waiting; also in meta): " {project}", then the banner, "N pending · i deliver" while pings are held, "N active" and CPU, RAM and SSD from builtin:system.stats, right-aligned
-# panels.version: builtin:core.health, "Rexomp: v{version}", or "New rexomp version: v{version} → " and a row_icons button "v{latest}" (rexomp restart) when latest != null; while restart_waiting != null, "Restarting: waiting for {restart_waiting} rexomps to finish " and a "Restart anyway" button (rexomp restart --now) instead
+# panels.version: builtin:core.health, "Rexomp: v{version}", or "New rexomp version: v{version} → " and a row_icons button "v{latest}" (rexomp restart) when latest != null (latest: the newest of the update check and the core's version, if newer than the pane); while restart_waiting != null, "Restarting: waiting for {restart_waiting} rexomps to finish " and a "Restart anyway" button (rexomp restart --now) instead
 # panels.whats_new: builtin:setup.new, hide_when = "!meta.settings && !meta.templates", one `buttons` line "What's new · N settings · N templates", key f (whats-new --pane), §19
 # views.whats_new: panel whats_new_full (builtin:setup.new, the full table, height.fill) centered in a row between two empty fill columns, size = 200 (its max width); keys o (onboard --pane --new) and x (onboard --dismiss), both quit = true; q quits
 
