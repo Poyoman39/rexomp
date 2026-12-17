@@ -202,7 +202,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/issues.toml"),
         panels: &["issues"],
         since: "1.0.0",
-        revision: 4,
+        revision: 5,
         changes: &[
             (
                 2,
@@ -215,6 +215,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 4,
                 "Each section shows at most 10 rows and scrolls past them, with `… N more`",
+            ),
+            (
+                5,
+                "A `v` row button after `w` reviews a review request in Dinoculus, only on review rows: `{ key = \"v\", label = \"Review with Dinoculus\", kind = \"review\", row = true, action = \"run\", command = [\"rexomp\", \"review\", \"{url}\"], when = \"pr != null\" }`",
             ),
         ],
         overview: false,

@@ -125,6 +125,30 @@ fn start_work_spawns_a_ticket_rexomp_tab_for_notion_and_github_rows_and_a_review
 }
 
 #[test]
+fn review_with_dinoculus_runs_rexomp_review_on_review_rows_only() {
+    let mut dash = build_preview("issues");
+    render_screen(&mut dash);
+    dash.key("Tab");
+    let requests: Vec<Request> = (0..10)
+        .filter_map(|_| {
+            render_screen(&mut dash);
+            let request = dash.key("v");
+            dash.key("Down");
+            request
+        })
+        .collect();
+    let review = |pr: &str| Request::Run {
+        argv: ["rexomp", "review", &format!("https://github.com/lempire/app/pull/{pr}")]
+            .map(str::to_owned)
+            .to_vec(),
+        pane: false,
+        zoom: false,
+        label: None,
+    };
+    assert_eq!(requests, [review("20198"), review("20231")]);
+}
+
+#[test]
 fn the_worktrees_preview_groups_rows_and_shows_the_task_and_diffstat() {
     let text = plain(
         &get_template("worktrees")
@@ -366,8 +390,8 @@ fn an_installed_template_is_outdated_below_its_revision_or_without_one() {
             .collect::<Vec<_>>()
     };
     assert_eq!(names(&[("issues", 0), ("worktrees", 3)]), ["issues"]);
-    assert_eq!(names(&[("issues", 4)]), ["worktrees"]);
-    assert!(names(&[("issues", 4), ("worktrees", 3), ("actions", 0)]).is_empty());
+    assert_eq!(names(&[("issues", 5)]), ["worktrees"]);
+    assert!(names(&[("issues", 5), ("worktrees", 3), ("actions", 0)]).is_empty());
 }
 
 fn get_ids(value: &toml_edit::Value) -> Vec<String> {
