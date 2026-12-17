@@ -9,7 +9,7 @@ use super::scope::PanelVars;
 use super::{Bound, Built, Dashboard, FILTER_FIELD_WIDTH, Hit, Request, covers};
 use crate::button::{self, Compact, Face, Look, Size, State};
 use crate::data::{Record, SourceData};
-use crate::def::{Header, Segments};
+use crate::def::{Header, Node, Segments};
 use crate::format::Template;
 use crate::text::{self, Line, fit};
 use crate::theme::{BUTTON_KINDS, Theme};
@@ -81,7 +81,11 @@ impl Dashboard {
                 .min(area.width);
             let rx = area.x + area.width - rw;
             right.draw(buf, rx, area.y, rw, Style::default());
-            if let Some((badge, _)) = right.spans.first().filter(|_| self.newer_install.is_some()) {
+            if let Some((badge, _)) = right
+                .spans
+                .first()
+                .filter(|_| self.newer_install.is_some() && self.is_overview())
+            {
                 let x = rx.saturating_add(u16::try_from(text::width(badge)).unwrap_or(u16::MAX));
                 let (look, width) = self.get_restart_look();
                 let button = Rect::new(x.saturating_add(1), area.y, width, 1).intersection(area);
@@ -206,6 +210,10 @@ impl Dashboard {
         }
     }
 
+    fn is_overview(&self) -> bool {
+        self.view == "master" && matches!(self.solo, Some(Node::Col { .. }))
+    }
+
     /// The view's header line: left (title style by default) and right (dim), with the corner
     /// warning first on the right; none when the view defines no header and nothing is wrong.
     /// Isolated panels draw only the warning.
@@ -229,9 +237,13 @@ impl Dashboard {
         let left = Self::segments(&view.left, &vars, Theme::title());
         let mut right = Line::new();
         if let Some(version) = &self.newer_install {
-            let (_, width) = self.get_restart_look();
             right.push(format!("⚠ config needs rexomp v{version}"), Theme::warn());
-            right.push(" ".repeat(usize::from(width) + 3), Style::default());
+            let gap = if self.is_overview() {
+                usize::from(self.get_restart_look().1) + 3
+            } else {
+                2
+            };
+            right.push(" ".repeat(gap), Style::default());
         } else if let Some(badge) = badge {
             right.push(format!("⚠ {badge}  "), Theme::warn());
         }

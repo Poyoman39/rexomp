@@ -10,6 +10,7 @@ use rexomp_client::lifecycle::restart::RestartCommand;
 use rexomp_client::term::{TermDir, TermState};
 use rexomp_client::updates::{self, UpdateFiles};
 use rexomp_domain::ports::{Pr, PrState};
+use rexomp_domain::update::{Version, parse_version};
 use rexomp_plugin::builtin::zed::Zed;
 use rexomp_store::inbox::Inbox;
 use rexomp_tui::data::SourceData;
@@ -298,11 +299,11 @@ impl DashHost {
 
     pub(super) fn core_health(&self) -> Result<SourceData, String> {
         let health = CoreHealth::read(&self.dir);
-        let running = updates::running();
-        let latest = UpdateFiles::from_env()
-            .and_then(|files| files.latest())
-            .filter(|latest| *latest > running)
-            .map(|latest| latest.to_string());
+        let latest = Self::get_latest(
+            &updates::running(),
+            UpdateFiles::from_env().and_then(|files| files.latest()),
+            health.live.as_ref().map(|live| live.version.as_str()),
+        );
         let fields = json!({
             "online": health.live.is_some(), "pending": health.pending, "banner": health.banner(),
             "held": Inbox::held_count(&self.dir).unwrap_or(0),
@@ -313,6 +314,19 @@ impl DashHost {
             items: Self::records(vec![fields.clone()]).items,
             ..Self::meta(fields)
         })
+    }
+
+    pub(super) fn get_latest(
+        running: &Version,
+        checked: Option<Version>,
+        core: Option<&str>,
+    ) -> Option<String> {
+        checked
+            .into_iter()
+            .chain(core.and_then(parse_version))
+            .filter(|version| version > running)
+            .max()
+            .map(|version| version.to_string())
     }
 
     pub(super) fn sync_main(&self) -> Result<SourceData, String> {
