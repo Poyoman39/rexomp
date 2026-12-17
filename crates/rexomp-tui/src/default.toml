@@ -235,7 +235,6 @@ buttons = [
 row_action = { action = "open_url", target = "{url}" }
 row_icons = [
   { key = "g", kind = "browser", action = "open_url", target = "{url}" },
-  { key = "z", kind = "editor", action = "open_editor", target = "{file}", when = "file != null" },
   { key = "f", kind = "review", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{fix}" },
 ]
 height = { min = 3, max = 11, priority = 3 }

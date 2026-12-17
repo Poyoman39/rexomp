@@ -118,7 +118,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "pr_feedbacks",
         since: "1.23.0",
-        revision: 6,
+        revision: 7,
         changes: &[
             (
                 2,
@@ -139,6 +139,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 6,
                 "`PR #N` in the title is a compact `pr` button keyed `p`: the title's first part gets `kind = \"pr\"` and `key = \"p\"` (a title part with a kind and a text is drawn as a compact button of that kind, labeled with the text; its key is shown on the button and bound to its action), and the panel's `keys = { p = { action = \"open_url\", target = \"{meta.url}\" } }` is removed",
+            ),
+            (
+                7,
+                "The `z` row icon (open the file in the editor) is removed from feedback rows; `g` and `f` stay",
             ),
         ],
     },
