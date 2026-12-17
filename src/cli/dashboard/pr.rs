@@ -26,7 +26,7 @@ impl DashHost {
         };
         let number = pr.number;
         let state = pr.state.as_str().to_lowercase();
-        self.rename_window(&rexomp_tab, Self::get_pr_emoji(&pr));
+        self.rename_window(&rexomp_tab, Self::get_pr_emoji(&pr, self.tab_pr_emoji));
         let (checks, checks_title) = Self::build_checks(pr.checks);
         let review = Some(pr.review_decision.as_str())
             .filter(|d| !d.is_empty())
@@ -69,7 +69,7 @@ impl DashHost {
         })
     }
 
-    fn get_pr_emoji(pr: &Pr) -> Option<&'static str> {
+    fn get_pr_emoji(pr: &Pr, tab_pr_emoji: bool) -> Option<&'static str> {
         let approved = pr.review_decision == "APPROVED";
         match (pr.state, pr.checks.state()) {
             (PrState::Merged, _) => Some("🔀"),
@@ -77,6 +77,7 @@ impl DashHost {
             (PrState::Open, CheckState::Passed) if !pr.is_draft && approved => Some("✅"),
             _ => None,
         }
+        .filter(|_| tab_pr_emoji)
     }
 
     fn rename_window(&self, rexomp_tab: &RexompTab, emoji: Option<&str>) {
@@ -328,5 +329,34 @@ impl DashHost {
             .iter()
             .flat_map(|tone| rows.iter().filter(|r| r["tone"] == *tone).cloned())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rexomp_domain::checks::Checks;
+    use rexomp_domain::ports::{Pr, PrState};
+
+    use super::DashHost;
+
+    fn build_merged_pr() -> Pr {
+        Pr {
+            number: 9,
+            state: PrState::Merged,
+            url: String::new(),
+            title: String::new(),
+            head: String::new(),
+            is_draft: false,
+            review_decision: String::new(),
+            updated_at: String::new(),
+            checks: Checks::default(),
+        }
+    }
+
+    #[test]
+    fn tab_pr_emoji_off_drops_the_emoji() {
+        let pr = build_merged_pr();
+        assert_eq!(DashHost::get_pr_emoji(&pr, true), Some("🔀"));
+        assert_eq!(DashHost::get_pr_emoji(&pr, false), None);
     }
 }

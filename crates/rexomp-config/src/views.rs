@@ -318,6 +318,10 @@ impl Config {
         self.boolean(&["ui", "button_images"])
     }
 
+    pub fn tab_pr_emoji(&self) -> bool {
+        self.boolean(&["ui", "tab_pr_emoji"])
+    }
+
     pub fn icons(&self) -> bool {
         self.boolean(&["ui", "icons"])
     }
