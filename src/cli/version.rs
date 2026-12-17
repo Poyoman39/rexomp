@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn art_puts_centered_info_on_the_right() {
-        let art = vec![ROW; 11].join("\n");
+        let art = [ROW; 11].join("\n");
         let output = render(&art, true);
         let lines: Vec<&str> = output.lines().collect();
         assert_eq!(lines.len(), 11);
