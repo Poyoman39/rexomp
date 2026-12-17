@@ -98,6 +98,7 @@ fn the_work_pane_keys_buttons_rows_filter_and_quit() {
     let run = |label: &str, command: &str| Request::Run {
         argv: ["sh", "-c", command].map(String::from).to_vec(),
         pane: true,
+        zoom: false,
         label: Some(label.to_owned()),
     };
     assert_eq!(dash.key("Down"), None);
@@ -253,6 +254,7 @@ fn nothing_is_selected_until_a_key_or_click_and_esc_clears_the_selection() {
         Some(Request::Run {
             argv: ["sh", "-c", "npm run dev"].map(String::from).to_vec(),
             pane: true,
+            zoom: false,
             label: Some("dev".to_owned()),
         }),
         "← from nothing selects the last button"
@@ -295,6 +297,43 @@ fn the_pointer_changes_only_when_the_mouse_enters_or_leaves_a_target() {
         dash.track_pointer(),
         Some(false),
         "the help covers the rows"
+    );
+}
+
+#[test]
+fn a_run_button_with_zoom_runs_in_a_zoomed_pane() {
+    let zoomed = LayerText {
+        file: None,
+        text: r#"
+[panels.actions]
+title = "Actions"
+widget = "buttons"
+buttons = [{ key = "z", label = "Dev", action = "run", command = ["npm", "run", "dev"], pane = true, zoom = true }]
+
+[[views.master.layouts]]
+when = "true"
+root = { col = ["actions"] }
+"#
+        .to_owned(),
+    };
+    let def = Definitions::load(&[
+        LayerText {
+            file: None,
+            text: DEFAULT.to_owned(),
+        },
+        zoomed,
+    ])
+    .unwrap();
+    let mut dash = Dashboard::new(def, "master", "demo");
+    render(&mut dash, 80, 20);
+    assert_eq!(
+        dash.key("z"),
+        Some(Request::Run {
+            argv: ["npm", "run", "dev"].map(String::from).to_vec(),
+            pane: true,
+            zoom: true,
+            label: None,
+        })
     );
 }
 
@@ -355,6 +394,7 @@ fn a_dropdown_button_filters_its_tasks_and_runs_the_selected_one_in_a_pane() {
         Some(Request::Run {
             argv: vec!["sh".to_owned(), "-c".to_owned(), "make docs".to_owned()],
             pane: true,
+            zoom: false,
             label: Some("Build docs".to_owned()),
         })
     );

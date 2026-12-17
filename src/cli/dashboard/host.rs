@@ -471,7 +471,12 @@ impl Host for DashHost {
         match request {
             Request::Jump(target) => self.jump(target),
             Request::OpenUrl(url) => self.open_url(url),
-            Request::Run { argv, pane, label } => self.run_argv(argv, pane, label),
+            Request::Run {
+                argv,
+                pane,
+                zoom,
+                label,
+            } => self.run_argv(argv, pane, zoom, label),
             Request::SendToMaster(text) => self.send_to_master(text),
             Request::SendToAgent { block, text } => Shared::send_to_agent(
                 &self.rex,

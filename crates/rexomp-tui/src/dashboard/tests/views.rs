@@ -236,6 +236,7 @@ fn the_tasks_section_shows_ten_rows_and_the_selection_scrolls_to_the_others() {
         Some(Request::Run {
             argv: ["sh", "-c", "true"].map(String::from).to_vec(),
             pane: true,
+            zoom: false,
             label: Some("task11".to_owned()),
         })
     );
@@ -395,6 +396,7 @@ fn without_an_editor_the_button_opens_the_settings() {
             .map(String::from)
             .to_vec(),
             pane: false,
+            zoom: false,
             label: None,
         })
     );
@@ -418,6 +420,7 @@ fn reinit_shows_only_when_the_init_failed_and_runs_rexomp_reinit() {
         Some(Request::Run {
             argv: ["rexomp", "reinit", "fix-login"].map(String::from).to_vec(),
             pane: false,
+            zoom: false,
             label: None,
         })
     );

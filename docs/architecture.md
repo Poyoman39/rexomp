@@ -2167,7 +2167,7 @@ shape = "lines"                               # optional: a log tail; otherwise 
 | `refresh` | refetch the panel's source |
 | `jump` | select a rexompTab or master tab (`session.select`) |
 | `open_url` | `open` / `xdg-open` a templated URL |
-| `run` | run a command; output as a toast, or in a service pane with `pane = true` |
+| `run` | run a command; output as a toast, or in a service pane with `pane = true` (`zoom = true` opens that pane zoomed) |
 | `send_to_master` | inbox message `kind: "plugin"` with templated text |
 | `copy` | OSC 52 clipboard |
 | `plugin:<name>/<action>` | invoke a plugin action (§16.3) |

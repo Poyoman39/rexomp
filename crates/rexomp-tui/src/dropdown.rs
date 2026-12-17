@@ -295,6 +295,7 @@ fn to_request(record: &Record) -> Option<Request> {
     Some(Request::Run {
         argv: vec!["sh".to_owned(), "-c".to_owned(), run.to_owned()],
         pane: true,
+        zoom: false,
         label: Some(to_label(record)),
     })
 }

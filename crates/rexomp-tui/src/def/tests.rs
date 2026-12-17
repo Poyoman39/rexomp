@@ -258,6 +258,21 @@ fn a_dropdown_button_takes_any_source_and_other_actions_none() {
 }
 
 #[test]
+fn zoom_needs_a_run_action_in_a_pane() {
+    let buttons = layer(
+        "dashboard.toml",
+        "[panels.b]\nwidget = \"buttons\"\nbuttons = [\n  { key = \"z\", label = \"Z\", action = \"run\", command = [\"true\"], zoom = true },\n]\n",
+    );
+    let errors = Definitions::load(&[default(), buttons]).unwrap_err();
+    let text: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    assert!(
+        text.iter()
+            .any(|e| e.contains("zoom = true needs action run with pane = true")),
+        "{text:#?}"
+    );
+}
+
+#[test]
 fn a_toggle_filter_action_targets_an_existing_panel() {
     let buttons = layer(
         "dashboard.toml",

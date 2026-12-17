@@ -47,6 +47,7 @@ pub enum Request {
     Run {
         argv: Vec<String>,
         pane: bool,
+        zoom: bool,
         /// The service pane's label (the action's `text`), else the command line.
         label: Option<String>,
     },

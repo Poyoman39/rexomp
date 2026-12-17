@@ -50,7 +50,7 @@ Templates: {{path}}, {{path|format}}, {{flag|text if set}}, {{flag|then|else}}, 
 style = \"bold green\" or {{ by = \"<field>\", map = {{ value = \"style\" }}, default }}; \
 colors also as #rrggbb, backgrounds as bg:<color>. [styles] selected (the focused row), selected_inactive, hovered (the row with an action under the mouse).\n\
 Expressions: comparisons, &&, ||, !, in [..], + -, field paths (row fields, meta.x, width, height, need).\n\
-Actions: {actions}. jump target \"{{rexomp_tab}}\"; open_url target; run command = [argv] (pane = true for a service pane); \
+Actions: {actions}. jump target \"{{rexomp_tab}}\"; open_url target; run command = [argv] (pane = true for a service pane, zoom = true to open it zoomed); \
 send_to_master text; send_to_agent target (a block) + text; copy text; open_editor target (a path, editor.command); \
 quit; confirm = \"question\"; quit = true (any action that runs something: run it, then quit the view, which closes its pane; an error keeps it open). `when` may hold templates: \"{{source:git.commits/meta.behind}} > 0\".\n\n\
 [sources.<id>] command = [argv] (no shell unless `sh -c`), cwd = root|worktree|config, every = \"2m\", timeout = \"10s\" (max 60 s), \
