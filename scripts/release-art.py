@@ -4,7 +4,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter
 
 GRID = 32
-SCALE = 32
+SCALE = 8
 BODY = (255, 246, 220, 255)
 OUTLINE = (46, 44, 74, 255)
 DARK = "#04020e"
