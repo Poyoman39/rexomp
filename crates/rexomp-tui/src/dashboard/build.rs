@@ -547,6 +547,7 @@ impl Dashboard {
                     .map(|arg| Template::render(arg, &vars))
                     .collect(),
                 pane: spec.pane,
+                zoom: spec.zoom,
                 label: spec.text.as_ref().map(|t| Template::render(t, &vars)),
             },
             "send_to_master" => Request::SendToMaster(fill(&spec.text)),

@@ -553,6 +553,8 @@ pub struct ActionSpec {
     /// `run`: in a service pane instead of a toast.
     #[serde(default)]
     pub pane: bool,
+    #[serde(default)]
+    pub zoom: bool,
     /// Asks first, with this templated question (`true` asks "Run it?").
     #[serde(default)]
     pub confirm: Option<Value>,
@@ -579,6 +581,8 @@ pub struct Button {
     pub command: Vec<String>,
     #[serde(default)]
     pub pane: bool,
+    #[serde(default)]
+    pub zoom: bool,
     #[serde(default)]
     pub confirm: Option<Value>,
     #[serde(default)]
@@ -615,6 +619,8 @@ pub struct RowIcon {
     #[serde(default)]
     pub pane: bool,
     #[serde(default)]
+    pub zoom: bool,
+    #[serde(default)]
     pub confirm: Option<Value>,
     #[serde(default)]
     pub when: Option<String>,
@@ -630,6 +636,7 @@ impl RowIcon {
             text: self.text.clone(),
             command: self.command.clone(),
             pane: self.pane,
+            zoom: self.zoom,
             confirm: self.confirm.clone(),
             when: self.when.clone(),
             quit: self.quit,
@@ -658,6 +665,8 @@ pub struct ButtonItems {
     #[serde(default)]
     pub pane: bool,
     #[serde(default)]
+    pub zoom: bool,
+    #[serde(default)]
     pub confirm: Option<Value>,
     #[serde(default)]
     pub quit: bool,
@@ -671,6 +680,7 @@ impl ButtonItems {
             text: self.text.clone(),
             command: self.command.clone(),
             pane: self.pane,
+            zoom: self.zoom,
             confirm: self.confirm.clone(),
             when: None,
             quit: self.quit,
@@ -686,6 +696,7 @@ impl Button {
             text: self.text.clone(),
             command: self.command.clone(),
             pane: self.pane,
+            zoom: self.zoom,
             confirm: self.confirm.clone(),
             when: self.when.clone(),
             quit: self.quit,

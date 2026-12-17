@@ -581,6 +581,9 @@ impl Definitions {
         {
             return Err(format!("quit = true does not apply to action {name}"));
         }
+        if action.zoom && !(name == "run" && action.pane) {
+            return Err("zoom = true needs action run with pane = true".to_owned());
+        }
         if name == "toggle_filter" {
             let target = action.target.as_deref().unwrap_or_default();
             if !def.panels.contains_key(target) {

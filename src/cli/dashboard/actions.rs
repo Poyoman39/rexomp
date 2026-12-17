@@ -40,6 +40,7 @@ impl DashHost {
         &self,
         argv: &[String],
         pane: &bool,
+        zoom: &bool,
         label: &Option<String>,
     ) -> Result<Option<String>, String> {
         let (program, args) = argv.split_first().ok_or("empty command")?;
@@ -74,6 +75,11 @@ impl DashHost {
             }
             let out = System.run(&cmd).map_err(|e| e.to_string())?;
             return if out.success() {
+                if *zoom {
+                    self.rex
+                        .block_zoom(out.stdout.trim())
+                        .map_err(|e| e.to_string())?;
+                }
                 Ok(None)
             } else {
                 Err(out.stderr.trim().to_owned())
