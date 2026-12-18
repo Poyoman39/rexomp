@@ -132,7 +132,21 @@ impl UpdateCli {
         }
         let running = updates::running();
         println!("rexomp {running} — {}", env!("REXOMP_RELEASE_NAME"));
-        Self::report_outcome(&SelfUpdate::run(&mut Axo::new(true), &running), &running)
+        let exe = std::env::current_exe();
+        let outcome = SelfUpdate::run(&mut Axo::new(true), &running);
+        let code = Self::report_outcome(&outcome, &running);
+        if let Ok(Outcome::Updated { .. }) = outcome {
+            Self::print_new_version(exe);
+        }
+        code
+    }
+
+    fn print_new_version(exe: io::Result<std::path::PathBuf>) {
+        if let Err(error) =
+            exe.and_then(|exe| std::process::Command::new(exe).arg("--version").status())
+        {
+            eprintln!("rexomp: could not run the new version: {error}");
+        }
     }
 
     fn report_outcome(outcome: &PortResult<Outcome>, running: &Version) -> ExitCode {
