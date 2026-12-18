@@ -13,7 +13,7 @@ rexomp updates itself when it was installed with the official installer. It neve
 
 ## Commands
 
-- `rexomp update`: update now.
+- `rexomp update`: update now, then print the new version, as `rexomp --version` does.
 - `rexomp restart`: update now, then, once the working agents have finished, restart the core, the masters with their dashboards and the active rexompTabs, each resuming its conversation. `rexomp restart --now` does not wait, or ends the wait of a restart already waiting. Its log is in `~/.local/state/rexomp/<project id>/logs/restart.log`.
 - `rexomp whats-new`: what changed in this version; `--pane` opens it full screen beside the master.
 
