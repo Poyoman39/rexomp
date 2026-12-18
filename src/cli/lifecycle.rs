@@ -202,6 +202,8 @@ pub enum LifecycleCommand {
     },
     #[command(name = "_init-run", hide = true)]
     InitRun { slug: String },
+    #[command(name = "_ready-prepare", hide = true)]
+    ReadyPrepare,
     #[command(name = "_pr-refresh", hide = true)]
     PrRefresh,
     #[command(name = "_review-load", hide = true)]
@@ -359,6 +361,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             respawn,
         } => run_rexomp_tab(&session, &ctx, &role, &slug, model.as_deref(), respawn),
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
+        LifecycleCommand::ReadyPrepare => session.prepare_ready(&ctx).map(|()| ExitCode::SUCCESS),
         LifecycleCommand::Master { model } => {
             MasterCli::master(&session, &ctx, false, model.as_deref())
         }

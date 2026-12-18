@@ -32,8 +32,11 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "status",
         since: "1.0.0-rc.1",
-        revision: 1,
-        changes: &[],
+        revision: 2,
+        changes: &[(
+            2,
+            "The status line shows `{ready|{ready} · }` (core.health field `ready`: \"ready worktree\" or \"preparing worktree\") before the active count",
+        )],
     },
     BuiltinPanel {
         id: "version",

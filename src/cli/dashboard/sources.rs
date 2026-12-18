@@ -307,6 +307,7 @@ impl DashHost {
         let fields = json!({
             "online": health.live.is_some(), "pending": health.pending, "banner": health.banner(),
             "held": Inbox::held_count(&self.dir).unwrap_or(0),
+            "ready": Self::get_ready(self.dir.path()),
             "version": updates::VERSION, "latest": latest,
             "restart_waiting": RestartCommand::get_waiting(&self.dir),
         });
@@ -314,6 +315,22 @@ impl DashHost {
             items: Self::records(vec![fields.clone()]).items,
             ..Self::meta(fields)
         })
+    }
+
+    fn get_ready(dir: &std::path::Path) -> &'static str {
+        let status = std::fs::read(dir.join("ready").join("meta.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|meta| {
+                meta.get("status")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+        match status.as_deref() {
+            Some("ready") => "ready worktree",
+            Some("preparing") => "preparing worktree",
+            _ => "",
+        }
     }
 
     pub(super) fn get_latest(

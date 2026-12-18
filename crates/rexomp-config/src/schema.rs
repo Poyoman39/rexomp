@@ -40,6 +40,7 @@ const V1_31_0: &str = "1.31.0";
 const V1_47_0: &str = "1.47.0";
 const V1_48_0: &str = "1.48.0";
 const V1_53_0: &str = "1.53.0";
+const V1_54_0: &str = "1.54.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -280,13 +281,22 @@ pub(crate) const ROOT: Fields = &[
     ),
     (
         "spawn",
-        Kind::Table(&[(
-            "branch_template",
-            Kind::Str,
-            RC1,
-            false,
-            "Template of a new rexompTab's branch name; defaults to {slug}.",
-        )]),
+        Kind::Table(&[
+            (
+                "branch_template",
+                Kind::Str,
+                RC1,
+                false,
+                "Template of a new rexompTab's branch name; defaults to {slug}.",
+            ),
+            (
+                "ready_worktree",
+                Kind::Bool,
+                V1_54_0,
+                true,
+                "true keeps one worktree per project prepared ahead (on the default base, init run) that the next spawn takes, so spawn starts faster; defaults to false: every spawn creates its worktree.",
+            ),
+        ]),
         RC1,
         false,
         "How new rexompTabs are spawned.",

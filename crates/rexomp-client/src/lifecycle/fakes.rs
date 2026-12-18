@@ -475,7 +475,7 @@ impl Git for FakeGit {
             )
             .map(|(path, branch)| WorktreeEntry {
                 path,
-                branch: Some(branch),
+                branch: (!branch.is_empty()).then_some(branch),
                 head: None,
                 bare: false,
                 prunable: false,
@@ -506,6 +506,36 @@ impl Git for FakeGit {
         fs::create_dir_all(path).unwrap();
         fs::write(path.join(".git"), "gitdir: fake\n").unwrap();
         state.worktrees.insert(path.to_owned(), branch.to_owned());
+        Ok(())
+    }
+    fn worktree_add_detached(&self, _: &Path, path: &Path, _: &str) -> PortResult<()> {
+        fs::create_dir_all(path).unwrap();
+        fs::write(path.join(".git"), "gitdir: fake\n").unwrap();
+        self.state
+            .lock()
+            .unwrap()
+            .worktrees
+            .insert(path.to_owned(), String::new());
+        Ok(())
+    }
+    fn worktree_move(&self, _: &Path, from: &Path, to: &Path) -> PortResult<()> {
+        let mut state = self.state.lock().unwrap();
+        let branch = state
+            .worktrees
+            .remove(from)
+            .ok_or_else(|| Self::failed("not a worktree"))?;
+        fs::rename(from, to).unwrap();
+        state.worktrees.insert(to.to_owned(), branch);
+        Ok(())
+    }
+    fn switch_new(&self, worktree: &Path, branch: &str, _: &str) -> PortResult<()> {
+        let mut state = self.state.lock().unwrap();
+        if !state.branches.insert(branch.to_owned()) {
+            return Err(Self::failed("branch already exists"));
+        }
+        state
+            .worktrees
+            .insert(worktree.to_owned(), branch.to_owned());
         Ok(())
     }
     /// Forgets worktrees whose `.git` is gone, as git does.

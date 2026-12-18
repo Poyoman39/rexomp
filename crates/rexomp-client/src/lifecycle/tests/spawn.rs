@@ -85,6 +85,57 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
 }
 
 #[test]
+fn a_spawn_takes_the_ready_worktree() {
+    let scratch = Scratch::new();
+    let ready = scratch.base.join("demo-_ready");
+    scratch
+        .git
+        .worktree_add_detached(&scratch.root, &ready, "origin/main")
+        .unwrap();
+    let meta = scratch.dir.path().join("ready").join("meta.json");
+    fs::create_dir_all(meta.parent().unwrap()).unwrap();
+    fs::write(
+        &meta,
+        serde_json::json!({
+            "status": "ready",
+            "path": ready,
+            "base": "origin/main",
+            "commit": "bbbbbbbb",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let brief = scratch.brief("# Brief\n\nAdd a CSV export.\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    let mut lines = Lines::default();
+    SpawnCommand::run(
+        &scratch.master(),
+        &SpawnArgs {
+            ready_worktree: true,
+            ..spawn_args("add-export", &brief, &placement)
+        },
+        &mut lines,
+    )
+    .unwrap();
+
+    let worktree = scratch.worktree("add-export");
+    assert!(
+        lines
+            .out
+            .contains(&"rexomp: took the ready worktree".to_owned())
+    );
+    assert!(worktree.is_dir() && !ready.exists());
+    assert_eq!(
+        scratch
+            .git
+            .with(|git| git.worktrees.get(&worktree).cloned()),
+        Some("add-export".to_owned())
+    );
+    assert!(!meta.exists());
+}
+
+#[test]
 fn every_spawn_refusal_exits_1_and_creates_nothing() {
     let scratch = Scratch::new();
     spawn(&scratch, "busy").unwrap();

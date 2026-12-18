@@ -102,6 +102,9 @@ pub trait Git {
         branch: &str,
         start: &WorktreeStart,
     ) -> PortResult<()>;
+    fn worktree_add_detached(&self, repo: &Path, path: &Path, rev: &str) -> PortResult<()>;
+    fn worktree_move(&self, repo: &Path, from: &Path, to: &Path) -> PortResult<()>;
+    fn switch_new(&self, worktree: &Path, branch: &str, base: &str) -> PortResult<()>;
     fn worktree_prune(&self, repo: &Path) -> PortResult<()>;
     fn branch_exists(&self, repo: &Path, branch: &str) -> PortResult<bool>;
     /// `git branch -D <branch>`.
