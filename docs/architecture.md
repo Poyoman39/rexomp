@@ -619,6 +619,18 @@ A rexompTab spawned by the master can split its work into child rexompTabs, typi
 - Respawning a child keeps its parent.
 - The 30-day prune (§12.5) removes a wrapped parent's wrapped children with it.
 
+### 7.8 Ready worktree
+
+With `spawn.ready_worktree` on (off by default; on globally or per project), each project keeps one worktree prepared ahead, so a spawn skips `git worktree add` and starts in seconds.
+
+- **Location**: the placement policy's path (§7.3) for slug and branch `_ready`, which no real slug can take. It is checked out `--detach` on the default base's commit.
+- **State**: `$STATE/ready/meta.json` = `{status: preparing|ready, path, base, commit}`, written atomically; no file means no ready worktree. `$STATE/ready/log` holds the preparation's output. `$STATE/ready/prepare.lock` is held by the running preparer for its whole run: a preparer is live while it is held.
+- **Preparation**: at the end of every spawn, when there is neither a `ready` meta nor a live preparer, spawn starts the hidden `rexomp _ready-prepare` detached. The lock elects one preparer: one that cannot take it at once leaves, and so does one that finds meta `ready`; a leftover `preparing` meta, whose preparer is dead, is removed with its worktree. The preparer then writes meta `preparing`, takes `$STATE/inits.lock` exclusive (waiting for every running init), fetches the default base (background deadline), runs `git worktree add --detach`, then runs the init commands one after the other in the worktree, without a pane, output to the log, with the init's environment but an empty `REXOMP_SLUG` and `REXOMP_READY=1`. The commands come from the init sources given a placeholder rexompTab (slug `_ready`, empty branch and title); a command from a plugin other than `scripts` and `zed` gives up, since plugin init hooks receive slug, branch and title. All exit 0: meta `ready`. Any failure removes the worktree and the meta, keeps the log, and nothing retries before the next spawn.
+- **Init lock**: every Init pane run (§7.5), reinit's restarts included, holds `$STATE/inits.lock` shared while its commands run: inits still run in parallel with each other, and wait while a preparation holds it, the Init pane printing `waiting for the ready worktree's init to finish`.
+- **Take**: a spawn takes it only when meta is `ready`, its path exists, the branch is new (neither local nor on origin) and starts from the default base (no `--base`). After the step 2 fetch (§7.4), `git worktree move <ready> <wt>` then `git -C <wt> switch --no-track -c <branch> <base>` replace step 3, the meta is deleted and spawn prints `rexomp: took the ready worktree`. Any failure removes the ready worktree and the meta, and spawn goes on with `git worktree add`. The init then runs as usual in the Init pane, with the real slug and path.
+- **Off**: a spawn with the setting off removes a `ready` worktree, or a `preparing` one whose preparer is dead, with its meta. With a live preparer it removes only the meta, killing nothing: a preparer that finds its meta gone when it finishes removes its own worktree.
+- A spawn during a preparation creates its worktree as usual; its init waits on the lock.
+
 ---
 
 ## 8. Wrap
@@ -1132,6 +1144,7 @@ trigger = "@rexomp-trigger"
 
 [spawn]
 branch_template = "{slug}"
+ready_worktree = false          # true keeps one worktree prepared ahead for the next spawn (§7.8)
 
 [worktree]
 location = "auto"               # auto | sibling | zed

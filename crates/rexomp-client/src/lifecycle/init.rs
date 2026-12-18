@@ -52,6 +52,7 @@ pub struct Meta {
 pub struct InitFiles {
     dir: PathBuf,
     tmp: PathBuf,
+    lock: PathBuf,
 }
 
 impl InitFiles {
@@ -59,6 +60,7 @@ impl InitFiles {
         InitFiles {
             dir: ctx.dir.path().join("inits").join(slug),
             tmp: ctx.dir.tmp(),
+            lock: InitLock::path(ctx.dir.path()),
         }
     }
 
@@ -66,6 +68,7 @@ impl InitFiles {
         InitFiles {
             dir: state_dir.join("inits").join(slug),
             tmp: state_dir.join("tmp"),
+            lock: InitLock::path(state_dir),
         }
     }
 
@@ -149,6 +152,37 @@ impl InitFiles {
         let text = fs::read_to_string(self.log()).unwrap_or_default();
         let lines: Vec<String> = text.lines().map(|line| line.replace('\r', "")).collect();
         lines[lines.len().saturating_sub(n)..].to_vec()
+    }
+}
+
+pub struct InitLock;
+
+impl InitLock {
+    fn path(state_dir: &Path) -> PathBuf {
+        state_dir.join("inits.lock")
+    }
+
+    fn open(path: &Path) -> io::Result<fs::File> {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+    }
+
+    pub fn exclusive(state_dir: &Path) -> io::Result<fs::File> {
+        let file = Self::open(&Self::path(state_dir))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn shared(path: &Path) -> io::Result<fs::File> {
+        let file = Self::open(path)?;
+        if file.try_lock_shared().is_err() {
+            println!("waiting for the ready worktree's init to finish");
+            file.lock_shared()?;
+        }
+        Ok(file)
     }
 }
 
@@ -414,6 +448,7 @@ impl InitRunner {
             } else {
                 format!(" (retry {})", meta.retries)
             };
+            let lock = InitLock::shared(&files.lock)?;
             let (mut code, mut hung_up) = (0, false);
             for command in &meta.commands {
                 println!("\x1b[1m$ {}{label}\x1b[0m", command.label);
@@ -446,6 +481,7 @@ impl InitRunner {
                     break;
                 }
             }
+            drop(lock);
             let restarting = files.meta().restarting;
             if hung_up {
                 if !restarting {

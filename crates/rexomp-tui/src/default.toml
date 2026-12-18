@@ -31,7 +31,7 @@ frame = "none"
 height = { min = 1, max = 1, priority = 5 }
 columns = [
   { field = "online", parts = [{ text = " {project}", style = "bold" }], flex = 1 },
-  { field = "held", parts = [{ text = "{banner}{banner|  }{held|{held} pending · i deliver  }{source:rexomp_tabs.active|count} active · CPU {source:system.stats/meta.cpu}% · RAM {source:system.stats/meta.ram}% · SSD {source:system.stats/meta.ssd}% ", style = "dim" }], align = "right", max = "content" },
+  { field = "held", parts = [{ text = "{banner}{banner|  }{held|{held} pending · i deliver  }{ready|{ready} · }{source:rexomp_tabs.active|count} active · CPU {source:system.stats/meta.cpu}% · RAM {source:system.stats/meta.ram}% · SSD {source:system.stats/meta.ssd}% ", style = "dim" }], align = "right", max = "content" },
 ]
 
 [panels.version]

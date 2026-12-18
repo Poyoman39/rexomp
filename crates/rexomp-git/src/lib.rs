@@ -223,6 +223,34 @@ impl Git for GitCli {
         self.ok(&cmd).map(drop)
     }
 
+    fn worktree_add_detached(&self, repo: &Path, path: &Path, rev: &str) -> PortResult<()> {
+        let cmd = Self::cmd(repo, self.deadlines.worktree)
+            .args(["worktree", "add", "--quiet", "--detach"])
+            .arg(path)
+            .arg(rev);
+        self.ok(&cmd).map(drop)
+    }
+
+    fn worktree_move(&self, repo: &Path, from: &Path, to: &Path) -> PortResult<()> {
+        let cmd = Self::cmd(repo, self.deadlines.worktree)
+            .args(["worktree", "move"])
+            .arg(from)
+            .arg(to);
+        self.ok(&cmd).map(drop)
+    }
+
+    fn switch_new(&self, worktree: &Path, branch: &str, base: &str) -> PortResult<()> {
+        let cmd = Self::cmd(worktree, self.deadlines.worktree).args([
+            "switch",
+            "--quiet",
+            "--no-track",
+            "-c",
+            branch,
+            base,
+        ]);
+        self.ok(&cmd).map(drop)
+    }
+
     fn worktree_prune(&self, repo: &Path) -> PortResult<()> {
         self.ok(&self.local(repo, ["worktree", "prune"])).map(drop)
     }

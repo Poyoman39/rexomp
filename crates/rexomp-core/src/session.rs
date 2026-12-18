@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rexomp_client::core::CoreProcess;
+use rexomp_client::lifecycle::ready::{READY, ReadyWorktree};
 use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Env, Failure};
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
@@ -178,8 +179,17 @@ impl Session {
                 base: spawn.base,
                 parent: spawn.parent,
                 yes: spawn.yes,
+                ready_worktree: self.config.ready_worktree(),
             },
             console,
         )
+    }
+
+    pub fn prepare_ready(&self, ctx: &Ctx<'_>) -> Result<(), Failure> {
+        let path = self
+            .config
+            .placement(&self.root, self.home.as_deref())
+            .path(&self.root, &self.project, READY, READY);
+        ReadyWorktree::prepare(ctx, &path)
     }
 }

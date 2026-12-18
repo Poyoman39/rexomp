@@ -12,6 +12,7 @@ use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
 use rexomp_domain::state::{Link, Project, RexompTab, RexompTabStatus};
 
 use super::init::{Init, InitFiles};
+use super::ready::ReadyWorktree;
 use super::{Console, Ctx, Failure, TabFiles, exists, rexomp_tab_json};
 use rexomp_memory::tree::MemoryPath;
 use rexomp_plugin::builtin::scripts::{CLEANUP, INIT, ScriptFiles, Trust};
@@ -36,6 +37,7 @@ pub struct SpawnArgs<'a> {
     /// `--parent`: spawn a child of the calling rexompTab (`$REXOMP_SLUG`), which needs `yes`.
     pub parent: bool,
     pub yes: bool,
+    pub ready_worktree: bool,
 }
 
 pub struct SpawnCommand;
@@ -216,9 +218,19 @@ impl SpawnCommand {
             fs::create_dir_all(parent)
                 .map_err(|e| Failure::new(1, format!("{}: {e}", parent.display())))?;
         }
-        ctx.git
-            .worktree_add(&ctx.root, &worktree, &plan.branch, &start)
-            .map_err(|error| Failure::new(1, format!("git worktree add failed: {error}")))?;
+        let taken = match &start {
+            WorktreeStart::New { base } if args.ready_worktree && args.base.is_none() => {
+                ReadyWorktree::take(ctx, &worktree, &plan.branch, base)
+            }
+            _ => false,
+        };
+        if taken {
+            console.out("rexomp: took the ready worktree");
+        } else {
+            ctx.git
+                .worktree_add(&ctx.root, &worktree, &plan.branch, &start)
+                .map_err(|error| Failure::new(1, format!("git worktree add failed: {error}")))?;
+        }
         match start {
             WorktreeStart::Existing => {
                 console.out(&format!("rexomp: reusing the local branch {}", plan.branch))
@@ -344,6 +356,7 @@ impl SpawnCommand {
                 ));
             }
         }
+        ReadyWorktree::refresh(ctx, args.ready_worktree, console);
         Ok(())
     }
 

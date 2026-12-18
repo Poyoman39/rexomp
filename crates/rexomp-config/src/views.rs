@@ -162,6 +162,10 @@ impl Config {
         self.string(&["spawn", "branch_template"])
     }
 
+    pub fn ready_worktree(&self) -> bool {
+        self.boolean(&["spawn", "ready_worktree"])
+    }
+
     /// `editor.command`; empty when unset (`rexomp_client::editor` finds one).
     pub fn editor(&self) -> String {
         self.string(&["editor", "command"])

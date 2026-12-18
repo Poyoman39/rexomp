@@ -10,6 +10,7 @@ pub mod init;
 pub mod ls;
 pub mod master;
 pub mod message;
+pub mod ready;
 pub mod rename;
 pub mod respawn;
 pub mod restart;
