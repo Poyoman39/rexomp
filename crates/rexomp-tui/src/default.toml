@@ -145,12 +145,11 @@ footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 do
 hint = "¹⁻⁹ jump"
 
 [panels.usage]
-title = "³ claude"
+title = "³ usage"
 widget = "meter"
-source = "plugin:usage/claude"
+source = "plugin:usage/all"
 hide_when = "source_missing"
-header = " {meta.account}"
-# The claude panel gets its full height first.
+# The usage panel gets its full height first.
 height = { min = 2, max = "rows+2", priority = 4 }
 keys = { c = { action = "refresh" } }
 footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"

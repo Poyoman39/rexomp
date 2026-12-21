@@ -45,15 +45,20 @@ fn master() -> Dashboard {
     );
     let mut usage: SourceData = serde_json::from_value(json!({
         "items": [
-            {"label": "Session 5h", "pct": 42, "resets_at": NOW + 3_600_000},
-            {"label": "Week all", "pct": 87},
+            {"card": "anthropic#0", "provider": "Anthropic", "status": "ok", "label": "Claude 5 Hour",
+             "pct": 42.0, "resets_at": NOW + 8_040_000},
+            {"card": "anthropic#0", "provider": "Anthropic", "status": "warning", "label": "Claude 7 Day",
+             "pct": 87.0, "resets_at": NOW + 561_600_000},
+            {"card": "openai-codex#0", "provider": "OpenAI Codex", "status": "ok", "label": "7 days",
+             "pct": 6.0, "resets_at": NOW + 259_200_000},
+            {"card": "google-antigravity#0", "provider": "Google AI Ultra", "status": "ok",
+             "label": "Monthly allowance", "pct": 0.0, "resets_at": null},
         ],
-        "meta": {"account": "jo… · max · 1 reset available"},
         "fetched_at": NOW - 120_000,
     }))
     .unwrap();
     usage.stale = false;
-    dash.set_data("plugin:usage/claude", usage);
+    dash.set_data("plugin:usage/all", usage);
     dash.set_data(
         "builtin:prs",
         serde_json::from_value(json!({"meta": {"open": 1}})).unwrap(),

@@ -2201,7 +2201,7 @@ shape = "lines"                               # optional: a log tail; otherwise 
 - `masters`, `inbox.pending`, `sync_main`;
 - `system.stats` (one record, also in meta: `cpu`, `ram`, `ssd`, integer percents used; `ssd` is the disk holding the home directory);
 - `master` (meta `block`: the master agent's block, set in the master view only; buttons send slash commands to it with `send_to_agent`);
-- `usage.claude` (meters, from `omp usage --json -p anthropic` every 10 min, Spec §7.3);
+- `usage.all` (meters for every provider connected to omp, from `omp usage --json` every 10 min, rendered as responsive multi-column provider cards; `usage.claude`, Anthropic only, is kept for compatibility; Spec §7.3);
 - `prs` (cached gh by branch: number, state, draft, review decision, CI checks; refreshed by a detached `rexomp _pr-refresh`, one at a time through `locks/pr-refresh.lock`, in one GitHub query for the tabs' branches without a PR yet or with an open one; merged or closed PRs and wrapped tabs without a PR are never asked again);
 - `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
 - `rex.panes`;
@@ -2294,9 +2294,9 @@ keys = { p = { action = "refresh" } }
 footer = "updated {fetched_at|ago} ago{stale| · stale} · p refresh · d1-d9 done"
 
 [panels.usage]
-title = "³ claude"
+title = "³ usage"
 widget = "meter"
-source = "builtin:usage.claude"
+source = "builtin:usage.all"
 hide_when = "source_missing"
 keys = { c = { action = "refresh" } }
 footer = "{refreshing|↻ refreshing…|updated {fetched_at|ago} ago}{stale| · stale} · c refresh"

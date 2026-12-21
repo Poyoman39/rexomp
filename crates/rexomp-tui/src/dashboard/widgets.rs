@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use serde_json::Value;
 
 use super::{Bound, BuiltIcon, Dashboard, Press, Request, Row, RowRef, to_title_line, wrap};
@@ -513,10 +513,203 @@ impl Dashboard {
             .collect()
     }
 
+    /// Provider cards as soon as one record names its `provider`, else flat meters.
+    pub(super) fn meters(records: &[&Record], width: u16, now: u64) -> Vec<Row> {
+        if records
+            .iter()
+            .any(|row| Self::meter_text(row, "provider").is_some())
+        {
+            Self::meter_cards(records, width, now)
+        } else {
+            Self::flat_meters(records, width, now)
+        }
+    }
+
+    fn meter_text<'a>(row: &'a Record, key: &str) -> Option<&'a str> {
+        row.get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+    }
+
+    fn meter_pct(row: &Record) -> f64 {
+        row.get("pct")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .clamp(0.0, 100.0)
+    }
+
+    /// Green under 50%, yellow under 80%, red above.
+    fn meter_style(pct: f64) -> Style {
+        Theme::get(if pct < 50.0 {
+            "green"
+        } else if pct < 80.0 {
+            "yellow"
+        } else {
+            "red"
+        })
+    }
+
+    /// The time left until `resets_at` (ms): `3d`, `6d12h`, `2h14m`, `45m`, `30s`; empty once past.
+    pub(super) fn countdown(resets_at: Option<&Value>, now: u64) -> String {
+        let Some(at) = resets_at
+            .and_then(Value::as_f64)
+            .filter(|at| *at > now as f64)
+        else {
+            return String::new();
+        };
+        let secs = (at as u64).saturating_sub(now) / 1000;
+        match secs {
+            86_400.. => match (secs / 86_400, secs % 86_400 / 3_600) {
+                (d, 0) => format!("{d}d"),
+                (d, h) => format!("{d}d{h}h"),
+            },
+            3_600.. => match (secs / 3_600, secs % 3_600 / 60) {
+                (h, 0) => format!("{h}h"),
+                (h, m) => format!("{h}h{m:02}m"),
+            },
+            60.. => format!("{}m", secs / 60),
+            1.. => format!("{secs}s"),
+            0 => String::new(),
+        }
+    }
+
+    /// `/usage`-style cards, one per `card` (else `provider`) in input order: 1 to 3 columns
+    /// of at least 24, 2 apart after a 1-column margin, a blank line between card rows.
+    fn meter_cards(records: &[&Record], width: u16, now: u64) -> Vec<Row> {
+        const MIN_CARD_W: usize = 24;
+        const GAP: usize = 2;
+        let mut cards: Vec<(&str, Vec<&Record>)> = Vec::new();
+        for &row in records {
+            let key = Self::meter_text(row, "card")
+                .or_else(|| Self::meter_text(row, "provider"))
+                .unwrap_or_default();
+            match cards.iter_mut().find(|(card, _)| *card == key) {
+                Some((_, rows)) => rows.push(row),
+                None => cards.push((key, vec![row])),
+            }
+        }
+        let avail = usize::from(width).saturating_sub(1);
+        let max_cols = ((avail + GAP) / (MIN_CARD_W + GAP)).clamp(1, 3);
+        let cols = max_cols.min(cards.len()).max(1);
+        let card_w = avail.saturating_sub(GAP * (cols - 1)) / cols;
+        let mut blocks: Vec<Vec<Line>> = cards
+            .iter()
+            .map(|(_, rows)| Self::meter_card(rows, card_w, now))
+            .collect();
+        let mut out = Vec::new();
+        for (i, chunk) in blocks.chunks_mut(cols).enumerate() {
+            if i > 0 {
+                out.push(Row::plain(Line::new()));
+            }
+            let height = chunk.iter().map(Vec::len).max().unwrap_or(0);
+            for y in 0..height {
+                let mut line = Line::new();
+                line.push(" ", Style::default());
+                for (c, block) in chunk.iter_mut().enumerate() {
+                    if c > 0 {
+                        line.push(" ".repeat(GAP), Style::default());
+                    }
+                    match block.get_mut(y) {
+                        Some(card_line) => line.spans.append(&mut card_line.spans),
+                        None => {
+                            line.push(" ".repeat(card_w), Style::default());
+                        }
+                    }
+                }
+                out.push(Row::plain(line));
+            }
+        }
+        out
+    }
+
+    /// A card's lines, each exactly `card_w`: `✓`/`⚠`/`✗` and the provider, the account when
+    /// given, then per limit its label and a `█` bar with the used % and the time to reset.
+    fn meter_card(rows: &[&Record], card_w: usize, now: u64) -> Vec<Line> {
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let limits: Vec<(f64, String)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    Self::meter_pct(row),
+                    Self::countdown(row.get("resets_at"), now),
+                )
+            })
+            .collect();
+        let severity = rows
+            .iter()
+            .zip(&limits)
+            .map(|(row, (pct, _))| {
+                let by_status = match row.get("status").and_then(Value::as_str) {
+                    Some("error") => 2,
+                    Some("warning") => 1,
+                    _ => 0,
+                };
+                let by_pct = if *pct >= 100.0 {
+                    2
+                } else if *pct >= 80.0 {
+                    1
+                } else {
+                    0
+                };
+                by_status.max(by_pct)
+            })
+            .max()
+            .unwrap_or(0);
+        let (icon, color) = match severity {
+            0 => ("✓", "green"),
+            1 => ("⚠", "yellow"),
+            _ => ("✗", "red"),
+        };
+        let provider = rows
+            .iter()
+            .find_map(|row| Self::meter_text(row, "provider"))
+            .unwrap_or_default();
+        let mut header = Line::new();
+        header
+            .push(icon, Theme::get(color))
+            .push(" ", Style::default())
+            .push(text::clean(provider), bold);
+        let mut lines = vec![header.fit(card_w, false, Style::default())];
+        if let Some(account) = rows.iter().find_map(|row| Self::meter_text(row, "account")) {
+            let mut line = Line::new();
+            line.push(format!("  {}", text::clean(account)), Theme::dim());
+            lines.push(line.fit(card_w, false, Style::default()));
+        }
+        let reset_w = limits
+            .iter()
+            .map(|(_, reset)| text::width(reset))
+            .max()
+            .unwrap_or(0);
+        let tail = if reset_w > 0 { 6 + reset_w } else { 5 };
+        let bar = card_w.saturating_sub(tail).max(1);
+        for (row, (pct, reset)) in rows.iter().zip(limits) {
+            let label = Format::text(row.get("label").unwrap_or(&Value::Null));
+            let mut line = Line::new();
+            line.push(text::clean(&label), Theme::dim());
+            lines.push(line.fit(card_w, false, Style::default()));
+            let style = Self::meter_style(pct);
+            let filled = ((pct / 100.0) * bar as f64).round() as usize;
+            let filled = if pct > 0.0 { filled.max(1) } else { filled }.min(bar);
+            let mut line = Line::new();
+            line.push("█".repeat(filled), style)
+                .push("█".repeat(bar - filled), Theme::dim())
+                .push(" ", Style::default())
+                .push(
+                    fit(&format!("{}%", pct.round() as i64), 4, true),
+                    style.add_modifier(Modifier::BOLD),
+                );
+            if !reset.is_empty() {
+                line.push(" ", Style::default()).push(reset, Theme::dim());
+            }
+            lines.push(line.fit(card_w, false, Style::default()));
+        }
+        lines
+    }
+
     /// Claude meters: a `■` bar of `W − 35` (plus 13 without the reset column under 6),
     /// green under 50%, yellow under 80%, red above.
     /// Meter: ` label(12) bar pct(4) reset(12) `, the bar taking the rest.
-    pub(super) fn meters(records: &[&Record], width: u16, now: u64) -> Vec<Row> {
+    fn flat_meters(records: &[&Record], width: u16, now: u64) -> Vec<Row> {
         let mut bar = usize::from(width).saturating_sub(33);
         let with_reset = bar >= 6;
         if !with_reset {
@@ -526,18 +719,8 @@ impl Dashboard {
         records
             .iter()
             .map(|row| {
-                let pct = row
-                    .get("pct")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-                    .clamp(0.0, 100.0);
-                let style = Theme::get(if pct < 50.0 {
-                    "green"
-                } else if pct < 80.0 {
-                    "yellow"
-                } else {
-                    "red"
-                });
+                let pct = Self::meter_pct(row);
+                let style = Self::meter_style(pct);
                 let filled = ((pct / 100.0) * bar as f64).round() as usize;
                 let label = Format::text(row.get("label").unwrap_or(&Value::Null));
                 let mut line = Line::new();
@@ -547,7 +730,7 @@ impl Dashboard {
                     .push(" ", Style::default())
                     .push(
                         fit(&format!("{}%", pct.round() as i64), 4, true),
-                        Style::default().add_modifier(ratatui::style::Modifier::BOLD),
+                        Style::default().add_modifier(Modifier::BOLD),
                     )
                     .push(" ", Style::default());
                 if with_reset {

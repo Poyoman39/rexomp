@@ -40,40 +40,166 @@ fn the_default_dashboard_renders_the_eclips_panels_narrow_and_wide() {
         "{narrow}"
     );
     assert_eq!(
-        [lines[14], lines[16], lines[17]],
+        lines[13..=19],
         [
-            "│ jo… · max · 1 reset available                                                │",
-            "│ Week all     ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  87%              │",
+            "╭─³ usage ─────────────────────────────────────────────────────────────────────╮",
+            "│ ⚠ Anthropic               ✓ OpenAI Codex            ✓ Google AI Ultra        │",
+            "│ Claude 5 Hour             7 days                    Monthly allowance        │",
+            "│ █████████████  42% 2h14m  ████████████████   6% 3d  ███████████████████   0% │",
+            "│ Claude 7 Day                                                                 │",
+            "│ █████████████  87% 6d12h                                                     │",
             "╰─ updated 2m ago · c refresh ─────────────────────────────────────────────────╯",
         ],
         "{narrow}"
     );
-    // The reset time is local, so only its place is pinned.
-    assert!(
-        lines[15]
-            .starts_with("│ Session 5h   ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■  42% ↻ ")
-            && lines[15].ends_with("      │"),
-        "{narrow}"
-    );
-    for line in &lines[2..=17] {
+    for line in &lines[2..=19] {
         assert_eq!(text::width(line), 80, "{line:?}");
     }
     // No deploy.sh: its panel is hidden.
     assert!(!narrow.contains("next deploy"), "{narrow}");
 
-    // Wide: the status line tops the left column, claude is the right column, and the jump hint
+    // Wide: the status line tops the left column, usage is the right column, and the jump hint
     // goes to the last left panel.
     let wide = render(&mut dash, 140, 14);
     let lines: Vec<&str> = wide.lines().collect();
     assert!(lines[0].starts_with(" demo"), "{wide}");
     assert!(lines[1].starts_with(" Rexomp: v1.29.0"), "{wide}");
     assert!(lines[2].starts_with("╭─¹ active ─"), "{wide}");
-    let claude_at = lines[0].find("╭─³ claude").unwrap();
-    // eclips: claude takes 38% of 140 = 53 columns.
-    assert_eq!(text::width(&lines[0][..claude_at]), 87, "{wide}");
+    let usage_at = lines[0].find("╭─³ usage").unwrap();
+    // eclips: usage takes 38% of 140 = 53 columns, so 2 cards a row.
+    assert_eq!(text::width(&lines[0][..usage_at]), 87, "{wide}");
+    assert!(
+        lines[1].ends_with("│ ⚠ Anthropic               ✓ OpenAI Codex          │"),
+        "{wide}"
+    );
+    assert!(
+        lines[7].ends_with("│ ✓ Google AI Ultra                                 │"),
+        "{wide}"
+    );
     assert!(lines[0].ends_with('╮'), "{wide}");
     assert_eq!(text::width(lines[0]), 140, "{wide}");
     assert!(lines[12].starts_with("╰─ ¹⁻⁹ jump ─"), "{wide}");
+}
+
+fn meter_lines(items: Value, width: u16) -> Vec<String> {
+    let data = records(items);
+    let rows: Vec<_> = data.items.iter().collect();
+    Dashboard::meters(&rows, width, NOW)
+        .iter()
+        .map(|row| {
+            let line = row.line.plain();
+            assert!(text::width(&line) <= usize::from(width), "{line:?}");
+            line.trim_end().to_owned()
+        })
+        .collect()
+}
+
+fn providers() -> Value {
+    json!([
+        {"card": "anthropic#0", "provider": "Anthropic", "status": "ok", "label": "Claude 5 Hour",
+         "pct": 42.0, "resets_at": NOW + 8_040_000},
+        {"card": "openai-codex#0", "provider": "OpenAI Codex", "status": "ok", "label": "7 days",
+         "pct": 6.0, "resets_at": NOW + 259_200_000},
+        {"card": "google#0", "provider": "Google AI Ultra", "status": "ok", "label": "Monthly allowance",
+         "pct": 0.0},
+    ])
+}
+
+#[test]
+fn usage_cards_take_one_to_three_columns_by_width() {
+    assert_eq!(
+        meter_lines(providers(), 40),
+        [
+            " ✓ Anthropic",
+            " Claude 5 Hour",
+            " ████████████████████████████  42% 2h14m",
+            "",
+            " ✓ OpenAI Codex",
+            " 7 days",
+            " ███████████████████████████████   6% 3d",
+            "",
+            " ✓ Google AI Ultra",
+            " Monthly allowance",
+            " ██████████████████████████████████   0%",
+        ]
+    );
+    assert_eq!(
+        meter_lines(providers(), 64),
+        [
+            " ✓ Anthropic                     ✓ OpenAI Codex",
+            " Claude 5 Hour                   7 days",
+            " ███████████████████  42% 2h14m  ██████████████████████   6% 3d",
+            "",
+            " ✓ Google AI Ultra",
+            " Monthly allowance",
+            " █████████████████████████   0%",
+        ]
+    );
+    assert_eq!(
+        meter_lines(providers(), 90),
+        [
+            " ✓ Anthropic                   ✓ OpenAI Codex                ✓ Google AI Ultra",
+            " Claude 5 Hour                 7 days                        Monthly allowance",
+            " █████████████████  42% 2h14m  ████████████████████   6% 3d  ███████████████████████   0%",
+        ]
+    );
+}
+
+#[test]
+fn usage_cards_keep_each_account_of_a_provider_apart() {
+    let lines = meter_lines(
+        json!([
+            {"card": "anthropic#0", "provider": "Anthropic", "account": "jo… · Max 20x",
+             "label": "Claude 7 Day", "pct": 6.0},
+            {"card": "anthropic#1", "provider": "Anthropic", "account": "ab… · Pro",
+             "label": "Claude 7 Day", "pct": 55.0},
+        ]),
+        64,
+    );
+    assert_eq!(
+        lines,
+        [
+            " ✓ Anthropic                     ✓ Anthropic",
+            "   jo… · Max 20x                   ab… · Pro",
+            " Claude 7 Day                    Claude 7 Day",
+            " █████████████████████████   6%  █████████████████████████  55%",
+        ]
+    );
+}
+
+#[test]
+fn usage_cards_flag_the_worst_limit_and_count_down_to_the_reset() {
+    let card = |status: &str, pct: f64| {
+        meter_lines(
+            json!([{"provider": "xAI", "status": status, "label": "Monthly", "pct": pct}]),
+            40,
+        )[0]
+        .clone()
+    };
+    assert_eq!(card("ok", 10.0), " ✓ xAI");
+    assert_eq!(card("ok", 80.0), " ⚠ xAI");
+    assert_eq!(card("warning", 10.0), " ⚠ xAI");
+    assert_eq!(card("error", 10.0), " ✗ xAI");
+    assert_eq!(card("ok", 100.0), " ✗ xAI");
+
+    let countdown = |resets_at: Value| Dashboard::countdown(Some(&resets_at), NOW);
+    assert_eq!(countdown(json!(NOW + 3 * 86_400_000)), "3d");
+    assert_eq!(countdown(json!(NOW + 561_600_000)), "6d12h");
+    assert_eq!(countdown(json!(NOW + 8_040_000)), "2h14m");
+    assert_eq!(countdown(json!(NOW + 7_200_000)), "2h");
+    assert_eq!(countdown(json!(NOW + 2_700_000)), "45m");
+    assert_eq!(countdown(json!(NOW + 30_000)), "30s");
+    assert_eq!(countdown(json!(NOW - 1_000)), "");
+    assert_eq!(countdown(Value::Null), "");
+    assert_eq!(Dashboard::countdown(None, NOW), "");
+}
+
+#[test]
+fn meters_without_a_provider_keep_the_flat_claude_lines() {
+    assert_eq!(
+        meter_lines(json!([{"label": "Week all", "pct": 87}]), 60),
+        [" Week all     ■■■■■■■■■■■■■■■■■■■■■■■■■■■  87%"]
+    );
 }
 
 fn isolated(panels: &[&str]) -> Dashboard {
@@ -90,7 +216,7 @@ fn each_master_pane_is_measured_and_draws_its_panels_bare_with_the_view_keys() {
         [overview.to_vec(), vec!["active"], vec!["done"]]
     );
     let group = isolated(&overview).measure_pane(80, NOW).unwrap();
-    assert_eq!((group.label.as_str(), group.rows), ("Overview", Some(7)));
+    assert_eq!((group.label.as_str(), group.rows), ("Overview", Some(9)));
     let active = isolated(&["active"]).measure_pane(80, NOW).unwrap();
     assert_eq!((active.label.as_str(), active.rows), ("¹ active", Some(5)));
     assert_eq!(isolated(&["deploy"]).measure_pane(80, NOW), None);
@@ -124,7 +250,7 @@ fn a_definition_problem_shows_in_the_corner_while_the_last_good_one_renders() {
     ])
     .unwrap_err();
     dash.badge = Some(broken[0].to_string());
-    let screen = render(&mut dash, 120, 18);
+    let screen = render(&mut dash, 120, 20);
     assert!(
         screen
             .lines()
@@ -438,7 +564,7 @@ fn the_master_keeps_a_child_right_after_its_parent_as_the_source_orders_them() {
 #[test]
 fn table_columns_drop_by_order_before_the_name_falls_under_its_protection() {
     let mut dash = master();
-    let narrow = render(&mut dash, 40, 17);
+    let narrow = render(&mut dash, 40, 30);
     let row = narrow.lines().find(|l| l.contains("fix-login")).unwrap();
     // Model (drop 1) and tab (drop 2) went; the name is whole.
     assert!(!row.contains("opus"), "{narrow}");

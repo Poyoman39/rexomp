@@ -24,7 +24,7 @@ fn keys_jump_and_clicks_hit_rows_and_d_needs_a_digit() {
     );
     assert_eq!(
         dash.key("c"),
-        Some(Request::Refresh(vec!["plugin:usage/claude".to_owned()]))
+        Some(Request::Refresh(vec!["plugin:usage/all".to_owned()]))
     );
     assert_eq!(dash.key("e"), Some(Request::EditDashboard));
     assert_eq!(dash.key("?"), None);

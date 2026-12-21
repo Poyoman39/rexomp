@@ -90,8 +90,11 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "usage",
         since: "1.0.0-rc.1",
-        revision: 1,
-        changes: &[],
+        revision: 2,
+        changes: &[(
+            2,
+            "The panel shows every provider connected to omp: title \"³ usage\" instead of \"³ claude\", source \"plugin:usage/all\" instead of \"plugin:usage/claude\" (one card per provider account, 1 to 3 columns by width), and `header = \" {meta.account}\"` is removed (each card shows its account)",
+        )],
     },
     BuiltinPanel {
         id: "work_buttons",
