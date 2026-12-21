@@ -129,9 +129,13 @@ impl Launch {
             .map_or_else(|| "rexomp".into(), |n| n.to_string_lossy().into_owned());
         let user = session.config.user();
         let wrap = session.config.wrap();
-        let parent = match role {
-            Role::RexompTab => ctx.rexomp_tab(&ctx.state()?, slug)?.parent,
-            _ => None,
+        let (parent, in_place) = match role {
+            Role::RexompTab => {
+                let tab = ctx.rexomp_tab(&ctx.state()?, slug)?;
+                (tab.parent, tab.in_place)
+            }
+            Role::Master => (None, !session.config.spawn_worktree()),
+            _ => (None, false),
         };
         let vars = PromptVars {
             user_name: &user.name,
@@ -144,6 +148,7 @@ impl Launch {
             parent: parent.as_deref().unwrap_or_default(),
             delivery: &wrap.delivery,
             instructions: &wrap.instructions,
+            in_place,
         };
         let mut text = Prompt::render(
             role,

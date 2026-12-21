@@ -55,7 +55,61 @@ pub struct PromptVars<'a> {
     pub delivery: &'a str,
     /// `wrap.instructions`, added after the delivery text; empty for none.
     pub instructions: &'a str,
+    /// rexompTab: spawned in the main checkout (`spawn.worktree = false`); master: the project
+    /// spawns such tabs.
+    pub in_place: bool,
 }
+
+/// Placeholders whose text depends on the mode: (key, worktree tab, in-place tab).
+const MODE_TEXTS: [(&str, &str, &str); 6] = [
+    (
+        "{{checkout}}",
+        concat!(
+            "- You own this git worktree and this goal. Do whatever finishes the job: investigate, edit, test, use subagents, commit and push.\n",
+            "- Your worktree may be initialized by the project's init script in the `Init` pane of your tab. You may read and investigate meanwhile, but before running anything (app, tests, build, install, scripts) run `{{bin}} init-wait`. If it fails, tell {{user_name}} and stop: do not retry or work around it. If it says the project has no init script, set up the worktree yourself (install dependencies, copy needed local config files from the main repo if missing).\n",
+            "- If `{{bin}} init-wait` seems stuck for a long time, or the init failed on something transient (network, registry), tell {{user_name}} and suggest `/rx-reinit`; never run it unasked.",
+        ),
+        concat!(
+            "- You own this goal and work in the project's main checkout `{{root}}` (`spawn.worktree = false`): you have no git worktree, branch or PR. Do whatever finishes the job: investigate, edit, test, use subagents.\n",
+            "- Never commit, push, switch branches or otherwise change git state: {{user_name}} handles git. Your changes stay uncommitted in the main checkout.\n",
+            "- No init script runs for you and `{{bin}} init-wait` has nothing to wait for: the main checkout is already set up.",
+        ),
+    ),
+    (
+        "{{reviews}}",
+        concat!(
+            "- After opening or updating a PR, report to {{user_name}} and say the PR is waiting for review and merge. When asked to handle reviews, fix them in this worktree.\n",
+            "- A `REXOMP-PING <id> item from trigger <trigger-id>: …` ping is a new review or comment on this tab's PR (its link ends the ping): handle it in this worktree like any review request.",
+        ),
+        "- Other rexompTabs may work in this checkout at the same time. Never revert, stash, reset or reformat files you did not change; before touching a file another tab may be editing, check `git status`, and ask {{user_name}} if it holds changes that are not yours.",
+    ),
+    (
+        "{{children}}",
+        concat!(
+            "- When the goal is better delivered as several PRs, you may split it into child rexompTabs, typically one per PR, with `/rx-spawn <goal>`. A child is created only after {{user_name}} approves it {{ask_with}}; never spawn one without that approval. At most 6 children are active at once.\n",
+            "- Track your children (`{{bin}} ls`): what each owns, its branch and PR.",
+        ),
+        concat!(
+            "- When the goal is better delivered as several parts, you may split it into child rexompTabs, typically one per part, with `/rx-spawn <goal>`. They work in this same checkout, with no branch or PR. A child is created only after {{user_name}} approves it {{ask_with}}; never spawn one without that approval. At most 6 children are active at once.\n",
+            "- Track your children (`{{bin}} ls`): what each owns and the files it changes.",
+        ),
+    ),
+    (
+        "{{milestones}}",
+        "a PR opened (with its link), a PR merged",
+        "the work ready for {{user_name}}'s review (with the files changed)",
+    ),
+    (
+        "{{tab_home}}",
+        "its own git worktree and Rex tab",
+        "its own Rex tab, working in the main checkout (`spawn.worktree = false`: no worktree, branch or PR)",
+    ),
+    (
+        "{{spawn}}",
+        "worktree + rexompTab. Its brief has no delivery steps (PR, merge, wrap) unless this task differs from `wrap.delivery`",
+        "a rexompTab in the main checkout, with no worktree and no branch. Its brief has no delivery steps: the rexompTab never commits nor pushes, and wraps when {{user_name}} asks",
+    ),
+];
 
 pub struct AgentWords {
     pub session: &'static str,
@@ -103,6 +157,9 @@ impl Prompt {
         let brief = format!("briefs/{dir}{}.md", vars.slug);
         let summary = format!("summaries/{dir}{}.md", vars.slug);
         let mode = match vars.delivery {
+            _ if vars.in_place => {
+                "You work in place: you never commit nor push, {{user_name}} handles git. When the work is ready, tell {{user_name}} it is uncommitted in the main checkout and list the files you changed. Wrap only when {{user_name}} asks: `/rx-wrap`, the Wrap button, or saying the work is done or cancelled."
+            }
             "trunk" => {
                 "This project delivers on trunk (`wrap.delivery = \"trunk\"`): once checks pass, rebase on the latest `origin/main`, merge your branch into `main` with `--no-ff` from the main checkout, push, then wrap yourself."
             }
@@ -110,38 +167,43 @@ impl Prompt {
                 "This project delivers through pull requests (`wrap.delivery = \"pr\"`): commit, push your branch and open a PR. Do not wrap yourself then: tell {{user_name}} the PR is open and that the wrap happens once it is merged."
             }
         };
-        let delivery = [
-            mode,
-            "Wrap only when the task is 100% done. A brief that says otherwise wins (for example a demo that stays unmerged).",
-            vars.instructions,
-        ]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-        [
-            ("{{models_help}}", words.models_help),
-            ("{{agent_session}}", words.session),
-            ("{{ask_with}}", words.ask_with),
-            ("{{ask_forms}}", words.ask_forms),
-            ("{{wrap_doc}}", &words.wrap_doc),
-            ("{{peer_messaging}}", words.peer_messaging),
-            ("{{delivery}}", delivery.as_str()),
-            ("{{user_name}}", vars.user_name),
-            ("{{language}}", vars.language),
-            ("{{project}}", vars.project),
-            ("{{root}}", vars.root),
-            ("{{memory}}", vars.memory),
-            ("{{bin}}", vars.bin),
-            ("{{slug}}", vars.slug),
-            ("{{parent}}", parent),
-            ("{{brief}}", &brief),
-            ("{{summary}}", &summary),
-        ]
-        .into_iter()
-        .fold(template.to_owned(), |text, (key, value)| {
-            text.replace(key, value)
-        })
+        let done = if vars.in_place {
+            ""
+        } else {
+            "Wrap only when the task is 100% done. A brief that says otherwise wins (for example a demo that stays unmerged)."
+        };
+        let delivery = [mode, done, vars.instructions]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        MODE_TEXTS
+            .iter()
+            .map(|&(key, worktree, in_place)| {
+                (key, if vars.in_place { in_place } else { worktree })
+            })
+            .chain([
+                ("{{models_help}}", words.models_help),
+                ("{{agent_session}}", words.session),
+                ("{{ask_with}}", words.ask_with),
+                ("{{ask_forms}}", words.ask_forms),
+                ("{{wrap_doc}}", &words.wrap_doc),
+                ("{{peer_messaging}}", words.peer_messaging),
+                ("{{delivery}}", delivery.as_str()),
+                ("{{user_name}}", vars.user_name),
+                ("{{language}}", vars.language),
+                ("{{project}}", vars.project),
+                ("{{root}}", vars.root),
+                ("{{memory}}", vars.memory),
+                ("{{bin}}", vars.bin),
+                ("{{slug}}", vars.slug),
+                ("{{parent}}", parent),
+                ("{{brief}}", &brief),
+                ("{{summary}}", &summary),
+            ])
+            .fold(template.to_owned(), |text, (key, value)| {
+                text.replace(key, value)
+            })
     }
 }
 
@@ -166,6 +228,7 @@ mod tests {
         parent: "",
         delivery: "pr",
         instructions: "",
+        in_place: false,
     };
 
     #[test]
@@ -229,6 +292,54 @@ mod tests {
             ),
             "Mine, Jonas."
         );
+    }
+
+    #[test]
+    fn in_place_tabs_get_no_git_delivery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let words = Omp.words(Path::new("/pkg"));
+        let vars = PromptVars {
+            delivery: "trunk",
+            instructions: "Run `just ship` first.",
+            in_place: true,
+            ..VARS
+        };
+        let render = |role, vars: &PromptVars<'_>| {
+            Prompt::render(role, Omp.prompt(role), vars, &words, tmp.path())
+        };
+        let tab = render(Role::RexompTab, &vars);
+        assert!(!tab.contains("{{"));
+        [
+            "PR is waiting",
+            "trunk",
+            "worktree yourself",
+            "one per PR",
+            "a PR merged",
+        ]
+        .into_iter()
+        .for_each(|git| assert!(!tab.contains(git), "{git}"));
+        assert!(tab.contains("main checkout `/r`"));
+        assert!(tab.contains("Never commit, push, switch branches"));
+        assert!(tab.contains("Never revert, stash, reset or reformat files you did not change"));
+        assert!(tab.contains(
+            "Wrap only when Jonas asks: `/rx-wrap`, the Wrap button, or saying the work is done or cancelled. Run `just ship` first."
+        ));
+        let child = render(
+            Role::RexompTab,
+            &PromptVars {
+                parent: "big-x",
+                ..vars
+            },
+        );
+        assert!(child.contains("`rexomp report \"<text>\"`: the work ready for Jonas's review"));
+        let master = render(Role::Master, &vars);
+        assert!(
+            master.contains("each an omp session in its own Rex tab, working in the main checkout")
+        );
+        assert!(master.contains(
+            "`/rx-spawn <goal>`: a rexompTab in the main checkout, with no worktree and no branch."
+        ));
+        assert!(!master.contains("worktree + rexompTab"));
     }
 
     const ROLES: [Role; 6] = [
