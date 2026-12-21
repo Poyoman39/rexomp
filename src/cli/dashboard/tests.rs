@@ -393,6 +393,59 @@ fn children_follow_their_parent_in_its_group_and_an_orphan_keeps_its_place() {
 }
 
 #[test]
+fn an_in_place_row_has_no_branch_or_pr_even_when_the_main_checkout_has_one() {
+    let entry = |path: &str, branch: &str| rexomp_domain::ports::WorktreeEntry {
+        path: path.into(),
+        branch: Some(branch.to_owned()),
+        head: None,
+        bare: false,
+        prunable: false,
+    };
+    let worktrees = [entry("/w", "main"), entry("/w/a", "fix/a")];
+    let pr = |number: u64, head: &str| rexomp_domain::ports::Pr {
+        number,
+        state: rexomp_domain::ports::PrState::Open,
+        url: String::new(),
+        title: String::new(),
+        head: head.to_owned(),
+        is_draft: false,
+        review_decision: String::new(),
+        updated_at: String::new(),
+        checks: rexomp_domain::checks::Checks::default(),
+    };
+    let prs = std::collections::BTreeMap::from([
+        ("main".to_owned(), Some(pr(1, "main"))),
+        ("fix/a".to_owned(), Some(pr(2, "fix/a"))),
+    ]);
+    let worktree_tab = tab("a", None);
+    let mut in_place = tab("b", None);
+    in_place.worktree = "/w".to_owned();
+    in_place.branch = String::new();
+    in_place.base = String::new();
+    in_place.in_place = true;
+    let row = |w: &rexomp_domain::state::RexompTab| {
+        let branch = DashHost::own_branch(w, &worktrees);
+        (
+            branch.to_owned(),
+            DashHost::get_pr_number(&prs, branch),
+            DashHost::pr_state(&prs, branch),
+        )
+    };
+    assert_eq!(
+        row(&worktree_tab),
+        ("fix/a".to_owned(), json!("#2"), json!("OPEN"))
+    );
+    assert_eq!(
+        row(&in_place),
+        (
+            String::new(),
+            serde_json::Value::Null,
+            serde_json::Value::Null
+        )
+    );
+}
+
+#[test]
 fn a_child_s_last_report_is_its_newest_one_in_any_inbox_folder() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = rexomp_store::paths::StateDir::new(tmp.path().join("state"));

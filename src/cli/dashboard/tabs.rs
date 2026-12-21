@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rexomp_agent::AgentKind;
 use rexomp_client::lifecycle::TabFiles;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::ports::WorktreeEntry;
 use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 use rexomp_proto::rpc::{AgentReport, AgentStatus};
 use rexomp_store::clock::{Millis, SystemClock};
@@ -49,11 +50,12 @@ impl DashHost {
                 let block = w.block.clone().unwrap_or_default();
                 let report = agents.report(&block);
                 let TabActivity { status, group, activity, closed } = self.activity(w, &agents);
+                let branch = Self::own_branch(w, &worktrees);
                 (w, json!({
-                    "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.current_branch(&worktrees),
+                    "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": branch,
                     "parent": w.parent, "status": status, "group": group, "dot": "●",
-                    "pr": Self::get_pr_number(&prs, w.current_branch(&worktrees)),
-                    "pr_state": Self::pr_state(&prs, w.current_branch(&worktrees)),
+                    "pr": Self::get_pr_number(&prs, branch),
+                    "pr_state": Self::pr_state(&prs, branch),
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| {
@@ -156,6 +158,16 @@ impl DashHost {
         w.tab_closed() || w.block.is_none()
     }
 
+    /// The branch checked out in the rexompTab's worktree; none in place, where the main
+    /// checkout's branch (and its PR) is not the tab's.
+    pub(super) fn own_branch<'a>(w: &'a RexompTab, worktrees: &'a [WorktreeEntry]) -> &'a str {
+        if w.in_place {
+            ""
+        } else {
+            w.current_branch(worktrees)
+        }
+    }
+
     pub(super) fn rexomp_tabs_worktrees(&self) -> Result<SourceData, String> {
         let state = self.state()?;
         let status = self.agent_status();
@@ -183,21 +195,27 @@ impl DashHost {
     ) -> Value {
         let cwd = Path::new(&rexomp_tab.worktree);
         let base = &rexomp_tab.base;
-        let (stat, behind) = self
-            .git
-            .rev_parse(cwd, &["HEAD", base])
-            .and_then(|heads| {
-                self.stats
-                    .get(cwd.to_owned(), format!("{base}\n{heads}"), || {
-                        let stat = self
-                            .git
-                            .merge_base(cwd, "HEAD", base)
-                            .and_then(|fork| self.git.shortstat(cwd, &fork))
-                            .unwrap_or_default();
-                        Ok(Arc::new((stat, self.behind(cwd, base))))
-                    })
-            })
-            .map_or_else(|_| (String::new(), 0), |stats| (*stats).clone());
+        let (stat, behind) = if rexomp_tab.in_place {
+            (String::new(), None)
+        } else {
+            self.git
+                .rev_parse(cwd, &["HEAD", base])
+                .and_then(|heads| {
+                    self.stats
+                        .get(cwd.to_owned(), format!("{base}\n{heads}"), || {
+                            let stat = self
+                                .git
+                                .merge_base(cwd, "HEAD", base)
+                                .and_then(|fork| self.git.shortstat(cwd, &fork))
+                                .unwrap_or_default();
+                            Ok(Arc::new((stat, self.behind(cwd, base))))
+                        })
+                })
+                .map_or_else(
+                    |_| (String::new(), Some(0)),
+                    |stats| (stats.0.clone(), Some(stats.1)),
+                )
+        };
         let usage = report
             .and_then(|r| r.transcript.as_deref())
             .or(rexomp_tab.session_file.as_deref())
@@ -252,9 +270,10 @@ impl DashHost {
             .filter(|w| w.status == RexompTabStatus::Wrapped && w.wrapped_at.is_some_and(|at| at >= monday))
             .map(|w| {
                 let wrapped = w.wrapped_at.unwrap_or(w.created_at);
+                let branch = Self::own_branch(w, &worktrees);
                 (w, json!({
-                    "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": w.current_branch(&worktrees),
-                    "parent": w.parent, "status": "wrapped", "dot": "●", "pr": Self::get_pr_number(&prs, w.current_branch(&worktrees)), "pr_state": Self::pr_state(&prs, w.current_branch(&worktrees)),
+                    "slug": w.slug, "name": Self::listed_name(w), "type": w.kind, "title": w.title, "branch": branch,
+                    "parent": w.parent, "status": "wrapped", "dot": "●", "pr": Self::get_pr_number(&prs, branch), "pr_state": Self::pr_state(&prs, branch),
                     // Wrap closes the tab.
                     "tab": "closed",
                     "result": w.result.clone(),
@@ -320,10 +339,11 @@ impl DashHost {
                     let activity = self.activity(w, &agents);
                     (activity.status, activity.closed)
                 };
+                let branch = Self::own_branch(w, &worktrees);
                 json!({
-                    "slug": w.slug, "name": Self::name(w), "branch": w.current_branch(&worktrees),
-                    "pr": Self::get_pr_number(&prs, w.current_branch(&worktrees)),
-                    "pr_state": Self::pr_state(&prs, w.current_branch(&worktrees)),
+                    "slug": w.slug, "name": Self::name(w), "branch": branch,
+                    "pr": Self::get_pr_number(&prs, branch),
+                    "pr_state": Self::pr_state(&prs, branch),
                     "status": status, "dot": "●", "report": reports.remove(&w.slug),
                     "tab": if closed { "closed" } else { "open" },
                     "rexomp_tab": Self::jump_target(w),
@@ -393,7 +413,8 @@ impl DashHost {
             Err(_) => ("Set editor.command".to_owned(), "editor".to_owned(), false),
         };
         let mut data = Self::meta(json!({
-            "kind": format!("[{}]", rexomp_tab.kind), "title": rexomp_tab.title, "branch": rexomp_tab.current_branch(&self.worktree_entries()),
+            "kind": format!("[{}]", rexomp_tab.kind), "title": rexomp_tab.title,
+            "branch": Self::own_branch(&rexomp_tab, &self.worktree_entries()), "in_place": rexomp_tab.in_place,
             "slug": rexomp_tab.slug, "block": rexomp_tab.block, "worktree": rexomp_tab.worktree,
             "base": rexomp_tab.base, "editor_label": editor_label, "editor_kind": editor_kind,
             "review_kind": if crate::cli::review::find_dinoculus().is_some() { "review" } else { editor_kind.as_str() },

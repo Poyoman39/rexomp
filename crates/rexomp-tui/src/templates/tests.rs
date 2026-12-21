@@ -189,6 +189,10 @@ fn the_worktrees_preview_groups_rows_and_shows_the_task_and_diffstat() {
         row("feat/csv-import").contains("feat/csv-import · Map"),
         "{text}"
     );
+    assert!(
+        row("Copy tweaks").contains("  [Chore] Copy tweaks · Reword"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -327,7 +331,7 @@ fn a_worktree_without_a_tab_offers_respawn_instead_of_open_tab_on_t_and_enter() 
     assert!(screen.contains("Open tab t"), "{screen}");
     assert!(!screen.contains("Respawn"), "{screen}");
     assert_eq!(dash.key("t"), Some(Request::Jump("rexomp|2".to_owned())));
-    (0..5).for_each(|_| {
+    (0..6).for_each(|_| {
         dash.key("Down");
         render_screen(&mut dash);
     });
@@ -393,9 +397,9 @@ fn an_installed_template_is_outdated_below_its_revision_or_without_one() {
             .map(|template| template.name)
             .collect::<Vec<_>>()
     };
-    assert_eq!(names(&[("issues", 0), ("worktrees", 3)]), ["issues"]);
+    assert_eq!(names(&[("issues", 0), ("worktrees", 4)]), ["issues"]);
     assert_eq!(names(&[("issues", 5)]), ["worktrees"]);
-    assert!(names(&[("issues", 5), ("worktrees", 3), ("actions", 0)]).is_empty());
+    assert!(names(&[("issues", 5), ("worktrees", 4), ("actions", 0)]).is_empty());
 }
 
 fn get_ids(value: &toml_edit::Value) -> Vec<String> {

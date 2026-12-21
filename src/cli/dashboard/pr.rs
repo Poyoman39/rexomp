@@ -11,9 +11,13 @@ use super::host::DashHost;
 use crate::cli::shared::Shared;
 
 impl DashHost {
-    /// The rexompTab's PR from the shared PR cache, and its unresolved review threads.
+    /// The rexompTab's PR from the shared PR cache, and its unresolved review threads; none in
+    /// place.
     pub(super) fn rexomp_tab_pr(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
+        if rexomp_tab.in_place {
+            return Ok(Self::meta(json!({"checked": false})));
+        }
         let cwd = Path::new(&rexomp_tab.worktree);
         let entries = self.worktree_entries();
         let branch = rexomp_tab.current_branch(&entries);

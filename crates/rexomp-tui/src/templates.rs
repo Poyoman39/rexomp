@@ -99,7 +99,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "work_buttons",
         since: "1.0.0-rc.1",
-        revision: 4,
+        revision: 5,
         changes: &[
             (
                 2,
@@ -112,6 +112,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 4,
                 "The `p` Open PR button (id `open_pr`) is removed: the PR section (panel pr_feedbacks) opens the PR from its title and its `p` key; the `p` Create PR button stays",
+            ),
+            (
+                5,
+                "An in-place rexompTab (`spawn.worktree = false`) has no Review or Rebase button: both get `'{source:rexomp_tab.task/meta.in_place}' != 'true'` in their `when` (Rebase's becomes `'{source:rexomp_tab.task/meta.in_place}' != 'true' && {source:git.commits/meta.behind} > 0`); Create PR and Address review already hide there since `rexomp_tab.pr` reports no PR",
             ),
         ],
     },
@@ -179,7 +183,7 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
     BuiltinPanel {
         id: "work_done",
         since: "1.0.0-rc.1",
-        revision: 3,
+        revision: 4,
         changes: &[
             (
                 2,
@@ -188,6 +192,10 @@ pub const BUILTIN_PANELS: [BuiltinPanel; 18] = [
             (
                 3,
                 "Commit rows show the short hash in light-green (local) or green (pushed, from the upstream's ahead count) and the subject in the default color, instead of all dark-gray: the section is a `table` with `hash` and `subject` columns, and the source `git.commits` gives `hash`, `subject` and `pushed` instead of `line`",
+            ),
+            (
+                4,
+                "The section hides for an in-place rexompTab (`spawn.worktree = false`), which has no branch: `hide_when = \"meta.in_place == true\"`, with `meta.in_place` from the source `git.commits`",
             ),
         ],
     },
@@ -240,7 +248,7 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
         toml: include_str!("templates/worktrees.toml"),
         panels: &["worktrees"],
         since: "1.0.0-rc.1",
-        revision: 3,
+        revision: 4,
         changes: &[
             (
                 2,
@@ -249,6 +257,10 @@ pub const TEMPLATES: [PanelTemplate; 4] = [
             (
                 3,
                 "Each row shows its PR after the branch (`{pr|  \u{f408} }{pr}`), colored by `pr_state`: OPEN green, MERGED magenta, CLOSED red",
+            ),
+            (
+                4,
+                "An in-place rexompTab (`spawn.worktree = false`) has no branch: its row shows its name instead (`{branch|{parent|↳ }{branch}|{name}}`), and the Remove buttons name it (`Wrap {branch|{branch}|{name}} as cancelled?`, `{slug}{branch| (branch {branch})}`)",
             ),
         ],
         overview: false,

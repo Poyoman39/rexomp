@@ -530,7 +530,9 @@ impl Host for DashHost {
             ("REXOMP_SOURCE_PARAMS".to_owned(), "{}".to_owned()),
         ];
         if let Ok(rexomp_tab) = self.rexomp_tab() {
-            env.push(("REXOMP_WORKTREE_PATH".to_owned(), rexomp_tab.worktree));
+            if !rexomp_tab.in_place {
+                env.push(("REXOMP_WORKTREE_PATH".to_owned(), rexomp_tab.worktree));
+            }
             env.push(("REXOMP_SLUG".to_owned(), rexomp_tab.slug));
         }
         env

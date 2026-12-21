@@ -394,6 +394,57 @@ fn the_work_pane_reproduces_rexomp_0x() {
 }
 
 #[test]
+fn an_in_place_work_pane_hides_the_branch_pr_rebase_review_and_done() {
+    let mut dash = work_pane();
+    let data = |value: Value| -> crate::data::SourceData { serde_json::from_value(value).unwrap() };
+    dash.set_data(
+        "builtin:rexomp_tab.task",
+        data(json!({"items": [{"line": "Reword the onboarding emails."}],
+            "meta": {"kind": "[Chore]", "title": "Copy tweaks", "branch": "", "slug": "copy-tweaks",
+                "block": "block:w", "worktree": "/w/app", "base": "", "in_place": true,
+                "editor_label": "Open in Zed", "editor_kind": "editor", "review_kind": "review", "editor_ready": true}})),
+    );
+    dash.set_data("builtin:rexomp_tab.upstream", data(json!({})));
+    dash.set_data(
+        "builtin:rexomp_tab.pr",
+        data(json!({"meta": {"checked": false}})),
+    );
+    dash.set_data(
+        "builtin:git.commits",
+        data(json!({"meta": {"in_place": true}})),
+    );
+    dash.set_data(
+        "builtin:git.status",
+        data(json!({"items": [{"kind": "heading", "text": " Not staged"},
+            {"kind": "unstaged", "text": "   M emails.md", "path": "emails.md", "file": "/w/app/emails.md"}]})),
+    );
+    let screen = render(&mut dash, 100, 30);
+    let lines: Vec<&str> = screen.lines().collect();
+    assert_eq!(lines[0].trim(), "", "{screen}");
+    for label in [
+        "Open in Zed e",
+        "Wrap w",
+        "Delete d",
+        "dev 1",
+        "In progress",
+        "M emails.md",
+    ] {
+        assert!(screen.contains(label), "{label}\n{screen}");
+    }
+    for label in [
+        "Create PR",
+        "Address review",
+        "Rebase",
+        "Review",
+        "Done ·",
+        "upstream",
+        "PR #",
+    ] {
+        assert!(!screen.contains(label), "{label}\n{screen}");
+    }
+}
+
+#[test]
 fn the_tasks_section_shows_ten_rows_and_the_selection_scrolls_to_the_others() {
     let mut dash = work_pane();
     let tasks = |count: usize| {

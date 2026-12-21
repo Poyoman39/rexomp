@@ -164,7 +164,7 @@ keys = { q = { action = "quit" } }
 [views.rexomp_tab.header]
 left = [
   { text = "{source:rexomp_tab.upstream/meta.branch}", style = "bold light-green" },
-  { text = "{source:rexomp_tab.upstream/meta.upstream| → {source:rexomp_tab.upstream/meta.upstream} ↑{source:rexomp_tab.upstream/meta.ahead} ↓{source:rexomp_tab.upstream/meta.behind}| · no upstream}", style = "default" },
+  { text = "{source:rexomp_tab.task/meta.in_place||{source:rexomp_tab.upstream/meta.upstream| → {source:rexomp_tab.upstream/meta.upstream} ↑{source:rexomp_tab.upstream/meta.ahead} ↓{source:rexomp_tab.upstream/meta.behind}| · no upstream}}", style = "default" },
   { text = "{source:git.commits/meta.behind| · ↓{source:git.commits/meta.behind}}", style = "bold yellow" },
   { text = "{source:rexomp_tab.pr/meta.summary| · {source:rexomp_tab.pr/meta.summary}}", style = "cyan" },
 ]
@@ -185,8 +185,8 @@ buttons = [
   { id = "open_ticket", key = "o", label = "Open ticket", kind = "ticket", action = "open_url", target = "{source:rexomp_tab.task/meta.issue_url}", when = "'{source:rexomp_tab.task/meta.issue_url}' != ''" },
   { id = "create_pr", key = "p", label = "Create PR", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Push this branch and open a pull request for it with gh pr create, then tell me its URL.", when = "meta.checked == true && meta.url == null" },
   { id = "address_review", key = "r", label = "Address review", kind = "pr", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "{meta.review_message}", when = "meta.threads > 0" },
-  { id = "review", key = "v", label = "Review", kind = "{source:rexomp_tab.task/meta.review_kind}", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}", "--diff", "both"] },
-  { id = "rebase", key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "{source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
+  { id = "review", key = "v", label = "Review", kind = "{source:rexomp_tab.task/meta.review_kind}", action = "run", command = ["rexomp", "review", "{source:rexomp_tab.task/meta.slug}", "--diff", "both"], when = "'{source:rexomp_tab.task/meta.in_place}' != 'true'" },
+  { id = "rebase", key = "b", label = "Rebase", kind = "rebase", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "Rebase this branch on {source:git.commits/meta.base} and resolve any conflicts.", when = "'{source:rexomp_tab.task/meta.in_place}' != 'true' && {source:git.commits/meta.behind} > 0", confirm = "Ask the agent to rebase on {source:git.commits/meta.base} ({source:git.commits/meta.behind} commits behind)?" },
   { id = "reinit", key = "i", label = "Reinit", kind = "start", action = "run", command = ["rexomp", "reinit", "{source:rexomp_tab.task/meta.slug}"], when = "{source:rexomp_tab.task/meta.init_failed} == true", confirm = "Restart this worktree's init?" },
   { id = "wrap", key = "w", label = "Wrap", kind = "finish", action = "send_to_agent", target = "{source:rexomp_tab.task/meta.block}", text = "/rx-wrap", confirm = "Wrap this rexompTab? (/rx-wrap)" },
   # The wrap itself writes the summary and refuses or asks on uncommitted or unpushed work.
@@ -284,6 +284,7 @@ title = "Done · {meta.count} commits{meta.stat| · {meta.stat}}"
 icon = "\U000F0718"
 widget = "table"
 source = "builtin:git.commits"
+hide_when = "meta.in_place == true"
 columns = [
   { field = "hash", format = " {}", style = { by = "pushed", map = { true = "green" }, default = "light-green" } },
   { field = "subject", flex = 1 },

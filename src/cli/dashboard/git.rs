@@ -99,8 +99,12 @@ impl DashHost {
     }
 
     /// Commits since the fork with their diffstat, and how far the base moved on (Rebase).
+    /// In place there is no base: only `meta.in_place`, which hides the Done section.
     pub(super) fn git_commits(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
+        if rexomp_tab.in_place {
+            return Ok(Self::meta(json!({"in_place": true})));
+        }
         let branch = self.branch(&rexomp_tab.worktree, &rexomp_tab.base)?;
         let ahead = self
             .worktree_status(&rexomp_tab.worktree)
@@ -161,9 +165,12 @@ impl DashHost {
             .unwrap_or(0)
     }
 
-    /// `<branch> → <upstream> ↑a ↓b`, from `git status --branch`.
+    /// `<branch> → <upstream> ↑a ↓b`, from `git status --branch`; nothing in place.
     pub(super) fn upstream(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
+        if rexomp_tab.in_place {
+            return Ok(SourceData::default());
+        }
         let out = self.worktree_status(&rexomp_tab.worktree)?;
         let mut meta =
             json!({"branch": rexomp_tab.branch, "upstream": null, "ahead": 0, "behind": 0});
