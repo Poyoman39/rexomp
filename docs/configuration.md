@@ -17,7 +17,7 @@ Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/r
 
 ## Trusting repo scripts
 
-Repo scripts never run until you run `rexomp trust` in a terminal in the project: it shows each script and asks `Trust these scripts? [y/N]`. It is asked again whenever a repo script changes, and it refuses without a terminal, so an agent cannot trust for you. Until then, spawning a rexompTab refuses when its init or init-cleanup script comes from the repo, and the deploy panel does not run the repo's `deploy.sh`. A cloned repo cannot make rexomp run code without your trust; its `config.toml` always applies.
+Repo scripts never run until you run `rexomp trust` in a terminal in the project: it shows each script and asks `Trust these scripts? [y/N]`. It is asked again whenever a repo script changes, and it refuses without a terminal, so an agent cannot trust for you. Until then, spawning a rexompTab refuses when its init or init-cleanup script comes from the repo (except with `spawn.worktree = false`, which runs no init), and the deploy panel does not run the repo's `deploy.sh`. A cloned repo cannot make rexomp run code without your trust; its `config.toml` always applies.
 
 ## Commands
 
@@ -33,6 +33,18 @@ Rexomp updates itself in the background at launch. `update.auto = false`, or `RE
 ## Delivery
 
 `wrap.delivery` tells rexompTabs how work lands: `pr` (default) commits, pushes and opens a pull request, and the tab wraps once it is merged; `trunk` rebases on `origin/main`, merges the branch into `main` with `--no-ff`, pushes, then wraps. `wrap.instructions` adds free text to that rule. Both follow the layers above; set them for one project with `rexomp config set wrap.delivery trunk --project`. A brief that says otherwise wins.
+
+## Without worktrees
+
+By default each rexompTab gets its own git worktree and branch, and delivers as `wrap.delivery` says. A project that does not want a branch and a PR per task sets `spawn.worktree` (default `true`) to `false`, usually for that project only: `rexomp config set spawn.worktree false --project`. A rexompTab spawned then has no worktree, no branch and no PR:
+
+- **Spawn** only opens a Rex tab running the rexompTab agent in the project's main checkout. It creates no branch and runs no init: no Init pane, `rexomp reinit` refuses, and the ready worktree (`spawn.ready_worktree`) is neither taken nor prepared. `--branch` and `--base` are refused; child tabs (`--parent`) work.
+- **Agent**: it edits the main checkout and never commits or pushes: git is yours. Several such tabs may run at once on the same checkout, with no lock; each is told it shares it. It wraps only when you ask: `/rx-wrap`, the Work pane's Wrap button, or telling it the work is done or cancelled. `wrap.delivery` does not apply to it; `wrap.instructions` still does.
+- **Wrap** writes the summary, pings the master (or the parent tab) and closes the tab. It checks no PR, uncommitted or unpushed work, and removes no worktree or branch: the changes stay in the main checkout.
+- **Work pane** keeps Task, Progress, Screenshots, In progress (the main checkout's `git status`, other tabs' changes included) and Tasks. It hides the branch header, Done, Create PR, Address review, Rebase, Review, the PR section and the PR emoji in the tab's name.
+- `rexomp ls` shows `-` for its branch and PR and `(main checkout)` for its worktree; `rexomp review` refuses it.
+
+Each tab records its mode when it is spawned: changing the setting affects only tabs spawned afterwards.
 
 ## Agents
 

@@ -9,3 +9,4 @@ Decided (1.26.0): how a rexompTab delivers work comes from the config key `wrap.
 - `/rx-wrap` with `pr`: never close a PR; an open PR blocks `success`; a PR closed without merge means `cancelled` or `error`.
 - The `rexomp wrap` binary still refuses unpushed commits, and refuses `success` when the branch has an open or closed PR.
 - The wrap summary names where the work landed: PR link and state, commit, or branch.
+- A rexompTab spawned with `spawn.worktree = false` ignores `wrap.delivery`: no commit, push or PR, and it wraps only when the user asks ([`no-worktree-mode.md`](no-worktree-mode.md)).

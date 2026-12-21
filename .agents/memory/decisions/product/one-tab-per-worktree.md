@@ -2,6 +2,8 @@
 
 Decided for rexomp 1.0: each rexompTab has one tab in the project's Rex session, named `[Type] Title` (`rexomp rename` changes it), or `↳ [Type] Title` right after its parent's tab for a child rexompTab ([`child-tabs.md`](child-tabs.md)); the master's tab is named `Master: <project>`. A dashboard row jumps to its rexompTab's Rex tab, `rexomp ls` shows a closed tab and `rexomp respawn` reopens it. Work never opens a new Rex session.
 
+With `spawn.worktree = false`, a rexompTab has a tab but no worktree: it works in the main checkout ([`no-worktree-mode.md`](no-worktree-mode.md)).
+
 ## Superseded: rexomp 0.x
 
 Still how rexomp 0.x works.

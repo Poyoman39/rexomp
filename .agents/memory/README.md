@@ -79,6 +79,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`ask-reports-to-master.md`](decisions/product/ask-reports-to-master.md)
   - [`release-names.md`](decisions/product/release-names.md)
   - [`usage-panel.md`](decisions/product/usage-panel.md)
+  - [`no-worktree-mode.md`](decisions/product/no-worktree-mode.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
