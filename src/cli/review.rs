@@ -128,7 +128,11 @@ struct Submission {
 
 impl Submission {
     fn has_verdict(&self) -> bool {
-        self.body.is_some() || self.event.as_deref().is_some_and(|event| event != EVENTS[0])
+        self.body.is_some()
+            || self
+                .event
+                .as_deref()
+                .is_some_and(|event| event != EVENTS[0])
     }
 }
 
@@ -980,9 +984,7 @@ fn send_feedback(
     worktree: &Path,
     submission: &Submission,
 ) -> Result<Option<String>, Failure> {
-    if submission.comments.is_empty()
-        && submission.replies.is_empty()
-        && !submission.has_verdict()
+    if submission.comments.is_empty() && submission.replies.is_empty() && !submission.has_verdict()
     {
         return Ok(None);
     }

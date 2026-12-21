@@ -138,9 +138,13 @@ fn review_with_dinoculus_runs_rexomp_review_on_review_rows_only() {
         })
         .collect();
     let review = |pr: &str| Request::Run {
-        argv: ["rexomp", "review", &format!("https://github.com/lempire/app/pull/{pr}")]
-            .map(str::to_owned)
-            .to_vec(),
+        argv: [
+            "rexomp",
+            "review",
+            &format!("https://github.com/lempire/app/pull/{pr}"),
+        ]
+        .map(str::to_owned)
+        .to_vec(),
         pane: false,
         zoom: false,
         label: None,

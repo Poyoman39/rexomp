@@ -178,7 +178,10 @@ fn a_bare_approve_reaches_github_but_my_own_pr_only_gets_a_comment_with_a_body()
 
 #[test]
 fn my_own_pr_only_offers_a_comment() {
-    assert_eq!(find_events(false), ["COMMENT", "APPROVE", "REQUEST_CHANGES"]);
+    assert_eq!(
+        find_events(false),
+        ["COMMENT", "APPROVE", "REQUEST_CHANGES"]
+    );
     assert_eq!(find_events(true), ["COMMENT"]);
 }
 

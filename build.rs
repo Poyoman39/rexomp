@@ -6,6 +6,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let content = fs::read_to_string(&art)
         .map(|art| art.trim_end_matches('\n').to_owned())
         .unwrap_or_default();
-    fs::write(Path::new(&env::var("OUT_DIR")?).join("release-art.ans"), content)?;
+    fs::write(
+        Path::new(&env::var("OUT_DIR")?).join("release-art.ans"),
+        content,
+    )?;
     Ok(())
 }

@@ -191,7 +191,9 @@ fn map_file_numbers(output: AttentionOutput, files: &[DiffFile]) -> AttentionOut
             .into_iter()
             .filter_map(|entry| match entry {
                 Value::Object(fields) => {
-                    let path = fields.get("file").and_then(|number| find_path(files, number))?;
+                    let path = fields
+                        .get("file")
+                        .and_then(|number| find_path(files, number))?;
                     Some(Value::Object(
                         fields
                             .into_iter()
