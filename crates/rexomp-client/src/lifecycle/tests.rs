@@ -44,6 +44,7 @@ fn spawn_args<'a>(
         parent: false,
         yes: false,
         ready_worktree: false,
+        worktree: true,
     }
 }
 

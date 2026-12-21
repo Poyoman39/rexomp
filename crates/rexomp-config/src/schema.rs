@@ -41,6 +41,7 @@ const V1_47_0: &str = "1.47.0";
 const V1_48_0: &str = "1.48.0";
 const V1_53_0: &str = "1.53.0";
 const V1_54_0: &str = "1.54.0";
+const V1_56_0: &str = "1.56.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -295,6 +296,13 @@ pub(crate) const ROOT: Fields = &[
                 V1_54_0,
                 true,
                 "true keeps one worktree per project prepared ahead (on the default base, init run) that the next spawn takes, so spawn starts faster; defaults to false: every spawn creates its worktree.",
+            ),
+            (
+                "worktree",
+                Kind::Bool,
+                V1_56_0,
+                true,
+                "Whether each rexompTab gets its own git worktree and branch; false runs it in the main checkout with no branch or PR; defaults to true.",
             ),
         ]),
         RC1,

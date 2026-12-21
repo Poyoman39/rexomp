@@ -150,13 +150,22 @@ impl LsCommand {
                     rexomp_tab.parent.is_some(),
                     None,
                 ),
-                rexomp_tab.current_branch(&worktrees).to_owned(),
+                if rexomp_tab.in_place {
+                    "-".to_owned()
+                } else {
+                    rexomp_tab.current_branch(&worktrees).to_owned()
+                },
                 status.to_owned(),
                 pane,
                 prs.get(rexomp_tab.current_branch(&worktrees))
+                    .filter(|_| !rexomp_tab.in_place)
                     .and_then(Option::as_ref)
                     .map_or_else(|| "-".to_owned(), Pr::label),
-                rexomp_tab.worktree.clone(),
+                if rexomp_tab.in_place {
+                    "(main checkout)".to_owned()
+                } else {
+                    rexomp_tab.worktree.clone()
+                },
             ]);
         }
         let widths: Vec<usize> = (0..7)

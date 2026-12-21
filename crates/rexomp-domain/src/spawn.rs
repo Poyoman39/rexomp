@@ -13,6 +13,8 @@ pub struct SpawnInput<'a> {
     pub branch_template: &'a str,
     /// The rexompTab spawning this one as its child (`--parent`).
     pub parent: Option<&'a str>,
+    /// `spawn.worktree = false`: no branch, the rexompTab works in the main checkout.
+    pub in_place: bool,
 }
 
 /// A request that passed the local rules.
@@ -56,6 +58,10 @@ pub enum SpawnRefusal {
     TooManyChildren(usize),
     #[error("spawning a child needs --yes: ask the user to approve it first")]
     ParentNeedsYes,
+    #[error(
+        "{0} needs a worktree: with spawn.worktree = false the rexompTab works in the main checkout, with no branch"
+    )]
+    InPlace(&'static str),
 }
 
 pub struct Spawn;
@@ -76,7 +82,9 @@ impl Spawn {
             None => None,
         };
         let branch = match input.branch.map(str::trim).filter(|b| !b.is_empty()) {
+            Some(_) if input.in_place => return Err(SpawnRefusal::InPlace("--branch")),
             Some(branch) => branch.to_owned(),
+            None if input.in_place => String::new(),
             None => Naming::branch(input.branch_template, input.slug, given),
         };
         let kind = given.unwrap_or_else(|| Naming::type_from_branch(&branch));
@@ -130,6 +138,7 @@ mod tests {
             title: None,
             branch_template: "{slug}",
             parent: None,
+            in_place: false,
         }
     }
 
@@ -160,6 +169,7 @@ mod tests {
             branch_preexisting: false,
             parent: None,
             pr: None,
+            in_place: false,
         }
     }
 
@@ -194,6 +204,26 @@ mod tests {
             ("perf/fast", "Perf")
         );
         assert_eq!(plan.title, "Faster startup");
+    }
+
+    #[test]
+    fn an_in_place_plan_has_no_branch_and_refuses_one() {
+        let in_place = SpawnInput {
+            kind: Some("fix"),
+            branch_template: "{type}/{slug}",
+            in_place: true,
+            ..input("login")
+        };
+        let plan = Spawn::plan(&in_place, &State::default()).unwrap();
+        assert_eq!((plan.branch.as_str(), plan.kind.as_str()), ("", "Fix"));
+        let branched = SpawnInput {
+            branch: Some("fix/login"),
+            ..in_place
+        };
+        assert_eq!(
+            Spawn::plan(&branched, &State::default()),
+            Err(SpawnRefusal::InPlace("--branch"))
+        );
     }
 
     #[test]

@@ -419,3 +419,137 @@ fn a_failed_worktree_removal_still_pings_and_a_later_wrap_finishes_it() {
     );
     assert_wrapped(&scratch);
 }
+
+/// A rexompTab spawned with `spawn.worktree = false`; a child of `parent` when given.
+fn spawn_in_place(scratch: &Scratch, slug: &str, parent: Option<&str>) {
+    let brief = scratch.brief("# Brief\n\nFix the typo.\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    let args = SpawnArgs {
+        worktree: false,
+        parent: parent.is_some(),
+        yes: parent.is_some(),
+        ..spawn_args(slug, &brief, &placement)
+    };
+    let ctx = match parent {
+        Some(parent) => scratch.rexomp_tab(parent, &block_of(scratch, parent)),
+        None => scratch.master(),
+    };
+    SpawnCommand::run(&ctx, &args, &mut Lines::default()).unwrap();
+}
+
+/// Every git or gh answer would refuse the wrap: the main checkout dirty, `main` unpushed, an
+/// open PR for it.
+fn trap_git_and_gh(scratch: &Scratch) {
+    scratch.git.with(|git| {
+        git.root_dirty = true;
+        git.unpushed
+            .insert("main".to_owned(), vec!["abc the user's".to_owned()]);
+    });
+    scratch
+        .gh
+        .set(super::super::fakes::FakeGh::pr(PrState::Open));
+}
+
+fn assert_wrapped_in_place(scratch: &Scratch, slug: &str) {
+    let state = state(scratch);
+    let tab = state.rexomp_tabs.iter().find(|w| w.slug == slug).unwrap();
+    assert!(tab.in_place);
+    assert_eq!(tab.status, RexompTabStatus::Wrapped);
+    assert_eq!(
+        tab.wrap.as_ref().unwrap().steps_done.len(),
+        WrapStep::ALL.len()
+    );
+    assert!(scratch.root.is_dir());
+    assert!(scratch.git.branch_exists(&scratch.root, "main").unwrap());
+    let line = state
+        .done
+        .values()
+        .find_map(|lines| lines.get(slug))
+        .unwrap();
+    assert!(!line.contains("PR"), "{line}");
+    assert!(
+        state
+            .memory
+            .contains_key(&format!("summaries/archive/{slug}.brief.md"))
+    );
+    assert!(!scratch.rex.alive(tab.block.as_ref().unwrap()));
+}
+
+#[test]
+fn an_in_place_tab_wraps_without_touching_git_or_gh() {
+    let scratch = Scratch::new();
+    spawn_in_place(&scratch, "w", None);
+    put_summary(&scratch.master(), "w", SUMMARY);
+    trap_git_and_gh(&scratch);
+    assert_eq!(
+        wrap(&scratch, "w", WrapResult::Success).unwrap(),
+        WrapOutcome::Wrapped
+    );
+    assert_wrapped_in_place(&scratch, "w");
+    assert_eq!(pings(&scratch), 1);
+}
+
+#[test]
+fn an_interrupted_in_place_wrap_resumes_and_finishes() {
+    for stop in WrapStep::ALL {
+        let scratch = Scratch::new();
+        spawn_in_place(&scratch, "w", None);
+        put_summary(&scratch.master(), "w", SUMMARY);
+        trap_git_and_gh(&scratch);
+        let args = WrapArgs {
+            result: Some(WrapResult::Success),
+            slug: None,
+        };
+        let outcome = WrapCommand::run_until(
+            &scratch.rexomp_tab("w", &block_of(&scratch, "w")),
+            &args,
+            &mut Lines::default(),
+            &mut |step| step != stop,
+        );
+        assert_eq!(outcome.unwrap(), WrapOutcome::Interrupted(stop));
+
+        let resume = WrapArgs {
+            result: None,
+            slug: Some("w"),
+        };
+        assert_eq!(
+            WrapCommand::run(&scratch.shell(), &resume, &mut Lines::default()).unwrap(),
+            WrapOutcome::Wrapped,
+            "stopped at {stop:?}"
+        );
+        assert_wrapped_in_place(&scratch, "w");
+        assert_eq!(pings(&scratch), 1);
+    }
+}
+
+#[test]
+fn a_worktree_parent_wraps_with_its_in_place_child() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "p").unwrap();
+    spawn_in_place(&scratch, "c", Some("p"));
+    commit_and_push(&scratch, "p");
+    put_summary(&scratch.master(), "p/c", SUMMARY);
+    put_summary(
+        &scratch.master(),
+        "p",
+        "Result: success\n\nShipped, with c's fix.\n\nomp session: x\n",
+    );
+    scratch.git.with(|git| {
+        git.root_dirty = true;
+        git.unpushed
+            .insert("main".to_owned(), vec!["abc the user's".to_owned()]);
+    });
+
+    assert_eq!(
+        wrap(&scratch, "p", WrapResult::Success).unwrap(),
+        WrapOutcome::Wrapped
+    );
+    assert_wrapped_in_place(&scratch, "c");
+    let state = state(&scratch);
+    let parent = state.rexomp_tabs.iter().find(|w| w.slug == "p").unwrap();
+    assert_eq!(parent.status, RexompTabStatus::Wrapped);
+    assert!(!scratch.worktree("p").exists());
+    assert!(!scratch.git.branch_exists(&scratch.root, "p").unwrap());
+    assert_eq!(pings(&scratch), 1);
+}

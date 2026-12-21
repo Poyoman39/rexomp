@@ -315,3 +315,118 @@ fn spawn_reuses_a_local_or_remote_only_branch_and_wrap_keeps_only_the_preexistin
             .unwrap()
     );
 }
+
+#[test]
+fn an_in_place_spawn_opens_the_main_checkout_with_no_git_and_no_init() {
+    let scratch = Scratch::new().with_init("echo ready\n");
+    // A worktree spawn would warn that its fetches failed.
+    scratch.git.with(|git| git.fetch_ok = false);
+    let brief = scratch.brief("# Brief\n\nAdd a CSV export.\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    let mut lines = Lines::default();
+    SpawnCommand::run(
+        &scratch.master(),
+        &SpawnArgs {
+            worktree: false,
+            ready_worktree: true,
+            kind: Some("fix"),
+            ..spawn_args("add-export", &brief, &placement)
+        },
+        &mut lines,
+    )
+    .unwrap();
+
+    let state = state(&scratch);
+    let tab = &state.rexomp_tabs[0];
+    assert!(tab.in_place);
+    assert_eq!(
+        (
+            tab.worktree.as_str(),
+            tab.branch.as_str(),
+            tab.base.as_str(),
+            tab.location_policy.as_str(),
+            tab.kind.as_str(),
+            tab.branch_preexisting,
+        ),
+        (scratch.root.to_str().unwrap(), "", "", "none", "Fix", false)
+    );
+    assert!(lines.warn.is_empty(), "{:?}", lines.warn);
+    assert!(
+        lines
+            .out
+            .contains(&"spawned add-export: [Fix] Add export, in the main checkout".to_owned()),
+        "{:?}",
+        lines.out
+    );
+    scratch.git.with(|git| {
+        assert!(git.starts.is_empty() && git.worktrees.is_empty());
+        assert_eq!(git.branches.len(), 1);
+    });
+    assert!(!scratch.worktree("add-export").exists());
+    assert!(!scratch.dir.path().join("ready").exists());
+    assert!(state.panes.iter().all(|pane| pane.kind != PaneKind::Init));
+    let ctx = scratch.master();
+    assert!(!InitFiles::new(&ctx, "add-export").exists());
+
+    let opened = scratch.rex.opened.lock().unwrap();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].cwd, scratch.root);
+    let argv = opened[0].argv.join(" ");
+    assert!(argv.contains("REXOMP_SLUG=add-export"), "{argv}");
+    assert!(!argv.contains("REXOMP_WORKTREE_PATH"), "{argv}");
+    drop(opened);
+
+    let mut lines = Lines::default();
+    assert_eq!(Init::wait(&ctx, "add-export", &mut lines).unwrap(), 0);
+    let reinit = Init::restart(&ctx, "add-export", &mut Lines::default()).unwrap_err();
+    assert!(
+        reinit.message.contains("runs in the main checkout"),
+        "{}",
+        reinit.message
+    );
+
+    scratch
+        .rex
+        .block_close(&block_of(&scratch, "add-export"))
+        .unwrap();
+    let mut lines = Lines::default();
+    assert!(RespawnCommand::run(&ctx, &["add-export".to_owned()], None, &mut lines).unwrap());
+    assert_eq!(lines.out, vec!["respawned add-export in the main checkout"]);
+}
+
+#[test]
+fn an_in_place_spawn_refuses_a_branch_or_a_base() {
+    let scratch = Scratch::new();
+    let brief = scratch.brief("# Brief\n\nx\n");
+    let base = scratch.base.clone();
+    let placement = move |slug: &str, _: &str| base.join(format!("demo-{slug}"));
+    for (args, flag) in [
+        (
+            SpawnArgs {
+                worktree: false,
+                branch: Some("fix/login"),
+                ..spawn_args("login", &brief, &placement)
+            },
+            "--branch",
+        ),
+        (
+            SpawnArgs {
+                worktree: false,
+                base: Some("main"),
+                ..spawn_args("login", &brief, &placement)
+            },
+            "--base",
+        ),
+    ] {
+        let error = SpawnCommand::run(&scratch.master(), &args, &mut Lines::default()).unwrap_err();
+        assert_eq!(error.code, 1);
+        assert!(
+            error.message.starts_with(flag) && error.message.contains("spawn.worktree = false"),
+            "{}",
+            error.message
+        );
+    }
+    assert!(Intents::list(&scratch.dir).unwrap().is_empty());
+    assert!(scratch.rex.opened.lock().unwrap().is_empty());
+}

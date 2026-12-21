@@ -459,9 +459,11 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
     let since = ctx.now().saturating_sub(7 * 24 * 3_600_000);
     let worktrees = ctx.git.worktrees(&ctx.root).unwrap_or_default();
+    // An in-place tab's checkout is on the user's branch, never its own PR.
     let tabs: Vec<_> = state
         .rexomp_tabs
         .iter()
+        .filter(|w| !w.in_place)
         .filter(|w| {
             w.status != RexompTabStatus::Wrapped || w.wrapped_at.is_some_and(|at| at >= since)
         })
@@ -490,6 +492,7 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
     let kept: BTreeSet<&str> = state
         .rexomp_tabs
         .iter()
+        .filter(|w| !w.in_place)
         .map(|w| w.current_branch(&worktrees))
         .collect();
     prs.retain(|branch, _| kept.contains(branch.as_str()));
@@ -584,9 +587,11 @@ fn run_rexomp_tab(
     let on_open = session.config.inbox_on_open();
     let mut vars = vec![
         ("REXOMP_SLUG", slug.to_owned()),
-        ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
         ("REXOMP_INBOX_ON_OPEN", on_open),
     ];
+    if !rexomp_tab.in_place {
+        vars.push(("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()));
+    }
     if let Some(parent) = &rexomp_tab.parent {
         vars.push(("REXOMP_PARENT", parent.clone()));
     }

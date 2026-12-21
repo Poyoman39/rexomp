@@ -162,13 +162,28 @@ pub(super) fn open(
 ) -> Result<ExitCode, Failure> {
     let state = ctx.state()?;
     let target = match target.or_else(|| ctx.env.slug.clone()) {
-        Some(text) => Target::parse(&text, &state.rexomp_tabs),
+        Some(text) => {
+            if let Some(tab) = state
+                .rexomp_tabs
+                .iter()
+                .find(|w| w.slug == text && w.in_place)
+            {
+                return Err(Failure::new(
+                    1,
+                    format!(
+                        "rexompTab {} works in the main checkout (spawn.worktree = false): it has no branch to review",
+                        tab.slug
+                    ),
+                ));
+            }
+            Target::parse(&text, &state.rexomp_tabs)
+        }
         None => {
             let cwd = std::env::current_dir().map_err(|e| Failure::new(1, e.to_string()))?;
             state
                 .rexomp_tabs
                 .iter()
-                .filter(|w| w.status != RexompTabStatus::Wrapped)
+                .filter(|w| w.status != RexompTabStatus::Wrapped && !w.in_place)
                 .map(|w| canonical(Path::new(&w.worktree)))
                 .find(|worktree| cwd.starts_with(worktree))
                 .map(Target::Worktree)
@@ -380,7 +395,7 @@ fn open_fallback(ctx: &Ctx<'_>, config: &Config, target: &Target) -> Result<Stri
 fn find_owner<'a>(rexomp_tabs: &'a [RexompTab], worktree: &Path) -> Option<&'a RexompTab> {
     rexomp_tabs
         .iter()
-        .filter(|w| w.status != RexompTabStatus::Wrapped)
+        .filter(|w| w.status != RexompTabStatus::Wrapped && !w.in_place)
         .find(|w| canonical(Path::new(&w.worktree)) == worktree)
 }
 

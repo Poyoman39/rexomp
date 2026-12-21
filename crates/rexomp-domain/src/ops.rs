@@ -309,6 +309,12 @@ impl Reducer {
                 if current.spawned_by == Some(intent.id) {
                     return Ok(Effect::Unchanged);
                 }
+                if current.status != RexompTabStatus::Wrapped && rexomp_tab.in_place {
+                    return Err(Rejection::new(format!(
+                        "rexompTab {slug} is already active: wrap it or pick another slug",
+                        slug = rexomp_tab.slug,
+                    )));
+                }
                 if current.status != RexompTabStatus::Wrapped {
                     return Err(Rejection::new(format!(
                         "rexompTab {slug} is already active; its worktree {worktree} exists but is not tracked: \

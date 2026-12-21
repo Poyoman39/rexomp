@@ -250,7 +250,35 @@ impl WrapCommand {
             .map(|child| child.slug.as_str())
             .collect();
         Wrap::check_children_cited(text, &children).map_err(refuse)?;
+        // An in-place tab has no PR, worktree or branch; its checkout's git is the user's.
+        let pr = if rexomp_tab.in_place {
+            None
+        } else {
+            Self::check_git(ctx, rexomp_tab, result, console)?
+        };
 
+        // §16.4: after every built-in check, before anything changes.
+        let mut payload = rexomp_tab_json(rexomp_tab);
+        payload["result"] = serde_json::json!(result);
+        payload["summary"] = serde_json::json!(text);
+        if let Some((plugin, reason, guide)) = ctx.hooks(Hook::PreWrap, &payload, console).veto {
+            let guide = guide.map(|g| format!("\n{g}")).unwrap_or_default();
+            return Err(Failure::new(
+                2,
+                format!("wrap refused by {plugin}: {reason}{guide}; nothing changed, no ping sent"),
+            ));
+        }
+        Ok((result, pr))
+    }
+
+    /// §8.2 steps 4-5: the PR, then nothing uncommitted or unpushed. Returns gh's PR, if known.
+    fn check_git(
+        ctx: &Ctx<'_>,
+        rexomp_tab: &RexompTab,
+        result: WrapResult,
+        console: &mut dyn Console,
+    ) -> Result<Option<Pr>, Failure> {
+        let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
         let worktrees = ctx.git.worktrees(&ctx.root).unwrap_or_default();
         let pr: PortResult<Option<Pr>> = if result == WrapResult::Success {
             ctx.gh
@@ -310,19 +338,7 @@ impl WrapCommand {
             ),
         })
         .map_err(refuse)?;
-
-        // §16.4: after every built-in check, before anything changes.
-        let mut payload = rexomp_tab_json(rexomp_tab);
-        payload["result"] = serde_json::json!(result);
-        payload["summary"] = serde_json::json!(text);
-        if let Some((plugin, reason, guide)) = ctx.hooks(Hook::PreWrap, &payload, console).veto {
-            let guide = guide.map(|g| format!("\n{g}")).unwrap_or_default();
-            return Err(Failure::new(
-                2,
-                format!("wrap refused by {plugin}: {reason}{guide}; nothing changed, no ping sent"),
-            ));
-        }
-        Ok((result, pr.ok().flatten()))
+        Ok(pr.ok().flatten())
     }
 
     /// The point of no return: the result stored, the child panes closed, the wrap committed.
@@ -419,6 +435,7 @@ impl WrapCommand {
     ) -> Result<(), Failure> {
         let slug = &rexomp_tab.slug;
         match step {
+            _ if rexomp_tab.in_place && step.needs_worktree() => {}
             WrapStep::Worktree => {
                 let worktree = PathBuf::from(&rexomp_tab.worktree);
                 if exists(&worktree) {

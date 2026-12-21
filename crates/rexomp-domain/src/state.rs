@@ -183,6 +183,9 @@ pub struct RexompTab {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<TabPr>,
+    /// Spawned with `spawn.worktree = false`: no worktree, branch or PR; it works in the main checkout.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

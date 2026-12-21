@@ -166,6 +166,11 @@ impl Config {
         self.boolean(&["spawn", "ready_worktree"])
     }
 
+    /// `spawn.worktree`: false spawns rexompTabs in the main checkout, with no branch or PR.
+    pub fn spawn_worktree(&self) -> bool {
+        self.boolean(&["spawn", "worktree"])
+    }
+
     /// `editor.command`; empty when unset (`rexomp_client::editor` finds one).
     pub fn editor(&self) -> String {
         self.string(&["editor", "command"])

@@ -92,6 +92,15 @@ impl WrapStep {
             WrapStep::SyncMain => "sync-main",
         }
     }
+
+    /// The git steps: removing the tab's worktree and branch, then syncing the main checkout. An
+    /// in-place tab records them done without doing anything, so resume is the same for every tab.
+    pub fn needs_worktree(self) -> bool {
+        matches!(
+            self,
+            WrapStep::Worktree | WrapStep::Leftovers | WrapStep::Branch | WrapStep::SyncMain
+        )
+    }
 }
 
 /// A refusal: nothing changed, no ping sent. `code` is the exit code: 1 error, 2 for what the

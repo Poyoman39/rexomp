@@ -265,10 +265,13 @@ impl Poller {
             .map(|entry| entry.path.as_path())
     }
 
+    /// An in-place tab works in the main checkout: it owns no branch, so never a PR.
     fn find_owner<'a>(state: &'a State, worktree: Option<&Path>) -> Option<&'a RexompTab> {
         worktree.and_then(|path| {
             state.rexomp_tabs.iter().find(|tab| {
-                tab.status == RexompTabStatus::Active && Path::new(&tab.worktree) == path
+                tab.status == RexompTabStatus::Active
+                    && !tab.in_place
+                    && Path::new(&tab.worktree) == path
             })
         })
     }

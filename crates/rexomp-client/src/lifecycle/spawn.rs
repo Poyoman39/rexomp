@@ -38,6 +38,8 @@ pub struct SpawnArgs<'a> {
     pub parent: bool,
     pub yes: bool,
     pub ready_worktree: bool,
+    /// `spawn.worktree`: false runs the rexompTab in the main checkout, with no branch or PR.
+    pub worktree: bool,
 }
 
 pub struct SpawnCommand;
@@ -132,6 +134,10 @@ impl SpawnCommand {
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         let refuse = |refusal: SpawnRefusal| Failure::new(1, refusal.to_string());
+        let in_place = !args.worktree;
+        if in_place && args.base.is_some() {
+            return Err(refuse(SpawnRefusal::InPlace("--base")));
+        }
         let parent = Self::parent(ctx, args)?;
         let state = ctx.state()?;
         let plan = Spawn::plan(
@@ -142,6 +148,7 @@ impl SpawnCommand {
                 title: args.title,
                 branch_template: args.branch_template,
                 parent,
+                in_place,
             },
             &state,
         )
@@ -154,45 +161,23 @@ impl SpawnCommand {
                 args.brief.display().to_string(),
             )));
         }
-        if !ctx.git.branch_name_valid(&ctx.root, &plan.branch)? {
-            return Err(refuse(SpawnRefusal::Branch(plan.branch)));
-        }
-        let worktree = (args.placement)(&plan.slug, &plan.branch);
-        if exists(&worktree) {
-            return Err(refuse(SpawnRefusal::WorktreeExists(
-                worktree.display().to_string(),
-            )));
-        }
-        // An existing branch is reused (§7.2): local as is, or a colleague's from origin.
-        let preexisting = ctx.git.branch_exists(&ctx.root, &plan.branch)?;
-        if preexisting
-            && let Some(taken) = ctx
-                .git
-                .worktrees(&ctx.root)?
-                .into_iter()
-                .find(|entry| entry.branch.as_deref() == Some(plan.branch.as_str()))
-        {
-            return Err(refuse(SpawnRefusal::BranchCheckedOut {
-                branch: plan.branch,
-                worktree: taken.path.display().to_string(),
-            }));
-        }
+        let (worktree, preexisting) = if in_place {
+            (ctx.root.clone(), false)
+        } else {
+            Self::claim(ctx, args, &plan.slug, &plan.branch)?
+        };
         let Some(master) = ctx.env.rex_block.clone() else {
             return Err(refuse(SpawnRefusal::NoMaster));
         };
-        let scripts = ScriptFiles::new(
-            ctx.env.config_dir.join("projects").join(&ctx.project),
-            &ctx.root,
-        );
-        let trust = Trust::new(&ctx.root, ctx.dir.path());
-        if let Some(untrusted) = [INIT, CLEANUP]
-            .into_iter()
-            .find_map(|name| scripts.find_runnable(name, &trust).err())
-        {
-            return Err(Failure::new(1, untrusted));
+        if !in_place {
+            Self::check_scripts(ctx)?;
         }
         let session = ctx.session_of(&master)?;
-        let base = Self::base(ctx, args.base)?;
+        let base = if in_place {
+            String::new()
+        } else {
+            Self::base(ctx, args.base)?
+        };
         let request = serde_json::json!({
             "slug": plan.slug,
             "branch": plan.branch,
@@ -209,39 +194,23 @@ impl SpawnCommand {
                 format!("spawn refused by {plugin}: {reason}{guide}"),
             ));
         }
-        let start = if preexisting {
-            WorktreeStart::Existing
+        let start = if in_place {
+            None
         } else {
-            Self::remote_start(ctx, &plan.branch, &base, console)?
+            Some(Self::create(
+                ctx,
+                args,
+                &plan.branch,
+                &base,
+                &worktree,
+                preexisting,
+                console,
+            )?)
         };
-        if let Some(parent) = worktree.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| Failure::new(1, format!("{}: {e}", parent.display())))?;
-        }
-        let taken = match &start {
-            WorktreeStart::New { base } if args.ready_worktree && args.base.is_none() => {
-                ReadyWorktree::take(ctx, &worktree, &plan.branch, base)
-            }
-            _ => false,
-        };
-        if taken {
-            console.out("rexomp: took the ready worktree");
-        } else {
-            ctx.git
-                .worktree_add(&ctx.root, &worktree, &plan.branch, &start)
-                .map_err(|error| Failure::new(1, format!("git worktree add failed: {error}")))?;
-        }
-        match start {
-            WorktreeStart::Existing => {
-                console.out(&format!("rexomp: reusing the local branch {}", plan.branch))
-            }
-            WorktreeStart::Tracking => console.out(&format!(
-                "rexomp: checking out origin/{} (tracking it)",
-                plan.branch
-            )),
-            WorktreeStart::New { .. } => {}
-        }
         let leftover = |failure: Failure| {
+            if in_place {
+                return failure;
+            }
             Failure::new(
                 failure.code,
                 format!(
@@ -284,7 +253,12 @@ impl SpawnCommand {
             branch: plan.branch.clone(),
             base: base.clone(),
             worktree: worktree.display().to_string(),
-            location_policy: args.location_policy.to_owned(),
+            location_policy: if in_place {
+                "none"
+            } else {
+                args.location_policy
+            }
+            .to_owned(),
             rex_session: Some(session.clone()),
             block: None,
             window: None,
@@ -316,6 +290,7 @@ impl SpawnCommand {
             branch_preexisting: preexisting,
             parent: parent.map(str::to_owned),
             pr: None,
+            in_place,
         };
         ctx.queue(Op::RexompTabSpawned {
             rexomp_tab: Box::new(rexomp_tab.clone()),
@@ -323,28 +298,36 @@ impl SpawnCommand {
         .map_err(leftover)?;
 
         let opened = Self::open_tab(ctx, &rexomp_tab, &session, false);
-        let from = match &start {
-            WorktreeStart::New { base } => format!("from {base}"),
-            WorktreeStart::Existing => "(existing local branch)".to_owned(),
-            WorktreeStart::Tracking => format!("tracking origin/{}", plan.branch),
+        let place = match &start {
+            None => "in the main checkout".to_owned(),
+            Some(start) => {
+                let from = match start {
+                    WorktreeStart::New { base } => format!("from {base}"),
+                    WorktreeStart::Existing => "(existing local branch)".to_owned(),
+                    WorktreeStart::Tracking => format!("tracking origin/{}", plan.branch),
+                };
+                format!(
+                    "branch {} {from}, worktree {}",
+                    plan.branch,
+                    worktree.display()
+                )
+            }
         };
         let summary = format!(
-            "spawned {}: [{}] {}, branch {} {from}, worktree {}",
-            plan.slug,
-            plan.kind,
-            plan.title,
-            plan.branch,
-            worktree.display()
+            "spawned {}: [{}] {}, {place}",
+            plan.slug, plan.kind, plan.title
         );
         match opened {
             Ok(block) => {
                 console.out(&summary);
-                if let Err(error) = InitFiles::new(ctx, &plan.slug).reset() {
-                    console.warn(&format!(
-                        "rexomp: could not prepare the init files: {error}"
-                    ));
-                } else if let Err(error) = Init::open(ctx, &rexomp_tab, &block, "Init") {
-                    console.warn(&format!("rexomp: could not open the Init pane: {error}"));
+                if !in_place {
+                    if let Err(error) = InitFiles::new(ctx, &plan.slug).reset() {
+                        console.warn(&format!(
+                            "rexomp: could not prepare the init files: {error}"
+                        ));
+                    } else if let Err(error) = Init::open(ctx, &rexomp_tab, &block, "Init") {
+                        console.warn(&format!("rexomp: could not open the Init pane: {error}"));
+                    }
                 }
                 ctx.hooks(Hook::PostSpawn, &rexomp_tab_json(&rexomp_tab), console);
             }
@@ -356,8 +339,105 @@ impl SpawnCommand {
                 ));
             }
         }
-        ReadyWorktree::refresh(ctx, args.ready_worktree, console);
+        if !in_place {
+            ReadyWorktree::refresh(ctx, args.ready_worktree, console);
+        }
         Ok(())
+    }
+
+    /// The free worktree path of `(slug, branch)`, and whether the branch already exists (and is
+    /// not checked out elsewhere).
+    fn claim(
+        ctx: &Ctx<'_>,
+        args: &SpawnArgs<'_>,
+        slug: &str,
+        branch: &str,
+    ) -> Result<(PathBuf, bool), Failure> {
+        let refuse = |refusal: SpawnRefusal| Failure::new(1, refusal.to_string());
+        if !ctx.git.branch_name_valid(&ctx.root, branch)? {
+            return Err(refuse(SpawnRefusal::Branch(branch.to_owned())));
+        }
+        let worktree = (args.placement)(slug, branch);
+        if exists(&worktree) {
+            return Err(refuse(SpawnRefusal::WorktreeExists(
+                worktree.display().to_string(),
+            )));
+        }
+        // An existing branch is reused (§7.2): local as is, or a colleague's from origin.
+        let preexisting = ctx.git.branch_exists(&ctx.root, branch)?;
+        if preexisting
+            && let Some(taken) = ctx
+                .git
+                .worktrees(&ctx.root)?
+                .into_iter()
+                .find(|entry| entry.branch.as_deref() == Some(branch))
+        {
+            return Err(refuse(SpawnRefusal::BranchCheckedOut {
+                branch: branch.to_owned(),
+                worktree: taken.path.display().to_string(),
+            }));
+        }
+        Ok((worktree, preexisting))
+    }
+
+    /// The init and init-cleanup scripts must come from a trusted repo before a worktree runs them.
+    fn check_scripts(ctx: &Ctx<'_>) -> Result<(), Failure> {
+        let scripts = ScriptFiles::new(
+            ctx.env.config_dir.join("projects").join(&ctx.project),
+            &ctx.root,
+        );
+        let trust = Trust::new(&ctx.root, ctx.dir.path());
+        match [INIT, CLEANUP]
+            .into_iter()
+            .find_map(|name| scripts.find_runnable(name, &trust).err())
+        {
+            Some(untrusted) => Err(Failure::new(1, untrusted)),
+            None => Ok(()),
+        }
+    }
+
+    /// Creates the worktree: from the ready one when it fits, else with `git worktree add`.
+    fn create(
+        ctx: &Ctx<'_>,
+        args: &SpawnArgs<'_>,
+        branch: &str,
+        base: &str,
+        worktree: &Path,
+        preexisting: bool,
+        console: &mut dyn Console,
+    ) -> Result<WorktreeStart, Failure> {
+        let start = if preexisting {
+            WorktreeStart::Existing
+        } else {
+            Self::remote_start(ctx, branch, base, console)?
+        };
+        if let Some(parent) = worktree.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| Failure::new(1, format!("{}: {e}", parent.display())))?;
+        }
+        let taken = match &start {
+            WorktreeStart::New { base } if args.ready_worktree && args.base.is_none() => {
+                ReadyWorktree::take(ctx, worktree, branch, base)
+            }
+            _ => false,
+        };
+        if taken {
+            console.out("rexomp: took the ready worktree");
+        } else {
+            ctx.git
+                .worktree_add(&ctx.root, worktree, branch, &start)
+                .map_err(|error| Failure::new(1, format!("git worktree add failed: {error}")))?;
+        }
+        match &start {
+            WorktreeStart::Existing => {
+                console.out(&format!("rexomp: reusing the local branch {branch}"))
+            }
+            WorktreeStart::Tracking => console.out(&format!(
+                "rexomp: checking out origin/{branch} (tracking it)"
+            )),
+            WorktreeStart::New { .. } => {}
+        }
+        Ok(start)
     }
 
     /// Opens the rexompTab's tab and records it; returns its block.
@@ -374,10 +454,10 @@ impl SpawnCommand {
         if respawn {
             args.push("--respawn");
         }
-        let extra = [
-            ("REXOMP_SLUG", rexomp_tab.slug.clone()),
-            ("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()),
-        ];
+        let mut extra = vec![("REXOMP_SLUG", rexomp_tab.slug.clone())];
+        if !rexomp_tab.in_place {
+            extra.push(("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()));
+        }
         let terminal = Terminal {
             label: TabFiles::label(
                 &rexomp_tab.kind,

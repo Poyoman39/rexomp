@@ -49,7 +49,7 @@ impl RespawnCommand {
         {
             return Err(Failure::new(1, format!("its pane {block} is still open")));
         }
-        if !Path::new(&rexomp_tab.worktree).is_dir() {
+        if !rexomp_tab.in_place && !Path::new(&rexomp_tab.worktree).is_dir() {
             return Err(Failure::new(
                 1,
                 format!(
@@ -79,7 +79,12 @@ impl RespawnCommand {
                 pane_id: pane.pane_id.clone(),
             })?;
         }
-        console.out(&format!("respawned {slug} in {}", rexomp_tab.worktree));
+        let place = if rexomp_tab.in_place {
+            "the main checkout"
+        } else {
+            rexomp_tab.worktree.as_str()
+        };
+        console.out(&format!("respawned {slug} in {place}"));
         Ok(())
     }
 }

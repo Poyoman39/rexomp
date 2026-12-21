@@ -92,12 +92,21 @@ fn defaults_alone_are_valid_and_feed_every_view() {
     assert_eq!(config.timeouts().rex, Duration::from_secs(3));
     assert_eq!(config.timeouts().git_worktree, Duration::from_secs(60));
     assert!(config.auto_update());
+    assert!(config.spawn_worktree());
     assert_eq!(origin(&loaded, &["user", "name"]), "default");
     assert!(
         loaded.layers[1..]
             .iter()
             .all(|status| status.state == LayerState::Missing)
     );
+}
+
+#[test]
+fn the_project_turns_spawn_worktrees_off() {
+    let files = MemFiles::default().with(PROJECT_DIR, "[spawn]\nworktree = false\n");
+    let loaded = load(&files, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    assert!(!loaded.config.spawn_worktree());
 }
 
 #[test]

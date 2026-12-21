@@ -107,6 +107,7 @@ fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
         branch_preexisting: false,
         parent: None,
         pr: None,
+        in_place: false,
     })
 }
 

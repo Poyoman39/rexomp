@@ -180,6 +180,7 @@ impl Session {
                 parent: spawn.parent,
                 yes: spawn.yes,
                 ready_worktree: self.config.ready_worktree(),
+                worktree: self.config.spawn_worktree(),
             },
             console,
         )

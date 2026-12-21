@@ -239,6 +239,12 @@ impl Init {
         if !files.exists() {
             let state = ctx.state()?;
             let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+            if rexomp_tab.in_place {
+                console.out(&format!(
+                    "rexomp: {slug} runs in the main checkout: it has no init"
+                ));
+                return Ok(0);
+            }
             if Self::commands(ctx, &rexomp_tab).0.is_empty() {
                 console.out(&format!("rexomp: no init for {}", ctx.project));
                 return Ok(0);
@@ -279,6 +285,14 @@ impl Init {
     pub fn restart(ctx: &Ctx<'_>, slug: &str, console: &mut dyn Console) -> Result<(), Failure> {
         let state = ctx.state()?;
         let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+        if rexomp_tab.in_place {
+            return Err(Failure::new(
+                1,
+                format!(
+                    "rexompTab {slug} runs in the main checkout (spawn.worktree = false): it has no init"
+                ),
+            ));
+        }
         if rexomp_tab.status != RexompTabStatus::Active {
             return Err(Failure::new(1, format!("rexompTab {slug} is not active")));
         }
