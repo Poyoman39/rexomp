@@ -216,7 +216,7 @@ pub(super) fn run(
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Edit { model, stdin, text } => {
-            commands::edit(ctx, &files, model, stdin, text, console)
+            commands::edit(session, ctx, &files, model, stdin, text, console)
         }
         DashboardCommand::Demo { plain } => commands::demo(session, ctx, plain, console),
         DashboardCommand::Templates { name: None } => commands::list_templates(console),

@@ -10,7 +10,7 @@ pub struct AgentCommand;
 impl AgentCommand {
     /// Argv of an agent pane, given the omp argv and the hook's value.
     pub fn argv(omp: Vec<String>, test_cmd: Option<&str>) -> Vec<String> {
-        match test_cmd.filter(|cmd| !cmd.is_empty()) {
+        match test_cmd {
             Some(cmd) => vec!["sh".to_owned(), "-c".to_owned(), cmd.to_owned()],
             None => omp,
         }
@@ -18,8 +18,14 @@ impl AgentCommand {
 
     /// [`Self::argv`] with the hook read from the environment.
     pub fn from_env(omp: Vec<String>) -> Vec<String> {
-        let test_cmd = std::env::var(TEST_AGENT_CMD).ok();
-        Self::argv(omp, test_cmd.as_deref())
+        Self::argv(omp, Self::test_command().as_deref())
+    }
+
+    /// The hook's command, when it is set.
+    pub fn test_command() -> Option<String> {
+        std::env::var(TEST_AGENT_CMD)
+            .ok()
+            .filter(|cmd| !cmd.is_empty())
     }
 }
 
@@ -40,7 +46,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_hook_keeps_omp() {
-        assert_eq!(AgentCommand::argv(omp(), Some("")), omp());
+    fn no_hook_keeps_omp() {
+        assert_eq!(AgentCommand::argv(omp(), None), omp());
     }
 }

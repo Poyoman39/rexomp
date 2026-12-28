@@ -43,7 +43,7 @@ impl DashHost {
     /// completed/total count.
     pub(super) fn todo(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
-        let agent = AgentKind::recorded(rexomp_tab.agent.as_deref());
+        let agent = AgentKind::recorded(rexomp_tab.agent.as_deref()).ok();
         let block = rexomp_tab.block.clone().unwrap_or_default();
         let status = self.agent_status();
         let report = status.report(&block);
@@ -56,7 +56,7 @@ impl DashHost {
             .or_else(|| {
                 transcript
                     .as_deref()
-                    .and_then(|path| self.transcript_todo(agent, path))
+                    .and_then(|path| self.transcript_todo(agent?, path))
             })
             .unwrap_or(Value::Null);
         let mut items = Vec::new();
@@ -192,8 +192,10 @@ impl DashHost {
     /// naming an image.
     pub(super) fn screenshots(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
-        let agent = AgentKind::recorded(rexomp_tab.agent.as_deref());
-        let Some(path) = rexomp_tab.session_file.as_deref() else {
+        let (Ok(agent), Some(path)) = (
+            AgentKind::recorded(rexomp_tab.agent.as_deref()),
+            rexomp_tab.session_file.as_deref(),
+        ) else {
             return Ok(SourceData::default());
         };
         fs::metadata(path).map_err(|e| e.to_string())?;

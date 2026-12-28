@@ -44,6 +44,7 @@ const V1_54_0: &str = "1.54.0";
 const V1_56_0: &str = "1.56.0";
 const V1_58_0: &str = "1.58.0";
 const V1_59_0: &str = "1.59.0";
+const V1_60_0: &str = "1.60.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -59,6 +60,8 @@ pub const COLOR_THEMES: [&str; 10] = [
 ];
 
 pub const PANEL_COLORS: [&str; 2] = ["single", "rainbow"];
+
+const AGENT: Kind = Kind::Enum(&["omp", "claude", "codex", "agy"]);
 
 const EFFORT: Kind = Kind::Enum(&["low", "medium", "high", "xhigh", "max"]);
 
@@ -121,16 +124,60 @@ pub(crate) const ROOT: Fields = &[
     ),
     (
         "agent",
-        Kind::Table(&[(
-            "kind",
-            Kind::Enum(&["omp", "claude", "codex", "agy", "command"]),
-            V1_48_0,
-            true,
-            "The coding agent rexomp runs (command: agents.command.argv); defaults to the first of omp and claude installed, else omp; codex and agy (Google's Antigravity CLI) are never picked by default.",
-        )]),
+        Kind::Table(&[
+            (
+                "kind",
+                AGENT,
+                V1_48_0,
+                true,
+                "The coding agent rexomp runs; defaults to the first of omp and claude installed, else omp; codex and agy (Google's Antigravity CLI) are never picked by default.",
+            ),
+            (
+                "master",
+                AGENT,
+                V1_60_0,
+                true,
+                "The coding agent of the master agent; defaults to agent.kind.",
+            ),
+            (
+                "rexomp_tab",
+                AGENT,
+                V1_60_0,
+                true,
+                "The coding agent of the rexompTabs; defaults to agent.kind.",
+            ),
+            (
+                "ask",
+                AGENT,
+                V1_60_0,
+                true,
+                "The coding agent of the ask agents; defaults to agent.kind.",
+            ),
+            (
+                "setup",
+                AGENT,
+                V1_60_0,
+                true,
+                "The coding agent of the setup agent; defaults to agent.kind.",
+            ),
+            (
+                "dashboard",
+                AGENT,
+                V1_60_0,
+                true,
+                "The coding agent of the dashboard agent; defaults to agent.kind.",
+            ),
+            (
+                "trigger",
+                AGENT,
+                V1_60_0,
+                true,
+                "The coding agent of the trigger agents; defaults to agent.kind.",
+            ),
+        ]),
         V1_48_0,
         false,
-        "The coding agent rexomp runs.",
+        "The coding agent rexomp runs, for every role or one of them.",
     ),
     (
         "agents",
@@ -169,7 +216,7 @@ pub(crate) const ROOT: Fields = &[
                 ]),
                 V1_48_0,
                 false,
-                "Claude Code, when agent.kind is claude.",
+                "Claude Code, for the roles it runs.",
             ),
             (
                 "codex",
@@ -205,7 +252,7 @@ pub(crate) const ROOT: Fields = &[
                 ]),
                 V1_58_0,
                 false,
-                "Codex, when agent.kind is codex.",
+                "Codex, for the roles it runs.",
             ),
             (
                 "agy",
@@ -241,20 +288,7 @@ pub(crate) const ROOT: Fields = &[
                 ]),
                 V1_59_0,
                 false,
-                "The Antigravity CLI, when agent.kind is agy.",
-            ),
-            (
-                "command",
-                Kind::Table(&[(
-                    "argv",
-                    Kind::StrList,
-                    V1_48_0,
-                    false,
-                    "The terminal agent's command and arguments, for example [\"gemini\"]; required when agent.kind is command.",
-                )]),
-                V1_48_0,
-                false,
-                "Any terminal agent, when agent.kind is command.",
+                "The Antigravity CLI, for the roles it runs.",
             ),
         ]),
         V1_48_0,
@@ -753,6 +787,9 @@ const LEGACY: &[&str] = &[
     "prompts",
 ];
 
+/// The settings of an agent removed in 1.60.0.
+const REMOVED: &str = "agents.command";
+
 /// The kind at a dotted path, for env values (`plugins.<name>.*` is free-form, so unknown).
 pub(crate) fn kind_at(path: &[String]) -> Option<&'static Kind> {
     let (first, rest) = path.split_first()?;
@@ -853,6 +890,11 @@ impl Check<'_> {
                     at,
                     format!("`{full}` is a rexomp 0.x setting, ignored"),
                 ),
+                None if full == REMOVED => self.report(
+                    Severity::Warning,
+                    at,
+                    format!("`{full}`: the `command` agent was removed in rexomp 1.60.0, ignored"),
+                ),
                 None => self.report(
                     Severity::Warning,
                     at,
@@ -915,6 +957,28 @@ impl Check<'_> {
                 value: checked,
                 origin: self.origin(at),
             }),
+            // Kept, so that starting the agent it names is refused rather than given to another one.
+            Err(expected)
+                if path.starts_with("agent.")
+                    && let DeValue::String(name) = value.get_ref() =>
+            {
+                let removed = if name == "command" {
+                    " (removed in rexomp 1.60.0)"
+                } else {
+                    ""
+                };
+                self.report(
+                    Severity::Error,
+                    at,
+                    format!(
+                        "`{path}`: {expected}, found {name:?}{removed}; no agent starts from it"
+                    ),
+                );
+                Some(Node {
+                    value: Value::String(name.to_string()),
+                    origin: self.origin(at),
+                })
+            }
             Err(expected) => {
                 let found = describe(value.get_ref());
                 self.report(

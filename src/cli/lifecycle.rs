@@ -42,8 +42,12 @@ pub enum LifecycleCommand {
         kind: Option<String>,
         #[arg(long)]
         title: Option<String>,
+        /// A model of the agent that runs the tab.
         #[arg(long)]
         model: Option<String>,
+        /// The coding agent of this tab; default: `agent.rexomp_tab`, else `agent.kind`.
+        #[arg(long, value_parser = AgentKind::NAMES)]
+        agent: Option<String>,
         /// The URL of the issue or ticket the rexompTab works on, opened by its Open ticket button.
         #[arg(long)]
         issue: Option<String>,
@@ -123,8 +127,12 @@ pub enum LifecycleCommand {
     /// Open an agent in its own tab that answers or acts on the main checkout without changing
     /// code (master only); the text comes from the arguments or stdin.
     Ask {
+        /// A model of the agent that answers.
         #[arg(long)]
         model: Option<String>,
+        /// The coding agent that answers; default: `agent.ask`, else `agent.kind`.
+        #[arg(long, value_parser = AgentKind::NAMES)]
+        agent: Option<String>,
         #[arg(last = true)]
         text: Vec<String>,
     },
@@ -184,6 +192,8 @@ pub enum LifecycleCommand {
         file: PathBuf,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
         #[arg(long)]
         cwd: Option<PathBuf>,
         #[arg(long)]
@@ -288,27 +298,31 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             kind,
             title,
             model,
+            agent,
             issue,
             base,
             parent,
             yes,
-        } => session
-            .spawn(
-                &ctx,
-                &Spawn {
-                    slug: &slug,
-                    brief: &brief,
-                    branch: branch.as_deref(),
-                    kind: kind.as_deref(),
-                    title: title.as_deref(),
-                    model: model.as_deref(),
-                    issue: issue.as_deref(),
-                    base: base.as_deref(),
-                    parent,
-                    yes,
-                },
-                console,
-            )
+        } => Launch::choose(&session, Role::RexompTab, agent.as_deref())
+            .and_then(|agent| {
+                session.spawn(
+                    &ctx,
+                    &Spawn {
+                        slug: &slug,
+                        brief: &brief,
+                        branch: branch.as_deref(),
+                        kind: kind.as_deref(),
+                        title: title.as_deref(),
+                        model: model.as_deref(),
+                        agent,
+                        issue: issue.as_deref(),
+                        base: base.as_deref(),
+                        parent,
+                        yes,
+                    },
+                    console,
+                )
+            })
             .map(|()| ExitCode::SUCCESS),
         LifecycleCommand::Wrap { result, slug } => {
             let args = WrapArgs {
@@ -368,9 +382,14 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         LifecycleCommand::Resume { model } => {
             MasterCli::launch(&session, &ctx, true, model.as_deref(), console)
         }
-        LifecycleCommand::Ask { model, text } => {
-            MasterCli::ask(&session, &ctx, model.as_deref(), text, console)
-        }
+        LifecycleCommand::Ask { model, agent, text } => MasterCli::ask(
+            &session,
+            &ctx,
+            model.as_deref(),
+            agent.as_deref(),
+            text,
+            console,
+        ),
         LifecycleCommand::Setup {
             command: Some(SetupCommand::Detect { json }),
             ..
@@ -380,7 +399,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             model,
             stdin,
             text,
-        } => MasterCli::setup(&ctx, model.as_deref(), text, stdin, console),
+        } => MasterCli::setup(&session, &ctx, model.as_deref(), text, stdin, console),
         LifecycleCommand::Dashboard { command } => {
             super::dashboard::run(&session, &ctx, command, console)
         }
@@ -397,6 +416,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             role,
             file,
             model,
+            agent,
             cwd,
             trigger,
         } => MasterCli::run_agent(
@@ -405,6 +425,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             &role,
             &file,
             model.as_deref(),
+            agent.as_deref(),
             cwd.as_deref(),
             trigger.as_deref(),
         ),
@@ -572,7 +593,8 @@ fn run_rexomp_tab(
     let argv = Launch::argv(
         session,
         ctx,
-        AgentKind::recorded(rexomp_tab.agent.as_deref()),
+        AgentKind::recorded(rexomp_tab.agent.as_deref())
+            .map_err(|error| Failure::new(1, format!("{slug}: {error}")))?,
         Role::RexompTab,
         slug,
         model,
@@ -676,7 +698,6 @@ mod tests {
             model: None,
             effort: None,
             start,
-            command: &[],
         })
         .split_off(5)
     }

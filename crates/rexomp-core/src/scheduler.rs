@@ -30,6 +30,7 @@ const DRAFTS: &str = "drafts";
 const MASTER: &str = "master";
 const PANE: &str = "pane";
 const TRIGGER: &str = "trigger";
+const REXOMP_TAB: &str = "rexomp_tab";
 
 pub struct TriggerSetup {
     pub files: TriggerFiles,
@@ -399,6 +400,11 @@ impl Poller {
         }
         let block = Self::master_block(&state)
             .ok_or_else(|| fail("no master to open the trigger agent in".to_owned()))?;
+        let agent = self
+            .setup
+            .session
+            .current_agent(TRIGGER)
+            .map_err(|failure| fail(failure.message))?;
         let label = format!(
             "Trigger agent: {}",
             event.fields.get("title").map_or("", String::as_str)
@@ -408,6 +414,7 @@ impl Poller {
             .iter()
             .flat_map(|path| ["--cwd".to_owned(), path.display().to_string()])
             .chain(["--trigger".to_owned(), trigger.id.clone()])
+            .chain(agent.args())
             .collect();
         AgentPane::open(&ctx, &block, TRIGGER, &label, &text, &args)
             .map_err(|failure| fail(failure.message))?;
@@ -447,6 +454,9 @@ impl Poller {
         let fail = |message: String| format!("spawn {slug}: {message}");
         let block = Self::master_block(&state)
             .ok_or_else(|| fail("no master to open the rexompTab in".to_owned()))?;
+        let agent = session
+            .current_agent(REXOMP_TAB)
+            .map_err(|failure| fail(failure.message))?;
         let drafts = session.dir.path().join(DRAFTS);
         let brief = drafts.join(format!("{slug}.md"));
         fs::create_dir_all(&drafts)
@@ -487,6 +497,7 @@ impl Poller {
                     kind: kind.as_deref(),
                     title: title.as_deref(),
                     model: None,
+                    agent,
                     issue,
                     base: None,
                     parent: false,

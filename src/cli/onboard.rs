@@ -6,7 +6,6 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use rexomp_agent::prompt::Role;
 use rexomp_client::editor::Editor;
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::{Console, Ctx, Failure};
@@ -322,7 +321,7 @@ impl OnboardingHost for Host<'_, '_, '_> {
 
     fn open_setup(&mut self) -> Result<String, String> {
         let block = Shared::get_anchor_block(self.ctx).map_err(|e| e.message)?;
-        AgentPane::open(self.ctx, &block, Role::Setup.name(), "Config", "", &[])
+        MasterCli::setup_pane(self.session, self.ctx, &block, "Config", "", None)
             .map(|()| "the setup agent opened beside the master".to_owned())
             .map_err(|e| e.message)
     }

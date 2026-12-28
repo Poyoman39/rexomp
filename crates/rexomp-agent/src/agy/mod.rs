@@ -129,7 +129,6 @@ mod tests {
             model,
             effort,
             start,
-            command: &[],
         })
     }
 

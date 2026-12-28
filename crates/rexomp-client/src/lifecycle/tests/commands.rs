@@ -36,6 +36,90 @@ fn respawn_refuses_live_inactive_and_gone_rexomp_tabs_and_reopens_the_others() {
     assert!(lines.warn[1].contains("no rexompTab d"));
 }
 
+fn spawn_with(scratch: &Scratch, slug: &str, agent: AgentKind) {
+    let brief = scratch.brief("# Brief\n\nx\n");
+    let placement = |slug: &str, _: &str| scratch.worktree(slug);
+    let args = SpawnArgs {
+        agent,
+        ..spawn_args(slug, &brief, &placement)
+    };
+    SpawnCommand::run(&scratch.master(), &args, &mut Lines::default()).unwrap();
+}
+
+#[test]
+fn a_respawn_keeps_the_agent_recorded_at_spawn() {
+    let scratch = Scratch::new();
+    spawn_with(&scratch, "w", AgentKind::Codex);
+    scratch.rex.block_close(&block_of(&scratch, "w")).unwrap();
+    let slugs = ["w".to_owned()];
+    assert!(RespawnCommand::run(&scratch.master(), &slugs, None, &mut Lines::default()).unwrap());
+    assert_eq!(
+        state(&scratch).rexomp_tabs[0].agent.as_deref(),
+        Some("codex")
+    );
+}
+
+/// Rewrites the recorded agent of `slug` to `command`, as rexomp 1.59 could record it.
+fn record_removed_agent(scratch: &Scratch, slug: &str) {
+    let ctx = scratch.master();
+    let mut applier = Applier::open(&scratch.dir, &CLOCK, &Kit).unwrap();
+    applier.drain().unwrap();
+    drop(applier);
+    let file = scratch.dir.path().join("rexomp-tabs.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    doc["rexomp_tabs"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|tab| tab["slug"] == slug)
+        .for_each(|tab| tab["agent"] = "command".into());
+    fs::write(&file, doc.to_string()).unwrap();
+    assert_eq!(
+        ctx.rexomp_tab(&ctx.state().unwrap(), slug)
+            .unwrap()
+            .agent
+            .as_deref(),
+        Some("command")
+    );
+}
+
+#[test]
+fn a_tab_of_the_removed_agent_is_not_reopened_but_still_listed_and_wrapped() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "old").unwrap();
+    record_removed_agent(&scratch, "old");
+    let block = block_of(&scratch, "old");
+    scratch.rex.block_close(&block).unwrap();
+    let opened = scratch.rex.opened.lock().unwrap().len();
+    let mut lines = Lines::default();
+    let slugs = ["old".to_owned()];
+    assert!(!RespawnCommand::run(&scratch.master(), &slugs, None, &mut lines).unwrap());
+    assert_eq!(
+        lines.warn,
+        [
+            "rexomp: respawn old: the `command` agent was removed in rexomp 1.60.0, so this tab cannot be reopened; finish it with `rexomp wrap --slug old`, or spawn a new one"
+        ]
+    );
+    assert_eq!(scratch.rex.opened.lock().unwrap().len(), opened);
+
+    let mut lines = Lines::default();
+    LsCommand::run(&scratch.master(), &BTreeMap::new(), &mut lines).unwrap();
+    assert!(lines.out[1].contains("old"), "{:?}", lines.out);
+
+    commit_and_push(&scratch, "old");
+    put_summary(&scratch.master(), "old", SUMMARY);
+    let args = WrapArgs {
+        result: Some(WrapResult::Success),
+        slug: Some("old"),
+    };
+    WrapCommand::run(&scratch.shell(), &args, &mut Lines::default()).unwrap();
+    assert_eq!(
+        state(&scratch).rexomp_tabs[0].status,
+        RexompTabStatus::Wrapped
+    );
+}
+
 #[test]
 fn rename_only_from_a_rexomp_tab_pane() {
     let scratch = Scratch::new();

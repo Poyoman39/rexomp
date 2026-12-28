@@ -315,6 +315,7 @@ pub(super) fn gap(
 }
 
 pub(super) fn edit(
+    session: &Session,
     ctx: &rexomp_client::lifecycle::Ctx<'_>,
     files: &Files,
     model: Option<String>,
@@ -341,7 +342,7 @@ pub(super) fn edit(
         }
         _ => text,
     };
-    MasterCli::dashboard(ctx, model.as_deref(), &text, console, &[])
+    MasterCli::dashboard(session, ctx, model.as_deref(), &text, console, &[])
 }
 
 pub(super) fn demo(

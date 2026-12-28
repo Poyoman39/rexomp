@@ -39,8 +39,6 @@ enum Command {
     Panes(cli::panes::PaneCommand),
     #[command(flatten)]
     Bridge(cli::agent_bridge::BridgeCommand),
-    #[command(name = "_proxy", hide = true)]
-    Proxy(cli::proxy::Args),
     #[command(name = "_codex", hide = true)]
     Codex(cli::codex::Args),
     #[command(name = "_codex-hook", hide = true)]
@@ -97,7 +95,6 @@ fn main() -> ExitCode {
         }
         Command::Panes(command) => cli::panes::run(command),
         Command::Bridge(command) => cli::agent_bridge::AgentBridge::run(command),
-        Command::Proxy(args) => cli::proxy::run(args),
         Command::Codex(args) => cli::codex::run(args),
         Command::CodexHook => cli::codex_hook::run(),
         Command::Agy(args) => cli::agy::run(args),

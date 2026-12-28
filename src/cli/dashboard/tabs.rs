@@ -59,7 +59,7 @@ impl DashHost {
                     "tab": if closed { "closed" } else { "open" },
                     "age": now.saturating_sub(w.created_at) / 1000,
                     "model": w.model.clone().or_else(|| {
-                        report.and_then(|r| r.transcript.as_deref()).or(w.session_file.as_deref()).and_then(|path| self.transcript_model(AgentKind::recorded(w.agent.as_deref()), path))
+                        report.and_then(|r| r.transcript.as_deref()).or(w.session_file.as_deref()).and_then(|path| self.transcript_model(AgentKind::recorded(w.agent.as_deref()).ok()?, path))
                     }),
                     "activity": activity,
                     "rexomp_tab": Self::jump_target(w),
@@ -227,7 +227,7 @@ impl DashHost {
             .or(rexomp_tab.session_file.as_deref())
             .and_then(|path| {
                 self.usage_of(
-                    AgentKind::recorded(rexomp_tab.agent.as_deref()),
+                    AgentKind::recorded(rexomp_tab.agent.as_deref()).ok()?,
                     Path::new(path),
                 )
             })
@@ -284,7 +284,7 @@ impl DashHost {
                     "tab": "closed",
                     "result": w.result.clone(),
                     "age": wrapped.saturating_sub(w.created_at) / 1000,
-                    "model": w.model.clone().or_else(|| w.session_file.as_deref().and_then(|path| self.transcript_model(AgentKind::recorded(w.agent.as_deref()), path))),
+                    "model": w.model.clone().or_else(|| w.session_file.as_deref().and_then(|path| self.transcript_model(AgentKind::recorded(w.agent.as_deref()).ok()?, path))),
                     "wrapped_at": wrapped,
                     "rexomp_tab": Self::jump_target(w),
                 }))

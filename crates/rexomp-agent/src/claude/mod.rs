@@ -175,7 +175,6 @@ mod tests {
             model: Some("opus"),
             effort: Some("high"),
             start,
-            command: &[],
         })
     }
 

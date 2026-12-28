@@ -10,6 +10,7 @@ use rexomp_agent::agent::AgentCommand;
 use rexomp_agent::omp::roles::RolesCache;
 use rexomp_agent::prompt::{Prompt, PromptVars, Role};
 use rexomp_agent::{Agent, AgentKind, ModelArgs, ModelSettings, Start};
+use rexomp_client::agent::AgentChoice;
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
 use rexomp_client::lifecycle::master::MasterCommand;
@@ -150,11 +151,18 @@ impl Launch {
             instructions: &wrap.instructions,
             in_place,
         };
+        let mut words = agent.words(role, package);
+        // The master's prompt names the rexompTabs' sessions, not its own.
+        if role == Role::Master
+            && let Ok(tabs) = Self::choose(session, Role::RexompTab, None)
+        {
+            words.session = tabs.kind.agent().words(Role::RexompTab, package).session;
+        }
         let mut text = Prompt::render(
             role,
             agent.prompt(role),
             &vars,
-            &agent.words(role, package),
+            &words,
             &session.config_home.join("rexomp"),
         );
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.
@@ -182,14 +190,13 @@ impl Launch {
         Ok(file)
     }
 
-    pub(super) fn configured(session: &Session) -> AgentKind {
-        AgentKind::resolve(
-            session
-                .config
-                .agent()
-                .as_deref()
-                .and_then(AgentKind::from_name),
-        )
+    /// The agent `role` starts, `flag` being the user's `--agent`; refused when not installed.
+    pub(super) fn choose(
+        session: &Session,
+        role: Role,
+        flag: Option<&str>,
+    ) -> Result<AgentChoice, Failure> {
+        AgentChoice::resolve(&session.config, role.name(), flag)
     }
 
     /// `kind`'s argv for `role`, started as `start`.
@@ -204,13 +211,6 @@ impl Launch {
         extra: &str,
         start: Start<'_>,
     ) -> Result<Vec<String>, Failure> {
-        let command = session.config.command_argv();
-        if kind == AgentKind::Command && command.is_empty() {
-            return Err(Failure::new(
-                1,
-                "agent.kind is command but agents.command.argv is empty: set it to the agent's command, for example [\"gemini\"]",
-            ));
-        }
         let agent = kind.agent();
         let package = Self::package(session, agent)?;
         let prompt = Self::prompt(session, ctx, agent, &package, role, slug, extra)?;
@@ -246,7 +246,6 @@ impl Launch {
             model: chosen.model.as_deref(),
             effort: chosen.effort.as_deref(),
             start,
-            command: &command,
         }))
     }
 
@@ -311,6 +310,7 @@ impl MasterCli {
         if ctx.env.rex_block.is_some() {
             return Self::master(session, ctx, resume, model);
         }
+        Self::start(session, &ctx.state()?, resume, "")?;
         let rex = RexCli::new(session.config.timeouts().rex);
         Self::open_session(&rex, ctx, resume, model, console)
     }
@@ -378,14 +378,7 @@ impl MasterCli {
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
         let state = ctx.state()?;
-        let resumed = resume
-            .then(|| MasterCommand::resume_from(&state, &block))
-            .flatten();
-        let resume = resumed.and_then(|m| m.session_file.clone());
-        let kind = resumed.map_or_else(
-            || Launch::configured(session),
-            |m| AgentKind::recorded(m.agent.as_deref()),
-        );
+        let (resume, kind) = Self::start(session, &state, resume, &block)?;
         let master = MasterCommand::register(ctx, &block, resume.clone(), kind)?;
         match super::trigger::TriggerCli::files(session).clear_temp() {
             Ok(ids) => ids
@@ -433,11 +426,13 @@ impl MasterCli {
                 _ => format!("Dashboard agent: ⬆️ rexomp {version} · dashboard update"),
             };
             Self::agent_tab(
+                session,
                 ctx,
                 Role::Dashboard,
                 &label,
                 false,
                 &request.text,
+                None,
                 None,
                 &[("REXOMP_CLOSE_ON_APPLY", "1".to_owned())],
             )
@@ -490,6 +485,31 @@ impl MasterCli {
         Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
     }
 
+    /// The session file to resume, if any, and the agent to start: the one that wrote it, else the
+    /// configured one.
+    fn start(
+        session: &Session,
+        state: &State,
+        resume: bool,
+        block: &str,
+    ) -> Result<(Option<String>, AgentKind), Failure> {
+        let resumed = resume
+            .then(|| MasterCommand::resume_from(state, block))
+            .flatten();
+        let Some(master) = resumed else {
+            return Ok((None, Launch::choose(session, Role::Master, None)?.kind));
+        };
+        let kind = AgentKind::recorded(master.agent.as_deref()).map_err(|error| {
+            Failure::new(
+                1,
+                format!(
+                    "{error}, so the last master cannot be resumed; start a new one with `rexomp`"
+                ),
+            )
+        })?;
+        Ok((master.session_file.clone(), kind))
+    }
+
     /// The session, tab and pane labels, on a thread: omp starts without waiting on Rex (§5.2).
     fn rename(session: &Session, ctx: &Ctx<'_>, master: &Master, block: &str) {
         let rex = RexCli::new(session.config.timeouts().rex);
@@ -533,6 +553,7 @@ impl MasterCli {
         session: &Session,
         ctx: &Ctx<'_>,
         model: Option<&str>,
+        agent: Option<&str>,
         text: Vec<String>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
@@ -553,11 +574,21 @@ impl MasterCli {
         if text.trim().is_empty() {
             return Err(Failure::new(
                 1,
-                "usage: rexomp ask [--model <model>] -- <text>   (or the text on stdin)",
+                "usage: rexomp ask [--agent <agent>] [--model <model>] -- <text>   (or the text on stdin)",
             ));
         }
         let label = Self::label("Ask", &text);
-        Self::agent_tab(ctx, Role::Ask, &label, true, &text, model, &[])?;
+        Self::agent_tab(
+            session,
+            ctx,
+            Role::Ask,
+            &label,
+            true,
+            &text,
+            model,
+            agent,
+            &[],
+        )?;
         console.out(&format!("ask opened in a new tab: {label}"));
         Ok(ExitCode::SUCCESS)
     }
@@ -565,6 +596,7 @@ impl MasterCli {
     /// `rexomp setup`: the setup agent in a pane beside this one; without a request it
     /// inspects and proposes.
     pub(super) fn setup(
+        session: &Session,
         ctx: &Ctx<'_>,
         model: Option<&str>,
         text: Vec<String>,
@@ -581,7 +613,12 @@ impl MasterCli {
         } else {
             Self::label("Config", &text)
         };
-        Self::agent_pane(ctx, Role::Setup, &label, &text, model)?;
+        let block = ctx
+            .env
+            .rex_block
+            .as_deref()
+            .ok_or_else(|| Failure::new(1, "setup runs in a Rex pane"))?;
+        Self::setup_pane(session, ctx, block, &label, &text, model)?;
         console.out(&format!("setup opened beside this pane: {label}"));
         Ok(ExitCode::SUCCESS)
     }
@@ -589,6 +626,7 @@ impl MasterCli {
     /// `rexomp dashboard edit`: the dashboard agent in its own tab (§18.6); without a request it
     /// proposes ideas.
     pub(super) fn dashboard(
+        session: &Session,
         ctx: &Ctx<'_>,
         model: Option<&str>,
         text: &str,
@@ -600,7 +638,17 @@ impl MasterCli {
         } else {
             Self::label("Dashboard agent", text)
         };
-        Self::agent_tab(ctx, Role::Dashboard, &label, true, text, model, extra)?;
+        Self::agent_tab(
+            session,
+            ctx,
+            Role::Dashboard,
+            &label,
+            true,
+            text,
+            model,
+            None,
+            extra,
+        )?;
         console.out(&format!("the dashboard agent opened in a new tab: {label}"));
         Ok(ExitCode::SUCCESS)
     }
@@ -623,50 +671,56 @@ impl MasterCli {
 
     /// Saves the request and opens the agent in its own tab, running
     /// `_run-agent <role> <file>`; only one the user asked for takes focus.
+    #[allow(clippy::too_many_arguments)]
     fn agent_tab(
+        session: &Session,
         ctx: &Ctx<'_>,
         role: Role,
         label: &str,
         focus: bool,
         text: &str,
         model: Option<&str>,
+        agent: Option<&str>,
         extra: &[(&str, String)],
     ) -> Result<(), Failure> {
+        let agent = Launch::choose(session, role, agent)?.args();
         let file = AgentPane::request(ctx, text)?.display().to_string();
         let mut args = vec!["_run-agent", role.name(), &file];
         if let Some(model) = model {
             args.extend(["--model", model]);
         }
+        args.extend(agent.iter().map(String::as_str));
         AgentTab::open(ctx, label, focus, extra, &args)
     }
 
-    fn agent_pane(
+    /// Opens the setup agent beside `block`.
+    pub(super) fn setup_pane(
+        session: &Session,
         ctx: &Ctx<'_>,
-        role: Role,
+        block: &str,
         label: &str,
         text: &str,
         model: Option<&str>,
     ) -> Result<(), Failure> {
-        let block = ctx
-            .env
-            .rex_block
-            .clone()
-            .ok_or_else(|| Failure::new(1, format!("{} runs in a Rex pane", role.name())))?;
+        let agent = Launch::choose(session, Role::Setup, None)?;
         let args: Vec<String> = model
             .into_iter()
             .flat_map(|model| ["--model".to_owned(), model.to_owned()])
+            .chain(agent.args())
             .collect();
-        AgentPane::open(ctx, &block, role.name(), label, text, &args)
+        AgentPane::open(ctx, block, Role::Setup.name(), label, text, &args)
     }
 
     /// An ask, setup, dashboard or trigger agent's process: omp with that role and its guard, on
     /// the main checkout unless `cwd` names another directory.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_agent(
         session: &Session,
         ctx: &Ctx<'_>,
         role: &str,
         file: &Path,
         model: Option<&str>,
+        agent: Option<&str>,
         cwd: Option<&Path>,
         trigger: Option<&str>,
     ) -> Result<ExitCode, Failure> {
@@ -696,7 +750,7 @@ impl MasterCli {
         let argv = Launch::argv(
             session,
             ctx,
-            Launch::configured(session),
+            Launch::choose(session, role, agent)?.kind,
             role,
             "",
             model,

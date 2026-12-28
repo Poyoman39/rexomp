@@ -55,7 +55,7 @@ pub fn run(args: Args) -> ExitCode {
 }
 
 fn start(args: &Args) -> Result<ExitCode, String> {
-    let agy = Agy::binary().ok_or("agy is not installed: not on PATH (agent.kind is agy)")?;
+    let agy = Agy::binary().ok_or("agy is not installed: not on PATH")?;
     let prompt = fs::read_to_string(&args.prompt)
         .map_err(|error| format!("{}: {error}", args.prompt.display()))?;
     let cwd = std::env::current_dir().map_err(|error| format!("current dir: {error}"))?;

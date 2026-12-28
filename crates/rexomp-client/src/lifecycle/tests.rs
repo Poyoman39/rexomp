@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use rexomp_agent::AgentKind;
 use rexomp_domain::ports::{Git, PrState, Rex};
 use rexomp_domain::state::{Link, PaneKind, RexompTabStatus, State};
 use rexomp_domain::wrap::{WrapResult, WrapStep};
@@ -35,7 +36,7 @@ fn spawn_args<'a>(
         kind: None,
         title: None,
         model: None,
-        agent: Some("omp"),
+        agent: AgentKind::Omp,
         issue: None,
         branch_template: "{slug}",
         location_policy: "sibling",

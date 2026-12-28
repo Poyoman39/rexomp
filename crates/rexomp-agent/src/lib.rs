@@ -4,7 +4,6 @@ pub mod agent;
 pub mod agy;
 pub mod claude;
 pub mod codex;
-pub mod command;
 pub mod omp;
 pub mod prompt;
 
@@ -18,7 +17,6 @@ use serde_json::Value;
 use agy::Agy;
 use claude::Claude;
 use codex::Codex;
-use command::Command;
 use omp::Omp;
 use omp::roles::RolesCache;
 use prompt::{AgentWords, Role};
@@ -29,32 +27,42 @@ pub enum AgentKind {
     Claude,
     Codex,
     Agy,
-    Command,
 }
 
 impl AgentKind {
-    const ALL: [AgentKind; 5] = [
+    const ALL: [AgentKind; 4] = [
         AgentKind::Omp,
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Agy,
-        AgentKind::Command,
+    ];
+    /// The names `--agent` and the `agent.*` keys take.
+    pub const NAMES: [&str; 4] = [
+        AgentKind::Omp.name(),
+        AgentKind::Claude.name(),
+        AgentKind::Codex.name(),
+        AgentKind::Agy.name(),
     ];
     /// The kinds picked when `agent.kind` is unset, the first installed one first.
     const AUTOMATIC: [AgentKind; 2] = [AgentKind::Omp, AgentKind::Claude];
 
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             AgentKind::Omp => "omp",
             AgentKind::Claude => "claude",
             AgentKind::Codex => "codex",
             AgentKind::Agy => "agy",
-            AgentKind::Command => "command",
         }
     }
 
-    pub fn from_name(name: &str) -> Option<AgentKind> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    pub fn parse(name: &str) -> Result<AgentKind, String> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name() == name)
+            .ok_or_else(|| match name {
+                "command" => "the `command` agent was removed in rexomp 1.60.0".to_owned(),
+                _ => format!("unknown agent `{name}`"),
+            })
     }
 
     pub fn agent(self) -> &'static dyn Agent {
@@ -63,22 +71,19 @@ impl AgentKind {
             AgentKind::Claude => &Claude,
             AgentKind::Codex => &Codex,
             AgentKind::Agy => &Agy,
-            AgentKind::Command => &Command,
         }
     }
 
-    pub fn resolve(configured: Option<AgentKind>) -> AgentKind {
-        configured
-            .or_else(|| {
-                Self::AUTOMATIC
-                    .into_iter()
-                    .find(|kind| kind.agent().installed())
-            })
+    pub fn automatic(installed: impl Fn(AgentKind) -> bool) -> AgentKind {
+        Self::AUTOMATIC
+            .into_iter()
+            .find(|kind| installed(*kind))
             .unwrap_or(AgentKind::Omp)
     }
 
-    pub fn recorded(name: Option<&str>) -> AgentKind {
-        name.and_then(Self::from_name).unwrap_or(AgentKind::Omp)
+    /// The agent recorded on a master or rexompTab; the oldest records name none and ran omp.
+    pub fn recorded(name: Option<&str>) -> Result<AgentKind, String> {
+        name.map_or(Ok(AgentKind::Omp), Self::parse)
     }
 }
 
@@ -100,7 +105,6 @@ pub struct Launch<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub start: Start<'a>,
-    pub command: &'a [String],
 }
 
 impl Launch<'_> {
@@ -197,14 +201,27 @@ mod tests {
     use super::{AgentKind, ModelArgs, ModelSettings};
 
     #[test]
-    fn codex_and_agy_are_used_only_when_configured() {
-        [("codex", AgentKind::Codex), ("agy", AgentKind::Agy)]
-            .into_iter()
-            .for_each(|(name, kind)| {
-                assert_eq!(AgentKind::from_name(name), Some(kind));
-                assert_eq!(AgentKind::resolve(Some(kind)), kind);
-                assert!(!AgentKind::AUTOMATIC.contains(&kind));
-            });
+    fn codex_and_agy_are_never_picked_automatically() {
+        assert_eq!(AgentKind::automatic(|_| true), AgentKind::Omp);
+        assert_eq!(
+            AgentKind::automatic(|kind| kind != AgentKind::Omp),
+            AgentKind::Claude
+        );
+        assert_eq!(
+            AgentKind::automatic(|kind| matches!(kind, AgentKind::Codex | AgentKind::Agy)),
+            AgentKind::Omp
+        );
+    }
+
+    #[test]
+    fn a_record_without_an_agent_is_omp_s_and_a_removed_one_is_an_error() {
+        assert_eq!(AgentKind::recorded(None), Ok(AgentKind::Omp));
+        assert_eq!(AgentKind::recorded(Some("agy")), Ok(AgentKind::Agy));
+        assert!(
+            AgentKind::recorded(Some("command"))
+                .unwrap_err()
+                .contains("removed in rexomp 1.60.0")
+        );
     }
 
     #[test]

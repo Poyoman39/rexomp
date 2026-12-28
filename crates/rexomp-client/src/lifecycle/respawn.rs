@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use rexomp_agent::AgentKind;
 use rexomp_domain::naming::Naming;
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::RexompTabStatus;
@@ -44,6 +45,14 @@ impl RespawnCommand {
         if rexomp_tab.status != RexompTabStatus::Active {
             return Err(Failure::new(1, "not active"));
         }
+        AgentKind::recorded(rexomp_tab.agent.as_deref()).map_err(|error| {
+            Failure::new(
+                1,
+                format!(
+                    "{error}, so this tab cannot be reopened; finish it with `rexomp wrap --slug {slug}`, or spawn a new one"
+                ),
+            )
+        })?;
         if let Some(block) = rexomp_tab.block.as_deref()
             && ctx.rex.block_inspect(block).is_ok()
         {

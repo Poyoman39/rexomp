@@ -215,7 +215,6 @@ mod tests {
     use crate::agy::Agy;
     use crate::claude::Claude;
     use crate::codex::Codex;
-    use crate::command::Command;
     use crate::omp::Omp;
 
     const VARS: PromptVars<'static> = PromptVars {
@@ -458,41 +457,6 @@ mod tests {
     }
 
     #[test]
-    fn command_prompts_point_to_the_command_files() {
-        let tmp = tempfile::tempdir().unwrap();
-        let words = Command.words(Role::Master, Path::new("/pkg"));
-        ROLES.into_iter().for_each(|role| {
-            let text = Prompt::render(role, Command.prompt(role), &VARS, &words, tmp.path());
-            assert!(!text.contains("{{"), "{role:?}");
-            assert!(
-                text.ends_with("\n\nThis agent has no slash commands. Wherever these instructions or Jonas name `/rx-<name> [arguments]`, read `/pkg/rx-commands/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`."),
-                "{role:?}"
-            );
-            ["agent://", "skill://", "~/.omp", "omp session", "`ask`", "AskUserQuestion"]
-                .into_iter()
-                .for_each(|other| assert!(!text.contains(other), "{role:?}: {other}"));
-        });
-        let tab = Prompt::render(
-            Role::RexompTab,
-            Command.prompt(Role::RexompTab),
-            &VARS,
-            &words,
-            tmp.path(),
-        );
-        assert!(tab.contains("Wrapping follows `/pkg/skills/rx-cli/wrap.md`"));
-        assert!(tab.contains("approves it in chat; never spawn"));
-        assert!(tab.contains(", questions, progress notes, final reports"));
-        let master = Prompt::render(
-            Role::Master,
-            Command.prompt(Role::Master),
-            &VARS,
-            &words,
-            tmp.path(),
-        );
-        assert!(master.contains("one yes/no question in chat"));
-    }
-
-    #[test]
     fn omp_and_claude_prompts_end_with_their_template() {
         let tmp = tempfile::tempdir().unwrap();
         let agents: [&dyn Agent; 2] = [&Omp, &Claude];
@@ -554,7 +518,7 @@ mod tests {
 
     #[test]
     fn the_other_agents_words_do_not_depend_on_the_role_nor_name_agy() {
-        let agents: [&dyn Agent; 4] = [&Omp, &Claude, &Codex, &Command];
+        let agents: [&dyn Agent; 3] = [&Omp, &Claude, &Codex];
         agents.into_iter().for_each(|agent| {
             let fill = |words_role, role: Role| {
                 let words = agent.words(words_role, Path::new("/pkg"));

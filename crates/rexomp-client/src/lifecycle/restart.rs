@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use rexomp_agent::AgentKind;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::Terminal;
 use rexomp_domain::state::{Master, RexompTab, RexompTabStatus};
@@ -59,6 +60,7 @@ impl RestartCommand {
         let mut masters: Vec<Master> = state
             .masters
             .iter()
+            .filter(|master| Self::reopens(master.agent.as_deref()))
             .filter(|master| master.pid.is_some_and(Process::alive))
             .filter_map(|master| {
                 let place = ctx.rex.block_inspect(&master.block).ok()?;
@@ -74,6 +76,7 @@ impl RestartCommand {
             .rexomp_tabs
             .iter()
             .filter(|tab| tab.status == RexompTabStatus::Active)
+            .filter(|tab| Self::reopens(tab.agent.as_deref()))
             .filter(|tab| {
                 let init = InitFiles::new(ctx, &tab.slug);
                 !(init.log().exists() && init.exit().is_none())
@@ -88,6 +91,11 @@ impl RestartCommand {
             })
             .collect();
         Ok(Targets { masters, tabs })
+    }
+
+    /// An agent rexomp no longer runs is left open: closed, it could not come back.
+    fn reopens(agent: Option<&str>) -> bool {
+        AgentKind::recorded(agent).is_ok()
     }
 
     fn count_busy(ctx: &Ctx<'_>, targets: &Targets) -> u64 {

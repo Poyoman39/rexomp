@@ -162,7 +162,7 @@ impl Shared {
                 .filter(|master| master.block == block)
                 .map(|master| &master.agent);
             tabs.chain(masters)
-                .any(|agent| AgentKind::recorded(agent.as_deref()) == AgentKind::Codex)
+                .any(|agent| AgentKind::recorded(agent.as_deref()) == Ok(AgentKind::Codex))
         })
     }
 

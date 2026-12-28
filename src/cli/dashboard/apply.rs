@@ -125,6 +125,7 @@ pub(crate) fn apply_templates(
         Staged::Applied(message) => Ok(message),
         Staged::DryRunFailed(reason) if ctx.env.rex_block.is_some() => {
             MasterCli::dashboard(
+                session,
                 ctx,
                 None,
                 &format!(

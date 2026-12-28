@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use rexomp_client::agent::AgentChoice;
 use rexomp_client::core::CoreProcess;
 use rexomp_client::lifecycle::ready::{READY, ReadyWorktree};
 use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
@@ -43,6 +44,7 @@ pub struct Spawn<'a> {
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
     pub model: Option<&'a str>,
+    pub agent: AgentChoice,
     pub issue: Option<&'a str>,
     pub base: Option<&'a str>,
     pub parent: bool,
@@ -66,14 +68,7 @@ impl Session {
                 Failure::new(1, "cannot find the project: run this inside its repository")
             })?;
         let project = Project::at(&root);
-        let sources = Sources::from_process(Some(rexomp_config::Project {
-            root: root.clone(),
-            name: project.name.clone(),
-        }))
-        .ok_or_else(|| Failure::new(1, "no home directory"))?;
-        let config = Loader::default()
-            .load(&sources, Duration::from_millis(500))
-            .config;
+        let (sources, config) = Self::load(&root, &project.name)?;
         let timeouts = config.timeouts();
         let (plugins, plugin_services) = ClientPlugins::open(
             &Where {
@@ -105,6 +100,24 @@ impl Session {
             dir,
             client,
         })
+    }
+
+    fn load(root: &Path, project: &str) -> Result<(Sources, Config), Failure> {
+        let sources = Sources::from_process(Some(rexomp_config::Project {
+            root: root.to_owned(),
+            name: project.to_owned(),
+        }))
+        .ok_or_else(|| Failure::new(1, "no home directory"))?;
+        let config = Loader::default()
+            .load(&sources, Duration::from_millis(500))
+            .config;
+        Ok((sources, config))
+    }
+
+    /// The agent `role` runs under the config as it is now: the core outlives config changes.
+    pub fn current_agent(&self, role: &str) -> Result<AgentChoice, Failure> {
+        let (_, config) = Self::load(&self.root, &self.project)?;
+        AgentChoice::resolve(&config, role, None)
     }
 
     pub fn ctx(&self) -> Result<Ctx<'_>, Failure> {
@@ -161,7 +174,6 @@ impl Session {
             |slug: &str, branch: &str| placement.path(&self.root, &self.project, slug, branch);
         let template = self.config.branch_template();
         let policy = format!("{:?}", self.config.location()).to_lowercase();
-        let agent = self.config.agent();
         SpawnCommand::run(
             ctx,
             &SpawnArgs {
@@ -171,7 +183,7 @@ impl Session {
                 kind: spawn.kind,
                 title: spawn.title,
                 model: spawn.model,
-                agent: agent.as_deref(),
+                agent: spawn.agent.kind,
                 issue: spawn.issue,
                 branch_template: &template,
                 location_policy: &policy,

@@ -53,9 +53,8 @@ pub fn run(args: Args) -> ExitCode {
 }
 
 fn start(args: &Args) -> Result<ExitCode, String> {
-    let codex = Codex::binary().ok_or(
-        "Codex is not installed: no `codex` on PATH nor in the ChatGPT app (agent.kind is codex)",
-    )?;
+    let codex = Codex::binary()
+        .ok_or("Codex is not installed: no `codex` on PATH nor in the ChatGPT app")?;
     let prompt = fs::read_to_string(&args.prompt)
         .map_err(|error| format!("{}: {error}", args.prompt.display()))?;
     let cwd = std::env::current_dir().map_err(|error| format!("current dir: {error}"))?;

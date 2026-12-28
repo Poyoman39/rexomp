@@ -1,9 +1,8 @@
-//! What the programs that run an agent without an extension share (`_proxy`, `_codex`, `_agy`): the
+//! What the programs that run an agent without an extension share (`_codex`, `_agy`): the
 //! pane's identity, its inbox, the core's wake-ups and the state reports.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
@@ -139,23 +138,6 @@ impl Pane {
             block: self.block.clone(),
         })
     }
-
-    /// Reports each state sent, in order, off the caller's thread.
-    pub(super) fn reporter(&self) -> Sender<&'static str> {
-        let (report, reports) = mpsc::channel::<&'static str>();
-        let pane = self.clone();
-        thread::spawn(move || {
-            reports.iter().fold(None, |link: Option<CoreLink>, state| {
-                let params = AgentReport {
-                    state: Some(state.to_owned()),
-                    ..pane.report()
-                };
-                link.or_else(|| CoreLink::connect(&pane.dir, pane.hello()))
-                    .and_then(|mut link| link.notify(method::AGENT_REPORT, params).then_some(link))
-            });
-        });
-        report
-    }
 }
 
 /// The agent's TUI owns the terminal: a runner's problems go to `logs/<name>`.
@@ -189,10 +171,6 @@ impl Mailbox {
                     }
                 },
             )
-    }
-
-    pub(super) fn done(&self, id: &str) {
-        let _ = Inbox::done_in(&self.dir, &self.target, &self.block, id);
     }
 
     pub(super) fn release(&self, id: &str) {

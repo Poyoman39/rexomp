@@ -25,7 +25,7 @@ pub struct SpawnArgs<'a> {
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
     pub model: Option<&'a str>,
-    pub agent: Option<&'a str>,
+    pub agent: AgentKind,
     pub issue: Option<&'a str>,
     pub branch_template: &'a str,
     /// `worktree.location` as resolved for the project, recorded on the rexompTab.
@@ -277,11 +277,7 @@ impl SpawnCommand {
                 .into_iter()
                 .collect(),
             session_file: None,
-            agent: Some(
-                AgentKind::resolve(args.agent.and_then(AgentKind::from_name))
-                    .name()
-                    .to_owned(),
-            ),
+            agent: Some(args.agent.name().to_owned()),
             created_at: ctx.now(),
             wrapped_at: None,
             result: None,

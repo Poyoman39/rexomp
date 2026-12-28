@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::load::{Project, expand};
-use crate::tree::{Node, Tree, Value, get};
+use crate::tree::{Layer, Node, Tree, Value, get};
 
 /// `git.worktree_directory` of Zed's settings: the project's `.zed/settings.json`, then the user's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,6 +30,16 @@ pub struct User {
 pub struct Wrap {
     pub delivery: String,
     pub instructions: String,
+}
+
+/// The key that names a role's agent, and where it is set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentSetting {
+    pub key: String,
+    pub name: String,
+    /// Set for this project only, which `rexomp config set --project` overrides.
+    pub project: bool,
+    pub origin: String,
 }
 
 /// omp model roles, used only when the role exists in omp.
@@ -115,8 +125,23 @@ impl Config {
         }
     }
 
-    pub fn agent(&self) -> Option<String> {
-        self.optional_string(&["agent", "kind"])
+    /// `agent.<role>`, else `agent.kind`. The name may be one rexomp does not run.
+    pub fn agent(&self, role: &str) -> Option<AgentSetting> {
+        [role, "kind"].into_iter().find_map(|key| {
+            let node = get(&self.tree, &["agent", key])?;
+            let Value::String(name) = &node.value else {
+                return None;
+            };
+            Some(AgentSetting {
+                key: format!("agent.{key}"),
+                name: name.clone(),
+                project: matches!(
+                    node.origin.layer,
+                    Layer::GlobalProject { .. } | Layer::ProjectDir(_)
+                ),
+                origin: node.origin.to_string(),
+            })
+        })
     }
 
     /// `agents.<agent>.models.<role>`; none for an agent without such keys.
@@ -132,26 +157,6 @@ impl Config {
     /// `agents.codex.sandbox`: `workspace-write` or `danger-full-access`.
     pub fn codex_sandbox(&self) -> String {
         self.string(&["agents", "codex", "sandbox"])
-    }
-
-    pub fn command_argv(&self) -> Vec<String> {
-        self.strings(&["agents", "command", "argv"])
-    }
-
-    fn strings(&self, path: &[&str]) -> Vec<String> {
-        match get(&self.tree, path) {
-            Some(Node {
-                value: Value::Array(items),
-                ..
-            }) => items
-                .iter()
-                .filter_map(|item| match item {
-                    Value::String(word) => Some(word.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
     }
 
     pub fn models(&self) -> Models {
@@ -280,7 +285,19 @@ impl Config {
 
     /// `plugins.enabled`: only these plugins exist (§16.5).
     pub fn plugins_enabled(&self) -> Vec<String> {
-        self.strings(&["plugins", "enabled"])
+        match get(&self.tree, &["plugins", "enabled"]) {
+            Some(Node {
+                value: Value::Array(items),
+                ..
+            }) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(name) => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// `[plugins.<name>]`, the plugin's own settings, as JSON (`null` when unset).

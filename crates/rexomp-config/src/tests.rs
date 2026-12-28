@@ -271,7 +271,7 @@ fn claude_models_and_effort_are_read_by_role_and_an_unknown_effort_is_refused() 
         )]
     );
     let config = &loaded.config;
-    assert_eq!(config.agent().as_deref(), Some("claude"));
+    assert_eq!(config.agent("master").unwrap().name, "claude");
     assert_eq!(
         config.agent_model("claude", "master").as_deref(),
         Some("opus")
@@ -295,7 +295,7 @@ fn codex_settings_are_read_by_role_and_its_sandbox_defaults_to_the_worktree() {
     let loaded = load(&files, &[]);
     assert!(messages(&loaded, Severity::Error).is_empty());
     let config = &loaded.config;
-    assert_eq!(config.agent().as_deref(), Some("codex"));
+    assert_eq!(config.agent("master").unwrap().name, "codex");
     assert_eq!(config.codex_sandbox(), "danger-full-access");
     assert_eq!(
         config.agent_model("codex", "master").as_deref(),
@@ -322,7 +322,7 @@ fn agy_settings_are_read_by_role_and_refuse_an_effort_agy_does_not_take() {
     let loaded = load(&files, &[]);
     assert!(messages(&loaded, Severity::Error).is_empty());
     let config = &loaded.config;
-    assert_eq!(config.agent().as_deref(), Some("agy"));
+    assert_eq!(config.agent("master").unwrap().name, "agy");
     assert_eq!(
         config.agent_model("agy", "master").as_deref(),
         Some("gemini-x")
@@ -336,19 +336,45 @@ fn agy_settings_are_read_by_role_and_refuse_an_effort_agy_does_not_take() {
 }
 
 #[test]
-fn the_command_agent_reads_its_argv_and_refuses_a_string() {
+fn a_role_s_agent_is_its_own_key_else_the_kind() {
     let files = MemFiles::default().with(
         GLOBAL,
-        "agent.kind = \"command\"\n[agents.command]\nargv = [\"gemini\", \"--yolo\"]\n",
+        "[agent]\nkind = \"omp\"\nask = \"agy\"\ntrigger = \"codex\"\n",
     );
     let loaded = load(&files, &[]);
     assert!(messages(&loaded, Severity::Error).is_empty());
-    assert_eq!(loaded.config.agent().as_deref(), Some("command"));
-    assert_eq!(loaded.config.command_argv(), ["gemini", "--yolo"]);
-    let files = MemFiles::default().with(GLOBAL, "[agents.command]\nargv = \"gemini\"\n");
+    let agent = |role: &str| {
+        let setting = loaded.config.agent(role).unwrap();
+        (setting.key, setting.name)
+    };
+    let pair = |key: &str, name: &str| (key.to_owned(), name.to_owned());
+    assert_eq!(agent("ask"), pair("agent.ask", "agy"));
+    assert_eq!(agent("trigger"), pair("agent.trigger", "codex"));
+    assert_eq!(agent("rexomp_tab"), pair("agent.kind", "omp"));
+    assert_eq!(load(&MemFiles::default(), &[]).config.agent("ask"), None);
+}
+
+#[test]
+fn the_removed_command_agent_is_reported_and_kept_for_the_launch_to_refuse() {
+    let files = MemFiles::default().with(
+        GLOBAL,
+        "user.name = \"Jonas\"\nagent.kind = \"command\"\n[agents.command]\nargv = [\"gemini\"]\n",
+    );
     let loaded = load(&files, &[]);
-    assert_eq!(messages(&loaded, Severity::Error).len(), 1);
-    assert!(loaded.config.command_argv().is_empty());
+    assert_eq!(
+        messages(&loaded, Severity::Error),
+        [format!(
+            "{GLOBAL}:2:14: error: `agent.kind`: expected one of omp, claude, codex, agy, found \"command\" (removed in rexomp 1.60.0); no agent starts from it"
+        )]
+    );
+    assert_eq!(
+        messages(&loaded, Severity::Warning),
+        [format!(
+            "{GLOBAL}:3:9: warning: `agents.command`: the `command` agent was removed in rexomp 1.60.0, ignored"
+        )]
+    );
+    assert_eq!(loaded.config.agent("master").unwrap().name, "command");
+    assert_eq!(loaded.config.user().name, "Jonas");
 }
 
 #[test]
