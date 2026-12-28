@@ -2,7 +2,7 @@
 
 Decided for rexomp 1.0: unchanged; the Work pane's Screenshots section (`builtin:rexomp_tab.screenshots`) lists the `.png`, `.jpg` and `.jpeg` paths of the agent's last `write agent://…`.
 
-With Claude Code, which sends no such report, the section lists the images named in the agent's last reply that mentions some ([`claude-code-parity.md`](../tech/claude-code-parity.md)).
+With Claude Code and Codex, which send no such report, the section lists the images named in the agent's last reply that mentions some ([`claude-code-parity.md`](../tech/claude-code-parity.md)).
 
 ## Superseded: rexomp 0.x
 

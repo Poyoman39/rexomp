@@ -234,6 +234,7 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 | `REXOMP_CLOSE_ON_APPLY` | Set in the template-upgrade dashboard agent's tab and in the onboarding tab that finishes staged templates: a successful `dashboard apply` with every template upgraded closes that tab (§18.6) | — |
 | `REXOMP_BIN` | Absolute path of the running binary | — (eclips used `import.meta.dir`) |
 | `REXOMP_SOCKET` | Core socket path | — |
+| `REXOMP_RELAY` | Socket of the Codex runner that runs a few commands outside Codex's sandbox (§14.7); unset with any other agent and with full access | — |
 | `REXOMP_TEST_AGENT_CMD` | Test hook that replaces omp | `_ECLIPS_TEST_AGENT_CMD` |
 
 Rules (Spec lesson 3):
@@ -1023,13 +1024,13 @@ crates/
   rexomp-rex/             Rex port: CLI driver, `rex events` stream, View parser
   rexomp-git/             git port: porcelain v2, worktree, merge-base, fetch, ff
   rexomp-gh/              gh port: pr list/view (cached)
-  rexomp-agent/           agent adapters: `Agent` trait, kind resolver, role prompts; `omp` adapter (argv, model roles, launch package of embedded TS + md); `claude` adapter (argv, transcript reader, plugin package); `command` adapter (the `_proxy` argv, §14.6); no domain trait
+  rexomp-agent/           agent adapters: `Agent` trait, kind resolver, role prompts; `omp` adapter (argv, model roles, launch package of embedded TS + md); `claude` adapter (argv, transcript reader, plugin package); `codex` adapter (the `_codex` argv, transcript reader, §14.7); `command` adapter (the `_proxy` argv, §14.6); no domain trait
   rexomp-plugin/          `Plugin` trait, registry, catalog, manifest, external host (stdio JSON-RPC), built-ins (issues, personas, scripts, usage, zed)
   rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier; the CLI `Session` (project, config, ports, `Ctx`) shared by the binary and the trigger poller
   rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
   rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, onboarding, screensaver
 omp-extension/            rexomp.ts, lib.ts, commands/rx-*.md, skills/rx-*/SKILL.md, prompts/*.md (embedded)
-src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor
+src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor, the command proxy (`_proxy`, §14.6), the Codex runner and its hook (`_codex`, `_codex-hook`, §14.7)
 tests/                    dependency_rules.rs
 ```
 
@@ -1145,7 +1146,7 @@ name = "Jonas"                  # prompt {{user_name}}; default "the user"
 language = "English"
 
 [agent]
-# kind = "claude"               # omp | claude | command; default: the first of omp and claude installed, else omp
+# kind = "claude"               # omp | claude | codex | command; default: the first of omp and claude installed, else omp
 
 [models]                        # omp only; used only if the omp role exists
 master = "@rexomp"
@@ -1156,6 +1157,12 @@ trigger = "@rexomp-trigger"
 [agents.claude.models]          # Claude Code only, per role; unset = Claude Code's default
 # master = "opus"
 [agents.claude.effort]          # low | medium | high | xhigh | max, per role
+# master = "high"
+[agents.codex]
+# sandbox = "workspace-write"   # workspace-write | danger-full-access (§14.7)
+[agents.codex.models]           # Codex only, per role; unset = Codex's default
+# master = "gpt-5.5"
+[agents.codex.effort]           # none | minimal | low | medium | high | xhigh | max | ultra, per role
 # master = "high"
 [agents.command]                # any terminal agent, required when kind = "command"
 # argv = ["gemini"]
@@ -1268,7 +1275,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | File | Shape (abridged) | Normal writer | Readers |
 |---|---|---|---|
 | `project.json` | `{schema,seq,id,name,root,created_at,imported_from?}` | first launch | all |
-| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,session_file,agent?,started_at,last_active_at,dashboard_block?}]}` (`agent`: `omp` or `claude`, the agent the master was started with; absent = omp; a later register without it keeps it) | core (from intents by the launcher and the extension) | launcher, core, inbox |
+| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,session_file,agent?,started_at,last_active_at,dashboard_block?}]}` (`agent`: `omp`, `claude`, `codex` or `command`, the agent the master was started with; absent = omp; a later register without it keeps it) | core (from intents by the launcher and the extension) | launcher, core, inbox |
 | `rexomp-tabs.json` | `{schema,seq,rexomp_tabs:[{slug,type,title,branch,base,parent?,in_place?,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],session_file,agent?,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]},pr?:{number,url}}]}` (`parent`: the parent's slug, child tabs only, §7.7; `in_place`: true for a tab spawned with `spawn.worktree = false`, absent otherwise, §7.9; `agent`: the agent resolved at spawn, absent = omp, used by respawn and the transcript readers; `pr`: the tab's last PR seen by `_pr-refresh`, which `rexomp review` uses when gh fails) | core (from intents) | everyone, via the overlay |
 | `panes.json` | `{schema,seq,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,rows?,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` (`rows`: the content rows a band asks for) | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
 | `intents/<op-id>.json`, `intents/rejected/` | §12.5 | clients (append-only) | core (apply), every reader (overlay) |
@@ -1282,6 +1289,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |
 | `triggers/<id>.json` | `{schema, seen?: [≤500 event ids], last_run_ms?, last_error?, fired, fired_since, events: [≤3 {at_ms, title, target}]}` (§16.9) | core | core, `rexomp trigger list` |
 | `sync-main.json` | `{at,result,reason,old,new}` | sync-main | dashboard |
+| `codex-hooks/<session>/` | what `_codex-hook` keeps between two events of a Codex session (checkout baseline, last memory index, open subagent panes); removed after 30 days untouched (§14.7) | `_codex-hook` | `_codex-hook`, `_codex` |
 | `memory/…` | §6 | §6 | §6 |
 | `memory.json` | `{schema,seq,done:{<week>:{<slug>:line}}}`: commit point of every memory op; the markdown under `memory/` is written just before it | core | core, overlay |
 | `core.lock` (leader election only), `layout-<session>.lock` (advisory, effects only), `locks/pr-refresh.lock` (one `_pr-refresh` at a time), `core.spawn`, `core.sock`, `applied.idx`, `logs/` | — | — | — |
@@ -1548,6 +1556,59 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
   - **Status**: `agent.report{state: working|idle}` from the idle detector, fire and forget on its own core link.
 - **Not supported**: session resume, `/rx-*` slash commands (the agent reads the command files instead), the transcript, model, token, todo and screenshot readers, subagent and service panes, and write guards: the role prompts are the only protection, for every role.
 
+### 14.7 Codex adapter
+
+`agent.kind = "codex"` runs OpenAI's Codex CLI, 0.180.0 or later: `codex` on `PATH`, else the one bundled in the ChatGPT app (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`). It is never picked when `agent.kind` is unset. The kind is recorded like Claude's (§14.5).
+
+- **Launch**: every role runs `rexomp _codex --role <role> --prompt <file> --package <dir> [--model m] [--effort e] [--resume <uuid>] [--message <text>]`. `Codex::argv` only builds that line; the runner (`src/cli/codex/`) does the rest. The model and effort come from `agents.codex.models.<role>` (or `--model`) and `agents.codex.effort.<role>`; unset, no flag.
+- **Version**: read from the app-server's answer and compared on major.minor.patch, so the 0.180.0 pre-releases the ChatGPT app ships are accepted. An older one is refused with the version found.
+- **Package**: none of its own; it reuses Claude's package dir (§14.5) for the command files and skills.
+- **Session**: Codex has no flag to choose a session id, and an idle TUI writes no transcript, so the runner creates the session first. One short `codex app-server` call runs `hooks/list` (below), `thread/start` and `thread/name/set`: naming the thread is what writes its rollout (`<codex home>/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl`), without which `codex resume` finds nothing. With `--resume`, the same call runs `hooks/list` and reads the thread (`thread/read`) instead of creating one. A session with Codex's older history format still opens, with a warning that its model, tokens and todo cannot be shown. The rollout path is reported as `session_file` (`master.register`, or `agent.report {transcript}` for a rexompTab, with the CLI fallback of §14.3 when the core is down).
+- **Child**: `codex resume --no-daemon <flags> <uuid> [<message>]`, on the pane's own tty: no pty proxy, nothing typed. Its exit code is forwarded. Ctrl-C is left to it; a closed pane (SIGHUP, SIGTERM) is passed on, then Codex is killed if it has not left after 5 s. The runner's problems go to `logs/codex.log`, since Codex owns the screen.
+  - **`--no-daemon`**: plain `codex` shares one background server between terminals, and the commands of one tab then see the environment of another. `rexomp` calls would act as the wrong pane.
+  - **Flags**: `-c developer_instructions=…` (the role prompt), `-c hooks=…`, `-c tools.update_plan.enabled=true`, `-c tui.disable_paste_burst=true` (else Codex takes a dashboard button's text and its Enter for a paste, and sends nothing), `-c projects={"<cwd>"={trust_level="trusted"}}` (no trust dialog), `-m`, `-c model_reasoning_effort=…`, the sandbox flags below, `-a never`. Values are TOML with raw UTF-8, not JSON: Codex reads JSON's surrogate escapes and a raw DEL wrongly, without an error. The role prompt is visible in `ps`.
+  - Nothing is written in the user's Codex config. The app-server gets the `projects` flag too, since without it `thread/start` writes the trust into the user's `config.toml`. The rollouts and the queue Codex keeps in its home are its own.
+- **Hooks**: one command for every event, `'<bin>' _codex-hook`, with the event's JSON on stdin. Codex runs a hook only when its hash is trusted, and otherwise opens a review dialog: the runner reads the hashes with `hooks/list` and passes them back in `-c hooks=…`, so a change of hash format needs no change in rexomp. A launch where Codex does not list all eight hooks fails, rather than run without guards. The hook inherits the pane's `REXOMP_*` and `REX_BLOCK`.
+
+  | Event | Action |
+  |---|---|
+  | `SessionStart` | fires at the first turn, not when the TUI opens; a new session reads `source: "resume"` too. Adds the lines of the role prompt that changed since the session got it (Codex keeps a resumed session's first `developer_instructions`), the master's memory index or a rexompTab's respawn note to the context, and shows the master's notices |
+  | `UserPromptSubmit` | working; marks a delivered ping done; adds the body of `rx-<name>`, the held pings and a changed memory index (`additionalContextLimit = 0`, or Codex cuts them to a preview) |
+  | `PreToolUse` | write guards (§14.4); activity (a Bash call shows the start of its command) |
+  | `PostToolUse` | todo, from `update_plan`; `_pr-refresh` after `gh pr create` |
+  | `SubagentStart`, `SubagentStop` | subagent pane opened, then done |
+  | `Stop`, `Interrupt` | idle; diff warning on `Stop` |
+
+- **Guards**: the §14.4 rules on `apply_patch`, and the refusal of `rex split` on Bash. What other shell commands write is limited by the sandbox alone. A patch's targets are read from its `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines, and a patch with no readable target is refused. `PreToolUse` has `onFailure = "block"` and a 5 s timeout: a hook that crashes, times out or is missing blocks the call. Every other hook fails open.
+- **Pings** (§6.4, §7.7): a master delivers the masters' inbox, a rexompTab its own, woken by `inbox.available` and the 15 s sweep, which alone remains while the core is down.
+  1. The runner claims the ping and runs `codex queue --thread <uuid> --message <ping text>`. Codex starts a turn with it when idle, else after the running turn; it looks for queued messages every 10 s. A half-typed draft is kept.
+  2. The ping stays claimed, as queued: the exit of `codex queue` only says Codex stored it.
+  3. `UserPromptSubmit` carries the exact text; the hook then marks the ping done.
+  - A ping `codex queue` refuses goes back to `new/` for the next sweep, unless `thread/queue/list` shows it was queued anyway.
+  - Codex keeps its queue on disk. When a session opens again, and when Codex exits, the runner removes every rexomp message still queued on it, then recovers its claims as in §6.4 (found in the rollout: done; else back to `new/`). A ping is queued or waiting, never both.
+  - After the user interrupts a turn, Codex keeps its queue closed until the next turn ends: pings wait claimed until then, and nothing outside the TUI can open it.
+  - At open, `inbox.on_open = "hold"` starts no turn: the pings that were waiting are held, and the first turn's hook adds them to its context. The dashboard's `i` queues a short message that starts that turn.
+- **Commands**: typed as `rx-<name> <args>`, the first word of the message, plugin ones included. Codex refuses unknown slash commands, and `$` opens its skill list, where Enter without a match closes the list and it opens again: `$rx-<name>` is accepted but cannot be sent without arguments. The hook adds the command's body to the turn as context; the user sees only what was typed. A bare name must be a known command, in lower case, at the very start, and the rest must fit for the commands that take no free text (`rx-wrap`: a result; `rx-respawn`, `rx-reinit`: slugs of known tabs), so a sentence that starts with a command's name is not taken for it. A dashboard button that sends `/rx-<name>` types the bare form in a pane recorded with Codex, and the text as is in any other. A closing note of the role prompt says how `/rx-<name>` is typed here.
+- **Subagent panes**: `SubagentStart` gives the child's rollout in `transcript_path`, opened with `rexomp view` as for Claude (§14.5); `SubagentStop`, or Codex's exit, marks the pane done.
+- **Service panes**: Codex has no background flag to rewrite, so the prompt asks the agent to run servers through `rexomp term` (§15.3).
+- **Diff warning**: for the ask, trigger, setup and dashboard roles, from a baseline taken at the first turn; the same change is reported once. `Stop` answers `decision: "block"` with the warning, which continues the turn once; never when `stop_hook_active` is set, since Codex itself does not limit such a loop.
+- **Transcript**: model and tokens from the rollout's `token_usage_record` lines. The Work pane's screenshots are the image paths in the last reply that mentions some, as with Claude.
+- **Sandbox**: `agents.codex.sandbox`, default `workspace-write`. What the agent's commands may write then depends on the role; `/tmp`, `$TMPDIR`, the network and unix sockets (the core's, Rex's) are open to all.
+
+  | Role | Flags | Writable |
+  |---|---|---|
+  | rexompTab in a worktree | `-s workspace-write` | the worktree, the state dir, and its git data: the worktree's own git dir, and `objects`, `refs`, `logs`, `packed-refs` and `packed-refs.lock` of the main `.git` |
+  | in-place rexompTab (§7.9) | `-s workspace-write` | the checkout except its `.git`, and the state dir: it cannot commit |
+  | trigger with a PR worktree | `-s workspace-write` | as a rexompTab in a worktree, plus rexomp's config dir |
+  | master, ask, setup, dashboard, trigger without a worktree | a permission profile, `-c permissions={rexomp=…}` and `-c default_permissions="rexomp"` | the state dir and rexomp's config dir; the main checkout is read-only |
+
+  - **Git**: Codex adds a read-only rule for the worktree's own git dir unless that exact path is listed, so listing the main `.git` alone would not allow a commit. Its `hooks` and `config` stay read-only: git runs the programs they name, later and outside the sandbox. `git push -u` therefore cannot save the upstream, and the prompt asks for `git push origin HEAD`. With `wrap.delivery = "trunk"` the main checkout is read-only, so the prompt asks for a rebase and `git push origin HEAD:main` instead of a merge there.
+  - **Relay**: `spawn`, `wrap`, `respawn`, `reinit` and `sync-main` write what the sandbox refuses. Run by the agent, they go to the runner through a private socket (`relay/<pid>` in a `0700` folder beside the core's socket, `REXOMP_RELAY`), and the runner runs its own binary with these arguments, outside the sandbox and without a shell. Every other command runs in place, in the sandbox, and the runner refuses it if asked.
+  - **Core**: a core started by a sandboxed command would be sandboxed too, so such a command never starts it; the runner checks every 15 s and does.
+  - **`danger-full-access`**: `-s danger-full-access` for every role, no relay.
+  - It prevents accidents and is not a security boundary: `rexomp term` and `rex` start commands outside it.
+- **Limits**: `/rx-*` slash commands under that name, automatic service panes and cost in dollars are not supported. In the default sandbox, `rexomp config set` from a rexompTab, `rexomp project script test init` from the setup agent, and tools that write caches outside the writable paths are refused.
+
 ---
 
 ## 15. Pane host and pty runner
@@ -1607,7 +1668,7 @@ After the child exits, the service pane shows `── exited (N) ──` and clo
 ### 15.4 `rexomp view`
 
 - A plain streaming renderer, not ratatui, so scrollback works.
-- Reads omp and Claude Code transcripts, telling the format from each line: `type: "message"` is omp's, `type: "user"` or `"assistant"` is Claude's.
+- Reads omp, Claude Code and Codex transcripts, telling the format from each line: `type: "message"` is omp's, `type: "user"` or `"assistant"` is Claude's, `type: "response_item"` (tool calls) and `"event_msg"` (messages and finished items) are Codex's. A Codex subagent's transcript starts with a copy of its parent's history, which is skipped.
 - Follows the transcript (waiting for it to exist; a 500 ms poll) and prints:
   - user messages: `▶ user` in blue plus the first 12 lines;
   - assistant text;
@@ -2045,7 +2106,7 @@ Kept from rexomp (Study §5). It is the `views.rexomp_tab` part of the same defi
 - It reproduces rexomp 0.x's Work pane:
   - header `<branch> → <upstream> ↑a ↓b · ↓<behind base> · <PR summary with CI checks>`;
   - buttons `Open in <Editor>` (from `editor.command`), Open ticket (when spawned with `--issue`), Create PR (no PR yet; the PR section opens an existing one), Address review (unresolved review threads), Rebase (when the base moved on), Reinit (`rexomp reinit`, when the worktree's init failed), Wrap, Delete, then the pinned tasks 1–9;
-  - one `Work` panel of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's last report with omp, from its last reply naming images with Claude Code), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
+  - one `Work` panel of sections: Task, Progress (agent todo, tokens and cost from the transcripts), Screenshots (from the agent's last report with omp, from its last reply naming images with Claude Code and Codex), Done (commits and diffstat since the fork), In progress (staged, not staged, untracked), Tasks (Zed's file and `[worktree.tasks]`, `/` filter);
   - a parent also gets a `children` panel after the buttons (title, branch, PR number and state, status, last report; `c1`–`c9` jump to the child's tab) (§7.7);
   - a `PR` section (panel `pr_feedbacks`) appears after the children (one row per review thread and per changes-requested review body). Header: `PR #<number> · <state> · checks <checks> · <total> feedback(s), <open> open` (singular when total is 1: `1 feedback`); checks is `⏳ <passed>/<total>` while checks run, `✅` when all passed, `❌` when at least one failed (a failure wins over running ones), and the part is hidden when the PR has no checks (meta `checks_title`); only the state colored (open green, merged magenta, closed red); `PR #<number>` is underlined and a click on it opens the PR, as does `p`; open counts rows with tone open or blocking, total all rows. The section shows whenever the worktree has a PR, with only its header when there is no feedback, and is hidden when there is no PR. When the PR is merged, its button bar repeats the `w` Wrap button. Each row shows: icon (● open, ↩ answered, ✓ resolved, ◌ outdated, ✖ blocking) and status styled by tone (open yellow, answered blue, resolved green, outdated dark-gray, blocking red; a blocking thread whose last comment is by the viewer shows answered ↩ in red), author (`@login` of the thread's first comment or the review author), place (`path:line`, or `path` alone, empty for a review row, droppable), text (last comment body, whitespace collapsed, pullpo badge replaced by `[label]`), and age. Row action (Enter/`g`): open the thread or review in the browser. `f` Fix: sends the thread to the rexompTab's agent pane, with a message to prepare the fix as uncommitted local changes in the worktree, or reply on GitHub if the comment does not apply. No Resolve or Reply action, no row number keys. Data from the existing `rexomp_tab.pr` refresh (every 60 s, one `gh api graphql` query extended with no extra call: viewer login, reviewThreads(first: 100) with isResolved, isOutdated, path, line, comments(first: 100) with author login, body, createdAt, url, pullRequestReview.state; reviews(first: 100) with author login, body, state, createdAt, url).
   - the rexompTab's Rex tab name carries its PR state emoji: `🔀` merged, `⏳` checks running, `✅` open, not draft, approved (or no review required) and checks passed; `ui.tab_pr_emoji = false` keeps plain names and removes an emoji already shown;
@@ -2702,6 +2763,7 @@ The core loop (memory, spawn, wrap) comes first, as Jonas asked. Because writes 
 |---|---|---|
 | Rex preview API churn (`REX_SESSION` removal precedent) | layout, events | All Rex access in `rexomp-rex` with JSON fixtures; schema-tolerant parsing (`#[serde(default)]`); integration suite run on each Rex update |
 | omp extension API churn | pings, panes, status | One extension file, version-pinned launch packages, `bun build` in CI against the installed omp types; Rex `program_status` fallback |
+| Codex's app-server, hook, `-c` and rollout formats are not promised stable | Codex sessions, pings, guards, panes | Minimum version 0.180.0 with a clear error when a call fails; hook hashes asked from Codex, not computed; a guard hook that fails blocks the call |
 | pty edge cases (job control, full-screen apps, raw mode left on after a crash) | service UX | termios restore guards plus the `rexomp doctor --reset-tty` hint; real-pty tests |
 | Scope: 9 phases, rewrite of both tools | delay | Core loop first (phases 1–3 need only the minimal core, which clients never wait on); `rexomp` lets Jonas dog-food from phase 2 |
 | 0.x users lose Notion features at cutover | regression for Notion users | Keep 0.x installable; ship the Notion plugin before or with the cutover if the colleague needs it (the colleague decides) |

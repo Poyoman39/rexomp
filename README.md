@@ -61,7 +61,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **Optional onboarding.** The first launch runs on defaults and offers `rexomp onboard`, which walks you through settings, dashboard templates and theme; a what's new panel shows what a new version added.
 
-- **omp, Claude Code, or your own agent.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, or `"command"` to run any other terminal agent (Gemini CLI, …), with a few features missing. → [Agents](docs/configuration.md#agents)
+- **omp, Claude Code, Codex, or your own agent.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, `"codex"` to run OpenAI's Codex CLI, or `"command"` to run any other terminal agent (Gemini CLI, …), with a few features missing. → [Agents](docs/configuration.md#agents)
 
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
 
