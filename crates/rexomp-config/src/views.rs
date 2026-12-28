@@ -119,12 +119,19 @@ impl Config {
         self.optional_string(&["agent", "kind"])
     }
 
-    pub fn claude_model(&self, role: &str) -> Option<String> {
-        self.optional_string(&["agents", "claude", "models", role])
+    /// `agents.<agent>.models.<role>`; none for an agent without such keys.
+    pub fn agent_model(&self, agent: &str, role: &str) -> Option<String> {
+        self.optional_string(&["agents", agent, "models", role])
     }
 
-    pub fn claude_effort(&self, role: &str) -> Option<String> {
-        self.optional_string(&["agents", "claude", "effort", role])
+    /// `agents.<agent>.effort.<role>`; none for an agent without such keys.
+    pub fn agent_effort(&self, agent: &str, role: &str) -> Option<String> {
+        self.optional_string(&["agents", agent, "effort", role])
+    }
+
+    /// `agents.codex.sandbox`: `workspace-write` or `danger-full-access`.
+    pub fn codex_sandbox(&self) -> String {
+        self.string(&["agents", "codex", "sandbox"])
     }
 
     pub fn command_argv(&self) -> Vec<String> {

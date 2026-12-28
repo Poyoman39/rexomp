@@ -233,6 +233,27 @@ fn claude_s_screenshots_are_the_images_of_its_last_reply_naming_some() {
 }
 
 #[test]
+fn codex_s_screenshots_are_the_images_of_its_last_reply_naming_some() {
+    let item = |kind: &str, text: &str| {
+        json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {
+            "type": kind, "content": [{"type": "Text", "text": text}]
+        }}})
+    };
+    assert_eq!(
+        images(
+            AgentKind::Codex,
+            &[
+                item("AgentMessage", "First: /tmp/old.png"),
+                item("AgentMessage", "After: ![the page](./shots/b.PNG)"),
+                item("AgentMessage", "All done."),
+                item("UserMessage", "see /tmp/mine.png"),
+            ]
+        ),
+        [json!({"path": "./shots/b.PNG", "name": "b.PNG"})]
+    );
+}
+
+#[test]
 fn omp_s_screenshots_are_the_images_of_its_last_report_not_of_its_replies() {
     let message = |content: serde_json::Value| json!({"type": "message", "message": {"role": "assistant", "content": [content]}});
     assert_eq!(

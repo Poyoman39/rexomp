@@ -272,10 +272,45 @@ fn claude_models_and_effort_are_read_by_role_and_an_unknown_effort_is_refused() 
     );
     let config = &loaded.config;
     assert_eq!(config.agent().as_deref(), Some("claude"));
-    assert_eq!(config.claude_model("master").as_deref(), Some("opus"));
-    assert_eq!(config.claude_effort("master").as_deref(), Some("xhigh"));
-    assert_eq!(config.claude_model("ask"), None);
-    assert_eq!(config.claude_effort("ask"), None);
+    assert_eq!(
+        config.agent_model("claude", "master").as_deref(),
+        Some("opus")
+    );
+    assert_eq!(
+        config.agent_effort("claude", "master").as_deref(),
+        Some("xhigh")
+    );
+    assert_eq!(config.agent_model("claude", "ask"), None);
+    assert_eq!(config.agent_effort("claude", "ask"), None);
+}
+
+#[test]
+fn codex_settings_are_read_by_role_and_its_sandbox_defaults_to_the_worktree() {
+    let loaded = load(&MemFiles::default(), &[]);
+    assert_eq!(loaded.config.codex_sandbox(), "workspace-write");
+    let files = MemFiles::default().with(
+        GLOBAL,
+        "agent.kind = \"codex\"\n[agents.codex]\nsandbox = \"danger-full-access\"\n[agents.codex.models]\nmaster = \"gpt-5.5\"\n[agents.codex.effort]\nrexomp_tab = \"minimal\"\n",
+    );
+    let loaded = load(&files, &[]);
+    assert!(messages(&loaded, Severity::Error).is_empty());
+    let config = &loaded.config;
+    assert_eq!(config.agent().as_deref(), Some("codex"));
+    assert_eq!(config.codex_sandbox(), "danger-full-access");
+    assert_eq!(
+        config.agent_model("codex", "master").as_deref(),
+        Some("gpt-5.5")
+    );
+    assert_eq!(
+        config.agent_effort("codex", "rexomp_tab").as_deref(),
+        Some("minimal")
+    );
+    assert_eq!(config.agent_model("claude", "master"), None);
+    assert_eq!(config.agent_model("omp", "master"), None);
+    let files = MemFiles::default().with(GLOBAL, "agents.codex.sandbox = \"read-only\"\n");
+    let loaded = load(&files, &[]);
+    assert_eq!(messages(&loaded, Severity::Error).len(), 1);
+    assert_eq!(loaded.config.codex_sandbox(), "workspace-write");
 }
 
 #[test]

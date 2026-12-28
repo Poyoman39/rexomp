@@ -62,7 +62,10 @@ impl Agent for Command {
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
             models_help: " The agent command rexomp runs, model flags included, is `agents.command.argv` in rexomp's config (an array of strings, for example `[\"gemini\", \"--model\", \"<model>\"]`); rexomp sets no model of its own for it. Ask before touching anything outside rexomp's config dir.",
-            commands: Cow::Owned(package.join("rx-commands").display().to_string()),
+            notes: Cow::Owned(format!(
+                "This agent has no slash commands. Wherever these instructions or {{{{user_name}}}} name `/rx-<name> [arguments]`, read `{}/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.",
+                package.join("rx-commands").display()
+            )),
         }
     }
 

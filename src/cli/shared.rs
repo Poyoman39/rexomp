@@ -2,6 +2,7 @@ use std::fmt::Display;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+use rexomp_agent::AgentKind;
 use rexomp_client::core::{CoreProcess, Started};
 use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::{Ctx, Failure};
@@ -11,11 +12,15 @@ use rexomp_domain::inbox::MessageKind;
 use rexomp_domain::ops::{ClientInfo, ClientKind};
 use rexomp_domain::ports::Rex;
 use rexomp_exec::{Cmd, Runner, System};
+use rexomp_memory::Kit;
 use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::inbox::InboxTarget;
+use rexomp_store::overlay::Overlay;
 use rexomp_store::paths::StateDir;
 use rexomp_tui::button::Look;
 use rexomp_tui::theme::Theme;
+
+use super::codex_hook::command::RxCommand;
 
 pub const REX_AUTOBALANCE_WARNING: &str =
     "Rex autobalance is on: turn off \"Autobalance splits\" in Rex Settings > Splits & Focus";
@@ -143,6 +148,24 @@ impl Shared {
             .map_err(|e| e.to_string())
     }
 
+    fn runs_codex(dir: &StateDir, block: &str) -> bool {
+        Overlay::read_state(dir, &Kit).is_ok_and(|read| {
+            let state = read.state;
+            let tabs = state
+                .rexomp_tabs
+                .iter()
+                .filter(|tab| tab.block.as_deref() == Some(block))
+                .map(|tab| &tab.agent);
+            let masters = state
+                .masters
+                .iter()
+                .filter(|master| master.block == block)
+                .map(|master| &master.agent);
+            tabs.chain(masters)
+                .any(|agent| AgentKind::recorded(agent.as_deref()) == AgentKind::Codex)
+        })
+    }
+
     pub fn send_to_agent(
         rex: &dyn Rex,
         dir: &StateDir,
@@ -152,7 +175,10 @@ impl Shared {
         text: &str,
     ) -> Result<Option<String>, String> {
         if !block.is_empty() {
-            match rex.block_send(block, text, Some("Enter")) {
+            let typed = RxCommand::typed(text)
+                .filter(|_| Self::runs_codex(dir, block))
+                .unwrap_or(text);
+            match rex.block_send(block, typed, Some("Enter")) {
                 Ok(()) => return Ok(None),
                 Err(error) if rex.block_inspect(block).is_ok() => return Err(error.to_string()),
                 Err(_) => {}
@@ -190,7 +216,44 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn only_a_pane_recorded_with_codex_gets_its_commands_without_a_slash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path());
+        let tab = |slug: &str, block: &str, agent: &str| {
+            json!({
+                "slug": slug, "type": "Fix", "title": "x", "branch": slug, "base": "main",
+                "worktree": "/w", "links": [], "created_at": 1, "location_policy": "auto",
+                "prepared": false, "spawned_by": "01MAYTFX6YAASK48KPPXY9F4TP", "status": "active",
+                "tab": "open", "block": block, "agent": agent,
+            })
+        };
+        let master = json!({
+            "id": "bm", "block": "bm", "rex_session": "s", "window": "w", "agent": "codex",
+            "started_at": 1, "last_active_at": 1,
+        });
+        let write = |name: &str, doc: serde_json::Value| {
+            std::fs::write(tmp.path().join(name), doc.to_string()).unwrap();
+        };
+        write(
+            "rexomp-tabs.json",
+            json!({"schema": 2, "seq": 1, "rexomp_tabs": [tab("a", "b1", "codex"), tab("b", "b2", "claude")]}),
+        );
+        write(
+            "masters.json",
+            json!({"schema": 2, "seq": 1, "masters": [master]}),
+        );
+        Overlay::read_state(&dir, &Kit).unwrap();
+        let codex: Vec<&str> = ["b1", "b2", "bm", "none"]
+            .into_iter()
+            .filter(|block| Shared::runs_codex(&dir, block))
+            .collect();
+        assert_eq!(codex, ["b1", "bm"]);
+    }
 
     #[test]
     fn quote_line_keeps_a_shell_c_script_one_word() {

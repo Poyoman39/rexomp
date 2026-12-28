@@ -1,4 +1,4 @@
-mod guard;
+pub(super) mod guard;
 
 use std::io::{self, Write};
 use std::net::Shutdown;

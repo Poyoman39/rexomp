@@ -10,11 +10,18 @@ use super::cache::Tails;
 use super::host::DashHost;
 
 impl DashHost {
+    /// Codex names its model and counts its tokens on this line type only; the other lines that
+    /// speak of them are many, and long.
+    const CODEX_USAGE: &str = r#""token_usage_record""#;
+
     /// The model of the last assistant message (else the last `model_change`) in the tail of the
     /// agent's transcript.
     pub(super) fn transcript_model(&self, agent: AgentKind, path: &str) -> Option<String> {
         let (assistant, change) = self.models.scan(Path::new(path), |seen, line| {
-            if !line.contains("model") {
+            if !line.contains(match agent {
+                AgentKind::Codex => Self::CODEX_USAGE,
+                _ => "model",
+            }) {
                 return;
             }
             Self::transcript_entries(agent, line)
@@ -100,7 +107,10 @@ impl DashHost {
             .chain(subagents)
             .filter_map(|path| {
                 self.usage.scan(&path, |seen, line| {
-                    if !line.contains("usage") {
+                    if !line.contains(match agent {
+                        AgentKind::Codex => Self::CODEX_USAGE,
+                        _ => "usage",
+                    }) {
                         return;
                     }
                     Self::transcript_entries(agent, line)
@@ -170,8 +180,8 @@ impl DashHost {
         }
     }
 
-    /// Image paths in the agent's last report: omp's `write agent://…`, Claude Code's last reply
-    /// naming an image.
+    /// Image paths in the agent's last report: omp's `write agent://…`, Claude Code's or Codex's
+    /// last reply naming an image.
     pub(super) fn screenshots(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let agent = AgentKind::recorded(rexomp_tab.agent.as_deref());
@@ -207,7 +217,7 @@ impl DashHost {
             .flatten()
             .unwrap_or_default();
         let paths: Vec<&str> = match agent {
-            AgentKind::Claude => Claude::image_paths(&report).collect(),
+            AgentKind::Claude | AgentKind::Codex => Claude::image_paths(&report).collect(),
             _ => report
                 .split_whitespace()
                 .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/'))
@@ -231,17 +241,17 @@ impl DashHost {
 
     /// Whether a line is worth parsing for a report.
     fn may_report(agent: AgentKind, line: &str) -> bool {
-        match agent {
-            AgentKind::Claude => {
-                line.contains(r#""assistant""#)
-                    && line.match_indices('.').any(|(at, _)| {
-                        IMAGE_EXTENSIONS.iter().any(|e| {
-                            line.get(at..at + e.len())
-                                .is_some_and(|found| found.eq_ignore_ascii_case(e))
-                        })
-                    })
-            }
-            _ => line.contains("agent://"),
-        }
+        let reply = match agent {
+            AgentKind::Claude => r#""assistant""#,
+            AgentKind::Codex => r#""AgentMessage""#,
+            _ => return line.contains("agent://"),
+        };
+        line.contains(reply)
+            && line.match_indices('.').any(|(at, _)| {
+                IMAGE_EXTENSIONS.iter().any(|e| {
+                    line.get(at..at + e.len())
+                        .is_some_and(|found| found.eq_ignore_ascii_case(e))
+                })
+            })
     }
 }

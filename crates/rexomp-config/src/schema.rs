@@ -42,6 +42,7 @@ const V1_48_0: &str = "1.48.0";
 const V1_53_0: &str = "1.53.0";
 const V1_54_0: &str = "1.54.0";
 const V1_56_0: &str = "1.56.0";
+const V1_58_0: &str = "1.58.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -59,6 +60,33 @@ pub const COLOR_THEMES: [&str; 10] = [
 pub const PANEL_COLORS: [&str; 2] = ["single", "rainbow"];
 
 const EFFORT: Kind = Kind::Enum(&["low", "medium", "high", "xhigh", "max"]);
+
+const CODEX_EFFORT: Kind = Kind::Enum(&[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+]);
+
+/// One setting per agent role; `$note` completes the master's description.
+macro_rules! roles {
+    ($kind:expr, $since:expr, $simple:expr, $what:literal, $note:literal, $default:literal) => {
+        roles!(@table $kind, $since, $simple, $what, $default,
+            "master" => "the master agent" $note,
+            "rexomp_tab" => "the rexompTabs" "",
+            "ask" => "the ask agents" "",
+            "setup" => "the setup agent" "",
+            "dashboard" => "the dashboard agent" "",
+            "trigger" => "the trigger agents" "")
+    };
+    (@table $kind:expr, $since:expr, $simple:expr, $what:literal, $default:literal,
+        $($role:literal => $who:literal $note:literal),+) => {
+        Kind::Table(&[$((
+            $role,
+            $kind,
+            $since,
+            $simple,
+            concat!($what, " of ", $who, $note, "; defaults to ", $default, "."),
+        )),+])
+    };
+}
 
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
@@ -92,10 +120,10 @@ pub(crate) const ROOT: Fields = &[
         "agent",
         Kind::Table(&[(
             "kind",
-            Kind::Enum(&["omp", "claude", "command"]),
+            Kind::Enum(&["omp", "claude", "codex", "command"]),
             V1_48_0,
             true,
-            "The coding agent rexomp runs (command: agents.command.argv); defaults to the first of omp and claude installed, else omp.",
+            "The coding agent rexomp runs (command: agents.command.argv); defaults to the first of omp and claude installed, else omp; codex is never picked by default.",
         )]),
         V1_48_0,
         false,
@@ -109,100 +137,28 @@ pub(crate) const ROOT: Fields = &[
                 Kind::Table(&[
                     (
                         "models",
-                        Kind::Table(&[
-                            (
-                                "master",
-                                Kind::Str,
-                                V1_48_0,
-                                false,
-                                "Claude Code model of the master agent (alias or id); defaults to Claude Code's.",
-                            ),
-                            (
-                                "rexomp_tab",
-                                Kind::Str,
-                                V1_48_0,
-                                false,
-                                "Claude Code model of the rexompTabs; defaults to Claude Code's.",
-                            ),
-                            (
-                                "ask",
-                                Kind::Str,
-                                V1_48_0,
-                                false,
-                                "Claude Code model of the ask agents; defaults to Claude Code's.",
-                            ),
-                            (
-                                "setup",
-                                Kind::Str,
-                                V1_48_0,
-                                false,
-                                "Claude Code model of the setup agent; defaults to Claude Code's.",
-                            ),
-                            (
-                                "dashboard",
-                                Kind::Str,
-                                V1_48_0,
-                                false,
-                                "Claude Code model of the dashboard agent; defaults to Claude Code's.",
-                            ),
-                            (
-                                "trigger",
-                                Kind::Str,
-                                V1_48_0,
-                                false,
-                                "Claude Code model of the trigger agents; defaults to Claude Code's.",
-                            ),
-                        ]),
+                        roles!(
+                            Kind::Str,
+                            V1_48_0,
+                            false,
+                            "Claude Code model",
+                            " (alias or id)",
+                            "Claude Code's"
+                        ),
                         V1_48_0,
                         false,
                         "Claude Code models rexomp uses, by role.",
                     ),
                     (
                         "effort",
-                        Kind::Table(&[
-                            (
-                                "master",
-                                EFFORT,
-                                V1_48_0,
-                                true,
-                                "Claude Code effort of the master agent; defaults to Claude Code's.",
-                            ),
-                            (
-                                "rexomp_tab",
-                                EFFORT,
-                                V1_48_0,
-                                true,
-                                "Claude Code effort of the rexompTabs; defaults to Claude Code's.",
-                            ),
-                            (
-                                "ask",
-                                EFFORT,
-                                V1_48_0,
-                                true,
-                                "Claude Code effort of the ask agents; defaults to Claude Code's.",
-                            ),
-                            (
-                                "setup",
-                                EFFORT,
-                                V1_48_0,
-                                true,
-                                "Claude Code effort of the setup agent; defaults to Claude Code's.",
-                            ),
-                            (
-                                "dashboard",
-                                EFFORT,
-                                V1_48_0,
-                                true,
-                                "Claude Code effort of the dashboard agent; defaults to Claude Code's.",
-                            ),
-                            (
-                                "trigger",
-                                EFFORT,
-                                V1_48_0,
-                                true,
-                                "Claude Code effort of the trigger agents; defaults to Claude Code's.",
-                            ),
-                        ]),
+                        roles!(
+                            EFFORT,
+                            V1_48_0,
+                            true,
+                            "Claude Code effort",
+                            "",
+                            "Claude Code's"
+                        ),
                         V1_48_0,
                         false,
                         "Claude Code effort levels rexomp uses, by role.",
@@ -211,6 +167,42 @@ pub(crate) const ROOT: Fields = &[
                 V1_48_0,
                 false,
                 "Claude Code, when agent.kind is claude.",
+            ),
+            (
+                "codex",
+                Kind::Table(&[
+                    (
+                        "models",
+                        roles!(Kind::Str, V1_58_0, false, "Codex model", "", "Codex's"),
+                        V1_58_0,
+                        false,
+                        "Codex models rexomp uses, by role.",
+                    ),
+                    (
+                        "effort",
+                        roles!(
+                            CODEX_EFFORT,
+                            V1_58_0,
+                            true,
+                            "Codex reasoning effort",
+                            "",
+                            "Codex's"
+                        ),
+                        V1_58_0,
+                        false,
+                        "Codex reasoning efforts rexomp uses, by role.",
+                    ),
+                    (
+                        "sandbox",
+                        Kind::Enum(&["workspace-write", "danger-full-access"]),
+                        V1_58_0,
+                        true,
+                        "What the commands Codex runs may write: workspace-write (rexomp's state, plus a rexompTab's worktree and its git data, or rexomp's config for the other roles, which only read the checkout) or danger-full-access (everything); defaults to workspace-write.",
+                    ),
+                ]),
+                V1_58_0,
+                false,
+                "Codex, when agent.kind is codex.",
             ),
             (
                 "command",

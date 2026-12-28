@@ -1,21 +1,16 @@
 mod terminal;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use rexomp_client::rpc::CoreLink;
-use rexomp_proto::rpc::{AgentReport, ClientHello, Subscribe, method, notification, topic};
 use rexomp_pty::{Activity, Pty, Spec};
-use rexomp_store::inbox::{Inbox, InboxTarget};
-use rexomp_store::paths::StateDir;
 
 use self::terminal::{Idle, Screen, typed};
+use super::mailbox::{Mailbox, Pane};
 use super::shared::Shared;
-
-const SWEEP: Duration = Duration::from_secs(15);
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -30,40 +25,6 @@ pub struct Args {
 enum Event {
     Activity(Activity),
     Wake,
-}
-
-struct Mailbox {
-    dir: StateDir,
-    target: InboxTarget,
-    block: String,
-    memory: PathBuf,
-}
-
-impl Mailbox {
-    fn claim(&self) -> Option<(String, String)> {
-        let tab = matches!(self.target, InboxTarget::Tab(_));
-        Inbox::pending_in(&self.dir, &self.target)
-            .ok()?
-            .into_iter()
-            .find_map(
-                |id| match Inbox::claim_in(&self.dir, &self.target, &self.block, &id) {
-                    Ok(Some(message)) => Some((message.ping_text(&self.memory, tab), id)),
-                    Ok(None) => None,
-                    Err(_) => {
-                        let _ = Inbox::release_in(&self.dir, &self.target, &self.block, &id);
-                        None
-                    }
-                },
-            )
-    }
-
-    fn finish(&self, id: &str, typed: bool) {
-        let _ = if typed {
-            Inbox::done_in(&self.dir, &self.target, &self.block, id)
-        } else {
-            Inbox::release_in(&self.dir, &self.target, &self.block, id)
-        };
-    }
 }
 
 struct Driver {
@@ -128,7 +89,11 @@ impl Driver {
         };
         let typed = self.type_text(&text);
         if let Some(mailbox) = &self.mailbox {
-            mailbox.finish(&id, typed);
+            if typed {
+                mailbox.done(&id);
+            } else {
+                mailbox.release(&id);
+            }
         }
         typed
     }
@@ -153,59 +118,17 @@ pub fn run(args: Args) -> ExitCode {
         Ok(cwd) => cwd,
         Err(error) => return Shared::fail(format!("current dir: {error}")),
     };
-    let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
-    let dir = Shared::state_dir().ok();
-    let block = var("REX_BLOCK");
-    let slug = var("REXOMP_SLUG");
-    let target = match (args.role.as_str(), &slug) {
-        ("master", _) => Some(InboxTarget::Masters),
-        ("rexomp_tab", Some(slug)) => Some(InboxTarget::Tab(slug.clone())),
-        _ => None,
-    };
+    let pane = Pane::from_env(&args.role);
     let (events, received) = mpsc::channel();
     let (inject, typing) = mpsc::channel();
     let (activity, observed) = mpsc::channel();
     forward(observed, events.clone());
-    let link = dir.clone().zip(block.clone());
-    let hello = |block: &str| ClientHello {
-        kind: "ext".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        pid: std::process::id(),
-        role: Some(args.role.clone()),
-        block: Some(block.to_owned()),
-    };
-    let reports = link.as_ref().map(|(dir, block)| {
-        reporter(
-            dir.clone(),
-            hello(block),
-            AgentReport {
-                block: block.clone(),
-                role: Some(args.role.clone()),
-                slug: slug.clone(),
-                ..AgentReport::default()
-            },
-        )
-    });
-    let mailbox = link.zip(target).map(|((dir, block), target)| {
-        listen(
-            dir.clone(),
-            hello(&block),
-            Subscribe {
-                topics: vec![topic::INBOX.to_owned()],
-                master: matches!(target, InboxTarget::Masters).then(|| block.clone()),
-                tab: match &target {
-                    InboxTarget::Tab(slug) => Some(slug.clone()),
-                    InboxTarget::Masters => None,
-                },
-            },
-            events.clone(),
-        );
-        Mailbox {
-            memory: dir.memory(),
-            dir,
-            target,
-            block,
-        }
+    let reports = pane.as_ref().map(Pane::reporter);
+    let mailbox = pane.and_then(|pane| {
+        let mailbox = pane.mailbox()?;
+        let events = events.clone();
+        mailbox.listen(pane.hello(), move || events.send(Event::Wake).is_ok());
+        Some(mailbox)
     });
     drop(events);
     let driver = Driver {
@@ -242,62 +165,4 @@ fn forward(observed: Receiver<Activity>, events: Sender<Event>) {
             .try_for_each(|activity| events.send(Event::Activity(activity)))
             .ok();
     });
-}
-
-fn reporter(dir: StateDir, hello: ClientHello, base: AgentReport) -> Sender<&'static str> {
-    let (report, reports) = mpsc::channel::<&'static str>();
-    thread::spawn(move || {
-        reports.iter().fold(None, |link: Option<CoreLink>, state| {
-            let params = AgentReport {
-                state: Some(state.to_owned()),
-                ..base.clone()
-            };
-            link.or_else(|| CoreLink::connect(&dir, hello.clone()))
-                .and_then(|mut link| link.notify(method::AGENT_REPORT, params).then_some(link))
-        });
-    });
-    report
-}
-
-fn listen(dir: StateDir, hello: ClientHello, subscribe: Subscribe, events: Sender<Event>) {
-    thread::spawn(move || {
-        loop {
-            let link = CoreLink::connect(&dir, hello.clone()).and_then(|mut link| {
-                link.call::<serde_json::Value>(method::SUBSCRIBE, &subscribe)
-                    .map(|_| link)
-            });
-            match link {
-                Some(link) => {
-                    if !wait_for_pings(link, subscribe.tab.as_deref(), &events) {
-                        return;
-                    }
-                }
-                None => thread::sleep(SWEEP),
-            }
-            if events.send(Event::Wake).is_err() {
-                return;
-            }
-        }
-    });
-}
-
-fn wait_for_pings(mut link: CoreLink, tab: Option<&str>, events: &Sender<Event>) -> bool {
-    loop {
-        let wake = match link.next(SWEEP) {
-            Ok(Some(message)) => {
-                message.method.as_deref() == Some(notification::INBOX_AVAILABLE)
-                    && message
-                        .params
-                        .as_ref()
-                        .and_then(|params| params.get("tab"))
-                        .and_then(serde_json::Value::as_str)
-                        == tab
-            }
-            Ok(None) => true,
-            Err(_) => return true,
-        };
-        if wake && events.send(Event::Wake).is_err() {
-            return false;
-        }
-    }
 }

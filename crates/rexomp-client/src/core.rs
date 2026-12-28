@@ -39,6 +39,10 @@ pub enum Stopped {
     StillRunning(u32),
 }
 
+/// Set for the commands of a sandboxed Codex: the socket of the runner that works for them outside
+/// the sandbox and keeps the core up.
+pub const RELAY_ENV: &str = "REXOMP_RELAY";
+
 pub struct CoreProcess;
 
 impl CoreProcess {
@@ -54,6 +58,9 @@ impl CoreProcess {
     pub fn autostart(dir: &StateDir, exe: &Path, clock: &dyn Clock) -> Result<Started, CoreError> {
         if let Some(pid) = Self::running(dir) {
             return Ok(Started::AlreadyRunning(pid));
+        }
+        if std::env::var_os(RELAY_ENV).is_some() {
+            return Ok(Started::Throttled);
         }
         let now = clock.millis();
         let previous = SpawnStamp::read(dir);

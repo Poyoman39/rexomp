@@ -118,7 +118,8 @@ pub struct AgentWords {
     pub wrap_doc: Cow<'static, str>,
     pub peer_messaging: &'static str,
     pub models_help: &'static str,
-    pub commands: Cow<'static, str>,
+    /// Closes the prompt, before the user's appended file; empty for none.
+    pub notes: Cow<'static, str>,
 }
 
 pub struct Prompt;
@@ -136,11 +137,9 @@ impl Prompt {
         let base = fs::read_to_string(dir.join(format!("{}.md", role.name())))
             .unwrap_or_else(|_| template.to_owned());
         let mut text = Self::fill(&base, vars, words);
-        if !words.commands.is_empty() {
-            text.push_str(&format!(
-                "\n\nThis agent has no slash commands. Wherever these instructions or {} name `/rx-<name> [arguments]`, read `{}/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.",
-                vars.user_name, words.commands
-            ));
+        if !words.notes.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(&Self::fill(&words.notes, vars, words));
         }
         if let Ok(extra) = fs::read_to_string(dir.join(format!("{}.append.md", role.name()))) {
             text.push('\n');
@@ -214,6 +213,7 @@ mod tests {
     use super::{Prompt, PromptVars, Role};
     use crate::Agent;
     use crate::claude::Claude;
+    use crate::codex::Codex;
     use crate::command::Command;
     use crate::omp::Omp;
 
@@ -464,7 +464,7 @@ mod tests {
             let text = Prompt::render(role, Command.prompt(role), &VARS, &words, tmp.path());
             assert!(!text.contains("{{"), "{role:?}");
             assert!(
-                text.contains("name `/rx-<name> [arguments]`, read `/pkg/rx-commands/rx-<name>.md` and follow it"),
+                text.ends_with("\n\nThis agent has no slash commands. Wherever these instructions or Jonas name `/rx-<name> [arguments]`, read `/pkg/rx-commands/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`."),
                 "{role:?}"
             );
             ["agent://", "skill://", "~/.omp", "omp session", "`ask`", "AskUserQuestion"]
@@ -489,5 +489,52 @@ mod tests {
             tmp.path(),
         );
         assert!(master.contains("one yes/no question in chat"));
+    }
+
+    #[test]
+    fn omp_and_claude_prompts_end_with_their_template() {
+        let tmp = tempfile::tempdir().unwrap();
+        let agents: [&dyn Agent; 2] = [&Omp, &Claude];
+        agents.into_iter().for_each(|agent| {
+            let words = agent.words(Path::new("/pkg"));
+            ROLES.into_iter().for_each(|role| {
+                let template = agent.prompt(role);
+                assert_eq!(
+                    Prompt::render(role, template, &VARS, &words, tmp.path()),
+                    Prompt::fill(template, &VARS, &words),
+                    "{role:?}"
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn codex_prompts_name_bare_commands_and_the_pane_and_push_rules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let words = Codex.words(Path::new("/pkg"));
+        ROLES.into_iter().for_each(|role| {
+            let text = Prompt::render(role, Codex.prompt(role), &VARS, &words, tmp.path());
+            assert!(!text.contains("{{"), "{role:?}");
+            [
+                "or Jonas name `/rx-<name> [arguments]`, it is `rx-<name> [arguments]` here, without the slash",
+                "read `/pkg/rx-commands/rx-<name>.md` and follow it",
+                "`rexomp term --label <name> -- '<command line>'`",
+                "`git push origin HEAD`, without `-u`",
+            ]
+            .into_iter()
+            .for_each(|rule| assert!(text.contains(rule), "{role:?}: {rule}"));
+            [
+                "no slash commands",
+                "agent://",
+                "skill://",
+                "~/.omp",
+                "omp session",
+                "`ask`",
+                "AskUserQuestion",
+                "Claude",
+            ]
+            .into_iter()
+            .for_each(|other| assert!(!text.contains(other), "{role:?}: {other}"));
+        });
     }
 }

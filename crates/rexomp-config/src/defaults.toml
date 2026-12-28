@@ -2,6 +2,10 @@
 name = "the user"
 language = "English"
 
+[agents.codex]
+# A rexompTab writes only in its worktree, its git data and rexomp's state; other roles only in rexomp's state and config.
+sandbox = "workspace-write"
+
 [models]
 master = "@rexomp"
 rexomp_tab = "@rexomp-tab"

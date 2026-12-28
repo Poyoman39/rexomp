@@ -1,10 +1,13 @@
 pub mod agent_bridge;
+pub mod codex;
+pub mod codex_hook;
 pub mod config;
 pub mod core;
 pub mod dashboard;
 pub mod debug;
 pub mod doctor;
 pub mod lifecycle;
+mod mailbox;
 pub mod master;
 pub mod memory;
 pub mod onboard;

@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use rexomp_agent::agent::AgentCommand;
 use rexomp_agent::omp::roles::RolesCache;
 use rexomp_agent::prompt::{Prompt, PromptVars, Role};
-use rexomp_agent::{Agent, AgentKind, ModelSettings, Start};
+use rexomp_agent::{Agent, AgentKind, ModelArgs, ModelSettings, Start};
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
 use rexomp_client::lifecycle::master::MasterCommand;
@@ -99,7 +99,7 @@ impl Launch {
 
     /// The agent's launch package under `$XDG_DATA_HOME` (omp: `rexomp/omp/<version>-<hash>/`),
     /// beside the `rexomp` install.
-    fn package(session: &Session, agent: &dyn Agent) -> Result<PathBuf, Failure> {
+    pub(super) fn package(session: &Session, agent: &dyn Agent) -> Result<PathBuf, Failure> {
         let data = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -223,8 +223,6 @@ impl Launch {
             Role::Dashboard => models.dashboard,
             Role::Trigger => models.trigger,
         };
-        let claude_model = session.config.claude_model(role.name());
-        let claude_effort = session.config.claude_effort(role.name());
         let cache = RolesCache::new(
             ctx.dir.path().join("cache").join("omp-roles.json"),
             &std::env::current_dir().unwrap_or_default(),
@@ -233,8 +231,10 @@ impl Launch {
         let chosen = agent.model(&ModelSettings {
             requested: model,
             omp: &omp,
-            claude_model: claude_model.as_deref(),
-            claude_effort: claude_effort.as_deref(),
+            configured: ModelArgs {
+                model: session.config.agent_model(kind.name(), role.name()),
+                effort: session.config.agent_effort(kind.name(), role.name()),
+            },
             runner: &System,
             deadline: session.config.timeouts().omp_config,
             cache: &cache,

@@ -1,0 +1,189 @@
+pub mod transcript;
+
+use std::borrow::Cow;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::claude::package::ClaudePackage;
+use crate::prompt::{AgentWords, Role};
+use crate::{Agent, AgentKind, Launch, ModelArgs, ModelSettings, Start, TranscriptEntry};
+
+const APP_BINARY: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+const UUID_LEN: usize = 36;
+
+pub struct Codex;
+
+impl Codex {
+    /// `codex` on PATH, else the one the ChatGPT app ships.
+    pub fn binary() -> Option<PathBuf> {
+        rexomp_exec::find_on_path("codex")
+            .or_else(|| Some(PathBuf::from(APP_BINARY)).filter(|path| path.is_file()))
+    }
+
+    /// The session id in a rollout's name, `rollout-<time>-<uuid>.jsonl`.
+    pub fn session_id(rollout: &str) -> Option<&str> {
+        let stem = Path::new(rollout).file_stem()?.to_str()?;
+        stem.get(stem.len().checked_sub(UUID_LEN)?..)
+    }
+}
+
+impl Agent for Codex {
+    fn kind(&self) -> AgentKind {
+        AgentKind::Codex
+    }
+
+    fn installed(&self) -> bool {
+        Self::binary().is_some()
+    }
+
+    fn package(&self, data: &Path) -> io::Result<PathBuf> {
+        ClaudePackage::ensure(&data.join("rexomp").join("claude"))
+    }
+
+    fn argv(&self, launch: &Launch<'_>) -> Vec<String> {
+        let (resume, message) = match launch.start {
+            Start::New { message } => (None, message),
+            // A file with another name is passed whole, for Codex to refuse it by name.
+            Start::Resume {
+                session_file,
+                message,
+            } => (
+                Some(Self::session_id(session_file).unwrap_or(session_file)),
+                message,
+            ),
+        };
+        let prompt = launch.prompt.display().to_string();
+        let package = launch.package.display().to_string();
+        ["rexomp", "_codex"]
+            .into_iter()
+            .chain(
+                [
+                    ("--role", Some(launch.role.name())),
+                    ("--prompt", Some(prompt.as_str())),
+                    ("--package", Some(package.as_str())),
+                    ("--model", launch.model),
+                    ("--effort", launch.effort),
+                    ("--resume", resume),
+                    ("--message", message),
+                ]
+                .into_iter()
+                .filter_map(|(flag, value)| value.map(|value| [flag, value]))
+                .flatten(),
+            )
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn model(&self, settings: &ModelSettings<'_>) -> ModelArgs {
+        settings.chosen()
+    }
+
+    fn prompt(&self, role: Role) -> &'static str {
+        role.template()
+    }
+
+    fn words(&self, package: &Path) -> AgentWords {
+        AgentWords {
+            session: "a Codex session",
+            ask_with: "in chat",
+            ask_forms: "questions",
+            wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
+            peer_messaging: "",
+            models_help: " Codex's settings for rexomp live in rexomp's config, never in Codex's own (`~/.codex` is refused): `agents.codex.models.<role>` takes a model id and `agents.codex.effort.<role>` one of none, minimal, low, medium, high, xhigh, max, ultra (each model accepts only some of them), for the roles master, rexomp_tab, ask, setup, dashboard and trigger; unset, Codex's default applies. `agents.codex.sandbox` is `workspace-write` (the default) or `danger-full-access`. Ask before touching anything outside rexomp's config dir.",
+            notes: Cow::Owned(format!(
+                concat!(
+                    "- Wherever these instructions or {{{{user_name}}}} name `/rx-<name> [arguments]`, it is `rx-<name> [arguments]` here, without the slash: {{{{user_name}}}} types it as a message (`$rx-<name>` works too). To run one yourself, read `{0}/rx-commands/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.\n",
+                    "- The `rx-cli` and `rx-config` skills are `{0}/skills/<skill>/SKILL.md`.\n",
+                    "- Your todo list is the `update_plan` tool (`tools.update_plan` in the `exec` tool): for a request with two parts or more, call it before anything else with every step, then again each time a step starts or is done. {{{{user_name}}}} follows your progress only there.\n",
+                    "- Run every long-lived command (server, watcher) with `{{{{bin}}}} term --label <name> -- '<command line>'`, the whole command line as one quoted argument (put a multi-line script in a file first): it runs in a pane beside you.\n",
+                    "- When you push, use `git push origin HEAD`, without `-u`: the sandbox keeps `.git/config` read-only, and the main checkout too when you have a worktree. Where these instructions say to merge into `main` from the main checkout, rebase on `origin/main` and run `git push origin HEAD:main` instead.",
+                ),
+                package.display()
+            )),
+        }
+    }
+
+    fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry> {
+        transcript::entries(line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::Codex;
+    use crate::prompt::Role;
+    use crate::{Agent, Launch, Start};
+
+    const UUID: &str = "019b6a3e-7c41-7d02-9f55-2f1f0a6c8e11";
+
+    fn argv<'a>(model: Option<&'a str>, effort: Option<&'a str>, start: Start<'a>) -> Vec<String> {
+        Codex.argv(&Launch {
+            role: Role::RexompTab,
+            package: Path::new("/pkg"),
+            prompt: Path::new("/prompt.md"),
+            model,
+            effort,
+            start,
+            command: &[],
+        })
+    }
+
+    const HEAD: [&str; 8] = [
+        "rexomp",
+        "_codex",
+        "--role",
+        "rexomp_tab",
+        "--prompt",
+        "/prompt.md",
+        "--package",
+        "/pkg",
+    ];
+
+    #[test]
+    fn a_new_session_passes_its_model_effort_and_first_message() {
+        assert_eq!(argv(None, None, Start::New { message: None }), HEAD);
+        assert_eq!(
+            argv(
+                Some("gpt-5.5"),
+                Some("high"),
+                Start::New {
+                    message: Some("- brief")
+                }
+            ),
+            [
+                &HEAD[..],
+                &[
+                    "--model",
+                    "gpt-5.5",
+                    "--effort",
+                    "high",
+                    "--message",
+                    "- brief"
+                ]
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn a_resume_passes_the_uuid_of_its_rollout() {
+        let rollout =
+            format!("/h/.codex/sessions/2026/12/28/rollout-2026-12-28T17-31-02-{UUID}.jsonl");
+        assert_eq!(
+            argv(
+                None,
+                None,
+                Start::Resume {
+                    session_file: &rollout,
+                    message: Some("note")
+                }
+            ),
+            [&HEAD[..], &["--resume", UUID, "--message", "note"]].concat()
+        );
+        assert_eq!(Codex::session_id("/s.jsonl"), None);
+    }
+}

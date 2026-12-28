@@ -41,6 +41,10 @@ enum Command {
     Bridge(cli::agent_bridge::BridgeCommand),
     #[command(name = "_proxy", hide = true)]
     Proxy(cli::proxy::Args),
+    #[command(name = "_codex", hide = true)]
+    Codex(cli::codex::Args),
+    #[command(name = "_codex-hook", hide = true)]
+    CodexHook,
     /// Update rexomp to the newest release of its channel now; a launch does it in the background
     Update(cli::update::Args),
     #[command(
@@ -84,10 +88,14 @@ fn main() -> ExitCode {
         Command::Plugin(args) => cli::plugin::run(args),
         Command::Trigger(args) => cli::trigger::run(args),
         Command::Trust => cli::trust::run(),
-        Command::Lifecycle(command) => cli::lifecycle::run(command),
+        Command::Lifecycle(command) => {
+            cli::codex::relay::forward().unwrap_or_else(|| cli::lifecycle::run(command))
+        }
         Command::Panes(command) => cli::panes::run(command),
         Command::Bridge(command) => cli::agent_bridge::AgentBridge::run(command),
         Command::Proxy(args) => cli::proxy::run(args),
+        Command::Codex(args) => cli::codex::run(args),
+        Command::CodexHook => cli::codex_hook::run(),
         Command::Update(args) => cli::update::UpdateCli::run(args),
         Command::Restart(args) => cli::update::UpdateCli::restart(args),
         Command::WhatsNew { pane } => cli::update::UpdateCli::whats_new(pane),

@@ -12,6 +12,7 @@ pub enum GuardAgent {
     #[default]
     Omp,
     Claude,
+    Codex,
 }
 
 impl GuardAgent {
@@ -19,6 +20,7 @@ impl GuardAgent {
         match self {
             GuardAgent::Omp => ".omp",
             GuardAgent::Claude => ".claude",
+            GuardAgent::Codex => ".codex",
         }
     }
 
@@ -26,6 +28,15 @@ impl GuardAgent {
         match self {
             GuardAgent::Omp => "omp's own config",
             GuardAgent::Claude => "Claude Code's own config",
+            GuardAgent::Codex => "Codex's own config",
+        }
+    }
+
+    /// What the user types before a command's name.
+    fn command_prefix(self) -> &'static str {
+        match self {
+            GuardAgent::Omp | GuardAgent::Claude => "/",
+            GuardAgent::Codex => "",
         }
     }
 }
@@ -47,10 +58,12 @@ impl GuardScope {
         Self::opens_pane(command).then(|| match agent {
             GuardAgent::Omp => "rexomp: never open panes with rex split; run the command with a named bash call (the bash tool's name parameter) and rexomp opens it in its command column.".to_owned(),
             GuardAgent::Claude => "rexomp: never open panes with rex split; run the command with a background Bash call (the Bash tool's run_in_background parameter) and rexomp opens it in its command column.".to_owned(),
+            GuardAgent::Codex => "rexomp: never open panes with rex split; run the command with rexomp term --label <name> -- <command> and rexomp opens it in its command column.".to_owned(),
         })
     }
 
     pub fn write_refusal(&self, tool: &str, paths: &[String]) -> Option<String> {
+        let prefix = self.agent.command_prefix();
         let repo = self
             .root
             .as_deref()
@@ -92,7 +105,7 @@ impl GuardScope {
         });
         if !config.is_empty() {
             return Some(format!(
-                "rexomp: rexomp's config and project scripts change only through rexomp config set|unset|add|remove|undo and project script set|rm (validated, with history; /rx-config does it): {config}"
+                "rexomp: rexomp's config and project scripts change only through rexomp config set|unset|add|remove|undo and project script set|rm (validated, with history; {prefix}rx-config does it): {config}"
             ));
         }
         if let Some(home) = self.home.as_deref().filter(|_| self.role == "setup") {
@@ -113,7 +126,7 @@ impl GuardScope {
         }
         Some(match self.role.as_str() {
             "master" => format!(
-                "rexomp master: no changes in the main checkout ({inside}); code changes go to a rexompTab (/rx-spawn)."
+                "rexomp master: no changes in the main checkout ({inside}); code changes go to a rexompTab ({prefix}rx-spawn)."
             ),
             "setup" => format!(
                 "rexomp setup: never write the repository ({inside}); rexomp's settings live in its config dir, changed with rexomp config set and project script set."
@@ -122,7 +135,7 @@ impl GuardScope {
                 "rexomp trigger: the trigger agent never writes the main checkout ({inside}). It edits only its PR's worktree; without one it is read-only (scratch files under /tmp)."
             ),
             _ => format!(
-                "rexomp ask: no code changes in the main checkout ({inside}). Write scratch files under /tmp; a code change needs a rexompTab (/rx-spawn)."
+                "rexomp ask: no code changes in the main checkout ({inside}). Write scratch files under /tmp; a code change needs a rexompTab ({prefix}rx-spawn)."
             ),
         })
     }
@@ -240,7 +253,7 @@ impl GuardScope {
         String::from_utf8(decoded).ok()
     }
 
-    fn resolved(path: &Path) -> PathBuf {
+    pub fn resolved(path: &Path) -> PathBuf {
         path.components()
             .fold(PathBuf::new(), |mut resolved, component| {
                 match component {
@@ -484,6 +497,22 @@ mod tests {
             ))
         );
         assert_eq!(refusal(&claude, omp.join("agent").join("config.yml")), None);
+        let codex = |role: &str| GuardScope {
+            agent: GuardAgent::Codex,
+            ..with(role)
+        };
+        assert!(refused(
+            &codex("setup"),
+            home.join(".codex").join("config.toml"),
+            "never edit Codex's own config"
+        ));
+        assert_eq!(refusal(&codex("setup"), &settings), None);
+        assert!(refused(&codex("master"), "a.ts", "(rx-spawn)"));
+        assert!(refused(
+            &codex("rexomp_tab"),
+            config.join("config.toml"),
+            "; rx-config does it"
+        ));
     }
 
     #[test]
@@ -530,6 +559,10 @@ mod tests {
         assert!(
             GuardScope::command_refusal("rex split", GuardAgent::Claude)
                 .is_some_and(|reason| reason.contains("run_in_background"))
+        );
+        assert!(
+            GuardScope::command_refusal("rex split", GuardAgent::Codex)
+                .is_some_and(|reason| reason.contains("rexomp term --label <name> -- <command>"))
         );
     }
 }
