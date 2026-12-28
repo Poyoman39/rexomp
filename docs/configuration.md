@@ -77,11 +77,18 @@ With `command`, rexomp types its messages into the agent when it is idle and you
 | Session resume (respawn, `rexomp resume`) | yes | yes | no (a respawn starts over from the brief) |
 | Write guards (master, ask and trigger agents can't edit the main checkout; memory only through rexomp) | yes | yes | no (the prompt asks, nothing enforces it) |
 | Work pane todo | yes | yes | no |
-| Model and token counts per tab | yes | yes (no cost) | no |
-| Usage meters | yes | no | no |
-| Work pane screenshots | yes | no | no |
-| Subagent panes | yes | no | no |
-| Service panes (named bash commands) | yes | no | no |
+| Model and token counts per tab | yes | yes | no |
+| Cost in dollars per tab | yes | no (tokens only) | no |
+| Usage meters | yes | yes, through omp | yes, through omp |
+| Work pane screenshots | yes, from the agent's last report | yes, from its last reply that names images | no |
+| Subagent panes | yes | yes | no |
+| Service panes | yes, for bash commands the agent names | yes, for every background Bash command | no |
+| Warning when a turn of an ask or trigger agent changed the main checkout | yes | yes | no |
+| Plugin commands (`/rx-<plugin>-<command>`) | yes | yes | no |
+
+With Claude Code, every command the agent runs in the background opens a service pane, so background builds and tests get one too, not only dev servers. Your Claude Code permission rules (allow, ask, deny) apply to the command as the agent wrote it, so they need no change. An ask or deny rule that matches the rewritten `rexomp term …` command applies too.
+
+The usage meters come from `omp usage`, whichever agent runs in the tab: they need omp installed and signed in to the providers you want to see.
 
 ## Ask agent
 
