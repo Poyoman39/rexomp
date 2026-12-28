@@ -10,7 +10,29 @@ use crate::prompt::{AgentWords, Role};
 use crate::{Agent, AgentKind, Launch, ModelArgs, ModelSettings, Start, TranscriptEntry};
 use package::ClaudePackage;
 
+pub const IMAGE_EXTENSIONS: [&str; 3] = [".png", ".jpg", ".jpeg"];
+
 pub struct Claude;
+
+impl Claude {
+    /// The image files a reply names, without the Markdown or quotes around them.
+    pub fn image_paths(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|c: char| c.is_whitespace() || matches!(c, '`' | '"'))
+            .map(|word| word.rsplit_once("](").map_or(word, |(_, target)| target))
+            .map(|word| {
+                word.trim_start_matches(|c: char| !c.is_alphanumeric() && !"/.~_".contains(c))
+                    .trim_end_matches(|c: char| !c.is_alphanumeric())
+            })
+            .filter(|path| {
+                !path.contains(['*', '<', '>'])
+                    && Path::new(path).extension().is_some_and(|extension| {
+                        IMAGE_EXTENSIONS
+                            .iter()
+                            .any(|image| extension.eq_ignore_ascii_case(&image[1..]))
+                    })
+            })
+    }
+}
 
 impl Agent for Claude {
     fn kind(&self) -> AgentKind {
@@ -127,7 +149,17 @@ impl Agent for Claude {
             cost: 0.0,
             message: message["id"].as_str().map(str::to_owned),
         });
-        [model, usage].into_iter().flatten().collect()
+        // Claude has no report call: its last reply naming images stands for one.
+        let report = message["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .rev()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .find(|text| Self::image_paths(text).next().is_some())
+            .map(|text| TranscriptEntry::Report(text.to_owned()));
+        [model, usage, report].into_iter().flatten().collect()
     }
 }
 
@@ -262,5 +294,49 @@ mod tests {
             "message": {"role": "assistant", "model": "<synthetic>"}
         });
         assert!(Claude.transcript_entries(&synthetic).is_empty());
+    }
+
+    #[test]
+    fn only_a_text_block_naming_an_image_is_a_report() {
+        let entries = |content: serde_json::Value| {
+            Claude.transcript_entries(
+                &json!({"type": "assistant", "message": {"role": "assistant", "content": content}}),
+            )
+        };
+        assert_eq!(
+            entries(json!([{"type": "text", "text": "See `/tmp/a.png`."}])),
+            [TranscriptEntry::Report("See `/tmp/a.png`.".to_owned())]
+        );
+        assert!(entries(json!([{"type": "text", "text": "Converts .png files"}])).is_empty());
+        assert!(
+            entries(json!([
+                {"type": "thinking", "thinking": "/tmp/a.png"},
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/tmp/a.png"}}
+            ]))
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn image_paths_come_out_of_their_markdown_and_quotes() {
+        let images = |text| Claude::image_paths(text).collect::<Vec<_>>();
+        [
+            "/tmp/a.png",
+            "`/tmp/a.png`,",
+            "\"/tmp/a.png\"",
+            "'/tmp/a.png'",
+            "(/tmp/a.png).",
+            "**/tmp/a.png**",
+            "![the new page](/tmp/a.png)",
+            "[a.png](/tmp/a.png \"title\")",
+            "[`a.png`](/tmp/a.png)",
+        ]
+        .into_iter()
+        .for_each(|text| assert_eq!(images(text).last(), Some(&"/tmp/a.png"), "{text}"));
+        assert_eq!(
+            images("./a.JPG ~/b.jpeg ../c.png app/(group)/[id]/d.png"),
+            ["./a.JPG", "~/b.jpeg", "../c.png", "app/(group)/[id]/d.png"]
+        );
+        assert!(images("`.png` and *.jpg, shots/*.png, a.png.txt").is_empty());
     }
 }

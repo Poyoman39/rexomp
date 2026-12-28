@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use rexomp_agent::AgentKind;
 use rexomp_tui::def::{DEFAULT, Definitions, LayerText};
 use toml_edit::DocumentMut;
 
@@ -197,6 +198,58 @@ fn a_first_read_of_a_long_file_starts_at_the_first_whole_line_of_its_window() {
     let path = tmp.path().join("t.jsonl");
     std::fs::write(&path, "aaaa\nbb\ncc\n").unwrap();
     assert_eq!(collect(&Tails::new(5), &path), ["cc"]);
+}
+
+fn images(agent: AgentKind, lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("t.jsonl");
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    DashHost::report_images(&Tails::new(u64::MAX), agent, &path)
+}
+
+#[test]
+fn claude_s_screenshots_are_the_images_of_its_last_reply_naming_some() {
+    let reply = |text: &str| {
+        json!({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": text}
+        ]}})
+    };
+    assert_eq!(
+        images(
+            AgentKind::Claude,
+            &[
+                reply("First: /tmp/old.png"),
+                reply("Before `/tmp/a.PNG`, after ![the page](./shots/b.jpg)"),
+                reply("All done, the .png files are ready."),
+                json!({"type": "user", "message": {"role": "user", "content": "see /tmp/mine.png"}}),
+            ]
+        ),
+        [
+            json!({"path": "/tmp/a.PNG", "name": "a.PNG"}),
+            json!({"path": "./shots/b.jpg", "name": "b.jpg"})
+        ]
+    );
+}
+
+#[test]
+fn omp_s_screenshots_are_the_images_of_its_last_report_not_of_its_replies() {
+    let message = |content: serde_json::Value| json!({"type": "message", "message": {"role": "assistant", "content": [content]}});
+    assert_eq!(
+        images(
+            AgentKind::Omp,
+            &[
+                message(json!({"type": "toolCall", "name": "write", "arguments": {
+                    "path": "agent://Main", "content": "Shot: `/tmp/a.png`, (/tmp/b.jpeg)"
+                }})),
+                message(json!({"type": "text", "text": "See /tmp/c.png, sent to agent://Main"})),
+            ]
+        ),
+        [
+            json!({"path": "/tmp/a.png", "name": "a.png"}),
+            json!({"path": "/tmp/b.jpeg", "name": "b.jpeg"})
+        ]
+    );
 }
 
 #[test]

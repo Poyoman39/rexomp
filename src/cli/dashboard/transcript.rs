@@ -1,10 +1,12 @@
 use std::fs;
 use std::path::Path;
 
+use rexomp_agent::claude::{Claude, IMAGE_EXTENSIONS};
 use rexomp_agent::{AgentKind, TranscriptEntry};
 use rexomp_tui::data::SourceData;
 use serde_json::{Value, json};
 
+use super::cache::Tails;
 use super::host::DashHost;
 
 impl DashHost {
@@ -168,7 +170,8 @@ impl DashHost {
         }
     }
 
-    /// Image paths in the agent's last report (`write agent://…`).
+    /// Image paths in the agent's last report: omp's `write agent://…`, Claude Code's last reply
+    /// naming an image.
     pub(super) fn screenshots(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let agent = AgentKind::recorded(rexomp_tab.agent.as_deref());
@@ -176,10 +179,21 @@ impl DashHost {
             return Ok(SourceData::default());
         };
         fs::metadata(path).map_err(|e| e.to_string())?;
-        let report = self
-            .reports
-            .scan(Path::new(path), |seen, line| {
-                if !line.contains("agent://") {
+        Ok(Self::records(Self::report_images(
+            &self.reports,
+            agent,
+            Path::new(path),
+        )))
+    }
+
+    pub(super) fn report_images(
+        reports: &Tails<Option<String>>,
+        agent: AgentKind,
+        path: &Path,
+    ) -> Vec<Value> {
+        let report = reports
+            .scan(path, |seen, line| {
+                if !Self::may_report(agent, line) {
                     return;
                 }
                 Self::transcript_entries(agent, line)
@@ -190,24 +204,44 @@ impl DashHost {
                         }
                     });
             })
-            .flatten();
-        let items = report
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/'))
-            .filter(|w| {
-                [".png", ".jpg", ".jpeg"]
-                    .iter()
-                    .any(|e| w.to_lowercase().ends_with(e))
-            })
-            .map(|w| {
-                let name = Path::new(w)
+            .flatten()
+            .unwrap_or_default();
+        let paths: Vec<&str> = match agent {
+            AgentKind::Claude => Claude::image_paths(&report).collect(),
+            _ => report
+                .split_whitespace()
+                .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/'))
+                .filter(|w| {
+                    let w = w.to_lowercase();
+                    IMAGE_EXTENSIONS.iter().any(|e| w.ends_with(e))
+                })
+                .collect(),
+        };
+        paths
+            .into_iter()
+            .map(|path| {
+                let name = Path::new(path)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                json!({"path": w, "name": name})
+                json!({"path": path, "name": name})
             })
-            .collect();
-        Ok(Self::records(items))
+            .collect()
+    }
+
+    /// Whether a line is worth parsing for a report.
+    fn may_report(agent: AgentKind, line: &str) -> bool {
+        match agent {
+            AgentKind::Claude => {
+                line.contains(r#""assistant""#)
+                    && line.match_indices('.').any(|(at, _)| {
+                        IMAGE_EXTENSIONS.iter().any(|e| {
+                            line.get(at..at + e.len())
+                                .is_some_and(|found| found.eq_ignore_ascii_case(e))
+                        })
+                    })
+            }
+            _ => line.contains("agent://"),
+        }
     }
 }
