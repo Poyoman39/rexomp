@@ -46,7 +46,7 @@ impl GuardScope {
     pub fn command_refusal(command: &str, agent: GuardAgent) -> Option<String> {
         Self::opens_pane(command).then(|| match agent {
             GuardAgent::Omp => "rexomp: never open panes with rex split; run the command with a named bash call (the bash tool's name parameter) and rexomp opens it in its command column.".to_owned(),
-            GuardAgent::Claude => "rexomp: never open panes with rex split.".to_owned(),
+            GuardAgent::Claude => "rexomp: never open panes with rex split; run the command with a background Bash call (the Bash tool's run_in_background parameter) and rexomp opens it in its command column.".to_owned(),
         })
     }
 
@@ -527,9 +527,9 @@ mod tests {
         assert_eq!(omp("rex splitter"), None);
         assert_eq!(omp("myrex split"), None);
         assert_eq!(omp("rex list"), None);
-        assert_eq!(
-            GuardScope::command_refusal("rex split", GuardAgent::Claude).as_deref(),
-            Some("rexomp: never open panes with rex split.")
+        assert!(
+            GuardScope::command_refusal("rex split", GuardAgent::Claude)
+                .is_some_and(|reason| reason.contains("run_in_background"))
         );
     }
 }

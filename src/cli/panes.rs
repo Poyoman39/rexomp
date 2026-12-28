@@ -22,7 +22,8 @@ use super::shared::Shared;
 #[derive(Subcommand)]
 pub enum PaneCommand {
     /// Run a shell command in a service pane beside this agent and mirror its output; exits
-    /// with its code, 129 when the pane closed, 143 when stopped. omp's named jobs run here.
+    /// with its code, 129 when the pane closed, 143 when stopped. omp's named
+    /// jobs and Claude Code's background commands run here.
     Term {
         #[arg(long)]
         label: String,

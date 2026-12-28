@@ -15,6 +15,17 @@ export interface CommandTemplate {
 	body: string;
 }
 
+/** A plugin's slash command, as `rexomp plugin omp-commands` lists it. */
+export interface PluginCommand {
+	plugin: string;
+	name: string;
+	description: string;
+	template: string;
+}
+
+/** Each changed path of a checkout with its git status, size and mtime. */
+export type RepoState = ReadonlyMap<string, string>;
+
 export function formatLine(method: string, params: unknown, id?: number): string {
 	return `${JSON.stringify({ jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, params })}\n`;
 }
@@ -71,7 +82,7 @@ export function buildGuardArgs(tool: string, input: Readonly<Record<string, unkn
 	return ["--tool", tool, "--agent", "claude", "--", ...(typeof path === "string" && path.trim() ? [path] : [])];
 }
 
-function toRecord(value: unknown): Readonly<Record<string, unknown>> {
+export function toRecord(value: unknown): Readonly<Record<string, unknown>> {
 	return value && typeof value === "object" ? Object.fromEntries(Object.entries(value)) : {};
 }
 
@@ -104,4 +115,62 @@ export function applyTask(
 
 export function buildTodo(tasks: readonly Task[]): unknown {
 	return { phases: [{ name: "Tasks", tasks: tasks.map(({ content, status }) => ({ content, status })) }] };
+}
+
+export function quote(text: string): string {
+	return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
+/** The command that runs a background Bash call in a service pane; undefined when it already does. */
+export function buildServiceCommand(bin: string, command: string, description?: string): string | undefined {
+	if ([quote(bin), bin, "rexomp"].some(program => command.includes(`${program} term `))) return undefined;
+	const label = description?.trim() || command.trim().split(/\s+/).slice(0, 4).join(" ");
+	return label ? `${quote(bin)} term --label ${quote(label)} -- ${quote(command)}` : undefined;
+}
+
+export function buildSubagentTranscript(transcript: string, agentId: string): string {
+	return `${transcript.replace(/\.jsonl$/, "")}/subagents/agent-${agentId}.jsonl`;
+}
+
+/** Only `rx-` names, since every rexomp command has it; Claude Code takes at most 64 characters. */
+export function parsePluginCommands(text: string): PluginCommand[] {
+	const list: unknown = JSON.parse(text);
+	if (!Array.isArray(list)) return [];
+	return list.filter(
+		(command): command is PluginCommand =>
+			typeof command?.name === "string" &&
+			/^rx-[a-z0-9-]{1,61}$/.test(command.name) &&
+			typeof command.template === "string",
+	);
+}
+
+export function buildPluginPrompt(template: string, args: string): string {
+	const extra = args.trim();
+	return extra ? `${template}\n\n${extra}` : template;
+}
+
+/** The entries of `git status --porcelain=v1 -z`. */
+export function parseRepoStatus(porcelain: string): { code: string; file: string }[] {
+	const parts = porcelain.split("\0");
+	const entries: { code: string; file: string }[] = [];
+	for (let i = 0; i < parts.length; i++) {
+		const part = parts[i] ?? "";
+		if (part.length < 4) continue;
+		entries.push({ code: part.slice(0, 2), file: part.slice(3) });
+		// A rename or copy is followed by its source path.
+		if (/^[RC]/.test(part)) i++;
+	}
+	return entries;
+}
+
+export function listChangedFiles(base: RepoState, now: RepoState): string[] {
+	return [...new Set([...base.keys(), ...now.keys()])].filter(file => base.get(file) !== now.get(file)).sort();
+}
+
+export function formatDiffWarning(role: string, files: readonly string[], base: RepoState): string {
+	return [
+		`rexomp: this ${role} session changed files of the main checkout, which it must not do:`,
+		...files.map(file => `- ${file}${base.has(file) ? " (already modified before this session started)" : ""}`),
+		"Undo only your own changes to these files now. For a file already modified before this session, undo only your edit and keep the rest. Never touch other files, and never use git checkout, reset, stash or clean here.",
+	].join("\n");
 }

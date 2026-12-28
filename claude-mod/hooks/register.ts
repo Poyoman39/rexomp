@@ -2,15 +2,25 @@ import type { Child, EngineInterface, On } from "claude-code";
 import {
 	applyTask,
 	buildGuardArgs,
+	buildPluginPrompt,
+	buildServiceCommand,
+	buildSubagentTranscript,
 	buildTodo,
 	capIndex,
 	adaptCommand,
 	fillArguments,
+	formatDiffWarning,
 	formatHeldNotice,
 	formatLine,
+	listChangedFiles,
 	parseCommand,
 	parsePings,
+	parsePluginCommands,
+	parseRepoStatus,
+	toRecord,
 	type Ping,
+	type PluginCommand,
+	type RepoState,
 	type Task,
 } from "./lib.ts";
 
@@ -23,6 +33,8 @@ interface Scope {
 	bin: string;
 	slug?: string;
 	tab?: string;
+	/** The main checkout, for the roles that must not change it. */
+	watchedRoot?: string;
 	newDir: string;
 	heldDir: string;
 	pid?: number;
@@ -38,6 +50,7 @@ interface Queued {
 }
 
 const COMMANDS = ["rx-spawn", "rx-wrap", "rx-ask", "rx-respawn", "rx-reinit", "rx-dashboard", "rx-config"] as const;
+const READ_ONLY_ROLES: readonly string[] = ["ask", "trigger", "setup", "dashboard"];
 const SWEEP_MS = 15_000;
 const QUEUE_MAX = 100;
 const RETRY_MS = 1000;
@@ -56,6 +69,15 @@ let retry: readonly Ping[] = [];
 let delivering: Promise<void> = Promise.resolve();
 let lastIndex = "";
 let tasks: readonly Task[] = [];
+let baseline: Promise<RepoState | undefined> | undefined;
+let checks: Promise<void> = Promise.resolve();
+let checkPending = false;
+let lastWarned = "";
+let pluginCommands: ReadonlyMap<string, PluginCommand> = new Map();
+const viewers = new Set<string>();
+const viewerSteps = new Map<string, Promise<void>>();
+/** Original commands of the Bash calls now running as a service, by `tool_use_id`. */
+const services = new Map<string, string>();
 
 async function readScope($: Dollar): Promise<Scope | undefined> {
 	const role = (await $.env.get("REXOMP_ROLE")) ?? "";
@@ -74,6 +96,7 @@ async function readScope($: Dollar): Promise<Scope | undefined> {
 		bin: (await $.env.get("REXOMP_BIN")) || "rexomp",
 		slug,
 		tab,
+		watchedRoot: READ_ONLY_ROLES.includes(role) ? await $.env.get("REXOMP_ROOT_PATH") : undefined,
 		newDir: `${inbox}/new`,
 		heldDir: `${inbox}/held/${block}`,
 		pid: Number.isInteger(pid) ? pid : undefined,
@@ -311,8 +334,90 @@ async function registerCommands($: Dollar) {
 	);
 }
 
+async function registerPluginCommands($: Dollar, s: Scope) {
+	const listed = await $.process.run([s.bin, "plugin", "omp-commands"], { timeoutMs: 10_000 });
+	if (listed.exitCode !== 0) return;
+	const commands = parsePluginCommands(listed.stdout);
+	pluginCommands = new Map(commands.map(command => [command.name, command]));
+	await Promise.all(
+		commands.map(({ name, description, plugin }) =>
+			$.command.register({ name, description: description || `${plugin} plugin` }).catch(() => undefined),
+		),
+	);
+}
+
+/** Runs one agent's pane commands in order: a `done` that overtook its `open` would be lost. */
+function queueViewer(agentId: string, step: () => Promise<unknown>): Promise<void> {
+	const queued = (viewerSteps.get(agentId) ?? Promise.resolve()).then(step).then(
+		() => undefined,
+		() => undefined,
+	);
+	viewerSteps.set(agentId, queued);
+	return queued;
+}
+
+async function openViewer($: Dollar, s: Scope, agentId: string) {
+	const [{ transcriptPath }, agents] = await Promise.all([$.session.info(), $.agent.list().catch(() => [])]);
+	if (!transcriptPath) return;
+	const agent = agents.find(({ id }) => id === agentId);
+	const name = agent?.description || agent?.name || agent?.type || agentId;
+	const view = [s.bin, "view", buildSubagentTranscript(transcriptPath, agentId), "--done-key", agentId];
+	await $.process.run([s.bin, "pane", "open", "--kind", "agent", "--label", `Subagent: ${name}`, "--key", agentId, "--", ...view]);
+}
+
+function startViewer($: Dollar, s: Scope, agentId: string) {
+	if (viewers.has(agentId)) return;
+	viewers.add(agentId);
+	void queueViewer(agentId, () => openViewer($, s, agentId));
+}
+
+async function endViewer($: Dollar, s: Scope, agentId: string) {
+	if (!viewers.delete(agentId)) return;
+	await queueViewer(agentId, () => $.process.run([s.bin, "pane", "done", agentId]));
+}
+
+async function readRepoState($: Dollar, root: string): Promise<RepoState> {
+	const status = await $.process.run(["git", "-C", root, "status", "--porcelain=v1", "-z"]);
+	if (status.exitCode !== 0 || status.isStdoutTruncated) throw new Error("git status failed");
+	const entries = await Promise.all(
+		parseRepoStatus(status.stdout).map(async ({ code, file }) => {
+			const stat = await $.fs.stat(`${root}/${file}`).catch(() => undefined);
+			return [file, stat ? `${code}:${stat.size}:${stat.mtimeMs}` : `${code}:-`] as const;
+		}),
+	);
+	return new Map(entries);
+}
+
+async function warnDiff($: Dollar, role: string, root: string) {
+	const base = await baseline;
+	if (!base) return;
+	const now = await readRepoState($, root);
+	const files = listChangedFiles(base, now);
+	const state = files.map(file => `${file}=${now.get(file) ?? ""}`).join("\n");
+	if (state === lastWarned) return;
+	lastWarned = state;
+	if (files.length === 0) return;
+	const entered = await $.prompt.submit({ text: formatDiffWarning(role, files, base), asUser: true }).catch(() => undefined);
+	if (!entered || entered.drop) lastWarned = "";
+}
+
+/** Off the turn: git runs in the background and the warning follows when it is done. */
+function scheduleDiffCheck($: Dollar, s: Scope) {
+	const root = s.watchedRoot;
+	if (!root || !baseline || checkPending) return;
+	checkPending = true;
+	$.clock.after(1, () => {
+		checks = checks
+			.then(() => {
+				checkPending = false;
+				return warnDiff($, s.role, root);
+			})
+			.catch(() => undefined);
+	});
+}
+
 export function register(on: On) {
-	on("tool.call", async ($, e, next) => {
+	on("tool.call", { tool: ["Bash", "Write", "Edit", "NotebookEdit"] }, async ($, e, next) => {
 		const s = await loadScope($);
 		const args = s && buildGuardArgs(e.tool, e);
 		if (!s || !args) return next(e);
@@ -326,7 +431,12 @@ export function register(on: On) {
 		if (e.agentId === undefined) {
 			void report($, s, { activity: e.tool === "Bash" && e.description ? e.description : e.tool });
 		}
-		const result = await next(e);
+		const service =
+			e.tool === "Bash" && e.run_in_background === true ? buildServiceCommand(s.bin, e.command, e.description) : undefined;
+		if (e.tool === "Bash" && service) services.set(e.tool_use_id, e.command);
+		const result = await next(e.tool === "Bash" && service ? { ...e, command: service } : e).finally(() =>
+			services.delete(e.tool_use_id),
+		);
 		if (e.tool === "TaskCreate" || e.tool === "TaskUpdate") {
 			const updated = applyTask(tasks, e.tool, e, "result" in result ? result.result : undefined);
 			if (updated !== tasks) {
@@ -338,6 +448,21 @@ export function register(on: On) {
 			void $.process.run([s.bin, "_pr-refresh"], { timeoutMs: 600_000 }).catch(() => undefined);
 		}
 		return result;
+	});
+
+	// Claude Code judges the rewritten command, which the user's rules do not match: its own verdict on
+	// the original stands instead, unless the rewrite was denied or explicitly asked about.
+	on("tool.check", { tool: "Bash" }, async ($, e, next) => {
+		const rewritten = await next(e);
+		const command = e.tool_use_id === undefined ? undefined : services.get(e.tool_use_id);
+		if (command === undefined || rewritten.decision === "deny") return rewritten;
+		const original = await $.tool.check({ tool: e.tool, input: { ...toRecord(e.input), command } }).catch(() => undefined);
+		if (!original) return rewritten;
+		if (rewritten.decision !== "ask") return original;
+		const explicit = rewritten.rule !== undefined || rewritten.hook !== undefined;
+		// An ask this hook makes goes to a person even in auto mode: two plain asks stay Claude Code's.
+		const plain = original.decision === "ask" && original.rule === undefined;
+		return original.decision !== "deny" && (explicit || plain) ? rewritten : original;
 	});
 
 	on("classic.SessionStart", async ($, e, next) => {
@@ -359,18 +484,29 @@ export function register(on: On) {
 		const started = await next(e);
 		const s = await loadScope($);
 		if (!s) return started;
+		if (s.watchedRoot) baseline = readRepoState($, s.watchedRoot).catch(() => undefined);
 		await registerCommands($).catch(() => undefined);
 		$.clock.after(1, () => {
+			void registerPluginCommands($, s).catch(() => undefined);
 			void startSession($, s).catch(() => undefined);
 		});
 		return started;
 	});
 
+	on("session.end", async ($, e, next) => {
+		const s = await loadScope($);
+		if (s) await Promise.all([...viewers].map(agentId => endViewer($, s, agentId)));
+		return next(e);
+	});
+
 	on("command.run", async ($, e, next) => {
 		const name = COMMANDS.find(command => command === e.command);
-		const s = name && (await loadScope($));
-		if (!name || !s) return next(e);
-		const text = fillArguments(adaptCommand((await readCommand($, name)).body, s.pluginRoot), e.args);
+		const plugin = name ? undefined : pluginCommands.get(e.command);
+		const s = (name || plugin) && (await loadScope($));
+		if (!s) return next(e);
+		const text = plugin
+			? buildPluginPrompt(plugin.template, e.args)
+			: fillArguments(adaptCommand((await readCommand($, e.command)).body, s.pluginRoot), e.args);
 		$.clock.after(1, () => {
 			void $.prompt.submit({ text, asUser: true }).catch(() => undefined);
 		});
@@ -383,6 +519,7 @@ export function register(on: On) {
 			if (inboxStarted) void runInbox($, s, ["release"]).catch(() => undefined);
 			void report($, s, { state: "working" });
 		}
+		if (s && e.agentId !== undefined) startViewer($, s, e.agentId);
 		return next(e);
 	});
 
@@ -391,7 +528,9 @@ export function register(on: On) {
 		if (s && e.agentId === undefined) {
 			void report($, s, { state: "idle", activity: "" });
 			if (retry.length > 0) enqueue($, () => retryPings($, s));
+			scheduleDiffCheck($, s);
 		}
+		if (s && e.agentId !== undefined) void endViewer($, s, e.agentId);
 		return next(e);
 	});
 }
