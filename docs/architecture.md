@@ -473,9 +473,11 @@ eclips support was removed after the cutover; Jonas was its only user.
 
 ### 7.1 Command
 
-`rexomp spawn <slug> <brief-file> [branch] [--type T] [--title X] [--model M] [--prepared] [--issue <url>] [--base B] [--parent --yes]`
+`rexomp spawn <slug> <brief-file> [branch] [--type T] [--title X] [--agent K] [--model M] [--prepared] [--issue <url>] [--base B] [--parent --yes]`
 
 Role: master or ask (ask may suggest it but not run it; enforced by role check = master). A rexompTab may spawn only its own children, with `--parent` (§7.7); without `--parent` it is refused. Called by `/rx-spawn`, whose rules are kept: a handful of tool calls, no code reading, no research, no subagents and no questions (Spec §1.2). `/rx-spawn` no longer writes the in-flight line, because the core generates it.
+
+`--agent K` (`omp`, `claude`, `codex` or `agy`) chooses the agent of this tab; unset, the config does (§14.9). `--model` is a model of that agent.
 
 `--base B` takes a local branch as is, else `origin/<B>` (fetched when not cached), and refuses a branch that exists in neither place; this check runs before the `pre_spawn` hooks. The base is recorded and used as the worktree's start.
 
@@ -497,6 +499,7 @@ All of these are local and finish in under 50 ms.
 8. `pre_spawn` hooks (§16.4):
    - They may veto with a reason, or amend `title`, `type`, `links` or extra brief text.
    - Deadline 2 s each. A non-required hook that times out is skipped with a warning. A required hook that times out or fails refuses with exit 1.
+9. The chosen agent is installed, when `--agent` or a config key names it (§14.9). This check comes before the `pre_spawn` hooks.
 
 ### 7.3 Worktree location (OQ-3, decided)
 
@@ -547,6 +550,7 @@ An in-place rexompTab (§7.9) skips steps 2 and 3 and the init of step 7.
 
 ### 7.6 Model role and prompts
 
+- Agent: chosen as in §14.9. The model rules below are omp's; the other agents' are in §14.5, §14.7 and §14.8.
 - Model: `--model` override, else `@rexomp-tab`, but only if that role exists in `omp config get modelRoles --json`.
   - The launcher caches the role list in `$STATE/cache/omp-roles.json`. It asks omp again when the working directory, `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR`, `PI_CONFIG_FILES`, or the size or mtime of the global or project omp config files changed, or after 10 min. A role added through another omp layer can take up to 10 min to be seen.
   - A failed or non-JSON answer is not cached.
@@ -562,10 +566,12 @@ A rexompTab spawned by the master can split its work into child rexompTabs, typi
 **Creation**
 
 - `/rx-spawn <goal>` run inside a rexompTab (`REXOMP_ROLE=rexomp_tab`) creates a child of that tab, whether the user or the agent starts it. A tab whose prompt names a parent stops there (the CLI's `ParentIsChild` refusal backs this up).
-- The agent writes the brief to a draft file, then asks the user's approval with omp's `ask` tool, showing the slug, type, title, branch, base and a brief summary.
-- Once approved it runs `rexomp spawn <slug> --brief <file> --type T --title "…" --parent --yes [--base B]`. `--parent` needs role `rexomp_tab`; the parent is `$REXOMP_SLUG`, stored as the child's `parent` field (§12.5). The brief is filed at `briefs/<parent>/<child>.md`.
+- The agent writes the brief to a draft file, then asks the user's approval with omp's `ask` tool, showing the slug, type, title, branch, base, the agent when the user named one, and a brief summary.
+- Once approved it runs `rexomp spawn <slug> --brief <file> --type T --title "…" --parent --yes [--base B] [--agent K]`. `--parent` needs role `rexomp_tab`; the parent is `$REXOMP_SLUG`, stored as the child's `parent` field (§12.5). The brief is filed at `briefs/<parent>/<child>.md`.
 - The CLI requires `--yes` with `--parent` but cannot verify the consent: the approval is a prompt rule.
 - Spawn otherwise follows §7.4. The child's pane gets `REXOMP_PARENT` (§4.3), and its prompt the variables `{{parent}}`, `{{brief}}` and `{{summary}}` (§14.2).
+
+**Agent**: chosen like any rexompTab's (§14.9); a child does not inherit its parent's. The approval shows the agent when the user named one.
 
 **Base**: `origin/main` by default. `--base <branch>` (the parent's or a sibling's branch) stacks the child on it. The base is recorded in the child's `base` field.
 
@@ -745,7 +751,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp ls` | `SLUG NAME BRANCH STATUS PANE PR WORKTREE` from the overlay registry (state + pending intents), Rex liveness from the core view (core down: one `block ls`) and cached PR. Children are listed under their parent, slug indented by two spaces (§7.7) | Never calls gh synchronously |
 | `rexomp report "<text>"` | To whoever is above: from a child rexompTab, post `kind: "report"` to its parent's inbox; from an ask agent, to the masters' inbox as `ask:<id>` (§7.7). Exit 1 from a tab without a parent, any other role, or with empty text | new |
 | `rexomp tell <child> "<text>"` | The child's parent, or the master to any active rexompTab: post `kind: "tell"` to the tab's inbox (§7.7, `from = "master"` for the master). Exit 1 when the caller is neither its parent nor the master, the tab is unknown or wrapped, or the text is empty | new |
-| `rexomp ask [--model m] [--] <text>` or stdin | Master only. Write `asks/<id>.md`; open a new Rex tab at the end of the master's session, focused, labelled `Ask: <first 39 characters>…`; it runs `rexomp _run-agent ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root. No worktree, Work pane or dashboard, and nothing in rexomp state: the user closes the tab. Its subagents and services open inside that tab, and it stays open when the master's omp quits | Opened from the calling master, not "the" master |
+| `rexomp ask [--agent k] [--model m] [--] <text>` or stdin | Master only. Choose the agent (§14.9), refusing before anything is written. Write `asks/<id>.md`; open a new Rex tab at the end of the master's session, focused, labelled `Ask: <first 39 characters>…`; it runs `rexomp _run-agent ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root. No worktree, Work pane or dashboard, and nothing in rexomp state: the user closes the tab. Its subagents and services open inside that tab, and it stays open when the master's omp quits | Opened from the calling master, not "the" master |
 | `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>`, `rexomp pane stop <term dir>`, `rexomp pane restart <term dir>` | Public, as in eclips; `stop` ends a service as `term.stop` does, `restart` stops it then reruns its command in a fresh service pane | layout by the core, or in the client when the core is down; the pane row is queued |
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
@@ -1025,13 +1031,13 @@ crates/
   rexomp-rex/             Rex port: CLI driver, `rex events` stream, View parser
   rexomp-git/             git port: porcelain v2, worktree, merge-base, fetch, ff
   rexomp-gh/              gh port: pr list/view (cached)
-  rexomp-agent/           agent adapters: `Agent` trait, kind resolver, role prompts; `omp` adapter (argv, model roles, launch package of embedded TS + md); `claude` adapter (argv, transcript reader, plugin package); `codex` adapter (the `_codex` argv, transcript reader, §14.7); `agy` adapter (the `_agy` argv, transcript reader, §14.8); `command` adapter (the `_proxy` argv, §14.6); no domain trait
+  rexomp-agent/           agent adapters: `Agent` trait, kind resolver, role prompts; `omp` adapter (argv, model roles, launch package of embedded TS + md); `claude` adapter (argv, transcript reader, plugin package); `codex` adapter (the `_codex` argv, transcript reader, §14.7); `agy` adapter (the `_agy` argv, transcript reader, §14.8); no domain trait
   rexomp-plugin/          `Plugin` trait, registry, catalog, manifest, external host (stdio JSON-RPC), built-ins (issues, personas, scripts, usage, zed)
   rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier; the CLI `Session` (project, config, ports, `Ctx`) shared by the binary and the trigger poller
   rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
   rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, onboarding, screensaver
 omp-extension/            rexomp.ts, lib.ts, commands/rx-*.md, skills/rx-*/SKILL.md, prompts/*.md (embedded)
-src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor, the command proxy (`_proxy`, §14.6), the Codex runner and its hook (`_codex`, `_codex-hook`, §14.7), the agy runner and its hook (`_agy`, `_agy-hook`, §14.8)
+src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor, the Codex runner and its hook (`_codex`, `_codex-hook`, §14.7), the agy runner and its hook (`_agy`, `_agy-hook`, §14.8)
 tests/                    dependency_rules.rs
 ```
 
@@ -1126,7 +1132,7 @@ tests/                    dependency_rules.rs
 
 - The repo layer can set config values but cannot make rexomp run code without the user's trust: its scripts wait for `rexomp trust`, and plugins come only from the user's config dir (§16.5).
 - Missing config is never an error (P8).
-- An invalid value is ignored with its file, line and column, and the lower layers keep the key. A file that does not parse is skipped, or replaced by its last good version in a long-lived process. Reading is bounded by a 500 ms deadline, past which the defaults apply. A bad file never blocks a launch.
+- An invalid value is ignored with its file, line and column, and the lower layers keep the key. Only an unknown agent name in an `agent.*` key is kept, so that starting that agent is refused (§14.9). A file that does not parse is skipped, or replaced by its last good version in a long-lived process. Reading is bounded by a 500 ms deadline, past which the defaults apply. A bad file never blocks a launch.
 - Rexomp writes the user's config only on request, through `rexomp config set|unset|undo`, `rexomp plugin enable|disable` and `rexomp project script set|rm|undo`, validated and with history. These never write the repo's `.rexomp/`.
 
 **Versioning (`v`)**:
@@ -1147,7 +1153,8 @@ name = "Jonas"                  # prompt {{user_name}}; default "the user"
 language = "English"
 
 [agent]
-# kind = "claude"               # omp | claude | codex | agy | command; default: the first of omp and claude installed, else omp
+# kind = "claude"               # omp | claude | codex | agy; default: the first of omp and claude installed, else omp
+# ask = "agy"                   # per role: master, rexomp_tab, ask, setup, dashboard, trigger; unset = kind (§14.9)
 
 [models]                        # omp only; used only if the omp role exists
 master = "@rexomp"
@@ -1169,8 +1176,6 @@ trigger = "@rexomp-trigger"
 # master = "gemini-helium"
 [agents.agy.effort]             # none | low | medium | high | xhigh | max, per role
 # master = "high"
-[agents.command]                # any terminal agent, required when kind = "command"
-# argv = ["gemini"]
 
 [spawn]
 branch_template = "{slug}"
@@ -1280,7 +1285,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | File | Shape (abridged) | Normal writer | Readers |
 |---|---|---|---|
 | `project.json` | `{schema,seq,id,name,root,created_at,imported_from?}` | first launch | all |
-| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,session_file,agent?,started_at,last_active_at,dashboard_block?}]}` (`agent`: `omp`, `claude`, `codex`, `agy` or `command`, the agent the master was started with; absent = omp; a later register without it keeps it) | core (from intents by the launcher and the extension) | launcher, core, inbox |
+| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,session_file,agent?,started_at,last_active_at,dashboard_block?}]}` (`agent`: `omp`, `claude`, `codex` or `agy`, the agent the master was started with; absent = omp; a later register without it keeps it) | core (from intents by the launcher and the extension) | launcher, core, inbox |
 | `rexomp-tabs.json` | `{schema,seq,rexomp_tabs:[{slug,type,title,branch,base,parent?,in_place?,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],session_file,agent?,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]},pr?:{number,url}}]}` (`parent`: the parent's slug, child tabs only, §7.7; `in_place`: true for a tab spawned with `spawn.worktree = false`, absent otherwise, §7.9; `agent`: the agent resolved at spawn, absent = omp, used by respawn and the transcript readers; `pr`: the tab's last PR seen by `_pr-refresh`, which `rexomp review` uses when gh fails) | core (from intents) | everyone, via the overlay |
 | `panes.json` | `{schema,seq,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,rows?,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` (`rows`: the content rows a band asks for) | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
 | `intents/<op-id>.json`, `intents/rejected/` | §12.5 | clients (append-only) | core (apply), every reader (overlay) |
@@ -1532,7 +1537,7 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 
 ### 14.5 Claude Code adapter
 
-`agent.kind = "claude"` (or, unset, Claude Code being the first agent installed after omp) runs Claude Code instead of omp. It needs 2.1.348 or later; no code checks the version. The kind is recorded on each master and rexompTab (§12.5): resume, respawn and the dashboard's transcript readers use the recorded agent, not the current config.
+The `claude` agent, chosen as in §14.9 (automatically when omp is not installed), runs Claude Code instead of omp. It needs 2.1.348 or later; no code checks the version. The kind is recorded on each master and rexompTab (§12.5): resume, respawn and the dashboard's transcript readers use the recorded agent, not the current config.
 
 - **Launch**: `claude --plugin-dir <pkg> --append-system-prompt-file <prompt> [--model m] [--effort e] [--permission-mode bypassPermissions] [--resume <uuid>] [<first message>]`. The ask, setup, dashboard and trigger roles get `bypassPermissions`. The model and effort come from `agents.claude.models.<role>` and `agents.claude.effort.<role>` (or `--model`); unset, no flag. `[models]` stays omp's.
 - **Package**: `$XDG_DATA_HOME/rexomp/claude/<version>-<hash8>/`, written like omp's (§14.1) from `claude-mod/` plus the shared `commands/*.md` bodies and `skills/`.
@@ -1549,29 +1554,19 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 - **Usage meters** do not depend on the tab's agent: the panel runs `omp usage --json`, so it needs omp installed and signed in to the providers to show.
 - **Not supported with Claude Code**: cost in dollars. Only tokens are counted; the cost stays 0.
 
-### 14.6 Command adapter (any terminal agent)
+### 14.6 Command adapter (removed)
 
-`agent.kind = "command"` runs the program of `agents.command.argv` (an array of strings, for example `["gemini"]`; launching fails while it is empty) behind a pty proxy that types rexomp's messages into it. It is never picked when `agent.kind` is unset. The kind is recorded like Claude's (§14.5).
-
-- **Launch**: every role runs `rexomp _proxy --role <role> [--message <first message>] -- <argv…>`. The first message is the rendered role prompt (no system prompt flag) followed by the start message (brief, request or respawn note). No model, effort or resume: a respawn starts over from the brief.
-- **Package**: none of its own; it reuses Claude's package dir (§14.5) for the command files. The prompts use the same templates: `{{ask_with}}` reads "in chat", `{{ask_forms}}` reads "questions", `{{wrap_doc}}` is the package's `skills/rx-cli/wrap.md`, and a closing line tells the agent to follow `<pkg>/rx-commands/rx-<name>.md` wherever `/rx-<name>` is named.
-- **Proxy** (`rexomp _proxy`): runs the agent through `rexomp-pty` (§15.2) interactively, with `inject` (bytes typed into the pty) and `activity` (output chunks, user keys). Keys, screen and resizes pass through; the output is not logged.
-  - **Idle**: once the agent has emitted OSC 7501 (`ESC ] 7501 ; state=<s>…`, BEL or ST), idle means its last state is `idle` or `done` and no key for 3 s; before that, no output and no key for 3 s. A timer re-armed on activity, no polling. Rex answers the agent's `7501;?` probe through the relayed keys.
-  - **Typing**: at most one message per idle period. A bracketed paste (`ESC[200~ … ESC[201~`, then `\r`) when the agent enabled it (`?2004h`, `?2004l` disables), else the text on one line (control characters as spaces), then `\r`.
-  - **First message**: typed at the first idle, before any ping.
-  - **Inbox** (§6.4, §7.7): a master delivers the masters' inbox, a rexompTab its own, as owner `REX_BLOCK`. At an idle with pending pings it claims one, types its ping text and marks it done. Wake-ups: `inbox.available` on a core subscription (topic `inbox`, `master` or `tab` as the extension's), plus the 15 s sweep, which alone remains while the core is down. No hold at open: pings that were waiting go out at the first idle after the first message.
-  - **Status**: `agent.report{state: working|idle}` from the idle detector, fire and forget on its own core link.
-- **Not supported**: session resume, `/rx-*` slash commands (the agent reads the command files instead), the transcript, model, token, todo and screenshot readers, subagent and service panes, and write guards: the role prompts are the only protection, for every role.
+The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty proxy) was removed in 1.60.0; a config or a recorded tab that still names it is refused with a message (§14.9).
 
 ### 14.7 Codex adapter
 
-`agent.kind = "codex"` runs OpenAI's Codex CLI, 0.180.0 or later: `codex` on `PATH`, else the one bundled in the ChatGPT app (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`). It is never picked when `agent.kind` is unset. The kind is recorded like Claude's (§14.5).
+`agent.kind = "codex"` runs OpenAI's Codex CLI, 0.180.0 or later: `codex` on `PATH`, else the one bundled in the ChatGPT app (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`). It is never picked automatically (§14.9). The kind is recorded like Claude's (§14.5).
 
 - **Launch**: every role runs `rexomp _codex --role <role> --prompt <file> --package <dir> [--model m] [--effort e] [--resume <uuid>] [--message <text>]`. `Codex::argv` only builds that line; the runner (`src/cli/codex/`) does the rest. The model and effort come from `agents.codex.models.<role>` (or `--model`) and `agents.codex.effort.<role>`; unset, no flag.
 - **Version**: read from the app-server's answer and compared on major.minor.patch, so the 0.180.0 pre-releases the ChatGPT app ships are accepted. An older one is refused with the version found.
 - **Package**: none of its own; it reuses Claude's package dir (§14.5) for the command files and skills.
 - **Session**: Codex has no flag to choose a session id, and an idle TUI writes no transcript, so the runner creates the session first. One short `codex app-server` call runs `hooks/list` (below), `thread/start` and `thread/name/set`: naming the thread is what writes its rollout (`<codex home>/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl`), without which `codex resume` finds nothing. With `--resume`, the same call runs `hooks/list` and reads the thread (`thread/read`) instead of creating one. A session with Codex's older history format still opens, with a warning that its model, tokens and todo cannot be shown. The rollout path is reported as `session_file` (`master.register`, or `agent.report {transcript}` for a rexompTab, with the CLI fallback of §14.3 when the core is down).
-- **Child**: `codex resume --no-daemon <flags> <uuid> [<message>]`, on the pane's own tty: no pty proxy, nothing typed. Its exit code is forwarded. Ctrl-C is left to it; a closed pane (SIGHUP, SIGTERM) is passed on, then Codex is killed if it has not left after 5 s. The runner's problems go to `logs/codex.log`, since Codex owns the screen.
+- **Child**: `codex resume --no-daemon <flags> <uuid> [<message>]`, on the pane's own tty: rexomp types nothing into it. Its exit code is forwarded. Ctrl-C is left to it; a closed pane (SIGHUP, SIGTERM) is passed on, then Codex is killed if it has not left after 5 s. The runner's problems go to `logs/codex.log`, since Codex owns the screen.
   - **`--no-daemon`**: plain `codex` shares one background server between terminals, and the commands of one tab then see the environment of another. `rexomp` calls would act as the wrong pane.
   - **Flags**: `-c developer_instructions=…` (the role prompt), `-c hooks=…`, `-c tools.update_plan.enabled=true`, `-c tui.disable_paste_burst=true` (else Codex takes a dashboard button's text and its Enter for a paste, and sends nothing), `-c projects={"<cwd>"={trust_level="trusted"}}` (no trust dialog), `-m`, `-c model_reasoning_effort=…`, the sandbox flags below, `-a never`. Values are TOML with raw UTF-8, not JSON: Codex reads JSON's surrogate escapes and a raw DEL wrongly, without an error. The role prompt is visible in `ps`.
   - Nothing is written in the user's Codex config. The app-server gets the `projects` flag too, since without it `thread/start` writes the trust into the user's `config.toml`. The rollouts and the queue Codex keeps in its home are its own.
@@ -1618,11 +1613,11 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 
 ### 14.8 agy adapter
 
-`agent.kind = "agy"` runs Google's Antigravity CLI, 1.6.4 or later: `agy` on `PATH`. It is never picked when `agent.kind` is unset. The kind is recorded like Claude's (§14.5). It follows the Codex adapter (§14.7) and shares its code: `src/cli/mailbox.rs`, `src/cli/delivery.rs` (claims, withdrawal and recovery of pings), `src/cli/codex/rpc.rs` (the JSON-RPC child) and `src/cli/hook_kit/` (the hook's pane and reports, session files, subagent viewers, diff warning).
+`agent.kind = "agy"` runs Google's Antigravity CLI, 1.6.4 or later: `agy` on `PATH`. It is never picked automatically (§14.9). The kind is recorded like Claude's (§14.5). It follows the Codex adapter (§14.7) and shares its code: `src/cli/mailbox.rs`, `src/cli/delivery.rs` (claims, withdrawal and recovery of pings), `src/cli/codex/rpc.rs` (the JSON-RPC child) and `src/cli/hook_kit/` (the hook's pane and reports, session files, subagent viewers, diff warning).
 
 - **Launch**: every role runs `rexomp _agy --role <role> --prompt <file> --package <dir> [--model m] [--effort e] [--resume <uuid>] [--message <text>]`. `Agy::argv` only builds that line; the runner (`src/cli/agy/`) does the rest. The model and effort come from `agents.agy.models.<role>` (or `--model`) and `agents.agy.effort.<role>`; unset, no flag.
 - **Session**: agy cannot be told the id of a new session, and an unknown id in `--conversation` silently opens another session. The runner therefore creates the session first, with a short `agy acp` call (`initialize`, `session/new`), which runs no turn. The version is read first with `agy --version`; an older one is refused, as is an agy that is not signed in. A resume is refused when the session has neither a transcript nor a conversation file. The transcript, `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`, is reported as `session_file`, as with Codex.
-- **Child**: `agy --no-server --csrf_token=<random> --add-dir <pkg> --settings <json> --dangerously-skip-permissions [--sandbox] [--model m] [--effort e] --conversation <uuid> [-i <message>]`, on the pane's own tty: no pty proxy, nothing typed. Exit code, Ctrl-C and a closed pane are handled as with Codex (§14.7). The runner's problems go to `logs/agy.log`. `PI_SESSION_ID` is set to the session's id, which `wrap.md` asks for in the summary.
+- **Child**: `agy --no-server --csrf_token=<random> --add-dir <pkg> --settings <json> --dangerously-skip-permissions [--sandbox] [--model m] [--effort e] --conversation <uuid> [-i <message>]`, on the pane's own tty: rexomp types nothing into it. Exit code, Ctrl-C and a closed pane are handled as with Codex (§14.7). The runner's problems go to `logs/agy.log`. `PI_SESSION_ID` is set to the session's id, which `wrap.md` asks for in the summary.
   - **`--no-server`**: agy otherwise attaches to a server shared between terminals. Its own process loads the package's hooks and gives them the pane's `REXOMP_*` and `REX_BLOCK`.
   - **`--settings`** holds for this session only and is never saved. It sets `trustedWorkspaces` (the cwd and the package, so no trust dialog) and `permissions`. A key given here replaces the user's whole key for the session, so the runner reads the `permissions` of `~/.gemini/antigravity-cli/settings.json` and adds its deny rules to them, `write_file(<path>)`: the package for every role, the main checkout for the sandboxed ones. A settings file that is not valid JSON refuses the launch, rather than drop the user's rules. `statusLine` is not passed: it would replace the user's. Nothing is written in the user's agy or Gemini settings.
 - **Package**: one per session, `agy-hooks/<session>/package/` in the state dir (§12.5), rewritten at each launch. agy ignores links that leave the folder, so it holds real files, made from Claude's package dir (§14.5):
@@ -1666,6 +1661,24 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
   - **Escape**: `rexomp` and `rex` need sockets. For the sandboxed roles, the hook sets `BypassSandbox: true` on one plain command whose program is `rexomp` or `rex`, with no `;`, `&`, `|`, newline, backtick, `$(`, `<(`, redirection or environment assignment before it; quoted, these characters are plain text. Two more forms are accepted: `$NAME`, and one heredoc with a quoted delimiter (`<<'EOF'`, `<< 'EOF'` or `<<"EOF"`; not `<<-` nor an unquoted one) that ends the text, which feeds the command its stdin. A path is accepted only for the running binary, since a file named `rexomp` elsewhere may be the agent's own. A daemon rewritten to `rexomp term` leaves the sandbox too: `term` needs the core's socket. The hook sets `BypassSandbox` to false on every other command that asks for it.
   - It prevents accidents and is not a security boundary: `rexomp term`, daemons and `rex` run outside it. The prompt tells the agent to use them only to run things, never to change the main checkout.
 - **Limits**: cost in dollars is not supported. A new session has to have its first turn before a ping can start one. The todo depends on the model: some rarely call `update_steps`. A rexompTab's subagents of a type the user or the agent defined run without rexomp's guards and open no pane; `/swarm` workers are untested. The agent sees the package as a second workspace folder. The token, new at each launch, is visible in `ps`; rexomp neither stores nor logs it, and agy keeps it in its own `0600` `daemon/cli_<port>.json`.
+
+### 14.9 Choosing the agent
+
+One function, `AgentChoice::resolve(config, role, flag)` (`crates/rexomp-client/src/agent.rs`), decides which agent a role starts and where the choice came from. Every new launch goes through it: master, spawn, ask, setup, dashboard, and the core's trigger agents and trigger spawns. The first of these that is set wins:
+
+1. `--agent` (`rexomp spawn`, children too, and `rexomp ask`);
+2. `agent.<role>`: `master`, `rexomp_tab`, `ask`, `setup`, `dashboard` or `trigger`;
+3. `agent.kind`;
+4. automatic: omp, else Claude Code, the first installed; omp when neither is.
+
+- **Layers**: each key is merged on its own (§12.3), so a role's key wins over `agent.kind` even when `agent.kind` comes from a later layer. A child rexompTab follows the same order and does not inherit its parent's agent.
+- **Never a silent fallback**: a named agent that is not installed is refused with exit 1: ``the agent codex is not installed (chosen by `--agent`): install it or choose another one``, the source being `--agent`, the role's key or `agent.kind`. An automatic choice is never refused. `REXOMP_TEST_AGENT_CMD` skips the installed check. An unknown `--agent` value is a usage error (exit 2).
+- **Before any side effect**: spawn and ask refuse before any hook, git change, Rex call or file; setup and dashboard open no pane or tab; a master refuses before it registers, and outside Rex before its session is created. The automatic template-upgrade tab only prints a warning, and the master starts.
+- **Triggers**: the core reads the config again for each event. A refusal opens nothing, is the trigger's last error, and the event is tried again at the next poll.
+- **Unknown names**: an `agent.*` key with an unknown value, the removed `command` included (§14.6), is not ignored like other invalid values: starting the agent it names is refused, with the file and position of the key and the `rexomp config set` line that fixes it.
+- **Recorded agent**: once started, a master or rexompTab keeps the agent recorded on it (§12.5) for respawn, resume, `rexomp restart` and the dashboard's readers.
+- **Models**: `--model` and the role's model and effort belong to the chosen agent (`models.*`, `agents.<agent>.*`).
+- **Prompts**: the master's `{{agent_session}}` names the session of the rexompTabs' agent (`agent.rexomp_tab`), not its own.
 
 ---
 

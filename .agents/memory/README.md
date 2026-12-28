@@ -80,6 +80,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`release-names.md`](decisions/product/release-names.md)
   - [`usage-panel.md`](decisions/product/usage-panel.md)
   - [`no-worktree-mode.md`](decisions/product/no-worktree-mode.md)
+  - [`agent-per-role.md`](decisions/product/agent-per-role.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
@@ -106,6 +107,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`claude-code-parity.md`](decisions/tech/claude-code-parity.md)
   - [`codex-adapter.md`](decisions/tech/codex-adapter.md)
   - [`agy-adapter.md`](decisions/tech/agy-adapter.md)
+  - [`command-agent-removed.md`](decisions/tech/command-agent-removed.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)
   - [`notion-tickets.md`](knowledge/notion-tickets.md)
