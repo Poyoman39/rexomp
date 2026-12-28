@@ -267,6 +267,20 @@ impl Inbox {
         }
     }
 
+    /// `held/<owner>/`, where the dashboard asks for delivery with a `.deliver` file.
+    pub fn held_dir(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<PathBuf> {
+        Ok(target.root(dir)?.join("held").join(owner))
+    }
+
+    /// The messages parked in `held/<owner>/`, oldest first.
+    pub fn held_in(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<Vec<InboxMessage>> {
+        let held = Self::held_dir(dir, target, owner)?;
+        Ok(Self::ids(&held)?
+            .iter()
+            .filter_map(|id| Self::read_message(&held.join(Self::file(id))))
+            .collect())
+    }
+
     pub fn release_held_in(dir: &StateDir, target: &InboxTarget, owner: &str) -> Result<usize> {
         let root = target.root(dir)?;
         Self::ids(&root.join("held").join(owner))?
@@ -275,12 +289,22 @@ impl Inbox {
             .sum()
     }
 
+    pub fn has_held(dir: &StateDir, target: &InboxTarget, owner: &str) -> bool {
+        Self::held_dir(dir, target, owner)
+            .and_then(|held| Self::ids(&held))
+            .is_ok_and(|ids| !ids.is_empty())
+    }
+
+    pub fn is_delivery_requested(dir: &StateDir, target: &InboxTarget, owner: &str) -> bool {
+        Self::held_dir(dir, target, owner).is_ok_and(|held| held.join(".deliver").exists())
+    }
+
     pub fn take_delivery_request(
         dir: &StateDir,
         target: &InboxTarget,
         owner: &str,
     ) -> Result<bool> {
-        let flag = target.root(dir)?.join("held").join(owner).join(".deliver");
+        let flag = Self::held_dir(dir, target, owner)?.join(".deliver");
         match fs::remove_file(&flag) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -342,6 +366,38 @@ impl Inbox {
             let _ = fs::remove_dir(root.join(kind).join(owner));
         }
         Ok(recovered)
+    }
+
+    /// The live owner's claims its transcript holds are delivered; the others stay claimed. Reads
+    /// only the transcript's end, and nothing without a claim.
+    pub fn settle_in(
+        dir: &StateDir,
+        target: &InboxTarget,
+        owner: &str,
+        transcript: &Path,
+    ) -> Result<usize> {
+        let ids = Self::claimed_by_in(dir, target, owner)?;
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let Some(text) = Self::read_end(transcript, TRANSCRIPT_TAIL) else {
+            return Ok(0);
+        };
+        let mut settled = 0;
+        for id in ids.iter().filter(|id| text.contains(&marker(id))) {
+            Self::done_in(dir, target, owner, id)?;
+            settled += 1;
+        }
+        Ok(settled)
+    }
+
+    fn read_end(path: &Path, tail: u64) -> Option<String> {
+        let mut file = File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(tail))).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// Which `markers` the transcript holds: its last `tail` bytes first, the whole file only when
@@ -551,6 +607,32 @@ mod tests {
         let recovered = Inbox::recover(&dir, "other", Some(&tmp.path().join("missing"))).unwrap();
         assert_eq!(recovered, Recovered::default());
         assert!(Inbox::claimers(&dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_live_owners_claims_settle_only_once_its_transcript_has_them() {
+        let (tmp, dir) = dir();
+        let target = InboxTarget::Masters;
+        for id in ["a", "b", "c"] {
+            Inbox::post(&dir, &message(id)).unwrap();
+            Inbox::claim_in(&dir, &target, "m", id).unwrap().unwrap();
+        }
+        Inbox::hold_in(&dir, &target, "m", "c").unwrap();
+        let held = Inbox::held_in(&dir, &target, "m").unwrap();
+        assert_eq!(held, [message("c")]);
+        let transcript = tmp.path().join("t.jsonl");
+        assert_eq!(
+            Inbox::settle_in(&dir, &target, "m", &transcript).unwrap(),
+            0
+        );
+        fs::write(&transcript, marker("a")).unwrap();
+        assert_eq!(
+            Inbox::settle_in(&dir, &target, "m", &transcript).unwrap(),
+            1
+        );
+        assert_eq!(Inbox::claimed_by(&dir, "m").unwrap(), ["b"]);
+        assert!(Inbox::pending(&dir).unwrap().is_empty());
+        assert_eq!(Inbox::done_count(&dir).unwrap(), 1);
     }
 
     #[test]
