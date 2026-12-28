@@ -4,7 +4,7 @@ Decided (`docs/architecture.md` §14.5): the Claude Code adapter offers what the
 
 - **Subagent panes**: each subagent opens a view pane on its own transcript, closed when it ends. `rexomp view` reads both transcript formats.
 - **Service panes**: every Bash call with `run_in_background: true` is rewritten to run through `rexomp term`. omp's trigger is the bash call's `name`, which Claude Code's Bash tool does not have.
-- **Diff warning**: ask and trigger agents get the end-of-turn warning when the main checkout changed.
+- **Diff warning**: ask, trigger, setup and dashboard agents get the end-of-turn warning when the main checkout changed.
 - **Plugin commands**: `/rx-<plugin>-<name>` are registered as with omp.
 - **Screenshots**: the Work pane lists the images named in the agent's last reply that mentions some, since Claude Code has no `write agent://…` report ([`report-screenshots.md`](../product/report-screenshots.md)).
 
@@ -18,7 +18,10 @@ Claude Code rejects a mod that registers the same event twice without a matcher 
 
 Usage meters needed no work: the panel runs `omp usage` whatever the tab's agent, so it needs omp installed and signed in to its providers ([`usage-panel.md`](../product/usage-panel.md)).
 
+Known limit: after the user interrupts a turn, a ping is kept and delivered after their next message, not at once (seen on 2.1.358).
+
 Left out:
 
+- Subagents' tokens: a tab's total counts only its main transcript. omp's counts its subagents too.
 - Cost in dollars: only tokens are counted, and the cost stays 0.
 - Handing a conversation over from one agent to the other: a master or rexompTab keeps the agent it started with.

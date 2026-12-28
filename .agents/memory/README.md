@@ -105,6 +105,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`state-retention.md`](decisions/tech/state-retention.md)
   - [`claude-code-parity.md`](decisions/tech/claude-code-parity.md)
   - [`codex-adapter.md`](decisions/tech/codex-adapter.md)
+  - [`agy-adapter.md`](decisions/tech/agy-adapter.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)
   - [`notion-tickets.md`](knowledge/notion-tickets.md)

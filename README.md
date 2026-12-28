@@ -19,7 +19,7 @@
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Poyoman39/rexomp/releases/latest/download/rexomp-installer.sh | sh
 ```
 
-The installer puts `rexomp` in `~/.cargo/bin`, and also installs [omp](https://github.com/can1357/oh-my-pi) if it is missing, and [Rex](https://www.superlogical.com/rex/docs) on Linux. Rexomp then keeps itself up to date: see [Updates](docs/updates.md). omp is the default agent; Claude Code works too: see [Agents](docs/configuration.md#agents).
+The installer puts `rexomp` in `~/.cargo/bin`, and also installs [omp](https://github.com/can1357/oh-my-pi) if it is missing, and [Rex](https://www.superlogical.com/rex/docs) on Linux. Rexomp then keeps itself up to date: see [Updates](docs/updates.md). omp is the default agent; Claude Code, Codex and Antigravity work too: see [Agents](docs/configuration.md#agents).
 
 Or with Homebrew (it updates with `brew upgrade`, not by itself):
 
@@ -61,7 +61,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **Optional onboarding.** The first launch runs on defaults and offers `rexomp onboard`, which walks you through settings, dashboard templates and theme; a what's new panel shows what a new version added.
 
-- **omp, Claude Code, Codex, or your own agent.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, `"codex"` to run OpenAI's Codex CLI, or `"command"` to run any other terminal agent (Gemini CLI, …), with a few features missing. → [Agents](docs/configuration.md#agents)
+- **omp, Claude Code, Codex, Antigravity, or your own agent.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, `"codex"` to run OpenAI's Codex CLI, `"agy"` to run Google's Antigravity CLI, or `"command"` to run any other terminal agent (Gemini CLI, …), with a few features missing. → [Agents](docs/configuration.md#agents)
 
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
 

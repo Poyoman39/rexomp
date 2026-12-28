@@ -48,11 +48,11 @@ Each tab records its mode when it is spawned: changing the setting affects only 
 
 ## Agents
 
-omp is the default and the fully supported agent. rexomp also runs Claude Code (a recent version), OpenAI's Codex CLI (0.180.0 or later), or any other terminal agent command. When `agent.kind` is unset, rexomp picks omp or Claude Code, the first one installed, omp first. Codex and `command` are never picked automatically: set `agent.kind`.
+omp is the default and the fully supported agent. rexomp also runs Claude Code (needs 2.1.348 or later; rexomp does not check it), OpenAI's Codex CLI (0.180.0 or later), Google's Antigravity CLI (`agy`, 1.6.4 or later), or any other terminal agent command. When `agent.kind` is unset, rexomp picks omp or Claude Code, the first one installed, omp first. Codex, `agy` and `command` are never picked automatically: set `agent.kind`.
 
 ```toml
 [agent]
-kind = "claude"            # "omp" | "claude" | "codex" | "command"
+kind = "claude"            # "omp" | "claude" | "codex" | "agy" | "command"
 
 [agents.claude.models]     # Claude Code models per role: master, rexomp_tab, ask, setup, dashboard, trigger
 master = "opus"
@@ -67,6 +67,11 @@ master = "gpt-5.5"
 [agents.codex.effort]      # none | minimal | low | medium | high | xhigh | max | ultra, per role (each model accepts some of them)
 master = "high"
 
+[agents.agy.models]        # Antigravity models per role, same roles as above
+master = "gemini-helium"   # `agy models` lists them
+[agents.agy.effort]        # none | low | medium | high | xhigh | max, per role (each model accepts some of them)
+master = "high"
+
 [agents.command]
 argv = ["gemini"]          # the agent command to run
 ```
@@ -77,23 +82,25 @@ With Claude Code, rexomp loads its own plugin for each session and never writes 
 
 With Codex, rexomp passes its hooks, prompt and settings on the command line of each session and never writes your Codex config. It marks the folder it starts Codex in as trusted for that session, so Codex shows no trust dialog, and Codex never asks for approvals: the sandbox and rexomp's write guards are the limits. See [Codex](#codex).
 
+With `agy`, rexomp also passes everything on the command line of each session, trusts for that session the folders it starts agy in, and never writes your agy or Gemini settings. Its permission rules are added to your own for the session, they do not replace them; if agy's settings file is not valid JSON, rexomp refuses to start agy rather than drop your rules. agy never asks for approvals: rexomp's write guards, and for some roles a sandbox, are the limits. See [Antigravity](#antigravity-agy).
+
 With `command`, rexomp types its messages into the agent when it is idle and you are not typing.
 
-| Feature | omp | Claude Code | Codex | Any command |
-|---|---|---|---|---|
-| Masters, rexompTabs, spawn, wrap, pings, memory | yes | yes | yes (a ping can take about 10 s to start; after you interrupt a turn, it waits for your next message) | yes |
-| `/rx-*` commands | yes | yes | yes, typed `rx-<name>` | no (the agent is pointed to the command files to follow) |
-| Session resume (respawn, `rexomp resume`) | yes | yes | yes | no (a respawn starts over from the brief) |
-| Write guards (master, ask and trigger agents can't edit the main checkout; memory only through rexomp) | yes | yes | yes | no (the prompt asks, nothing enforces it) |
-| Work pane todo | yes | yes | yes, when the agent keeps a plan | no |
-| Model and token counts per tab | yes | yes | yes | no |
-| Cost in dollars per tab | yes | no (tokens only) | no (tokens only) | no |
-| Usage meters | yes | yes, through omp | yes, through omp | yes, through omp |
-| Work pane screenshots | yes, from the agent's last report | yes, from its last reply that names images | yes, from its last reply that names images | no |
-| Subagent panes | yes | yes | yes | no |
-| Service panes | yes, for bash commands the agent names | yes, for every background Bash command | only when the agent runs the command with `rexomp term`, as its prompt asks | no |
-| Warning when a turn of an ask or trigger agent changed the main checkout | yes | yes | yes, for setup and dashboard agents too | no |
-| Plugin commands (`/rx-<plugin>-<command>`) | yes | yes | yes, typed `rx-<plugin>-<command>` | no |
+| Feature | omp | Claude Code | Codex | Antigravity (`agy`) | Any command |
+|---|---|---|---|---|---|
+| Masters, rexompTabs, spawn, wrap, pings, memory | yes | yes (after you interrupt a turn, a ping waits for your next message) | yes (a ping can take about 10 s to start; after you interrupt a turn, it waits for your next message) | yes (in a new session, pings wait for your first message) | yes |
+| `/rx-*` commands | yes | yes | yes, typed `rx-<name>` | yes | no (the agent is pointed to the command files to follow) |
+| Session resume (respawn, `rexomp resume`) | yes | yes | yes | yes | no (a respawn starts over from the brief) |
+| Write guards (only rexompTabs can edit the main checkout; memory only through rexomp) | yes | yes | yes | yes, except in a rexompTab's custom subagent types | no (the prompt asks, nothing enforces it) |
+| Work pane todo | yes | yes | yes, when the agent keeps a plan | when the model keeps a plan; some models rarely do | no |
+| Model and token counts per tab | yes, subagents' tokens included | yes, without its subagents' tokens | yes, without its subagents' tokens | yes, without its subagents' tokens | no |
+| Cost in dollars per tab | yes | no (tokens only) | no (tokens only) | no (tokens only) | no |
+| Usage meters | yes | yes, through omp | yes, through omp | yes, through omp | yes, through omp |
+| Work pane screenshots | yes, from the agent's last report | yes, from its last reply that names images | yes, from its last reply that names images | yes, from its last reply that names images | no |
+| Subagent panes | yes | yes | yes | yes, except a rexompTab's custom subagent types | no |
+| Service panes | yes, for bash commands the agent names | yes, for every background Bash command | only when the agent runs the command with `rexomp term`, as its prompt asks | yes, for every command the agent starts as a daemon | no |
+| Warning when a turn of an ask, trigger, setup or dashboard agent changed the main checkout | yes | yes | yes | yes | no |
+| Plugin commands (`/rx-<plugin>-<command>`) | yes | yes | yes, typed `rx-<plugin>-<command>` | yes | no |
 
 With Claude Code, every command the agent runs in the background opens a service pane, so background builds and tests get one too, not only dev servers. Your Claude Code permission rules (allow, ask, deny) apply to the command as the agent wrote it, so they need no change. An ask or deny rule that matches the rewritten `rexomp term …` command applies too.
 
@@ -134,6 +141,34 @@ rexomp config set agents.codex.sandbox danger-full-access --project  # this proj
 
 The setting applies to agents started afterwards.
 
+### Antigravity (`agy`)
+
+`agent.kind = "agy"` runs `agy`, Google's Antigravity CLI, from your `PATH`. rexomp refuses a version older than 1.6.4. Start `agy` once yourself first, to sign in and answer its first-run screens (theme, terms).
+
+```sh
+rexomp config set agent.kind agy            # everywhere
+rexomp config set agent.kind agy --project  # this project only
+```
+
+**Commands** keep their names: `/rx-spawn fix the login page`, `/rx-wrap`. Only you can start them, the model cannot.
+
+**Pings** go through agy's own local API, so nothing is typed into your session and a half-written message stays as it is. agy shows them as system messages. A ping that comes during a turn is read at the agent's next step; if you interrupt that turn first, it is sent again within half a minute. In a session where you have not sent anything yet, agy starts no turn by itself: pings, and the dashboard's deliver key `i`, wait for your first message.
+
+**Service panes** open for each command the agent starts as a daemon, such as a dev server.
+
+**Subagents.** agy runs rexomp's hooks only in its `self` subagents, so rexomp turns its `research` subagents into `self` ones told to change nothing. For the sandboxed agents below, every other type becomes `self` too, and they cannot define new types. A rexompTab keeps your custom types, but those run without rexomp's write guards and open no pane. agy's `/swarm` workers have not been tested with rexomp.
+
+**Todo.** The Work pane shows the agent's plan when it keeps one. That depends on the model: some rarely do.
+
+**Sandbox.** It depends on the role, and there is no setting for it:
+
+- A rexompTab, and a trigger agent working in a PR worktree, run without agy's sandbox, which refuses commits in a worktree. Their commands may write anywhere you can, as with Claude Code.
+- The other agents (master, ask, setup, dashboard, and a trigger agent without a worktree) run in agy's sandbox, with your checkout read-only for file edits and commands. Only a single plain `rexomp …` or `rex …` command runs outside it: rexomp needs that to spawn tabs and open panes. A command that combines one with something else (`;`, `&&`, a pipe, a redirection) stays inside and fails. Text fed to that command with a quoted heredoc (`<<'EOF'`) is accepted. Commands the agent starts as a daemon also run outside it, in their service pane.
+
+These sandboxed agents cannot use agy's `run_workflow` tool: it runs Python that the sandbox does not hold. rexompTabs can.
+
+The sandbox prevents accidents. It is not a security boundary: folders other than your checkout stay writable, and daemons and commands started with `rexomp term` or `rex` run outside it.
+
 ## Ask agent
 
 `ask.enabled = true` enables `/rx-ask` and `rexomp ask`: an ask agent in its own tab, opened only on demand, and the Ask button of the `actions` template. Off by default.
@@ -152,4 +187,4 @@ Plugins live in `~/.config/rexomp/plugins/<name>/`. The built-ins `issues` (the 
 
 ## State
 
-`~/.local/state/rexomp/<project>-<hash>/` (`$XDG_STATE_HOME`) holds the project's state, and its memory in `memory/`; `~/.local/share/rexomp/omp/` and `~/.local/share/rexomp/claude/` the omp and Claude Code packages rexomp writes at launch (Codex uses the Claude Code one).
+`~/.local/state/rexomp/<project>-<hash>/` (`$XDG_STATE_HOME`) holds the project's state, and its memory in `memory/`; `~/.local/share/rexomp/omp/` and `~/.local/share/rexomp/claude/` the omp and Claude Code packages rexomp writes at launch (Codex and agy use the Claude Code one).
