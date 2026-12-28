@@ -61,11 +61,62 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **Optional onboarding.** The first launch runs on defaults and offers `rexomp onboard`, which walks you through settings, dashboard templates and theme; a what's new panel shows what a new version added.
 
-- **omp, Claude Code, Codex, Antigravity, or your own agent.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, `"codex"` to run OpenAI's Codex CLI, `"agy"` to run Google's Antigravity CLI, or `"command"` to run any other terminal agent (Gemini CLI, …), with a few features missing. → [Agents](docs/configuration.md#agents)
+- **omp, Claude Code, Codex or Antigravity.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, `"codex"` to run OpenAI's Codex CLI, or `"agy"` to run Google's Antigravity CLI, with a few features missing. You can also pick the agent per role (`agent.ask = "agy"`) or for one tab (`rexomp spawn … --agent codex`). → [Which agent does what](#which-agent-does-what)
 
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
 
 - **Pistache keeps watch.** Leave rexomp idle and the screensaver starts; any key brings your screen back.
+
+## Which agent does what
+
+Pick the agent you like: they all spawn, wrap and share the same memory. omp does the most, the others come close. Details and settings: [Agents](docs/configuration.md#agents).
+
+✅ yes · 🟡 partly · ❌ no
+
+| | omp | Claude Code | Codex | Antigravity CLI (`agy`) |
+|---|---|---|---|---|
+| **Basics** | | | | |
+| Spawn a rexompTab | ✅ | ✅ | ✅ | ✅ |
+| Wrap a rexompTab | ✅ | ✅ | ✅ | ✅ |
+| Starts with its brief | ✅ | ✅ | ✅ | ✅ |
+| Project memory | ✅ | ✅ | ✅ | ✅ |
+| **Messages** | | | | |
+| Gets rexomp's pings | ✅ | ✅ | ✅ | ✅ |
+| Your half-typed message is kept | ✅ | ✅ | ✅ | ✅ |
+| Ping delivered at once when idle | ✅ | ✅ | 🟡 up to 10 s | 🟡 new session: after your first message |
+| Ping delivered after you interrupt a turn | 🟡 new ones only <sup>1</sup> | 🟡 after your next message | 🟡 after your next message | ✅ |
+| **Panes** | | | | |
+| A pane per subagent | ✅ | ✅ | ✅ | 🟡 not your own types <sup>2</sup> |
+| A pane per service (dev server, watcher) | ✅ | ✅ | 🟡 if the agent asks for it <sup>3</sup> | ✅ |
+| **Safety** | | | | |
+| Write guards on file tools | ✅ | ✅ | ✅ | 🟡 not your own subagent types <sup>2</sup> |
+| Write refused when the guard fails | ✅ | ✅ | ✅ | ✅ |
+| Sandbox by role | ❌ none added | ❌ none added | ✅ | 🟡 not rexompTabs <sup>4</sup> |
+| Warning when the main checkout changed | ✅ | ✅ | ✅ | ✅ |
+| **Tracking** | | | | |
+| Agent status | ✅ | ✅ | ✅ | ✅ |
+| Todo in the Work pane | ✅ | 🟡 older tasks lost on resume | 🟡 empty on resume until the next plan | ✅ |
+| Model in use | ✅ | ✅ | ✅ | ✅ |
+| Token count | ✅ | 🟡 without subagents | 🟡 without subagents | 🟡 without subagents |
+| Cost in dollars | ✅ | ❌ shows $0.00 | ❌ shows $0.00 | ❌ shows $0.00 |
+| Screenshots in the Work pane | ✅ | ✅ | ✅ | ✅ |
+| Usage panel <sup>5</sup> | ✅ | ✅ | ✅ | ✅ |
+| **Comfort** | | | | |
+| `rx-` commands | ✅ | ✅ | ✅ without the slash | ✅ |
+| Plugin commands | ✅ | ✅ | ✅ without the slash | ✅ |
+| Session resume | ✅ | ✅ | ✅ | ✅ |
+| Agent per role (`agent.<role>`) and per spawn (`--agent`) | ✅ | ✅ | ✅ | ✅ |
+| Model per role | ✅ | ✅ | ✅ | ✅ |
+| Effort per role | ✅ | ✅ | ✅ | ✅ |
+| Picked automatically | ✅ first | ✅ without omp | ❌ you choose it | ❌ you choose it |
+
+<sup>1</sup> Pings already queued wait for your next message.<br>
+<sup>2</sup> In a rexompTab, the subagent types you defined yourself get no pane and no write guards.<br>
+<sup>3</sup> Only when the agent starts the service with `rexomp term`, as its prompt tells it to.<br>
+<sup>4</sup> For the master, ask, setup and dashboard agents, and trigger agents without a worktree.<br>
+<sup>5</sup> Read through omp, which must be installed and signed in to your providers.
+
+Sandboxes prevent accidents; they are not a security boundary.
 
 ## Meet Pistache
 
