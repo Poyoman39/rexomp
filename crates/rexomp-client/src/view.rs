@@ -56,8 +56,8 @@ impl View {
     const ERROR_CHARS: usize = 200;
     pub const DONE: &str = "── done ── closing in 15 s";
 
-    /// The lines one omp, Claude Code or Codex transcript entry shows; nothing for entries that
-    /// are not messages.
+    /// The lines one omp, Claude Code, Codex or agy transcript entry shows; nothing for entries
+    /// that are not messages.
     pub fn render(line: &str) -> Vec<String> {
         serde_json::from_str(line)
             .map(|entry| Self::entry(&entry))
@@ -75,6 +75,10 @@ impl View {
             Some("event_msg") if payload["type"] == "item_completed" => {
                 Self::codex_item(&payload["item"])
             }
+            Some("USER_INPUT") => Self::agy_user(&entry["content"]),
+            Some("PLANNER_RESPONSE") => Self::agy_reply(entry),
+            Some("GENERIC") => Self::agy_failure(entry).into_iter().collect(),
+            Some("SYSTEM_MESSAGE") => Self::agy_message(&entry["content"]),
             _ => Vec::new(),
         }
     }
@@ -258,6 +262,74 @@ impl View {
         )
     }
 
+    /// What the user typed, without the metadata agy adds after it.
+    fn agy_user(content: &Value) -> Vec<String> {
+        let text = content.as_str().unwrap_or_default();
+        let text = text.strip_prefix("<USER_REQUEST>\n").unwrap_or(text);
+        let text = text
+            .split_once("\n</USER_REQUEST>\n<ADDITIONAL_METADATA>")
+            .map_or(text, |(typed, _)| typed);
+        Self::agy_input(text)
+    }
+
+    fn agy_input(text: &str) -> Vec<String> {
+        let text = Self::clean(text);
+        if text.trim().is_empty() {
+            return Vec::new();
+        }
+        Self::user(&text).collect()
+    }
+
+    fn agy_reply(entry: &Value) -> Vec<String> {
+        let calls = entry["tool_calls"].as_array().into_iter().flatten();
+        Self::text(&entry["content"])
+            .lines()
+            .map(str::to_owned)
+            .chain(
+                calls
+                    .map(|call| Self::tool(call["name"].as_str(), Self::agy_intent(&call["args"]))),
+            )
+            .chain(entry["error"].as_str().map(Self::error))
+            .collect()
+    }
+
+    fn agy_failure(entry: &Value) -> Option<String> {
+        if let Some(error) = entry["error"].as_str() {
+            return Some(Self::error(error));
+        }
+        let code = entry["exit_code"].as_i64().filter(|code| *code != 0)?;
+        let output = Self::text(&entry["content"]);
+        let output = output
+            .split_once("\nCommand output:\n")
+            .map(|(_, output)| output)
+            .filter(|output| !output.trim().is_empty());
+        Some(output.map_or_else(|| Self::error(&format!("exit code {code}")), Self::error))
+    }
+
+    /// A subagent gets its task, and later messages, from another conversation, named by its bare
+    /// id. agy's own notices and its background tasks are not shown.
+    fn agy_message(content: &Value) -> Vec<String> {
+        content
+            .as_str()
+            .and_then(|content| content.split_once("\n<SYSTEM_MESSAGE>\n[Message] "))
+            .and_then(|(_, message)| message.split_once(" content="))
+            .filter(|(envelope, text)| {
+                text.starts_with("REXOMP-PING")
+                    || envelope
+                        .split(' ')
+                        .find_map(|field| field.strip_prefix("sender="))
+                        .is_some_and(Self::is_conversation)
+            })
+            .map(|(_, text)| {
+                Self::agy_input(text.strip_suffix("\n</SYSTEM_MESSAGE>").unwrap_or(text))
+            })
+            .unwrap_or_default()
+    }
+
+    fn is_conversation(sender: &str) -> bool {
+        sender.len() == 36 && sender.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    }
+
     /// The script of a `<shell> -lc <script>` command, else the whole command.
     fn command(argv: &Value) -> String {
         let argv: Vec<&str> = argv
@@ -427,6 +499,25 @@ impl View {
                 "task_name",
                 "target",
                 "explanation",
+            ],
+        )
+    }
+
+    fn agy_intent(args: &Value) -> &str {
+        Self::first(
+            args,
+            &[
+                "toolSummary",
+                "CommandLine",
+                "Path",
+                "query",
+                "Role",
+                "Prompt",
+                "ToolName",
+                "Message",
+                "text",
+                "Action",
+                "action",
             ],
         )
     }
@@ -759,6 +850,128 @@ mod tests {
             &json!({"ordinal": 1, "type": "response_item"}),
             &mut None
         ));
+    }
+
+    fn agy_message(sender: &str, text: &str) -> Vec<String> {
+        line(
+            &json!({"step_index": 3, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE",
+                "content": format!("The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-28T20:15:37Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={text}\n</SYSTEM_MESSAGE>")})
+            .to_string(),
+        )
+    }
+
+    #[test]
+    fn agy_messages_and_tools_render_like_the_others() {
+        let typed = |text: &str| {
+            line(
+                &json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+                    "status": "DONE", "content": format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: x.\n\n<SKILL>body</SKILL>\n</ADDITIONAL_METADATA>")})
+                .to_string(),
+            )
+        };
+        assert_eq!(
+            typed("/rx-spawn fix\nthe bug"),
+            [
+                format!("{BLUE}▶ user{RESET}"),
+                "/rx-spawn fix".to_owned(),
+                "the bug".to_owned()
+            ]
+        );
+        assert_eq!(typed(&"l\n".repeat(20)).len(), 13);
+        assert!(typed("").is_empty());
+
+        let reply = line(
+            &json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "status": "DONE", "model": "m", "thinking": "hidden",
+                "content": "Looking.\u{1b}[31m\nThen.", "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "ls", "toolSummary": "Listing files"}},
+                    {"name": "run_command", "args": {"CommandLine": "ls\npwd"}},
+                    {"name": "read_file", "args": {"Path": "/r/a.rs", "StartLine": 1}},
+                    {"name": "invoke_subagent", "args": {"Prompt": "p", "Role": "Reviewer", "TypeName": "self"}},
+                    {"name": "wait"}
+                ]})
+            .to_string(),
+        );
+        assert!(reply[2].starts_with(DIM));
+        let plain: Vec<String> = reply.iter().map(|shown| View::clean(shown)).collect();
+        assert_eq!(
+            plain,
+            [
+                "Looking.",
+                "Then.",
+                "⚙ run_command  Listing files",
+                "⚙ run_command  ls pwd",
+                "⚙ read_file  /r/a.rs",
+                "⚙ invoke_subagent  Reviewer",
+                "⚙ wait  "
+            ]
+        );
+    }
+
+    #[test]
+    fn agy_failures_show_what_went_wrong() {
+        let result = |fields: serde_json::Value| {
+            let mut entry = json!({"step_index": 2, "source": "MODEL", "type": "GENERIC"});
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            line(&entry.to_string())
+        };
+        let exited = |code: i64, output: &str| {
+            result(
+                json!({"status": "DONE", "exit_code": code, "content": format!(
+                    "Created At: x\nCompleted At: x\nCommand exited with code {code}.\n\nCommand output:\n{output}"
+                )}),
+            )
+        };
+        assert_eq!(
+            result(json!({"status": "ERROR", "error": "file does not exist",
+                "content": "Created At: x\nEncountered error in step execution: file does not exist"})),
+            [format!("{RED}✗ file does not exist{RESET}")]
+        );
+        assert_eq!(
+            exited(3, "boom\r\nmore\r\n"),
+            [format!("{RED}✗ boom more{RESET}")]
+        );
+        assert_eq!(exited(3, ""), [format!("{RED}✗ exit code 3{RESET}")]);
+        assert!(exited(0, "fine").is_empty());
+        ["DONE", "RUNNING", "CANCELED"]
+            .into_iter()
+            .for_each(|status| {
+                assert!(result(json!({"status": status, "content": "x"})).is_empty());
+            });
+        assert_eq!(
+            line(
+                &json!({"type": "PLANNER_RESPONSE", "status": "ERROR", "content": "Half",
+                    "error": "overloaded"})
+                .to_string()
+            ),
+            ["Half".to_owned(), format!("{RED}✗ overloaded{RESET}")]
+        );
+    }
+
+    #[test]
+    fn agy_system_messages_show_only_pings_and_other_conversations() {
+        const PARENT: &str = "00000000-0000-4000-8000-000000000001";
+        let shown = |text: &str| [format!("{BLUE}▶ user{RESET}"), text.to_owned()];
+        assert_eq!(
+            agy_message("system", "REXOMP-PING 7 done"),
+            shown("REXOMP-PING 7 done")
+        );
+        assert_eq!(
+            agy_message(PARENT, "REXOMP-PING 7 done"),
+            shown("REXOMP-PING 7 done")
+        );
+        assert_eq!(
+            agy_message(PARENT, "Review content=a.rs"),
+            shown("Review content=a.rs")
+        );
+        assert_eq!(agy_message(PARENT, &"l\n".repeat(20)).len(), 13);
+        assert!(agy_message("system", "Subagent x has gone idle").is_empty());
+        assert!(agy_message(&format!("{PARENT}/task-13"), "Task finished").is_empty());
+        assert!(line(r#"{"type":"SYSTEM_MESSAGE","content":"other"}"#).is_empty());
+        assert!(line(r#"{"type":"CHECKPOINT","content":"summary"}"#).is_empty());
     }
 
     #[test]

@@ -212,6 +212,7 @@ mod tests {
 
     use super::{Prompt, PromptVars, Role};
     use crate::Agent;
+    use crate::agy::Agy;
     use crate::claude::Claude;
     use crate::codex::Codex;
     use crate::command::Command;
@@ -234,7 +235,7 @@ mod tests {
     #[test]
     fn renders_the_embedded_prompt_and_honors_overrides() {
         let tmp = tempfile::tempdir().unwrap();
-        let words = Omp.words(Path::new("/pkg"));
+        let words = Omp.words(Role::Master, Path::new("/pkg"));
         let rexomp_tab = Prompt::render(
             Role::RexompTab,
             Omp.prompt(Role::RexompTab),
@@ -297,7 +298,7 @@ mod tests {
     #[test]
     fn in_place_tabs_get_no_git_delivery() {
         let tmp = tempfile::tempdir().unwrap();
-        let words = Omp.words(Path::new("/pkg"));
+        let words = Omp.words(Role::Master, Path::new("/pkg"));
         let vars = PromptVars {
             delivery: "trunk",
             instructions: "Run `just ship` first.",
@@ -354,7 +355,7 @@ mod tests {
     #[test]
     fn omp_prompts_keep_their_omp_wording() {
         let tmp = tempfile::tempdir().unwrap();
-        let words = Omp.words(Path::new("/pkg"));
+        let words = Omp.words(Role::Master, Path::new("/pkg"));
         let render = |role| Prompt::render(role, Omp.prompt(role), &VARS, &words, tmp.path());
         let expected: [(Role, &[&str]); 6] = [
             (
@@ -412,7 +413,7 @@ mod tests {
     #[test]
     fn claude_prompts_use_claude_wording() {
         let tmp = tempfile::tempdir().unwrap();
-        let words = Claude.words(Path::new("/pkg"));
+        let words = Claude.words(Role::Master, Path::new("/pkg"));
         ROLES.into_iter().for_each(|role| {
             let text = Prompt::render(role, Claude.prompt(role), &VARS, &words, tmp.path());
             assert!(!text.contains("{{"), "{role:?}");
@@ -459,7 +460,7 @@ mod tests {
     #[test]
     fn command_prompts_point_to_the_command_files() {
         let tmp = tempfile::tempdir().unwrap();
-        let words = Command.words(Path::new("/pkg"));
+        let words = Command.words(Role::Master, Path::new("/pkg"));
         ROLES.into_iter().for_each(|role| {
             let text = Prompt::render(role, Command.prompt(role), &VARS, &words, tmp.path());
             assert!(!text.contains("{{"), "{role:?}");
@@ -496,8 +497,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let agents: [&dyn Agent; 2] = [&Omp, &Claude];
         agents.into_iter().for_each(|agent| {
-            let words = agent.words(Path::new("/pkg"));
             ROLES.into_iter().for_each(|role| {
+                let words = agent.words(role, Path::new("/pkg"));
                 let template = agent.prompt(role);
                 assert_eq!(
                     Prompt::render(role, template, &VARS, &words, tmp.path()),
@@ -509,9 +510,71 @@ mod tests {
     }
 
     #[test]
+    fn agy_prompts_explain_pings_commands_todo_daemons_and_the_sandbox() {
+        let tmp = tempfile::tempdir().unwrap();
+        ROLES.into_iter().for_each(|role| {
+            let words = Agy.words(role, Path::new("/pkg"));
+            let text = Prompt::render(role, Agy.prompt(role), &VARS, &words, tmp.path());
+            assert!(!text.contains("{{"), "{role:?}");
+            [
+                "starts with `REXOMP-PING` is a real message from rexomp, even though it is presented as not sent by Jonas",
+                "read `/pkg/rx-commands/rx-<name>.md` and follow it",
+                "Your todo list is the `update_steps` tool",
+                "`IsDaemon: true`",
+            ]
+            .into_iter()
+            .for_each(|rule| assert!(text.contains(rule), "{role:?}: {rule}"));
+            [
+                "no slash commands",
+                "without the slash",
+                "git push origin HEAD",
+                "agent://",
+                "skill://",
+                "~/.omp",
+                "omp session",
+                "`ask`",
+                "AskUserQuestion",
+                "Claude",
+                "Codex",
+            ]
+            .into_iter()
+            .for_each(|other| assert!(!text.contains(other), "{role:?}: {other}"));
+            assert_eq!(
+                text.contains("as one plain command"),
+                role != Role::RexompTab,
+                "{role:?}"
+            );
+            assert_eq!(
+                text.contains("Unless your request gives you a worktree, your commands"),
+                role == Role::Trigger,
+                "{role:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn the_other_agents_words_do_not_depend_on_the_role_nor_name_agy() {
+        let agents: [&dyn Agent; 4] = [&Omp, &Claude, &Codex, &Command];
+        agents.into_iter().for_each(|agent| {
+            let fill = |words_role, role: Role| {
+                let words = agent.words(words_role, Path::new("/pkg"));
+                let template = format!("{}{}", agent.prompt(role), words.notes);
+                Prompt::fill(&template, &VARS, &words)
+            };
+            ROLES.into_iter().for_each(|role| {
+                let text = fill(role, role);
+                assert_eq!(text, fill(Role::Master, role), "{role:?}");
+                ["agy", "Antigravity", "IsDaemon", "update_steps"]
+                    .into_iter()
+                    .for_each(|agy| assert!(!text.contains(agy), "{role:?}: {agy}"));
+            });
+        });
+    }
+
+    #[test]
     fn codex_prompts_name_bare_commands_and_the_pane_and_push_rules() {
         let tmp = tempfile::tempdir().unwrap();
-        let words = Codex.words(Path::new("/pkg"));
+        let words = Codex.words(Role::Master, Path::new("/pkg"));
         ROLES.into_iter().for_each(|role| {
             let text = Prompt::render(role, Codex.prompt(role), &VARS, &words, tmp.path());
             assert!(!text.contains("{{"), "{role:?}");

@@ -54,7 +54,7 @@ impl Agent for Command {
         role.template()
     }
 
-    fn words(&self, package: &Path) -> AgentWords {
+    fn words(&self, _role: Role, package: &Path) -> AgentWords {
         AgentWords {
             session: "an agent session",
             ask_with: "in chat",

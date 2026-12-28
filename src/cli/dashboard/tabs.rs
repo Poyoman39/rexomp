@@ -72,6 +72,16 @@ impl DashHost {
         Self::nest(rows)
     }
 
+    /// What an agent says it does. An idle one may still name its last tool: agy reports nothing
+    /// when it is interrupted.
+    pub(super) fn reported_activity<'a>(status: &str, report: Option<&'a AgentReport>) -> &'a str {
+        let idle = report.is_some_and(|r| r.state.as_deref() == Some("idle"));
+        report
+            .and_then(|r| r.activity.as_deref())
+            .filter(|a| !a.is_empty() && !(idle && status == "idle"))
+            .unwrap_or(if idle { "Idle" } else { "" })
+    }
+
     /// A rexompTab's status, its group on the master dashboard and what its agent does.
     fn activity(&self, w: &RexompTab, agents: &AgentStatus) -> TabActivity {
         let block = w.block.as_deref().unwrap_or_default();
@@ -105,11 +115,7 @@ impl DashHost {
         } else if status == "waiting" {
             "Waits for your answer".to_owned()
         } else {
-            report
-                .and_then(|r| r.activity.as_deref())
-                .filter(|a| !a.is_empty())
-                .unwrap_or(if agent == "idle" { "Idle" } else { "" })
-                .to_owned()
+            Self::reported_activity(status, report).to_owned()
         };
         TabActivity {
             status,

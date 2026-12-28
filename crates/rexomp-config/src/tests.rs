@@ -314,6 +314,28 @@ fn codex_settings_are_read_by_role_and_its_sandbox_defaults_to_the_worktree() {
 }
 
 #[test]
+fn agy_settings_are_read_by_role_and_refuse_an_effort_agy_does_not_take() {
+    let files = MemFiles::default().with(
+        GLOBAL,
+        "agent.kind = \"agy\"\n[agents.agy.models]\nmaster = \"gemini-x\"\n[agents.agy.effort]\nask = \"none\"\n",
+    );
+    let loaded = load(&files, &[]);
+    assert!(messages(&loaded, Severity::Error).is_empty());
+    let config = &loaded.config;
+    assert_eq!(config.agent().as_deref(), Some("agy"));
+    assert_eq!(
+        config.agent_model("agy", "master").as_deref(),
+        Some("gemini-x")
+    );
+    assert_eq!(config.agent_effort("agy", "ask").as_deref(), Some("none"));
+    assert_eq!(config.agent_model("codex", "master"), None);
+    let files = MemFiles::default().with(GLOBAL, "agents.agy.effort.ask = \"ultra\"\n");
+    let loaded = load(&files, &[]);
+    assert_eq!(messages(&loaded, Severity::Error).len(), 1);
+    assert_eq!(loaded.config.agent_effort("agy", "ask"), None);
+}
+
+#[test]
 fn the_command_agent_reads_its_argv_and_refuses_a_string() {
     let files = MemFiles::default().with(
         GLOBAL,

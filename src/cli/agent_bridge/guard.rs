@@ -13,6 +13,7 @@ pub enum GuardAgent {
     Omp,
     Claude,
     Codex,
+    Agy,
 }
 
 impl GuardAgent {
@@ -21,6 +22,7 @@ impl GuardAgent {
             GuardAgent::Omp => ".omp",
             GuardAgent::Claude => ".claude",
             GuardAgent::Codex => ".codex",
+            GuardAgent::Agy => ".gemini",
         }
     }
 
@@ -29,13 +31,14 @@ impl GuardAgent {
             GuardAgent::Omp => "omp's own config",
             GuardAgent::Claude => "Claude Code's own config",
             GuardAgent::Codex => "Codex's own config",
+            GuardAgent::Agy => "Antigravity's own config",
         }
     }
 
     /// What the user types before a command's name.
     fn command_prefix(self) -> &'static str {
         match self {
-            GuardAgent::Omp | GuardAgent::Claude => "/",
+            GuardAgent::Omp | GuardAgent::Claude | GuardAgent::Agy => "/",
             GuardAgent::Codex => "",
         }
     }
@@ -59,6 +62,7 @@ impl GuardScope {
             GuardAgent::Omp => "rexomp: never open panes with rex split; run the command with a named bash call (the bash tool's name parameter) and rexomp opens it in its command column.".to_owned(),
             GuardAgent::Claude => "rexomp: never open panes with rex split; run the command with a background Bash call (the Bash tool's run_in_background parameter) and rexomp opens it in its command column.".to_owned(),
             GuardAgent::Codex => "rexomp: never open panes with rex split; run the command with rexomp term --label <name> -- <command> and rexomp opens it in its command column.".to_owned(),
+            GuardAgent::Agy => "rexomp: never open panes with rex split; run the command with IsDaemon: true (run_command) and rexomp opens it in its command column.".to_owned(),
         })
     }
 
@@ -507,6 +511,16 @@ mod tests {
             "never edit Codex's own config"
         ));
         assert_eq!(refusal(&codex("setup"), &settings), None);
+        let agy = GuardScope {
+            agent: GuardAgent::Agy,
+            ..with("setup")
+        };
+        assert!(refused(
+            &agy,
+            home.join(".gemini").join("config").join("AGENTS.md"),
+            "never edit Antigravity's own config"
+        ));
+        assert_eq!(refusal(&agy, &settings), None);
         assert!(refused(&codex("master"), "a.ts", "(rx-spawn)"));
         assert!(refused(
             &codex("rexomp_tab"),
@@ -563,6 +577,10 @@ mod tests {
         assert!(
             GuardScope::command_refusal("rex split", GuardAgent::Codex)
                 .is_some_and(|reason| reason.contains("rexomp term --label <name> -- <command>"))
+        );
+        assert!(
+            GuardScope::command_refusal("rex split", GuardAgent::Agy)
+                .is_some_and(|reason| reason.contains("IsDaemon"))
         );
     }
 }

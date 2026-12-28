@@ -127,6 +127,7 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
+    use rexomp_agent::AgentKind;
     use rexomp_store::paths::StateDir;
 
     use super::{DiffCheck, SessionFiles};
@@ -156,7 +157,12 @@ mod tests {
         fs::create_dir(&root).unwrap();
         git(&root, &["init", "-q"]);
         fs::write(root.join("dirty.txt"), "user").unwrap();
-        let files = SessionFiles::new(&StateDir::new(tmp.path().join("state")), "s1").unwrap();
+        let files = SessionFiles::new(
+            &StateDir::new(tmp.path().join("state")),
+            AgentKind::Codex,
+            "s1",
+        )
+        .unwrap();
         let check = DiffCheck {
             role: "ask",
             root: &root,

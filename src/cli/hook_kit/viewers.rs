@@ -1,11 +1,9 @@
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use rexomp_client::pane::PaneFiles;
 use rexomp_exec::Detached;
 use rexomp_store::paths::StateDir;
-use serde_json::Value;
 
 use super::files::SessionFiles;
 
@@ -35,14 +33,13 @@ impl Viewers<'_> {
         self.files.path(&format!("{id}{kind}"))
     }
 
-    pub fn start(&self, bin: &Path, id: &str, transcript: &str, kind: &str) {
+    pub fn start(&self, bin: &Path, id: &str, transcript: &str, name: &str) {
         if !SessionFiles::is_plain(id) || self.mark(id, STARTED).exists() {
             return;
         }
         for stale in [OPENED, STOPPED] {
             let _ = fs::remove_file(self.mark(id, stale));
         }
-        let name = Self::name(Path::new(transcript)).unwrap_or_else(|| kind.to_owned());
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
         let opening = self
             .files
@@ -51,10 +48,10 @@ impl Viewers<'_> {
             .and_then(|()| {
                 Detached::spawn(
                     Path::new("/bin/sh"),
-                    self.open_args(bin, id, transcript, &name),
+                    self.open_args(bin, id, transcript, name),
                     &[],
                     &cwd,
-                    &self.dir.logs().join("codex-hook.log"),
+                    &self.dir.logs().join(self.files.log()),
                 )
             });
         if opening.is_err() {
@@ -112,31 +109,16 @@ impl Viewers<'_> {
             .filter_map(|name| name.strip_suffix(STARTED))
             .for_each(|id| self.stop(id));
     }
-
-    /// The task name the parent gave (`/root/<name>`), else the nickname Codex picked.
-    fn name(transcript: &Path) -> Option<String> {
-        let mut line = String::new();
-        BufReader::new(File::open(transcript).ok()?)
-            .read_line(&mut line)
-            .ok()?;
-        let meta: Value = serde_json::from_str(&line).ok()?;
-        let payload = &meta["payload"];
-        payload["agent_path"]
-            .as_str()
-            .and_then(|path| path.rsplit('/').next())
-            .or_else(|| payload["agent_nickname"].as_str())
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::process::Command;
 
+    use rexomp_agent::AgentKind;
     use rexomp_client::pane::PaneFiles;
     use rexomp_store::paths::StateDir;
 
@@ -159,7 +141,7 @@ mod tests {
         fs::write(&bin, "#!/bin/sh\necho \"$*\" >> \"$0.log\"\n").unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         let dir = StateDir::new(base.join("state"));
-        let files = SessionFiles::new(&dir, "s1").unwrap();
+        let files = SessionFiles::new(&dir, AgentKind::Codex, "s1").unwrap();
         files.write(&format!("{ID}{STARTED}"), "").unwrap();
         Fixture {
             _tmp: tmp,
@@ -226,25 +208,5 @@ mod tests {
         f.viewers().stop("../other");
         assert_eq!(f.files.names(), [format!("{ID}{STARTED}")]);
         assert!(!f.files.path(&format!("other{OPENED}")).exists());
-    }
-
-    #[test]
-    fn the_pane_is_named_after_the_task_then_the_nickname() {
-        let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("child.jsonl");
-        let name = |meta: &str| {
-            fs::write(&file, format!("{meta}\n{{}}\n")).unwrap();
-            Viewers::name(&file)
-        };
-        assert_eq!(
-            name(r#"{"type":"session_meta","payload":{"agent_path":"/root/probe","agent_nickname":"Ada"}}"#).as_deref(),
-            Some("probe")
-        );
-        assert_eq!(
-            name(r#"{"type":"session_meta","payload":{"agent_nickname":"Ada"}}"#).as_deref(),
-            Some("Ada")
-        );
-        assert_eq!(name(r#"{"type":"session_meta","payload":{}}"#), None);
-        assert_eq!(Viewers::name(Path::new("/none")), None);
     }
 }

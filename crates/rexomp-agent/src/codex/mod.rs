@@ -54,26 +54,7 @@ impl Agent for Codex {
                 message,
             ),
         };
-        let prompt = launch.prompt.display().to_string();
-        let package = launch.package.display().to_string();
-        ["rexomp", "_codex"]
-            .into_iter()
-            .chain(
-                [
-                    ("--role", Some(launch.role.name())),
-                    ("--prompt", Some(prompt.as_str())),
-                    ("--package", Some(package.as_str())),
-                    ("--model", launch.model),
-                    ("--effort", launch.effort),
-                    ("--resume", resume),
-                    ("--message", message),
-                ]
-                .into_iter()
-                .filter_map(|(flag, value)| value.map(|value| [flag, value]))
-                .flatten(),
-            )
-            .map(str::to_owned)
-            .collect()
+        launch.runner("_codex", resume, message)
     }
 
     fn model(&self, settings: &ModelSettings<'_>) -> ModelArgs {
@@ -84,7 +65,7 @@ impl Agent for Codex {
         role.template()
     }
 
-    fn words(&self, package: &Path) -> AgentWords {
+    fn words(&self, _role: Role, package: &Path) -> AgentWords {
         AgentWords {
             session: "a Codex session",
             ask_with: "in chat",

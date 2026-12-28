@@ -154,7 +154,7 @@ impl Launch {
             role,
             agent.prompt(role),
             &vars,
-            &agent.words(package),
+            &agent.words(role, package),
             &session.config_home.join("rexomp"),
         );
         // A persona changes the tone of chats with the user (R-X2), so only these roles get it.

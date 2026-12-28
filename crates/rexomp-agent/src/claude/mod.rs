@@ -108,7 +108,7 @@ impl Agent for Claude {
         role.template()
     }
 
-    fn words(&self, package: &Path) -> AgentWords {
+    fn words(&self, _role: Role, package: &Path) -> AgentWords {
         AgentWords {
             session: "a Claude Code session",
             ask_with: "in the `AskUserQuestion` tool",

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -13,6 +14,8 @@ impl DashHost {
     /// Codex names its model and counts its tokens on this line type only; the other lines that
     /// speak of them are many, and long.
     const CODEX_USAGE: &str = r#""token_usage_record""#;
+    /// agy's model, tokens and replies are all on this line type.
+    const AGY_REPLY: &str = r#""PLANNER_RESPONSE""#;
 
     /// The model of the last assistant message (else the last `model_change`) in the tail of the
     /// agent's transcript.
@@ -20,6 +23,7 @@ impl DashHost {
         let (assistant, change) = self.models.scan(Path::new(path), |seen, line| {
             if !line.contains(match agent {
                 AgentKind::Codex => Self::CODEX_USAGE,
+                AgentKind::Agy => Self::AGY_REPLY,
                 _ => "model",
             }) {
                 return;
@@ -75,7 +79,10 @@ impl DashHost {
     fn transcript_todo(&self, agent: AgentKind, path: &str) -> Option<Value> {
         self.todos
             .scan(Path::new(path), |seen, line| {
-                if !line.contains("todo") {
+                if !line.contains(match agent {
+                    AgentKind::Agy => r#""update_steps""#,
+                    _ => "todo",
+                }) {
                     return;
                 }
                 Self::transcript_entries(agent, line)
@@ -109,6 +116,7 @@ impl DashHost {
                 self.usage.scan(&path, |seen, line| {
                     if !line.contains(match agent {
                         AgentKind::Codex => Self::CODEX_USAGE,
+                        AgentKind::Agy => Self::AGY_REPLY,
                         _ => "usage",
                     }) {
                         return;
@@ -180,8 +188,8 @@ impl DashHost {
         }
     }
 
-    /// Image paths in the agent's last report: omp's `write agent://…`, Claude Code's or Codex's
-    /// last reply naming an image.
+    /// Image paths in the agent's last report: omp's `write agent://…`, the others' last reply
+    /// naming an image.
     pub(super) fn screenshots(&self) -> Result<SourceData, String> {
         let rexomp_tab = self.rexomp_tab()?;
         let agent = AgentKind::recorded(rexomp_tab.agent.as_deref());
@@ -217,7 +225,13 @@ impl DashHost {
             .flatten()
             .unwrap_or_default();
         let paths: Vec<&str> = match agent {
-            AgentKind::Claude | AgentKind::Codex => Claude::image_paths(&report).collect(),
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Agy => {
+                // A reply may give a path and link it too.
+                let mut seen = HashSet::new();
+                Claude::image_paths(&report)
+                    .filter(|path| seen.insert(*path))
+                    .collect()
+            }
             _ => report
                 .split_whitespace()
                 .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/'))
@@ -244,6 +258,7 @@ impl DashHost {
         let reply = match agent {
             AgentKind::Claude => r#""assistant""#,
             AgentKind::Codex => r#""AgentMessage""#,
+            AgentKind::Agy => Self::AGY_REPLY,
             _ => return line.contains("agent://"),
         };
         line.contains(reply)

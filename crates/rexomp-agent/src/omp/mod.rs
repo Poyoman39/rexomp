@@ -89,7 +89,7 @@ impl Agent for Omp {
         role.template()
     }
 
-    fn words(&self, _package: &Path) -> AgentWords {
+    fn words(&self, _role: Role, _package: &Path) -> AgentWords {
         AgentWords {
             session: "an omp session",
             ask_with: "in the `ask` tool",

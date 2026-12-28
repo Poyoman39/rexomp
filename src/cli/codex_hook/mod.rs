@@ -2,39 +2,29 @@
 //! at most one on stdout. It does for Codex what `claude-mod/` does for Claude Code.
 
 pub mod command;
-mod diff;
-mod files;
 mod patch;
-mod viewers;
 
 use std::collections::HashSet;
-use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
-use rexomp_client::core::CoreProcess;
-use rexomp_exec::Detached;
-use rexomp_proto::rpc::{AgentReport, Message, method};
-use rexomp_store::inbox::{Inbox, InboxTarget};
+use rexomp_agent::AgentKind;
+use rexomp_proto::rpc::AgentReport;
+use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::command::RxCommand;
-use self::diff::DiffCheck;
-use self::files::SessionFiles;
 use self::patch::Patch;
-use self::viewers::Viewers;
 use super::agent_bridge::guard::{GuardAgent, GuardScope};
+use super::hook_kit::files::SessionFiles;
+use super::hook_kit::viewers::Viewers;
+use super::hook_kit::{Answer, HookScope};
 use super::shared::Shared;
 
-const SEND: Duration = Duration::from_millis(50);
-const INDEX_MAX: usize = 2048;
-const ACTIVITY_MAX: usize = 60;
-/// The memory index this session was last given.
-const INDEX: &str = "index";
 /// The role prompt this session was last given, and the one its running Codex was started with.
 const PROMPT: &str = "prompt";
 const NEXT_PROMPT: &str = "prompt.next";
@@ -66,75 +56,8 @@ struct Event {
     stop_hook_active: bool,
 }
 
-struct Scope {
-    role: String,
-    dir: StateDir,
-    block: String,
-    bin: PathBuf,
-    slug: Option<String>,
-    parent: Option<String>,
-    root: Option<PathBuf>,
-    config: Option<PathBuf>,
-    home: Option<PathBuf>,
-    respawn_note: Option<String>,
-    notices: Option<String>,
-}
-
-impl Scope {
-    fn from_env() -> Option<Scope> {
-        let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-        Some(Scope {
-            role: var("REXOMP_ROLE")?,
-            dir: StateDir::new(var("REXOMP_STATE")?),
-            block: var("REX_BLOCK")?,
-            bin: CoreProcess::binary().ok()?,
-            slug: var("REXOMP_SLUG"),
-            parent: var("REXOMP_PARENT"),
-            root: var("REXOMP_ROOT_PATH").map(PathBuf::from),
-            config: var("REXOMP_CONFIG_DIR").map(PathBuf::from),
-            home: std::env::home_dir(),
-            respawn_note: var("REXOMP_RESPAWN_NOTE"),
-            notices: var("REXOMP_NOTICES"),
-        })
-    }
-
-    fn inbox(&self) -> Option<InboxTarget> {
-        match (self.role.as_str(), &self.slug) {
-            ("master", _) => Some(InboxTarget::Masters),
-            ("rexomp_tab", Some(slug)) => Some(InboxTarget::Tab(slug.clone())),
-            _ => None,
-        }
-    }
-
-    /// The main checkout, for the roles that must not change it.
-    fn watched_root(&self) -> Option<&Path> {
-        self.root.as_deref().filter(|_| {
-            matches!(
-                self.role.as_str(),
-                "ask" | "trigger" | "setup" | "dashboard"
-            )
-        })
-    }
-}
-
-#[derive(Default)]
-struct Answer {
-    json: Option<Value>,
-    /// The held pings are in `json`: they are delivered once it is written.
-    holds_pings: bool,
-}
-
-impl From<Option<Value>> for Answer {
-    fn from(json: Option<Value>) -> Answer {
-        Answer {
-            json,
-            holds_pings: false,
-        }
-    }
-}
-
 pub struct CodexHook {
-    scope: Scope,
+    scope: HookScope,
     event: Event,
 }
 
@@ -142,7 +65,7 @@ pub fn run() -> ExitCode {
     // Read even when unused: Codex writes the event whatever the hook does with it.
     let mut input = Vec::new();
     let read = io::stdin().lock().read_to_end(&mut input);
-    let Some(scope) = Scope::from_env() else {
+    let Some(scope) = HookScope::from_env() else {
         return ExitCode::SUCCESS;
     };
     // The event's name is unknown here. A failure blocks a tool call (`onFailure = "block"`) and
@@ -162,7 +85,7 @@ pub fn run() -> ExitCode {
         return Shared::fail(error);
     }
     if answer.holds_pings {
-        hook.release_held();
+        hook.scope.release_held();
     }
     ExitCode::SUCCESS
 }
@@ -170,7 +93,7 @@ pub fn run() -> ExitCode {
 impl CodexHook {
     /// Marks done the subagent panes still open when Codex exits.
     pub fn end_viewers(dir: &StateDir, session_id: &str) {
-        if let Some(files) = SessionFiles::new(dir, session_id) {
+        if let Some(files) = SessionFiles::new(dir, AgentKind::Codex, session_id) {
             Viewers { dir, files: &files }.stop_all();
         }
     }
@@ -178,7 +101,7 @@ impl CodexHook {
     /// Records the role prompt Codex starts with. Codex gives it to a new session only: a resumed
     /// one keeps its first, so the hook tells it what changed.
     pub fn record_prompt(dir: &StateDir, session_id: &str, prompt: &str, new: bool) {
-        if let Some(files) = SessionFiles::new(dir, session_id) {
+        if let Some(files) = SessionFiles::new(dir, AgentKind::Codex, session_id) {
             let _ = files.write(NEXT_PROMPT, prompt);
             if new {
                 let _ = files.write(PROMPT, prompt);
@@ -198,7 +121,7 @@ impl CodexHook {
             "SessionStart" => self.session_started().into(),
             "Stop" => self.stopped().into(),
             "Interrupt" => {
-                self.report_idle();
+                self.scope.report_idle();
                 Answer::default()
             }
             "SubagentStart" => {
@@ -222,7 +145,7 @@ impl CodexHook {
             }}));
         }
         if main {
-            self.report(AgentReport {
+            self.scope.report(AgentReport {
                 activity: Some(self.activity()),
                 ..AgentReport::default()
             });
@@ -249,35 +172,17 @@ impl CodexHook {
                 "rexomp: cannot tell which files this {tool} writes; refused."
             ));
         }
-        let scope = &self.scope;
-        GuardScope {
-            role: scope.role.clone(),
-            root: scope.root.clone(),
-            memory: scope.dir.memory(),
-            cwd: cwd.clone(),
-            slug: scope.slug.clone(),
-            parent: scope.parent.clone(),
-            config: scope.config.clone(),
-            home: scope.home.clone(),
-            agent: GuardAgent::Codex,
-        }
-        .write_refusal(tool, &paths)
+        self.scope
+            .guard(cwd, GuardAgent::Codex)
+            .write_refusal(tool, &paths)
     }
 
     /// Codex's Bash calls carry no description: the start of the command stands for it.
     fn activity(&self) -> String {
-        let line = (self.event.tool_name == "Bash")
+        let command = (self.event.tool_name == "Bash")
             .then(|| self.event.tool_input["command"].as_str())
-            .flatten()
-            .and_then(|command| command.lines().find(|line| !line.trim().is_empty()))
-            .map(Shared::collapse_whitespace);
-        match line {
-            Some(line) => match line.char_indices().nth(ACTIVITY_MAX) {
-                Some((at, _)) => format!("{}…", &line[..at]),
-                None => line,
-            },
-            None => self.event.tool_name.clone(),
-        }
+            .flatten();
+        HookScope::activity(command, &self.event.tool_name)
     }
 
     fn post_tool_use(&self, main: bool) {
@@ -285,7 +190,7 @@ impl CodexHook {
         match self.event.tool_name.as_str() {
             "update_plan" if main => {
                 if let Some(todo) = Self::todo(input) {
-                    self.report(AgentReport {
+                    self.scope.report(AgentReport {
                         todo: Some(todo),
                         ..AgentReport::default()
                     });
@@ -296,7 +201,7 @@ impl CodexHook {
                     .as_str()
                     .is_some_and(|command| command.contains("gh pr create")) =>
             {
-                self.refresh_prs();
+                self.scope.refresh_prs();
             }
             _ => {}
         }
@@ -311,31 +216,17 @@ impl CodexHook {
         Some(json!({"phases": [{"name": "Tasks", "tasks": tasks}]}))
     }
 
-    fn refresh_prs(&self) {
-        let Some(root) = &self.scope.root else {
-            return;
-        };
-        if self.scope.dir.create().is_ok() {
-            let _ = Detached::spawn(
-                &self.scope.bin,
-                ["_pr-refresh"],
-                &[],
-                root,
-                &self.scope.dir.logs().join("pr-refresh.log"),
-            );
-        }
-    }
-
     fn prompt_submitted(&self) -> Answer {
-        self.report(AgentReport {
+        self.scope.report(AgentReport {
             state: Some("working".to_owned()),
             ..AgentReport::default()
         });
         self.start_diff_check();
         self.finish_ping();
         let command = RxCommand::parse(&self.event.prompt).and_then(|command| command.context());
-        let held = self.held_pings();
-        let holds_pings = held.is_some();
+        let held = self.scope.held_pings();
+        let holds_pings = !held.is_empty();
+        let held = holds_pings.then(|| held.join("\n\n"));
         Answer {
             json: self.context([command, held, self.memory_index(false)]),
             holds_pings,
@@ -367,39 +258,17 @@ impl CodexHook {
         }
     }
 
-    fn held_pings(&self) -> Option<String> {
-        let target = self.scope.inbox()?;
-        let memory = self.scope.dir.memory();
-        let tab = matches!(target, InboxTarget::Tab(_));
-        let texts: Vec<String> = Inbox::held_in(&self.scope.dir, &target, &self.scope.block)
-            .ok()?
-            .iter()
-            .map(|message| message.ping_text(&memory, tab))
-            .collect();
-        (!texts.is_empty()).then(|| texts.join("\n\n"))
-    }
-
-    fn release_held(&self) {
-        if let Some(target) = self.scope.inbox() {
-            let _ = Inbox::release_held_in(&self.scope.dir, &target, &self.scope.block);
-        }
-    }
-
     fn session_started(&self) -> Option<Value> {
-        SessionFiles::prune(&self.scope.dir);
+        SessionFiles::prune(&self.scope.dir, AgentKind::Codex);
         self.start_diff_check();
         // Codex sends this event again after a compaction or a clear.
         let opened = matches!(self.event.source.as_deref(), Some("startup" | "resume"));
         let note = self
             .scope
-            .respawn_note
-            .clone()
-            .filter(|_| opened && self.scope.role == "rexomp_tab");
-        let notices = self
-            .scope
-            .notices
-            .as_deref()
-            .filter(|_| opened && self.scope.role == "master");
+            .respawn_note()
+            .filter(|_| opened)
+            .map(str::to_owned);
+        let notices = self.scope.notices().filter(|_| opened);
         let context = self.context([self.prompt_update(opened), self.memory_index(true), note]);
         let Some(notices) = notices else {
             return context;
@@ -429,61 +298,31 @@ impl CodexHook {
         })
     }
 
-    /// The master's memory index when it changed since this session last got it, or `anyway`.
     fn memory_index(&self, anyway: bool) -> Option<String> {
-        if self.scope.role != "master" {
-            return None;
-        }
-        let index = Self::cap_index(
-            std::fs::read_to_string(self.scope.dir.memory().join("README.md")).ok()?,
-        );
-        let files = self.files()?;
-        if files.read(INDEX).as_deref() == Some(index.as_str()) {
-            if !anyway {
-                return None;
-            }
-        } else {
-            files.write(INDEX, &index).ok()?;
-        }
-        Some(format!("rexomp memory index, updated:\n\n{index}"))
-    }
-
-    fn cap_index(mut index: String) -> String {
-        if index.len() > INDEX_MAX {
-            let end = index.floor_char_boundary(INDEX_MAX);
-            index.truncate(index[..end].rfind('\n').unwrap_or(end));
-            index.push_str("\n… (index truncated; read README.md in the memory dir)");
-        }
-        index
+        self.scope.memory_index(&self.files()?, anyway)
     }
 
     fn stopped(&self) -> Option<Value> {
         // Blocking a stop that a block already continued would loop.
         let warning = (!self.event.stop_hook_active)
-            .then(|| self.with_diff_check(|check| check.warning()))
+            .then(|| self.files())
             .flatten()
-            .flatten();
+            .and_then(|files| self.scope.diff_check(&files)?.warning());
         match warning {
             Some(reason) => Some(json!({"decision": "block", "reason": reason})),
             None => {
-                self.report_idle();
+                self.scope.report_idle();
                 None
             }
         }
     }
 
     fn start_diff_check(&self) {
-        self.with_diff_check(|check| check.start());
-    }
-
-    fn with_diff_check<T>(&self, run: impl FnOnce(&DiffCheck<'_>) -> T) -> Option<T> {
-        let root = self.scope.watched_root()?;
-        let files = self.files()?;
-        Some(run(&DiffCheck {
-            role: &self.scope.role,
-            root,
-            files: &files,
-        }))
+        if let Some(files) = self.files()
+            && let Some(check) = self.scope.diff_check(&files)
+        {
+            check.start();
+        }
     }
 
     fn subagent_started(&self) {
@@ -494,12 +333,34 @@ impl CodexHook {
         ) else {
             return;
         };
+        let name = Self::subagent_name(Path::new(transcript));
         let kind = self.event.agent_type.as_deref().unwrap_or(id);
         Viewers {
             dir: &self.scope.dir,
             files: &files,
         }
-        .start(&self.scope.bin, id, transcript, kind);
+        .start(
+            &self.scope.bin,
+            id,
+            transcript,
+            name.as_deref().unwrap_or(kind),
+        );
+    }
+
+    /// The task name the parent gave (`/root/<name>`), else the nickname Codex picked.
+    fn subagent_name(transcript: &Path) -> Option<String> {
+        let mut line = String::new();
+        BufReader::new(File::open(transcript).ok()?)
+            .read_line(&mut line)
+            .ok()?;
+        let meta: Value = serde_json::from_str(&line).ok()?;
+        let payload = &meta["payload"];
+        payload["agent_path"]
+            .as_str()
+            .and_then(|path| path.rsplit('/').next())
+            .or_else(|| payload["agent_nickname"].as_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
     }
 
     fn subagent_stopped(&self) {
@@ -513,7 +374,7 @@ impl CodexHook {
     }
 
     fn files(&self) -> Option<SessionFiles> {
-        SessionFiles::new(&self.scope.dir, &self.event.session_id)
+        SessionFiles::new(&self.scope.dir, AgentKind::Codex, &self.event.session_id)
     }
 
     fn context<const N: usize>(&self, parts: [Option<String>; N]) -> Option<Value> {
@@ -524,30 +385,6 @@ impl CodexHook {
                 "additionalContext": text,
             }})
         })
-    }
-
-    fn report_idle(&self) {
-        self.report(AgentReport {
-            state: Some("idle".to_owned()),
-            activity: Some(String::new()),
-            ..AgentReport::default()
-        });
-    }
-
-    /// Sent without a handshake, whose answer a busy core could delay; lost when no core listens.
-    fn report(&self, fields: AgentReport) {
-        let report = AgentReport {
-            block: self.scope.block.clone(),
-            role: Some(self.scope.role.clone()),
-            slug: self.scope.slug.clone(),
-            ..fields
-        };
-        let line = Message::notification(method::AGENT_REPORT, report).line();
-        if let Ok(mut stream) = UnixStream::connect(self.scope.dir.socket()) {
-            let _ = stream
-                .set_write_timeout(Some(SEND))
-                .and_then(|()| stream.write_all(line.as_bytes()));
-        }
     }
 }
 

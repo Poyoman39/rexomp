@@ -241,14 +241,14 @@ mod tests {
         };
         write(
             "rexomp-tabs.json",
-            json!({"schema": 2, "seq": 1, "rexomp_tabs": [tab("a", "b1", "codex"), tab("b", "b2", "claude")]}),
+            json!({"schema": 2, "seq": 1, "rexomp_tabs": [tab("a", "b1", "codex"), tab("b", "b2", "claude"), tab("c", "b3", "agy")]}),
         );
         write(
             "masters.json",
             json!({"schema": 2, "seq": 1, "masters": [master]}),
         );
         Overlay::read_state(&dir, &Kit).unwrap();
-        let codex: Vec<&str> = ["b1", "b2", "bm", "none"]
+        let codex: Vec<&str> = ["b1", "b2", "b3", "bm", "none"]
             .into_iter()
             .filter(|block| Shared::runs_codex(&dir, block))
             .collect();

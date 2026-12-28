@@ -1,12 +1,15 @@
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use rexomp_agent::AgentKind;
+use rexomp_proto::rpc::AgentReport;
 use rexomp_tui::def::{DEFAULT, Definitions, LayerText};
 use toml_edit::DocumentMut;
 
 use super::apply::get_missing_panels;
 use super::cache::Tails;
 use super::host::DashHost;
+use super::watch::Spacing;
 use crate::cli::trigger::{Broken, Listed, Listing};
 use serde_json::json;
 
@@ -251,6 +254,49 @@ fn codex_s_screenshots_are_the_images_of_its_last_reply_naming_some() {
         ),
         [json!({"path": "./shots/b.PNG", "name": "b.PNG"})]
     );
+}
+
+#[test]
+fn agy_s_screenshots_are_the_images_of_its_last_reply_naming_some() {
+    let line = |kind: &str, text: &str| json!({"type": kind, "status": "DONE", "content": text});
+    assert_eq!(
+        images(
+            AgentKind::Agy,
+            &[
+                line("PLANNER_RESPONSE", "First: /tmp/old.png"),
+                line(
+                    "PLANNER_RESPONSE",
+                    "After `/tmp/shots/b.PNG` ([b](file:///tmp/shots/b.PNG))"
+                ),
+                line("PLANNER_RESPONSE", "All done."),
+                line("USER_INPUT", "see /tmp/mine.png"),
+            ]
+        ),
+        [json!({"path": "/tmp/shots/b.PNG", "name": "b.PNG"})]
+    );
+}
+
+#[test]
+fn an_idle_agent_does_not_show_the_last_tool_it_named() {
+    let report = |state: &str, activity: &str| AgentReport {
+        state: Some(state.to_owned()),
+        activity: Some(activity.to_owned()),
+        ..AgentReport::default()
+    };
+    let shown = |status: &str, report: &AgentReport| {
+        DashHost::reported_activity(status, Some(report)).to_owned()
+    };
+    assert_eq!(shown("idle", &report("idle", "cargo test")), "Idle");
+    assert_eq!(
+        shown("working", &report("idle", "cargo test")),
+        "cargo test"
+    );
+    assert_eq!(
+        shown("working", &report("working", "cargo test")),
+        "cargo test"
+    );
+    assert_eq!(shown("idle", &report("idle", "")), "Idle");
+    assert_eq!(DashHost::reported_activity("idle", None), "");
 }
 
 #[test]
@@ -541,4 +587,24 @@ fn a_child_s_last_report_is_its_newest_one_in_any_inbox_folder() {
     assert_eq!(reports.len(), 2);
     assert_eq!(reports["c1"], "PR #8 merged");
     assert_eq!(reports["c2"], "blocked on the API");
+}
+
+#[test]
+fn a_burst_runs_at_once_then_once_per_gap_and_never_loses_its_last_change() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let mut spacing = Spacing::new(Duration::from_secs(1));
+    assert!(!spacing.take(at(0)) && spacing.wait(at(0)).is_none());
+    let mut runs = Vec::new();
+    for ms in (0..=2_500).step_by(100) {
+        spacing.ask(at(ms));
+        if spacing.take(at(ms)) {
+            runs.push(ms);
+        }
+    }
+    assert_eq!(runs, [0, 1_000, 2_000]);
+    assert_eq!(spacing.wait(at(2_500)), Some(Duration::from_millis(500)));
+    assert!(spacing.take(at(3_000)) && !spacing.take(at(9_000)));
+    spacing.ask(at(9_000));
+    assert!(spacing.take(at(9_000)));
 }

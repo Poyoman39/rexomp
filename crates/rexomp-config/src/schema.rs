@@ -43,6 +43,7 @@ const V1_53_0: &str = "1.53.0";
 const V1_54_0: &str = "1.54.0";
 const V1_56_0: &str = "1.56.0";
 const V1_58_0: &str = "1.58.0";
+const V1_59_0: &str = "1.59.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -64,6 +65,8 @@ const EFFORT: Kind = Kind::Enum(&["low", "medium", "high", "xhigh", "max"]);
 const CODEX_EFFORT: Kind = Kind::Enum(&[
     "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ]);
+
+const AGY_EFFORT: Kind = Kind::Enum(&["none", "low", "medium", "high", "xhigh", "max"]);
 
 /// One setting per agent role; `$note` completes the master's description.
 macro_rules! roles {
@@ -120,10 +123,10 @@ pub(crate) const ROOT: Fields = &[
         "agent",
         Kind::Table(&[(
             "kind",
-            Kind::Enum(&["omp", "claude", "codex", "command"]),
+            Kind::Enum(&["omp", "claude", "codex", "agy", "command"]),
             V1_48_0,
             true,
-            "The coding agent rexomp runs (command: agents.command.argv); defaults to the first of omp and claude installed, else omp; codex is never picked by default.",
+            "The coding agent rexomp runs (command: agents.command.argv); defaults to the first of omp and claude installed, else omp; codex and agy (Google's Antigravity CLI) are never picked by default.",
         )]),
         V1_48_0,
         false,
@@ -203,6 +206,42 @@ pub(crate) const ROOT: Fields = &[
                 V1_58_0,
                 false,
                 "Codex, when agent.kind is codex.",
+            ),
+            (
+                "agy",
+                Kind::Table(&[
+                    (
+                        "models",
+                        roles!(
+                            Kind::Str,
+                            V1_59_0,
+                            false,
+                            "Antigravity CLI model",
+                            "",
+                            "agy's"
+                        ),
+                        V1_59_0,
+                        false,
+                        "Antigravity CLI models rexomp uses, by role.",
+                    ),
+                    (
+                        "effort",
+                        roles!(
+                            AGY_EFFORT,
+                            V1_59_0,
+                            true,
+                            "Antigravity CLI reasoning effort",
+                            "",
+                            "agy's"
+                        ),
+                        V1_59_0,
+                        false,
+                        "Antigravity CLI reasoning efforts rexomp uses, by role.",
+                    ),
+                ]),
+                V1_59_0,
+                false,
+                "The Antigravity CLI, when agent.kind is agy.",
             ),
             (
                 "command",

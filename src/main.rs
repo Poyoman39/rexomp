@@ -45,6 +45,10 @@ enum Command {
     Codex(cli::codex::Args),
     #[command(name = "_codex-hook", hide = true)]
     CodexHook,
+    #[command(name = "_agy", hide = true)]
+    Agy(cli::agy::Args),
+    #[command(name = "_agy-hook", hide = true)]
+    AgyHook,
     /// Update rexomp to the newest release of its channel now; a launch does it in the background
     Update(cli::update::Args),
     #[command(
@@ -96,6 +100,8 @@ fn main() -> ExitCode {
         Command::Proxy(args) => cli::proxy::run(args),
         Command::Codex(args) => cli::codex::run(args),
         Command::CodexHook => cli::codex_hook::run(),
+        Command::Agy(args) => cli::agy::run(args),
+        Command::AgyHook => cli::agy_hook::run(),
         Command::Update(args) => cli::update::UpdateCli::run(args),
         Command::Restart(args) => cli::update::UpdateCli::restart(args),
         Command::WhatsNew { pane } => cli::update::UpdateCli::whats_new(pane),

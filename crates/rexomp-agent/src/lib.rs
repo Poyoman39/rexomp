@@ -1,6 +1,7 @@
 //! Agent adapters of rexomp (architecture §14).
 
 pub mod agent;
+pub mod agy;
 pub mod claude;
 pub mod codex;
 pub mod command;
@@ -14,6 +15,7 @@ use std::time::Duration;
 use rexomp_exec::Runner;
 use serde_json::Value;
 
+use agy::Agy;
 use claude::Claude;
 use codex::Codex;
 use command::Command;
@@ -26,14 +28,16 @@ pub enum AgentKind {
     Omp,
     Claude,
     Codex,
+    Agy,
     Command,
 }
 
 impl AgentKind {
-    const ALL: [AgentKind; 4] = [
+    const ALL: [AgentKind; 5] = [
         AgentKind::Omp,
         AgentKind::Claude,
         AgentKind::Codex,
+        AgentKind::Agy,
         AgentKind::Command,
     ];
     /// The kinds picked when `agent.kind` is unset, the first installed one first.
@@ -44,6 +48,7 @@ impl AgentKind {
             AgentKind::Omp => "omp",
             AgentKind::Claude => "claude",
             AgentKind::Codex => "codex",
+            AgentKind::Agy => "agy",
             AgentKind::Command => "command",
         }
     }
@@ -57,6 +62,7 @@ impl AgentKind {
             AgentKind::Omp => &Omp,
             AgentKind::Claude => &Claude,
             AgentKind::Codex => &Codex,
+            AgentKind::Agy => &Agy,
             AgentKind::Command => &Command,
         }
     }
@@ -83,7 +89,7 @@ pub trait Agent {
     fn argv(&self, launch: &Launch<'_>) -> Vec<String>;
     fn model(&self, settings: &ModelSettings<'_>) -> ModelArgs;
     fn prompt(&self, role: Role) -> &'static str;
-    fn words(&self, package: &Path) -> AgentWords;
+    fn words(&self, role: Role, package: &Path) -> AgentWords;
     fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry>;
 }
 
@@ -95,6 +101,37 @@ pub struct Launch<'a> {
     pub effort: Option<&'a str>,
     pub start: Start<'a>,
     pub command: &'a [String],
+}
+
+impl Launch<'_> {
+    /// The line of an agent that rexomp runs through `rexomp <command>`.
+    pub(crate) fn runner(
+        &self,
+        command: &str,
+        resume: Option<&str>,
+        message: Option<&str>,
+    ) -> Vec<String> {
+        let prompt = self.prompt.display().to_string();
+        let package = self.package.display().to_string();
+        ["rexomp", command]
+            .into_iter()
+            .chain(
+                [
+                    ("--role", Some(self.role.name())),
+                    ("--prompt", Some(prompt.as_str())),
+                    ("--package", Some(package.as_str())),
+                    ("--model", self.model),
+                    ("--effort", self.effort),
+                    ("--resume", resume),
+                    ("--message", message),
+                ]
+                .into_iter()
+                .filter_map(|(flag, value)| value.map(|value| [flag, value]))
+                .flatten(),
+            )
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 pub struct ModelSettings<'a> {
@@ -160,10 +197,14 @@ mod tests {
     use super::{AgentKind, ModelArgs, ModelSettings};
 
     #[test]
-    fn codex_is_used_only_when_configured() {
-        assert_eq!(AgentKind::from_name("codex"), Some(AgentKind::Codex));
-        assert_eq!(AgentKind::resolve(Some(AgentKind::Codex)), AgentKind::Codex);
-        assert!(!AgentKind::AUTOMATIC.contains(&AgentKind::Codex));
+    fn codex_and_agy_are_used_only_when_configured() {
+        [("codex", AgentKind::Codex), ("agy", AgentKind::Agy)]
+            .into_iter()
+            .for_each(|(name, kind)| {
+                assert_eq!(AgentKind::from_name(name), Some(kind));
+                assert_eq!(AgentKind::resolve(Some(kind)), kind);
+                assert!(!AgentKind::AUTOMATIC.contains(&kind));
+            });
     }
 
     #[test]
@@ -183,7 +224,7 @@ mod tests {
                 cache: &cache,
             })
         };
-        [AgentKind::Claude, AgentKind::Codex]
+        [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy]
             .into_iter()
             .for_each(|kind| {
                 [(None, "configured"), (Some("asked"), "asked")]

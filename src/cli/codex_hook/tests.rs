@@ -1,39 +1,16 @@
 use std::fs;
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::Command;
 
-use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_store::inbox::{Inbox, InboxTarget};
-use rexomp_store::paths::StateDir;
 use serde_json::{Value, json};
 
-use super::{Answer, CodexHook, INDEX_MAX, Scope};
+use super::super::hook_kit::Answer;
+use super::super::hook_kit::testing::{BLOCK, Fixture, fixture, received};
+use super::CodexHook;
 
 const SESSION: &str = "01a2bd82-28d6-7be1-a996-e9932279bebc";
 const CHILD: &str = "01a2bd82-8ddb-7fd1-babe-5b4216f36abf";
-const BLOCK: &str = "b1";
-
-struct Fixture {
-    _tmp: tempfile::TempDir,
-    root: PathBuf,
-    dir: StateDir,
-}
-
-fn fixture() -> Fixture {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("repo");
-    let dir = StateDir::new(tmp.path().join("state"));
-    fs::create_dir_all(&root).unwrap();
-    dir.create().unwrap();
-    fs::create_dir_all(dir.memory()).unwrap();
-    Fixture {
-        _tmp: tmp,
-        root,
-        dir,
-    }
-}
 
 impl Fixture {
     /// The fields every event has, as Codex 0.180.0 sends them, with `fields` over them.
@@ -51,19 +28,7 @@ impl Fixture {
             payload[key] = value.clone();
         }
         CodexHook {
-            scope: Scope {
-                role: role.to_owned(),
-                dir: StateDir::new(self.dir.path()),
-                block: BLOCK.to_owned(),
-                bin: PathBuf::from("/none/rexomp"),
-                slug: (role == "rexomp_tab").then(|| "w1".to_owned()),
-                parent: None,
-                root: Some(self.root.clone()),
-                config: None,
-                home: None,
-                respawn_note: Some("reopened".to_owned()),
-                notices: Some("what's new".to_owned()),
-            },
+            scope: self.scope(role),
             event: serde_json::from_value(payload).unwrap(),
         }
     }
@@ -75,41 +40,6 @@ impl Fixture {
     fn json(&self, role: &str, event: &str, fields: Value) -> Option<Value> {
         self.answer(role, event, fields).json
     }
-
-    fn listen(&self) -> UnixListener {
-        UnixListener::bind(self.dir.socket()).unwrap()
-    }
-
-    fn post(&self, target: &InboxTarget, id: &str) {
-        let message = InboxMessage {
-            id: id.to_owned(),
-            kind: MessageKind::Item,
-            from: "dashboard".to_owned(),
-            text: format!("text of {id}"),
-            reference: None,
-        };
-        assert!(Inbox::post_to(&self.dir, target, &message).unwrap());
-    }
-
-    fn is_done(&self, target: &InboxTarget, id: &str) -> bool {
-        target
-            .root(&self.dir)
-            .unwrap()
-            .join("done")
-            .join(format!("{id}.json"))
-            .exists()
-    }
-}
-
-fn received(listener: &UnixListener) -> Option<Value> {
-    listener.set_nonblocking(true).unwrap();
-    let (stream, _) = listener.accept().ok()?;
-    stream.set_nonblocking(false).unwrap();
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).unwrap();
-    let message: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(message["method"], "agent.report");
-    Some(message["params"].clone())
 }
 
 fn denial(answer: Option<Value>) -> Option<String> {
@@ -306,7 +236,7 @@ fn a_turn_gets_the_held_pings_then_releases_them() {
     assert!(text.contains("\n\nREXOMP-PING m2 item"));
     assert!(answer.holds_pings);
     assert!(!f.is_done(&tab, "m1"), "not before the answer is written");
-    hook.release_held();
+    hook.scope.release_held();
     assert!(f.is_done(&tab, "m1") && f.is_done(&tab, "m2"));
     let next = hook.answer();
     assert_eq!(next.json, None);
@@ -349,16 +279,6 @@ fn a_resumed_session_gets_only_the_changed_lines_of_its_role_prompt_once() {
     record("# ask\n- newer rule", false);
     assert_eq!(start("compact"), None, "rebuilt with the new prompt");
     assert_eq!(start("resume"), None);
-}
-
-#[test]
-fn a_long_index_is_cut_at_a_line() {
-    let line = format!("- {}\n", "é".repeat(100));
-    let capped = CodexHook::cap_index(line.repeat(20));
-    assert!(capped.len() < INDEX_MAX + 80);
-    assert!(capped.contains("é\n… (index truncated"));
-    assert_eq!(CodexHook::cap_index(line.clone()), line);
-    assert!(CodexHook::cap_index("é".repeat(2000)).contains("é\n… (index"));
 }
 
 #[test]
@@ -413,4 +333,24 @@ fn events_without_a_job_get_no_answer() {
     ] {
         assert_eq!(f.json("ask", event, fields), None, "{event}");
     }
+}
+
+#[test]
+fn a_subagent_pane_is_named_after_the_task_then_the_nickname() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("child.jsonl");
+    let name = |meta: &str| {
+        fs::write(&file, format!("{meta}\n{{}}\n")).unwrap();
+        CodexHook::subagent_name(&file)
+    };
+    assert_eq!(
+        name(r#"{"type":"session_meta","payload":{"agent_path":"/root/probe","agent_nickname":"Ada"}}"#).as_deref(),
+        Some("probe")
+    );
+    assert_eq!(
+        name(r#"{"type":"session_meta","payload":{"agent_nickname":"Ada"}}"#).as_deref(),
+        Some("Ada")
+    );
+    assert_eq!(name(r#"{"type":"session_meta","payload":{}}"#), None);
+    assert_eq!(CodexHook::subagent_name(Path::new("/none")), None);
 }

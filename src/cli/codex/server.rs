@@ -1,32 +1,23 @@
 //! A short-lived `codex app-server`: JSON-RPC, one message per line on its stdin and stdout. It
 //! creates the session before the TUI opens it, and is the only way to read Codex's queue.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use rexomp_domain::update::parse_version;
-use rexomp_proto::rpc::RpcError;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::flags::{HOOK_COUNT, Trusted};
+use super::rpc::{Names, Rpc};
 
 const MINIMUM: (u64, u64, u64) = (0, 180, 0);
 /// The first run in a new Codex home takes about 2 s.
 const REPLY: Duration = Duration::from_secs(30);
-const EXIT: Duration = Duration::from_secs(2);
-
-#[derive(Deserialize)]
-struct Incoming {
-    id: Option<u64>,
-    method: Option<String>,
-    result: Option<Value>,
-    error: Option<RpcError>,
-}
+const NAMES: Names = Names {
+    agent: "Codex",
+    program: "codex app-server",
+};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Thread {
@@ -42,74 +33,23 @@ pub(super) struct Queued {
     pub(super) text: String,
 }
 
-struct Program {
-    child: Child,
-    errors: Option<JoinHandle<String>>,
-}
-
 pub(super) struct Server {
-    input: Option<Box<dyn Write>>,
-    lines: Receiver<String>,
-    program: Option<Program>,
-    next_id: u64,
-    deadline: Duration,
+    rpc: Rpc,
 }
 
 impl Server {
     pub(super) fn launch(codex: &Path, flags: &[String], cwd: &Path) -> Result<Server, String> {
-        let failed = |error: io::Error| format!("cannot run {}: {error}", codex.display());
-        let mut child = Command::new(codex)
-            .arg("app-server")
-            .args(flags)
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(failed)?;
-        let (Some(input), Some(output), Some(mut errors)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            return Err(failed(io::Error::other("no pipes")));
+        let mut command = Command::new(codex);
+        command.arg("app-server").args(flags).current_dir(cwd);
+        let mut server = Server {
+            rpc: Rpc::launch(&mut command, NAMES, REPLY)?,
         };
-        let errors = thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = errors.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).into_owned()
-        });
-        let mut server = Server::over(output, input, REPLY);
-        server.program = Some(Program {
-            child,
-            errors: Some(errors),
-        });
         server.initialize()?;
         Ok(server)
     }
 
-    fn over(
-        output: impl Read + Send + 'static,
-        input: impl Write + 'static,
-        deadline: Duration,
-    ) -> Server {
-        let (sender, lines) = mpsc::channel();
-        thread::spawn(move || {
-            BufReader::new(output)
-                .lines()
-                .map_while(Result::ok)
-                .try_for_each(|line| sender.send(line))
-                .ok();
-        });
-        Server {
-            input: Some(Box::new(input)),
-            lines,
-            program: None,
-            next_id: 1,
-            deadline,
-        }
-    }
-
     fn initialize(&mut self) -> Result<(), String> {
-        let hello = self.call(
+        let hello = self.rpc.call(
             "initialize",
             json!({
                 "clientInfo": {"name": "rexomp", "title": "rexomp", "version": env!("CARGO_PKG_VERSION")},
@@ -128,70 +68,12 @@ impl Server {
                 "Codex {version} is too old: rexomp needs {major}.{minor}.{patch} or later (update it with `codex update`)"
             ));
         }
-        self.write(&json!({"method": "initialized"}))
-    }
-
-    fn write(&mut self, message: &Value) -> Result<(), String> {
-        let line = format!("{message}\n");
-        let written = match &mut self.input {
-            Some(input) => input
-                .write_all(line.as_bytes())
-                .and_then(|()| input.flush()),
-            None => Err(io::ErrorKind::BrokenPipe.into()),
-        };
-        written.map_err(|error| self.stopped(&error.to_string()))
-    }
-
-    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.write(&json!({"id": id, "method": method, "params": params}))?;
-        let until = Instant::now() + self.deadline;
-        loop {
-            let line = match self
-                .lines
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-            {
-                Ok(line) => line,
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(format!(
-                        "Codex did not answer {method} within {} s",
-                        self.deadline.as_secs()
-                    ));
-                }
-                Err(RecvTimeoutError::Disconnected) => return Err(self.stopped(method)),
-            };
-            let Ok(message) = serde_json::from_str::<Incoming>(&line) else {
-                continue;
-            };
-            // A `method` marks its own notifications and requests, whose ids are not ours.
-            if message.method.is_some() || message.id != Some(id) {
-                continue;
-            }
-            return match message.error {
-                Some(error) => Err(format!("Codex refused {method}: {}", error.message)),
-                None => Ok(message.result.unwrap_or_default()),
-            };
-        }
-    }
-
-    fn stopped(&mut self, during: &str) -> String {
-        let errors = self
-            .program
-            .as_mut()
-            .and_then(|program| {
-                let _ = program.child.kill();
-                program.errors.take()
-            })
-            .and_then(|errors| errors.join().ok())
-            .unwrap_or_default();
-        let last = errors.trim().lines().last().unwrap_or("no message");
-        format!("codex app-server stopped ({during}): {last}")
+        self.rpc.write(&json!({"method": "initialized"}))
     }
 
     /// The ids and hashes of rexomp's own hooks, which Codex runs only once trusted.
     pub(super) fn hooks(&mut self, cwd: &Path, command: &str) -> Result<Vec<Trusted>, String> {
-        let listed = self.call("hooks/list", json!({"cwds": [cwd]}))?;
+        let listed = self.rpc.call("hooks/list", json!({"cwds": [cwd]}))?;
         let entry = &listed["data"][0];
         let trusted: Vec<Trusted> = entry["hooks"]
             .as_array()
@@ -218,9 +100,9 @@ impl Server {
 
     /// Creates a session. Naming it is what writes its rollout: unnamed, it cannot be resumed.
     pub(super) fn start_thread(&mut self, cwd: &Path, name: &str) -> Result<Thread, String> {
-        let started = self.call("thread/start", json!({"cwd": cwd}))?;
+        let started = self.rpc.call("thread/start", json!({"cwd": cwd}))?;
         let thread = Self::thread("thread/start", &started)?;
-        self.call(
+        self.rpc.call(
             "thread/name/set",
             json!({"threadId": thread.id, "name": name}),
         )?;
@@ -228,7 +110,7 @@ impl Server {
     }
 
     pub(super) fn read_thread(&mut self, id: &str) -> Result<Thread, String> {
-        let read = self.call("thread/read", json!({"threadId": id}))?;
+        let read = self.rpc.call("thread/read", json!({"threadId": id}))?;
         Self::thread("thread/read", &read)
     }
 
@@ -248,7 +130,7 @@ impl Server {
         let mut queued = Vec::new();
         let mut cursor = Value::Null;
         loop {
-            let page = self.call(
+            let page = self.rpc.call(
                 "thread/queue/list",
                 json!({"threadId": thread, "cursor": cursor}),
             )?;
@@ -276,30 +158,12 @@ impl Server {
     }
 
     pub(super) fn unqueue(&mut self, thread: &str, item: &str) -> Result<(), String> {
-        self.call(
-            "thread/queue/delete",
-            json!({"threadId": thread, "queuedSubmissionId": item}),
-        )
-        .map(drop)
-    }
-}
-
-/// Closing its stdin ends the server.
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.input = None;
-        let Some(program) = &mut self.program else {
-            return;
-        };
-        let until = Instant::now() + EXIT;
-        while matches!(program.child.try_wait(), Ok(None)) {
-            if Instant::now() >= until {
-                let _ = program.child.kill();
-                let _ = program.child.wait();
-                return;
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+        self.rpc
+            .call(
+                "thread/queue/delete",
+                json!({"threadId": thread, "queuedSubmissionId": item}),
+            )
+            .map(drop)
     }
 }
 
@@ -313,7 +177,13 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Queued, Server};
+    use super::{NAMES, Queued, Rpc, Server};
+
+    fn over(stream: UnixStream, deadline: Duration) -> Server {
+        Server {
+            rpc: Rpc::over(stream.try_clone().unwrap(), stream, NAMES, deadline),
+        }
+    }
 
     /// A server answering each request with `answer(method, params)`, `None` hanging up.
     fn server(
@@ -338,7 +208,7 @@ mod tests {
                 write!(out, "{noise}\nnot json\n{reply}\n").unwrap();
             }
         });
-        Server::over(ours.try_clone().unwrap(), ours, deadline)
+        over(ours, deadline)
     }
 
     const LONG: Duration = Duration::from_secs(5);
@@ -426,7 +296,7 @@ mod tests {
     #[test]
     fn a_silent_or_dead_server_is_an_error() {
         let (ours, _theirs) = UnixStream::pair().unwrap();
-        let mut silent = Server::over(ours.try_clone().unwrap(), ours, Duration::ZERO);
+        let mut silent = over(ours, Duration::ZERO);
         let error = silent.read_thread("t").unwrap_err();
         assert!(error.contains("did not answer thread/read"), "{error}");
         let error = server(LONG, |_, _| None).read_thread("t").unwrap_err();
