@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::PROTOCOL_MAJOR;
@@ -57,6 +57,10 @@ pub mod topic {
     pub const PLUGINS: &str = "plugins";
 }
 
+fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(value).map(Some)
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Message {
     pub jsonrpc: String,
@@ -66,7 +70,12 @@ pub struct Message {
     pub method: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `Some(null)` when the answer is null: only a missing one is `None`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub result: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<RpcError>,
@@ -315,6 +324,8 @@ pub struct PluginInvalidate {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::{AgentReport, AgentStatus, Message, StateChanged, method};
 
     #[test]
@@ -335,6 +346,19 @@ mod tests {
         assert_eq!(parsed.params::<StateChanged>().unwrap().rev, 9);
         let failure = Message::failure(4, super::METHOD_NOT_FOUND, "no such method");
         assert!(failure.line().contains("-32601"));
+    }
+
+    #[test]
+    fn a_null_result_is_an_answer_and_an_error_is_not() {
+        let read = |message: Message| -> Message {
+            serde_json::from_str(message.line().trim_end()).unwrap()
+        };
+        let null = read(Message::reply(1, Value::Null));
+        assert_eq!(null.result::<Value>(), Some(Value::Null));
+        assert_eq!(null.result::<()>(), Some(()));
+        assert_eq!(null.result::<u64>(), None);
+        assert_eq!(read(Message::failure(1, -1, "no")).result::<Value>(), None);
+        assert_eq!(read(Message::request(1, "m", ())).result::<Value>(), None);
     }
 
     #[test]

@@ -132,7 +132,7 @@ impl CoreLink {
 
     /// Waits for notifications without a deadline (subscribers).
     pub fn subscribe(mut self, topics: &[&str], master: Option<String>) -> Option<CoreLink> {
-        let _: serde_json::Value = self.call(
+        self.call::<()>(
             method::SUBSCRIBE,
             Subscribe {
                 topics: topics.iter().map(|t| (*t).to_owned()).collect(),

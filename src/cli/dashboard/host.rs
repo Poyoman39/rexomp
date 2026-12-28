@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
@@ -33,13 +33,16 @@ use serde_json::{Value, json};
 
 use super::cache::{Backoff, Memo, Tails};
 use super::git::Branch;
-use super::watch::Roots;
+use super::watch::{Roots, Spacing};
 use crate::cli::shared::Shared;
 use crate::cli::trigger::TriggerCli;
 
 /// A plugin source with no `refresh_every` hint.
 const PLUGIN_EVERY: Duration = Duration::from_secs(60);
 const VERSION_DEADLINE: Duration = Duration::from_secs(2);
+/// Agents at work change the state many times a second at worst; each refetch costs CPU.
+const STATE_GAP: Duration = Duration::from_secs(2);
+const LISTEN: Duration = Duration::from_secs(60);
 
 /// Built-in sources and action effects for a band.
 pub(super) struct DashHost {
@@ -289,23 +292,34 @@ impl DashHost {
                     .and_then(|link| link.subscribe(&[topic::PLUGINS, topic::STATE], None))
                 {
                     backoff = Duration::from_secs(2);
-                    while let Ok(message) = link.next(Duration::from_secs(60)) {
-                        let Some(message) = message else { continue };
+                    let mut state = Spacing::new(STATE_GAP);
+                    loop {
+                        let wait = state.wait(Instant::now()).unwrap_or(LISTEN);
+                        // A zero timeout is an error for a socket.
+                        let Ok(message) = link.next(wait.max(Duration::from_millis(1))) else {
+                            break;
+                        };
                         let Some(refetch) = refetch.get() else {
                             continue;
                         };
-                        match message.method.as_deref() {
+                        match message
+                            .as_ref()
+                            .and_then(|message| message.method.as_deref())
+                        {
                             Some(notification::PLUGIN_INVALIDATE) => {
-                                if let Some(about) = message.params::<PluginInvalidate>() {
+                                if let Some(about) =
+                                    message.and_then(|message| message.params::<PluginInvalidate>())
+                                {
                                     refetch(format!("plugin:{}/{}", about.plugin, about.source));
                                 }
                             }
-                            Some(notification::STATE_CHANGED) => {
-                                for id in Self::STATE_SOURCES {
-                                    refetch(id.to_owned());
-                                }
-                            }
+                            Some(notification::STATE_CHANGED) => state.ask(Instant::now()),
                             _ => {}
+                        }
+                        if state.take(Instant::now()) {
+                            for id in Self::STATE_SOURCES {
+                                refetch(id.to_owned());
+                            }
                         }
                     }
                 }

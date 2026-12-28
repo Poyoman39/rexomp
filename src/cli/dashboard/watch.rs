@@ -17,6 +17,42 @@ const GAP: Duration = Duration::from_secs(10);
 const CHUNK: usize = 128 * 1024;
 const SOURCES: [&str; 2] = ["builtin:git.status", "builtin:rexomp_tab.upstream"];
 
+/// Runs the first of a burst at once, then at most one more each `gap` while others come.
+pub(super) struct Spacing {
+    gap: Duration,
+    last: Option<Instant>,
+    due: Option<Instant>,
+}
+
+impl Spacing {
+    pub(super) fn new(gap: Duration) -> Spacing {
+        Spacing {
+            gap,
+            last: None,
+            due: None,
+        }
+    }
+
+    pub(super) fn ask(&mut self, now: Instant) {
+        self.due
+            .get_or_insert(self.last.map_or(now, |last| now.max(last + self.gap)));
+    }
+
+    /// Whether to run now.
+    pub(super) fn take(&mut self, now: Instant) -> bool {
+        let ready = self.due.is_some_and(|due| due <= now);
+        if ready {
+            (self.last, self.due) = (Some(now), None);
+        }
+        ready
+    }
+
+    /// How long nothing is due.
+    pub(super) fn wait(&self, now: Instant) -> Option<Duration> {
+        self.due.map(|due| due.saturating_duration_since(now))
+    }
+}
+
 pub(super) struct Roots {
     worktree: PathBuf,
     git_dir: PathBuf,
