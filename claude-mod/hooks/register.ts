@@ -54,6 +54,7 @@ const READ_ONLY_ROLES: readonly string[] = ["ask", "trigger", "setup", "dashboar
 const SWEEP_MS = 15_000;
 const QUEUE_MAX = 100;
 const RETRY_MS = 1000;
+const GUARD_FAILED = "rexomp: the write guard could not run; refused.";
 const HAND_OVER = "Handle the rexomp messages above (REXOMP-PING).";
 
 let scoping: Promise<Scope | undefined> | undefined;
@@ -422,8 +423,10 @@ export function register(on: On) {
 		const args = s && buildGuardArgs(e.tool, e);
 		if (!s || !args) return next(e);
 		const judged = await $.process.run([s.bin, "_guard", ...args]);
-		return judged.exitCode === 2 ? { deny: judged.stdout.trim() } : next(e);
-	}).catch(($, e, next) => (next.called ? next(e) : { deny: "rexomp: the write guard could not run; refused." }));
+		if (judged.exitCode === 0) return next(e);
+		// A usage error exits with 2 as well, but prints no reason on stdout.
+		return { deny: (judged.exitCode === 2 && judged.stdout.trim()) || GUARD_FAILED };
+	}).catch(($, e, next) => (next.called ? next(e) : { deny: GUARD_FAILED }));
 
 	on("tool.call", async ($, e, next) => {
 		const s = await loadScope($);

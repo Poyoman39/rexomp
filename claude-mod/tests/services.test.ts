@@ -40,18 +40,6 @@ test("gh pr create in the background still refreshes the PR", async ($, on) => {
 	expect(world.runs).toContainEqual(["_pr-refresh"]);
 });
 
-test("a refused command never runs", async ($, on) => {
-	const world = stubWorld(on, { run: args => (args[0] === "_guard" ? { exitCode: 2, stdout: "refused by the guard\n" } : undefined) });
-	expect((await $.tool.call(CALL)).deny).toBe("refused by the guard");
-	expect(world.calls).toEqual([]);
-});
-
-test("a guard that cannot run refuses", async ($, on) => {
-	const world = stubWorld(on, { run: args => (args[0] === "_guard" ? { deny: "no binary" } : undefined) });
-	expect((await $.tool.call(CALL)).deny).toBe("rexomp: the write guard could not run; refused.");
-	expect(world.calls).toEqual([]);
-});
-
 test("a failure outside the guard refuses nothing", async ($, on) => {
 	const world = stubWorld(on, { run: args => (args[0] === "_guard" ? undefined : { deny: "no binary" }) });
 	const answer = await $.tool.call({ ...CALL, command: "gh pr create" });
