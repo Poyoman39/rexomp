@@ -56,17 +56,25 @@ impl View {
     const ERROR_CHARS: usize = 200;
     pub const DONE: &str = "── done ── closing in 15 s";
 
-    /// The lines one omp or Claude Code transcript entry shows; nothing for entries that are not
-    /// messages.
+    /// The lines one omp, Claude Code or Codex transcript entry shows; nothing for entries that
+    /// are not messages.
     pub fn render(line: &str) -> Vec<String> {
-        let Ok(entry) = serde_json::from_str::<Value>(line) else {
-            return Vec::new();
-        };
+        serde_json::from_str(line)
+            .map(|entry| Self::entry(&entry))
+            .unwrap_or_default()
+    }
+
+    fn entry(entry: &Value) -> Vec<String> {
         let message = &entry["message"];
+        let payload = &entry["payload"];
         match entry["type"].as_str() {
             Some("message") => Self::omp(message),
             Some("user") if entry["isMeta"] != true => Self::claude_user(&message["content"]),
             Some("assistant") => Self::claude_assistant(&message["content"]),
+            Some("response_item") => Self::codex_call(payload),
+            Some("event_msg") if payload["type"] == "item_completed" => {
+                Self::codex_item(&payload["item"])
+            }
             _ => Vec::new(),
         }
     }
@@ -83,7 +91,7 @@ impl View {
                             out.extend(text.lines().map(str::to_owned));
                         }
                         Some("toolCall") => {
-                            out.push(Self::tool(&part["name"], Self::intent(part)));
+                            out.push(Self::tool(part["name"].as_str(), Self::intent(part)));
                         }
                         _ => {}
                     }
@@ -126,7 +134,7 @@ impl View {
                 }
                 Some("tool_use") => {
                     let intent = Self::claude_intent(&block["input"]);
-                    out.push(Self::tool(&block["name"], intent));
+                    out.push(Self::tool(block["name"].as_str(), intent));
                 }
                 _ => {}
             }
@@ -134,13 +142,168 @@ impl View {
         out
     }
 
+    /// The calls the model makes itself. Messages are left to their `item_completed` line, which
+    /// injected context does not have.
+    fn codex_call(item: &Value) -> Vec<String> {
+        let name = item["name"].as_str();
+        match item["type"].as_str() {
+            Some("function_call") if name != Some("untrusted_input") => {
+                let arguments = item["arguments"]
+                    .as_str()
+                    .and_then(|arguments| serde_json::from_str(arguments).ok())
+                    .unwrap_or(Value::Null);
+                vec![Self::tool(name, Self::codex_intent(&arguments))]
+            }
+            // `exec` is a script: each call it makes has an `item_completed` line of its own.
+            Some("custom_tool_call") if name != Some("exec") => {
+                let input = item["input"].as_str().unwrap_or_default();
+                let files = Self::patched_files(input);
+                let intent = if files.is_empty() { input } else { &files };
+                vec![Self::tool(name, intent)]
+            }
+            Some("custom_tool_call_output") => {
+                let output = Self::text(&item["output"]);
+                output
+                    .starts_with("Script failed")
+                    .then(|| {
+                        Self::error(
+                            output
+                                .rsplit_once("Script error:\n")
+                                .map_or("Script failed", |(_, error)| error),
+                        )
+                    })
+                    .into_iter()
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn codex_item(item: &Value) -> Vec<String> {
+        let (name, intent) = match item["type"].as_str() {
+            Some("UserMessage") => {
+                let text = Self::text(&item["content"]);
+                return if text.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    Self::user(&text).collect()
+                };
+            }
+            Some("AgentMessage") => {
+                return Self::text(&item["content"])
+                    .lines()
+                    .map(str::to_owned)
+                    .collect();
+            }
+            Some("CommandExecution") => (Some("exec_command"), Self::command(&item["command"])),
+            Some("FileChange") => {
+                let files: Vec<&str> = item["changes"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|changes| changes.keys().map(String::as_str))
+                    .collect();
+                (Some("apply_patch"), files.join(", "))
+            }
+            Some("McpToolCall" | "DynamicToolCall") => (
+                item["tool"].as_str(),
+                Self::codex_intent(&item["arguments"]).to_owned(),
+            ),
+            Some("ImageView") => {
+                let path = item["path"].as_str().unwrap_or_default();
+                let path = path.strip_prefix("file://").unwrap_or(path);
+                (Some("view_image"), path.to_owned())
+            }
+            Some("Extension") => (
+                item["kind"].as_str(),
+                Self::first(item, &["query", "revisedPrompt"]).to_owned(),
+            ),
+            Some("WebSearch") => (Some("web_search"), Self::first(item, &["query"]).to_owned()),
+            _ => return Vec::new(),
+        };
+        // Any other id is that of a call already shown from its `response_item` line; a hosted
+        // web search has none.
+        let shown = item["type"] == "WebSearch"
+            || item["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("exec-"));
+        let failed = matches!(item["status"].as_str(), Some("failed" | "declined"))
+            || item["result"]["isError"] == true;
+        shown
+            .then(|| Self::tool(name, &intent))
+            .into_iter()
+            .chain(failed.then(|| Self::codex_failure(item)))
+            .collect()
+    }
+
+    fn codex_failure(item: &Value) -> String {
+        let text = [
+            &item["aggregated_output"],
+            &item["stderr"],
+            &item["error"],
+            &item["error"]["message"],
+            &item["result"]["content"],
+        ]
+        .into_iter()
+        .map(Self::text)
+        .find(|text| !text.trim().is_empty())
+        .or_else(|| {
+            item["exit_code"]
+                .as_i64()
+                .map(|code| format!("exit code {code}"))
+        });
+        Self::error(
+            text.as_deref()
+                .or(item["status"].as_str())
+                .unwrap_or("failed"),
+        )
+    }
+
+    /// The script of a `<shell> -lc <script>` command, else the whole command.
+    fn command(argv: &Value) -> String {
+        let argv: Vec<&str> = argv
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        match argv[..] {
+            [_, "-lc" | "-c", script] => script.to_owned(),
+            _ => argv.join(" "),
+        }
+    }
+
+    fn patched_files(patch: &str) -> String {
+        patch
+            .lines()
+            .filter_map(|line| {
+                ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
+                    .iter()
+                    .find_map(|header| line.strip_prefix(header))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// Whether a line belongs to this session: a Codex subagent's rollout starts with a copy of
+    /// its parent's history, up to the ordinal its first line gives.
+    fn own(entry: &Value, start: &mut Option<u64>) -> bool {
+        if start.is_none() {
+            *start = entry["payload"]["subagent_history_start_ordinal"].as_u64();
+        }
+        start.is_none_or(|start| {
+            entry["ordinal"]
+                .as_u64()
+                .is_none_or(|ordinal| ordinal >= start)
+        })
+    }
+
     fn user(text: &str) -> impl Iterator<Item = String> {
         std::iter::once(format!("{BLUE}▶ user{RESET}"))
             .chain(text.lines().take(Self::USER_LINES).map(str::to_owned))
     }
 
-    fn tool(name: &Value, intent: &str) -> String {
-        let name = Self::clean(name.as_str().unwrap_or("tool"));
+    fn tool(name: Option<&str>, intent: &str) -> String {
+        let name = Self::clean(name.unwrap_or("tool"));
         let intent = Self::clean(intent).replace('\n', " ");
         let line = format!("⚙ {name}  {intent}");
         format!("{DIM}{}{RESET}", Self::cut(&line, Self::TOOL_CHARS))
@@ -161,9 +324,10 @@ impl View {
         out.flush()?;
         let mut tail = Tail::new(transcript);
         let mut pending = Vec::new();
+        let mut start = None;
         let mut finishing = false;
         loop {
-            Self::drain(&mut tail, &mut pending, out)?;
+            Self::drain(&mut tail, &mut pending, &mut start, out)?;
             if finishing {
                 writeln!(out, "{DIM}{}{RESET}", Self::DONE)?;
                 return out.flush();
@@ -178,11 +342,22 @@ impl View {
         }
     }
 
-    fn drain(tail: &mut Tail, pending: &mut Vec<u8>, out: &mut dyn Write) -> io::Result<()> {
+    fn drain(
+        tail: &mut Tail,
+        pending: &mut Vec<u8>,
+        start: &mut Option<u64>,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
         tail.read(pending)?;
         while let Some(end) = pending.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = pending.drain(..=end).collect();
-            for shown in Self::render(&String::from_utf8_lossy(&line)) {
+            let Ok(entry) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&line)) else {
+                continue;
+            };
+            if !Self::own(&entry, start) {
+                continue;
+            }
+            for shown in Self::entry(&entry) {
                 writeln!(out, "{shown}")?;
             }
         }
@@ -217,24 +392,50 @@ impl View {
     }
 
     fn claude_intent(input: &Value) -> &str {
-        [
-            "description",
-            "command",
-            "file_path",
-            "notebook_path",
-            "pattern",
-            "query",
-            "url",
-            "prompt",
-            "path",
-            "skill",
-            "subject",
-            "message",
-        ]
-        .into_iter()
-        .filter_map(|key| input[key].as_str())
-        .find(|text| !text.trim().is_empty())
-        .unwrap_or_default()
+        Self::first(
+            input,
+            &[
+                "description",
+                "command",
+                "file_path",
+                "notebook_path",
+                "pattern",
+                "query",
+                "url",
+                "prompt",
+                "path",
+                "skill",
+                "subject",
+                "message",
+            ],
+        )
+    }
+
+    /// No `message`: what an agent writes to another one is encrypted.
+    fn codex_intent(arguments: &Value) -> &str {
+        Self::first(
+            arguments,
+            &[
+                "title",
+                "description",
+                "cmd",
+                "command",
+                "path",
+                "pattern",
+                "query",
+                "url",
+                "task_name",
+                "target",
+                "explanation",
+            ],
+        )
+    }
+
+    fn first<'a>(input: &'a Value, keys: &[&str]) -> &'a str {
+        keys.iter()
+            .filter_map(|key| input[*key].as_str())
+            .find(|text| !text.trim().is_empty())
+            .unwrap_or_default()
     }
 
     fn error(text: &str) -> String {
@@ -407,6 +608,157 @@ mod tests {
         ]
         .iter()
         .for_each(|entry| assert!(line(&entry.to_string()).is_empty(), "{entry}"));
+    }
+
+    fn codex_call(payload: serde_json::Value) -> Vec<String> {
+        line(&json!({"ordinal": 5, "type": "response_item", "payload": payload}).to_string())
+    }
+
+    fn codex_item(item: serde_json::Value) -> Vec<String> {
+        line(
+            &json!({"ordinal": 6, "type": "event_msg", "payload": {
+                "type": "item_completed", "turn_id": "t", "item": item
+            }})
+            .to_string(),
+        )
+    }
+
+    #[test]
+    fn codex_messages_show_once_and_injected_context_never() {
+        assert_eq!(
+            codex_item(json!({"type": "UserMessage", "id": "u", "content": [
+                {"type": "text", "text": "go on", "text_elements": []}
+            ]})),
+            [format!("{BLUE}▶ user{RESET}"), "go on".to_owned()]
+        );
+        assert_eq!(
+            codex_item(json!({"type": "AgentMessage", "id": "msg_1", "content": [
+                {"type": "Text", "text": "Looking.\u{1b}[31m\nThen."}
+            ]})),
+            ["Looking.", "Then."]
+        );
+        [
+            ("user", "input_text"),
+            ("developer", "input_text"),
+            ("assistant", "output_text"),
+        ]
+        .into_iter()
+        .for_each(|(role, kind)| {
+            assert!(
+                codex_call(json!({"type": "message", "role": role, "content": [
+                    {"type": kind, "text": "Looking."}
+                ]}))
+                .is_empty(),
+                "{role}"
+            );
+        });
+        assert!(codex_call(json!({"type": "reasoning", "summary": []})).is_empty());
+        assert!(
+            codex_item(json!({"type": "Reasoning", "id": "rs_1", "summary_text": ["hm"]}))
+                .is_empty()
+        );
+        assert!(line(r#"{"type":"turn_context","payload":{"model":"m"}}"#).is_empty());
+    }
+
+    #[test]
+    fn codex_scripts_show_the_calls_they_make() {
+        assert!(
+            codex_call(
+                json!({"type": "custom_tool_call", "name": "exec", "call_id": "call_1",
+                "input": "await tools.exec_command({cmd: 'ls'})"})
+            )
+            .is_empty()
+        );
+        let shown = [
+            json!({"type": "CommandExecution", "id": "exec-1", "status": "completed",
+                "command": ["/bin/zsh", "-lc", "ls\npwd"], "exit_code": 0}),
+            json!({"type": "FileChange", "id": "exec-2", "status": "completed",
+                "changes": {"/r/a.rs": {"type": "update"}, "/r/b.rs": {"type": "add"}}}),
+            json!({"type": "ImageView", "id": "exec-3", "path": "file:///r/a.png"}),
+            json!({"type": "McpToolCall", "id": "exec-4", "status": "completed", "tool": "js",
+                "arguments": {"code": "1", "title": "Count"}, "result": {"isError": false}}),
+            json!({"type": "Extension", "id": "exec-5", "kind": "web.search", "query": "rust"}),
+        ]
+        .into_iter()
+        .flat_map(codex_item)
+        .map(|shown| View::clean(&shown))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            shown,
+            [
+                "⚙ exec_command  ls pwd",
+                "⚙ apply_patch  /r/a.rs, /r/b.rs",
+                "⚙ view_image  /r/a.png",
+                "⚙ js  Count",
+                "⚙ web.search  rust"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_direct_codex_call_shows_once_and_its_item_only_adds_the_failure() {
+        let call = codex_call(json!({"type": "function_call", "name": "exec_command",
+            "call_id": "call_1", "arguments": r#"{"cmd":"make"}"#}));
+        assert_eq!(call, [format!("{DIM}⚙ exec_command  make{RESET}")]);
+        let item = |status: &str, output: &str| {
+            codex_item(
+                json!({"type": "CommandExecution", "id": "call_1", "status": status,
+                "command": ["/bin/zsh", "-lc", "make"], "exit_code": 2,
+                "aggregated_output": output}),
+            )
+        };
+        assert!(item("completed", "fine").is_empty());
+        assert_eq!(
+            item("failed", "boom\nmore"),
+            [format!("{RED}✗ boom more{RESET}")]
+        );
+        assert_eq!(item("failed", ""), [format!("{RED}✗ exit code 2{RESET}")]);
+
+        let patch = codex_call(json!({"type": "custom_tool_call", "name": "apply_patch",
+            "input": "*** Begin Patch\n*** Update File: a.rs\n+x\n*** Delete File: b.rs\n*** End Patch"}));
+        assert_eq!(View::clean(&patch[0]), "⚙ apply_patch  a.rs, b.rs");
+        let message = codex_call(json!({"type": "function_call", "name": "send_message",
+            "arguments": r#"{"target":"/root/a","message":"gAAAAAB"}"#}));
+        assert_eq!(View::clean(&message[0]), "⚙ send_message  /root/a");
+    }
+
+    #[test]
+    fn codex_failures_show_what_went_wrong() {
+        let output = |head: &str, error: &str| {
+            codex_call(
+                json!({"type": "custom_tool_call_output", "call_id": "call_1", "output": [
+                    {"type": "input_text", "text": format!("{head}\nWall time 0.1 seconds\nOutput:\n")},
+                    {"type": "input_text", "text": error}
+                ]}),
+            )
+        };
+        assert_eq!(
+            output("Script failed", "Script error:\nTypeError: x"),
+            [format!("{RED}✗ TypeError: x{RESET}")]
+        );
+        assert!(output("Script completed", "fine").is_empty());
+        let failed = codex_item(json!({"type": "McpToolCall", "id": "call_2", "tool": "js",
+            "status": "completed", "arguments": {},
+            "result": {"isError": true, "content": [{"type": "text", "text": "bang"}]}}));
+        assert_eq!(failed, [format!("{RED}✗ bang{RESET}")]);
+    }
+
+    #[test]
+    fn the_history_a_codex_subagent_inherits_is_not_its_own() {
+        let mut start = None;
+        let mut own = |entry: serde_json::Value| View::own(&entry, &mut start);
+        assert!(!own(json!({"ordinal": 0, "type": "session_meta",
+            "payload": {"subagent_history_start_ordinal": 4}})));
+        assert!(!own(json!({"ordinal": 1, "type": "session_meta",
+            "payload": {"subagent_history_start_ordinal": 2}})));
+        assert!(!own(json!({"ordinal": 3, "type": "response_item"})));
+        assert!(own(json!({"ordinal": 4, "type": "response_item"})));
+
+        assert!(View::own(&json!({"type": "message"}), &mut None));
+        assert!(View::own(
+            &json!({"ordinal": 1, "type": "response_item"}),
+            &mut None
+        ));
     }
 
     #[test]
