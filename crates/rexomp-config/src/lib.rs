@@ -10,6 +10,7 @@ pub mod history;
 mod load;
 pub mod migrate;
 mod render;
+mod roles;
 mod schema;
 pub mod scripts;
 mod setup;
@@ -23,6 +24,7 @@ pub use load::{
     Files, LayerState, LayerStatus, Loaded, Loader, Project, RealFiles, Sources, build,
 };
 pub use render::{render, render_defaults};
+pub use roles::SETTINGS_ROLES;
 pub use schema::{COLOR_THEMES, Choice, Diagnostic, KeyInfo, PANEL_COLORS, Severity, keys};
 pub use setup::SetupProgress;
 pub use subagents::{SubagentDef, SubagentUse, Subagents};

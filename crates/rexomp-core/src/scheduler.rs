@@ -454,8 +454,8 @@ impl Poller {
         let fail = |message: String| format!("spawn {slug}: {message}");
         let block = Self::master_block(&state)
             .ok_or_else(|| fail("no master to open the rexompTab in".to_owned()))?;
-        let agent = session
-            .current_agent(REXOMP_TAB)
+        let start = session
+            .current_start(REXOMP_TAB)
             .map_err(|failure| fail(failure.message))?;
         let drafts = session.dir.path().join(DRAFTS);
         let brief = drafts.join(format!("{slug}.md"));
@@ -496,8 +496,7 @@ impl Poller {
                     branch: None,
                     kind: kind.as_deref(),
                     title: title.as_deref(),
-                    model: None,
-                    agent,
+                    start,
                     issue,
                     base: None,
                     parent: false,

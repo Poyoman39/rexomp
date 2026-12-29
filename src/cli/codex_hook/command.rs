@@ -97,8 +97,17 @@ impl<'a> RxCommand<'a> {
             ("rx-wrap", []) | ("rx-reinit", []) => true,
             ("rx-wrap", [result]) => matches!(*result, "success" | "cancelled" | "error"),
             ("rx-reinit", [slug]) => is_tab(slug),
-            ("rx-respawn", [slugs @ .., "--model", _] | slugs) => {
-                !slugs.is_empty() && slugs.iter().all(|slug| is_tab(slug))
+            ("rx-respawn", words) => {
+                let slugs = words
+                    .iter()
+                    .take_while(|word| !word.starts_with("--"))
+                    .count();
+                let (slugs, flags) = words.split_at(slugs);
+                !slugs.is_empty()
+                    && slugs.iter().all(|slug| is_tab(slug))
+                    && flags
+                        .chunks(2)
+                        .all(|flag| matches!(flag, ["--model" | "--effort", _]))
             }
             ("rx-wrap" | "rx-reinit", _) => false,
             _ => true,
@@ -222,6 +231,7 @@ mod tests {
             "rx-reinit a",
             "rx-respawn a",
             "rx-respawn a b --model m",
+            "rx-respawn a --effort high --model m",
             "rx-spawn is what I want to discuss",
             "rx-ask why?",
             "rx-config",
@@ -239,6 +249,7 @@ mod tests {
             "rx-respawn",
             "rx-respawn is broken",
             "rx-respawn --model m",
+            "rx-respawn a --effort",
         ] {
             assert!(!fits(prompt), "{prompt}");
         }

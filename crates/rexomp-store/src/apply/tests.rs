@@ -70,6 +70,8 @@ fn rexomp_tab() -> Box<RexompTab> {
         tab: None,
         status: RexompTabStatus::Active,
         model: None,
+        effort: None,
+        defaults: None,
         prepared: false,
         links: Vec::new(),
         session_file: None,
@@ -103,6 +105,8 @@ fn script() -> Vec<Intent> {
             block: "b".to_owned(),
             window: "w".to_owned(),
             tab: "t".to_owned(),
+            model: None,
+            effort: None,
         },
         Op::MasterStarted {
             master: Master {
@@ -114,6 +118,8 @@ fn script() -> Vec<Intent> {
                 session_file: None,
                 agent: None,
                 model: None,
+                effort: None,
+                defaults: None,
                 started_at: 1,
                 last_active_at: 1,
                 dashboard_block: None,
@@ -662,6 +668,8 @@ fn a_rejected_op_leaves_the_state_and_the_state_files_untouched() {
             block: "b".to_owned(),
             window: "w".to_owned(),
             tab: "t".to_owned(),
+            model: None,
+            effort: None,
         },
         Op::WrapStepDone {
             slug: "s".to_owned(),

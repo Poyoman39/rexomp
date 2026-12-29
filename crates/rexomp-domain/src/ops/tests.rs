@@ -6,8 +6,8 @@ use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
 use crate::memory::MemoryKit;
 use crate::state::{
-    Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus, State, Sub,
-    SubCaller, SubStatus, TabPr,
+    AgentDefaults, Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus,
+    State, Sub, SubCaller, SubStatus, TabPr,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -76,6 +76,8 @@ fn master(id: &str, block: &str, active: u64) -> Master {
         session_file: None,
         agent: None,
         model: None,
+        effort: None,
+        defaults: None,
         started_at: 0,
         last_active_at: active,
         dashboard_block: None,
@@ -97,6 +99,8 @@ fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
         tab: None,
         status,
         model: None,
+        effort: None,
+        defaults: None,
         prepared: false,
         links: Vec::new(),
         session_file: None,
@@ -202,11 +206,13 @@ fn a_second_master_start_in_the_same_block_is_a_no_op() {
 }
 
 #[test]
-fn a_session_s_report_keeps_the_launch_s_agent_and_model_and_a_new_launch_replaces_them() {
+fn a_session_s_report_keeps_the_launch_s_agent_and_settings_and_a_new_launch_replaces_them() {
     let mut state = State::default();
     let claude = Master {
         agent: Some("claude".to_owned()),
         model: Some("opus".to_owned()),
+        effort: Some("high".to_owned()),
+        defaults: Some(AgentDefaults::default()),
         ..master("m", "b", 0)
     };
     let ops = [
@@ -221,6 +227,8 @@ fn a_session_s_report_keeps_the_launch_s_agent_and_model_and_a_new_launch_replac
     Reducer::fold(&mut state, &ops, &KIT);
     assert_eq!(state.masters[0].agent.as_deref(), Some("claude"));
     assert_eq!(state.masters[0].model.as_deref(), Some("opus"));
+    assert_eq!(state.masters[0].effort.as_deref(), Some("high"));
+    assert_eq!(state.masters[0].defaults, Some(AgentDefaults::default()));
     assert_eq!(state.masters[0].last_active_at, 5);
     let plain = Master {
         agent: Some("claude".to_owned()),
@@ -581,6 +589,8 @@ fn state_op() -> impl Strategy<Value = Op> {
             block,
             window: "w".to_owned(),
             tab: "t".to_owned(),
+            model: None,
+            effort: None,
         }),
         (key(), pane_state.clone()).prop_map(|(id, state)| Op::PaneOpened {
             pane: pane(&id, state)

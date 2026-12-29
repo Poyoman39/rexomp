@@ -409,6 +409,8 @@ impl Server {
             session_file: register.session_file,
             agent: None,
             model: None,
+            effort: None,
+            defaults: None,
             started_at: now,
             last_active_at: now,
             dashboard_block: None,

@@ -3,7 +3,10 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+use rexomp_domain::naming::ROLE_CHILD_TAB;
+
 use crate::load::{Project, expand};
+use crate::roles;
 use crate::subagents::Subagents;
 use crate::tree::{Layer, Node, Tree, Value, get};
 
@@ -48,6 +51,8 @@ pub struct AgentSetting {
 pub struct Models {
     pub master: String,
     pub rexomp_tab: String,
+    /// `models.child_tab`, else `rexomp_tab`.
+    pub child_tab: String,
     pub ask: String,
     /// The setup agent; falls back to omp's default model when omp lacks this role.
     pub setup: String,
@@ -133,9 +138,10 @@ impl Config {
         }
     }
 
-    /// `agent.<role>`, else `agent.kind`. The name may be one rexomp does not run.
+    /// `agent.<role>` of a settings role with its fallback, else `agent.kind`. The name may be one
+    /// rexomp does not run.
     pub fn agent(&self, role: &str) -> Option<AgentSetting> {
-        [role, "kind"].into_iter().find_map(|key| {
+        roles::chain(role).chain(["kind"]).find_map(|key| {
             let node = get(&self.tree, &["agent", key])?;
             let Value::String(name) = &node.value else {
                 return None;
@@ -152,14 +158,15 @@ impl Config {
         })
     }
 
-    /// `agents.<agent>.models.<role>`; none for an agent without such keys.
+    /// `agents.<agent>.models.<role>` of a settings role with its fallback; none for an agent
+    /// without such keys.
     pub fn agent_model(&self, agent: &str, role: &str) -> Option<String> {
-        self.optional_string(&["agents", agent, "models", role])
+        roles::chain(role).find_map(|role| self.optional_string(&["agents", agent, "models", role]))
     }
 
-    /// `agents.<agent>.effort.<role>`; none for an agent without such keys.
+    /// `agents.<agent>.effort.<role>`, like [`Config::agent_model`].
     pub fn agent_effort(&self, agent: &str, role: &str) -> Option<String> {
-        self.optional_string(&["agents", agent, "effort", role])
+        roles::chain(role).find_map(|role| self.optional_string(&["agents", agent, "effort", role]))
     }
 
     /// `agents.codex.sandbox`: `workspace-write` or `danger-full-access`.
@@ -171,6 +178,9 @@ impl Config {
         Models {
             master: self.string(&["models", "master"]),
             rexomp_tab: self.string(&["models", "rexomp_tab"]),
+            child_tab: roles::chain(ROLE_CHILD_TAB)
+                .find_map(|role| self.optional_string(&["models", role]))
+                .unwrap_or_default(),
             ask: self.string(&["models", "ask"]),
             setup: self.string(&["models", "setup"]),
             dashboard: self.string(&["models", "dashboard"]),

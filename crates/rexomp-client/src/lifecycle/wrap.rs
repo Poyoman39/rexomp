@@ -478,6 +478,7 @@ impl WrapCommand {
                 InitFiles::new(ctx, slug)
                     .remove()
                     .map_err(|e| Failure::new(1, e.to_string()))?;
+                let _ = fs::remove_file(TabFiles::prompt(ctx.dir, slug));
                 let state = ctx.state()?;
                 for pane in state
                     .panes

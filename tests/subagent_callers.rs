@@ -78,6 +78,8 @@ fn without_an_enabled_subagent_an_agent_starts_as_if_there_were_none() {
         "[subagents]\nuse = \"only\"\n".to_owned(),
         format!("[subagents]\nuse = \"off\"\n{CODER}"),
         format!("{CODER}enabled = false\n"),
+        format!("{CODER}roles = [\"master\", \"child_tab\"]\n"),
+        format!("[subagents.use_by_role]\nask = \"off\"\n{CODER}"),
     ] {
         let started = start(&config);
         assert!(started.vars.is_empty(), "{config}");
@@ -92,6 +94,7 @@ fn each_use_starts_the_agent_with_its_rule() {
     for (usage, rule) in [
         ("prefer", "you MUST hand it to that subagent"),
         ("ask", "Use them only when"),
+        ("native", "to the subagents of your own tools"),
     ] {
         let started = told(usage);
         assert!(started.prompt.contains(rule), "{usage}");
@@ -110,4 +113,15 @@ fn each_use_starts_the_agent_with_its_rule() {
     assert!(only.vars.iter().any(|var| {
         var.starts_with("REXOMP_NATIVE_REFUSAL=") && var.contains("`coder` (Writes code)")
     }));
+}
+
+#[test]
+fn only_keeps_native_subagents_when_every_other_is_by_name() {
+    let started = start(&format!(
+        "[subagents]\nuse = \"only\"\n{CODER}explicit = true\n"
+    ));
+    assert!(started.prompt.contains("`coder`"));
+    assert!(!started.prompt.contains("MUST hand it"));
+    assert!(!started.command.contains("only.yml"));
+    assert_eq!(started.vars, ["REXOMP_SUBAGENTS=1"]);
 }

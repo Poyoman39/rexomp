@@ -98,7 +98,7 @@ fn main() -> ExitCode {
         Cli::command()
             .error(
                 ErrorKind::ArgumentConflict,
-                "--agent and --model start a new master: they take no command",
+                "--agent, --model and --effort start a new master: they take no command",
             )
             .exit();
     }

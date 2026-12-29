@@ -112,6 +112,16 @@ pub struct Project {
     pub imported_from: Option<String>,
 }
 
+/// What the config gave an agent when it was first started, for what no flag named: the agent keeps
+/// it when it is reopened. A missing field was left to the agent's own default.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct AgentDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Master {
     pub id: String,
@@ -131,6 +141,12 @@ pub struct Master {
     /// The `--model` it was started with, kept when it is resumed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The `--effort`, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// `None` before rexomp 1.63.0: a resume follows the config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<AgentDefaults>,
     pub started_at: u64,
     pub last_active_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -172,8 +188,15 @@ pub struct RexompTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,
     pub status: RexompTabStatus,
+    /// The last `--model` it was given, at spawn or respawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The last `--effort`, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// `None` before rexomp 1.63.0: a respawn follows the config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<AgentDefaults>,
     #[serde(default)]
     pub prepared: bool,
     #[serde(default)]

@@ -67,6 +67,28 @@ impl AgentKind {
             })
     }
 
+    /// The levels its `--effort` takes; each model may accept only some of them.
+    pub fn efforts(self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Omp => &[
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "persistent",
+                "auto",
+            ],
+            AgentKind::Claude => &["low", "medium", "high", "xhigh", "max"],
+            AgentKind::Codex => &[
+                "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+            ],
+            AgentKind::Agy => &["none", "low", "medium", "high", "xhigh", "max"],
+        }
+    }
+
     pub fn agent(self) -> &'static dyn Agent {
         match self {
             AgentKind::Omp => &Omp,

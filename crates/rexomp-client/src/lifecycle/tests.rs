@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use rexomp_agent::AgentKind;
 use rexomp_domain::ports::{Git, PrState, Rex};
@@ -17,12 +18,18 @@ use super::init::{Init, InitFiles};
 use super::ls::LsCommand;
 use super::rename::RenameCommand;
 use super::respawn::RespawnCommand;
+use super::restart::RestartCommand;
 use super::spawn::{SpawnArgs, SpawnCommand};
 use super::sync_main::SyncMainCommand;
 use super::wrap::{WrapArgs, WrapCommand, WrapOutcome};
-use super::{Ctx, Failure};
+use super::{Ctx, Failure, TabFiles};
+use crate::agent::{ModelFlags, StartSettings};
 
 const SUMMARY: &str = "Result: success\n\nAdded the export.\n\nomp session: abc\n";
+
+fn started(kind: AgentKind, flags: ModelFlags<'_>) -> StartSettings {
+    StartSettings::named(kind, flags, Duration::ZERO)
+}
 
 fn spawn_args<'a>(
     slug: &'a str,
@@ -35,8 +42,7 @@ fn spawn_args<'a>(
         branch: None,
         kind: None,
         title: None,
-        model: None,
-        agent: AgentKind::Omp,
+        start: started(AgentKind::Omp, ModelFlags::default()),
         issue: None,
         branch_template: "{slug}",
         location_policy: "sibling",

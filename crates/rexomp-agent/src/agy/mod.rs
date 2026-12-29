@@ -93,7 +93,7 @@ impl Agent for Agy {
             ask_forms: "questions",
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
-            models_help: " The Antigravity CLI's settings for rexomp live in rexomp's config, never in its own (`~/.gemini` is refused): `agents.agy.models.<role>` takes a model id (`agy models` lists them) and `agents.agy.effort.<role>` one of none, low, medium, high, xhigh, max, for the roles master, rexomp_tab, ask, setup, dashboard and trigger; unset, its default applies. Ask before touching anything outside rexomp's config dir.",
+            models_help: " The Antigravity CLI's settings for rexomp live in rexomp's config, never in its own (`~/.gemini` is refused): `agents.agy.models.<role>` takes a model id (`agy models` lists them) and `agents.agy.effort.<role>` one of none, low, medium, high, xhigh, max, for the roles master, rexomp_tab, child_tab (a rexompTab spawned by another one; unset, as rexomp_tab), ask, setup, dashboard and trigger; unset, its default applies. Ask before touching anything outside rexomp's config dir.",
             notes: if role == Role::Sub {
                 Cow::Borrowed(PING_NOTE)
             } else {

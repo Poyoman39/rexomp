@@ -10,12 +10,20 @@ fn respawn_refuses_live_inactive_and_gone_rexomp_tabs_and_reopens_the_others() {
     let slugs = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let mut lines = Lines::default();
     // a's pane is still open.
-    assert!(!RespawnCommand::run(&ctx, &slugs(&["a"]), None, &mut lines).unwrap());
+    assert!(!RespawnCommand::run(&ctx, &slugs(&["a"]), ModelFlags::default(), &mut lines).unwrap());
     assert!(lines.warn[0].contains("still open"));
     // b's pane closed: reopened, resumed.
     scratch.rex.block_close(&block_of(&scratch, "b")).unwrap();
     let old = block_of(&scratch, "b");
-    assert!(RespawnCommand::run(&ctx, &slugs(&["b"]), None, &mut Lines::default()).unwrap());
+    assert!(
+        RespawnCommand::run(
+            &ctx,
+            &slugs(&["b"]),
+            ModelFlags::default(),
+            &mut Lines::default()
+        )
+        .unwrap()
+    );
     assert_ne!(block_of(&scratch, "b"), old);
     let last = scratch
         .rex
@@ -31,7 +39,9 @@ fn respawn_refuses_live_inactive_and_gone_rexomp_tabs_and_reopens_the_others() {
     scratch.rex.block_close(&block_of(&scratch, "c")).unwrap();
     fs::remove_dir_all(scratch.worktree("c")).unwrap();
     let mut lines = Lines::default();
-    assert!(!RespawnCommand::run(&ctx, &slugs(&["c", "d"]), None, &mut lines).unwrap());
+    assert!(
+        !RespawnCommand::run(&ctx, &slugs(&["c", "d"]), ModelFlags::default(), &mut lines).unwrap()
+    );
     assert!(lines.warn[0].contains("wrap --slug c"));
     assert!(lines.warn[1].contains("no rexompTab d"));
 }
@@ -40,7 +50,7 @@ fn spawn_with(scratch: &Scratch, slug: &str, agent: AgentKind) {
     let brief = scratch.brief("# Brief\n\nx\n");
     let placement = |slug: &str, _: &str| scratch.worktree(slug);
     let args = SpawnArgs {
-        agent,
+        start: started(agent, ModelFlags::default()),
         ..spawn_args(slug, &brief, &placement)
     };
     SpawnCommand::run(&scratch.master(), &args, &mut Lines::default()).unwrap();
@@ -52,7 +62,15 @@ fn a_respawn_keeps_the_agent_recorded_at_spawn() {
     spawn_with(&scratch, "w", AgentKind::Codex);
     scratch.rex.block_close(&block_of(&scratch, "w")).unwrap();
     let slugs = ["w".to_owned()];
-    assert!(RespawnCommand::run(&scratch.master(), &slugs, None, &mut Lines::default()).unwrap());
+    assert!(
+        RespawnCommand::run(
+            &scratch.master(),
+            &slugs,
+            ModelFlags::default(),
+            &mut Lines::default()
+        )
+        .unwrap()
+    );
     assert_eq!(
         state(&scratch).rexomp_tabs[0].agent.as_deref(),
         Some("codex")
@@ -94,7 +112,9 @@ fn a_tab_of_the_removed_agent_is_not_reopened_but_still_listed_and_wrapped() {
     let opened = scratch.rex.opened.lock().unwrap().len();
     let mut lines = Lines::default();
     let slugs = ["old".to_owned()];
-    assert!(!RespawnCommand::run(&scratch.master(), &slugs, None, &mut lines).unwrap());
+    assert!(
+        !RespawnCommand::run(&scratch.master(), &slugs, ModelFlags::default(), &mut lines).unwrap()
+    );
     assert_eq!(
         lines.warn,
         [
@@ -228,4 +248,57 @@ fn init_wait_reports_the_exit_and_reinit_refuses_what_it_cannot_restart() {
     assert_eq!(Init::wait(&ctx, "w", &mut lines).unwrap(), 3);
     assert_eq!(&lines.out[1..], ["step 1", "failed"]);
     assert!(Init::restart(&ctx, "nope", &mut Lines::default()).is_err());
+}
+
+#[test]
+fn a_restarted_tab_keeps_its_settings_and_a_wrap_removes_its_prompt() {
+    let scratch = Scratch::new();
+    let brief = scratch.brief("# Brief\n\nx\n");
+    let placement = |slug: &str, _: &str| scratch.worktree(slug);
+    let flags = ModelFlags {
+        model: None,
+        effort: Some("high"),
+    };
+    let args = SpawnArgs {
+        start: started(AgentKind::Claude, flags),
+        ..spawn_args("w", &brief, &placement)
+    };
+    let ctx = scratch.master();
+    SpawnCommand::run(&ctx, &args, &mut Lines::default()).unwrap();
+    let (block, defaults) = (
+        block_of(&scratch, "w"),
+        state(&scratch).rexomp_tabs[0].defaults.clone(),
+    );
+    assert!(defaults.is_some());
+
+    let targets = RestartCommand::get_targets(&ctx).unwrap();
+    let closed = RestartCommand::close(&ctx, targets);
+    RestartCommand::reopen(&ctx, &closed, &mut Lines::default());
+    assert_ne!(block_of(&scratch, "w"), block);
+    let argv = scratch
+        .rex
+        .opened
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .argv
+        .join(" ");
+    assert!(
+        argv.ends_with("_run rexomp_tab w --effort high --respawn"),
+        "{argv}"
+    );
+    let tab = state(&scratch).rexomp_tabs[0].clone();
+    assert_eq!(
+        (tab.effort.as_deref(), tab.defaults),
+        (Some("high"), defaults)
+    );
+
+    let prompt = TabFiles::prompt(&scratch.dir, "w");
+    fs::create_dir_all(prompt.parent().unwrap()).unwrap();
+    fs::write(&prompt, "prompt").unwrap();
+    commit_and_push(&scratch, "w");
+    put_summary(&ctx, "w", SUMMARY);
+    wrap(&scratch, "w", WrapResult::Success).unwrap();
+    assert!(!prompt.exists());
 }

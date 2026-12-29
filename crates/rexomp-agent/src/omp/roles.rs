@@ -24,7 +24,7 @@ impl ModelRoles {
             return (!configured.is_empty()).then(|| configured.to_owned());
         };
         let roles = cache.get().or_else(|| {
-            let roles = Self::known(runner, deadline)?;
+            let roles = Self::ask(runner, deadline, &cache.cwd)?;
             cache.put(&roles);
             Some(roles)
         })?;
@@ -35,7 +35,13 @@ impl ModelRoles {
     }
 
     pub fn known(runner: &dyn Runner, deadline: Duration) -> Option<Vec<String>> {
-        let cmd = Cmd::new("omp", deadline).args(["config", "get", "modelRoles", "--json"]);
+        Self::ask(runner, deadline, Path::new("."))
+    }
+
+    fn ask(runner: &dyn Runner, deadline: Duration, cwd: &Path) -> Option<Vec<String>> {
+        let cmd = Cmd::new("omp", deadline)
+            .args(["config", "get", "modelRoles", "--json"])
+            .cwd(cwd);
         let output = runner.run(&cmd).ok().filter(|output| output.success())?;
         Self::roles(&output.stdout)
     }
@@ -64,6 +70,8 @@ pub struct RolesCache {
     pub file: PathBuf,
     pub key: String,
     pub now_ms: u64,
+    /// Where omp is asked: its project settings may set roles too.
+    pub cwd: PathBuf,
 }
 
 impl RolesCache {
@@ -110,7 +118,12 @@ impl RolesCache {
             var("PI_CONFIG_FILES"),
             stamps.join(",")
         );
-        RolesCache { file, key, now_ms }
+        RolesCache {
+            file,
+            key,
+            now_ms,
+            cwd: cwd.to_owned(),
+        }
     }
 
     fn fresh(&self, entry: &Value) -> bool {
@@ -202,6 +215,7 @@ mod tests {
             file: dir.join("cache/omp-roles.json"),
             key: key.to_owned(),
             now_ms,
+            cwd: dir.to_owned(),
         }
     }
 

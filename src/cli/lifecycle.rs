@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use rexomp_agent::prompt::Role;
 use rexomp_agent::{AgentKind, Start};
+use rexomp_client::agent::{ModelFlags, StartSettings};
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
 use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
@@ -19,7 +20,7 @@ use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_core::session::{Session, Spawn};
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::PrState;
-use rexomp_domain::state::{RexompTabStatus, TabPr};
+use rexomp_domain::state::{AgentDefaults, RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
 
 use super::master::{Launch, MasterCli, Opening};
@@ -34,11 +35,14 @@ pub struct MasterArgs {
     /// A model of that agent, for this new master only.
     #[arg(long)]
     pub model: Option<String>,
+    /// A reasoning effort of that agent, for this new master only.
+    #[arg(long)]
+    pub effort: Option<String>,
 }
 
 impl MasterArgs {
     pub fn given(&self) -> bool {
-        self.agent.is_some() || self.model.is_some()
+        self.agent.is_some() || self.model.is_some() || self.effort.is_some()
     }
 }
 
@@ -62,7 +66,11 @@ pub enum LifecycleCommand {
         /// A model of the agent that runs the tab.
         #[arg(long)]
         model: Option<String>,
-        /// The coding agent of this tab; default: `agent.rexomp_tab`, else `agent.kind`.
+        /// A reasoning effort of the agent that runs the tab.
+        #[arg(long)]
+        effort: Option<String>,
+        /// The coding agent of this tab; default: `agent.child_tab` for a child, else
+        /// `agent.rexomp_tab`, else `agent.kind`.
         #[arg(long, value_parser = AgentKind::NAMES)]
         agent: Option<String>,
         /// The URL of the issue or ticket the rexompTab works on, opened by its Open ticket button.
@@ -87,12 +95,17 @@ pub enum LifecycleCommand {
         #[arg(long)]
         slug: Option<String>,
     },
-    /// Reopen rexompTabs' tabs in their worktrees, resuming their sessions.
+    /// Reopen rexompTabs' tabs in their worktrees, resuming their sessions, with the agent, model
+    /// and effort they were started with.
     Respawn {
         #[arg(required = true)]
         slugs: Vec<String>,
+        /// Another model of that agent, from now on.
         #[arg(long)]
         model: Option<String>,
+        /// Another reasoning effort of that agent, from now on.
+        #[arg(long)]
+        effort: Option<String>,
     },
     /// List rexompTabs: name, branch, status, pane, PR (cached), worktree; children under their parent.
     Ls,
@@ -132,13 +145,21 @@ pub enum LifecycleCommand {
     /// Fetch, then fast-forward the main checkout if it is clean and on the default branch.
     SyncMain,
     /// Start a fresh master in this Rex pane.
-    Master(MasterArgs),
+    Master {
+        #[command(flatten)]
+        args: MasterArgs,
+        #[arg(long, hide = true, value_parser = agent_defaults)]
+        defaults: Option<AgentDefaults>,
+    },
     /// Start a master resuming the latest master session (a new Rex session outside Rex), with the
-    /// agent and model it was started with.
+    /// agent, model and effort it was started with.
     Resume {
         /// Another model of that agent, from now on.
         #[arg(long)]
         model: Option<String>,
+        /// Another reasoning effort of that agent, from now on.
+        #[arg(long)]
+        effort: Option<String>,
     },
     /// Open an agent in its own tab that answers or acts on the main checkout without changing
     /// code (master only); the text comes from the arguments or stdin.
@@ -224,6 +245,8 @@ pub enum LifecycleCommand {
         #[arg(long)]
         model: Option<String>,
         #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
         respawn: bool,
     },
     #[command(name = "_init-run", hide = true)]
@@ -258,6 +281,10 @@ pub enum SetupCommand {
     },
 }
 
+fn agent_defaults(json: &str) -> Result<AgentDefaults, serde_json::Error> {
+    serde_json::from_str(json)
+}
+
 /// The CLI's console: stdout and stderr.
 pub struct Terminal;
 
@@ -274,7 +301,7 @@ impl Console for Terminal {
 pub fn launch(args: &MasterArgs) -> ExitCode {
     let result = Shared::session().and_then(|session| {
         let ctx = session.ctx()?;
-        MasterCli::launch(&session, &ctx, Opening::fresh(args), &mut Terminal)
+        MasterCli::launch(&session, &ctx, Opening::fresh(args, None), &mut Terminal)
     });
     match result {
         Ok(code) => code,
@@ -314,13 +341,24 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             kind,
             title,
             model,
+            effort,
             agent,
             issue,
             base,
             parent,
             yes,
-        } => Launch::choose(&session, Role::RexompTab, agent.as_deref())
-            .and_then(|agent| {
+        } => {
+            let flags = ModelFlags {
+                model: model.as_deref(),
+                effort: effort.as_deref(),
+            };
+            StartSettings::choose(
+                &session.config,
+                Role::RexompTab.settings(parent),
+                agent.as_deref(),
+                flags,
+            )
+            .and_then(|start| {
                 session.spawn(
                     &ctx,
                     &Spawn {
@@ -329,8 +367,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                         branch: branch.as_deref(),
                         kind: kind.as_deref(),
                         title: title.as_deref(),
-                        model: model.as_deref(),
-                        agent,
+                        start,
                         issue: issue.as_deref(),
                         base: base.as_deref(),
                         parent,
@@ -339,7 +376,8 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                     console,
                 )
             })
-            .map(|()| ExitCode::SUCCESS),
+            .map(|()| ExitCode::SUCCESS)
+        }
         LifecycleCommand::Wrap { result, slug } => {
             let args = WrapArgs {
                 result,
@@ -347,8 +385,16 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             };
             WrapCommand::run(&ctx, &args, console).map(|outcome| ExitCode::from(outcome.code()))
         }
-        LifecycleCommand::Respawn { slugs, model } => {
-            RespawnCommand::run(&ctx, &slugs, model.as_deref(), console).map(|all| {
+        LifecycleCommand::Respawn {
+            slugs,
+            model,
+            effort,
+        } => {
+            let flags = ModelFlags {
+                model: model.as_deref(),
+                effort: effort.as_deref(),
+            };
+            RespawnCommand::run(&ctx, &slugs, flags, console).map(|all| {
                 if all {
                     ExitCode::SUCCESS
                 } else {
@@ -388,16 +434,28 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             role,
             slug,
             model,
+            effort,
             respawn,
-        } => run_rexomp_tab(&session, &ctx, &role, &slug, model.as_deref(), respawn),
+        } => {
+            let flags = ModelFlags {
+                model: model.as_deref(),
+                effort: effort.as_deref(),
+            };
+            run_rexomp_tab(&session, &ctx, &role, &slug, flags, respawn)
+        }
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
         LifecycleCommand::ReadyPrepare => session.prepare_ready(&ctx).map(|()| ExitCode::SUCCESS),
-        LifecycleCommand::Master(args) => MasterCli::master(&session, &ctx, Opening::fresh(&args)),
-        LifecycleCommand::Resume { model } => MasterCli::launch(
+        LifecycleCommand::Master { args, defaults } => {
+            MasterCli::master(&session, &ctx, Opening::fresh(&args, defaults.as_ref()))
+        }
+        LifecycleCommand::Resume { model, effort } => MasterCli::launch(
             &session,
             &ctx,
             Opening::Resume {
-                model: model.as_deref(),
+                flags: ModelFlags {
+                    model: model.as_deref(),
+                    effort: effort.as_deref(),
+                },
             },
             console,
         ),
@@ -575,7 +633,7 @@ fn run_rexomp_tab(
     ctx: &Ctx<'_>,
     role: &str,
     slug: &str,
-    model: Option<&str>,
+    flags: ModelFlags<'_>,
     respawn: bool,
 ) -> Result<ExitCode, Failure> {
     if role != "rexomp_tab" {
@@ -609,14 +667,25 @@ fn run_rexomp_tab(
     };
     let silent = session.config.respawn_note() != "message";
     let (start, quiet_note) = start_args(&brief, resume, respawn, silent);
+    let kind = AgentKind::recorded(rexomp_tab.agent.as_deref())
+        .map_err(|error| Failure::new(1, format!("{slug}: {error}")))?;
+    let child = rexomp_tab.parent.is_some();
+    let started = StartSettings::recorded(
+        &session.config,
+        kind,
+        Role::RexompTab.settings(child),
+        flags,
+        rexomp_tab.defaults.as_ref(),
+    )
+    .resolve(ctx, &Launch::cwd());
     let argv = Launch::argv(
         session,
         ctx,
-        AgentKind::recorded(rexomp_tab.agent.as_deref())
-            .map_err(|error| Failure::new(1, format!("{slug}: {error}")))?,
+        kind,
         Role::RexompTab,
+        child,
         slug,
-        model,
+        &started,
         "",
         start,
     )?;
@@ -626,10 +695,11 @@ fn run_rexomp_tab(
     }
     // A tab delivers its own inbox (§7.7) like a master: same `inbox.on_open`.
     let on_open = session.config.inbox_on_open();
-    let mut vars = vec![
+    let mut vars = Launch::caller_vars(session, ctx, Role::RexompTab, child);
+    vars.extend([
         ("REXOMP_SLUG", slug.to_owned()),
         ("REXOMP_INBOX_ON_OPEN", on_open),
-    ];
+    ]);
     if !rexomp_tab.in_place {
         vars.push(("REXOMP_WORKTREE_PATH", rexomp_tab.worktree.clone()));
     }
@@ -640,7 +710,6 @@ fn run_rexomp_tab(
         vars.push(("REXOMP_RESPAWN_NOTE", note));
     }
     Err(Launch::exec(
-        session,
         ctx,
         argv,
         Path::new(&rexomp_tab.worktree),

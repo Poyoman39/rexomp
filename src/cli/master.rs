@@ -7,30 +7,28 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rexomp_agent::agent::AgentCommand;
-use rexomp_agent::omp::roles::RolesCache;
 use rexomp_agent::prompt::{Prompt, PromptVars, Role};
 use rexomp_agent::subagents::{
     Access, CALLER_ENV, Entry, NATIVE_REFUSAL_ENV, NO_NESTING, Rule, SUB_ENV, SubVars, Subagents,
 };
-use rexomp_agent::{Agent, AgentKind, ModelArgs, ModelSettings, Start};
-use rexomp_client::agent::AgentChoice;
+use rexomp_agent::{Agent, AgentKind, ModelArgs, Start};
+use rexomp_client::agent::{AgentChoice, ModelFlags, StartSettings};
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
 use rexomp_client::lifecycle::master::MasterCommand;
-use rexomp_client::lifecycle::{Console, Ctx, Failure};
+use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_client::setup::{Detect, DetectInput, Detected};
 use rexomp_config::scripts::ProjectScripts;
 use rexomp_config::{SetupProgress, SubagentUse};
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
-use rexomp_domain::state::{Master, RexompTabStatus, State};
+use rexomp_domain::state::{AgentDefaults, Master, RexompTabStatus, State};
 use rexomp_exec::System;
 use rexomp_exec::atomic::Atomic;
 use rexomp_memory::Kit;
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
-use rexomp_store::clock::Millis;
 use rexomp_store::triggers::TriggerRecord;
 
 use super::lifecycle::MasterArgs;
@@ -139,20 +137,28 @@ impl Launch {
             .map_or_else(|| "rexomp".into(), |n| n.to_string_lossy().into_owned())
     }
 
-    /// The subagents a `role` agent may start; `None` when none is enabled, and for a subagent.
-    fn subagents(config: &rexomp_config::Subagents, role: Role) -> Option<Subagents<'_>> {
-        let rule = match config.usage {
+    /// The subagents a `role` agent sees, `child` being a rexompTab another one spawned; `None`
+    /// when it sees none, and for a subagent.
+    fn subagents(
+        config: &rexomp_config::Subagents,
+        role: Role,
+        child: bool,
+    ) -> Option<Subagents<'_>> {
+        let settings = role.settings(child);
+        let rule = match config.usage_for(settings) {
             SubagentUse::Prefer => Rule::Prefer,
             SubagentUse::Only => Rule::Only,
             SubagentUse::Ask => Rule::Ask,
+            SubagentUse::Native => Rule::Native,
             SubagentUse::Off => return None,
         };
         let entries: Vec<Entry<'_>> = config
-            .enabled()
+            .visible(settings)
             .map(|(name, def)| Entry {
                 name,
                 description: &def.description,
                 write: def.write,
+                explicit: def.explicit,
             })
             .collect();
         (role != Role::Sub && !entries.is_empty()).then_some(Subagents {
@@ -175,8 +181,6 @@ impl Launch {
         sub: Option<&SubLaunch<'_>>,
     ) -> Result<PathBuf, Failure> {
         let bin = Self::bin(ctx);
-        let config = session.config.subagents();
-        let subagents = Self::subagents(&config, role);
         let user = session.config.user();
         let wrap = session.config.wrap();
         let (parent, in_place) = match role {
@@ -187,6 +191,8 @@ impl Launch {
             Role::Master => (None, !session.config.spawn_worktree()),
             _ => (None, false),
         };
+        let config = session.config.subagents();
+        let subagents = Self::subagents(&config, role, parent.is_some());
         let vars = PromptVars {
             user_name: &user.name,
             language: &user.language,
@@ -240,19 +246,19 @@ impl Launch {
             }
         }
         text.push_str(extra);
-        // Two subagents may start at once, each with its own prompt.
-        let (dir, name) = match sub {
-            Some(sub) => (
-                ctx.dir.path().join("subs").join(sub.id),
-                "prompt.md".to_owned(),
-            ),
-            None => (
-                ctx.dir.path().join("prompts"),
-                format!("{}.md", role.name()),
-            ),
+        // Two subagents or rexompTabs may start at once, each with its own prompt.
+        let file = match (sub, role) {
+            (Some(sub), _) => ctx.dir.sub(sub.id).join("prompt.md"),
+            (None, Role::RexompTab) => TabFiles::prompt(ctx.dir, slug),
+            (None, _) => ctx
+                .dir
+                .path()
+                .join("prompts")
+                .join(format!("{}.md", role.name())),
         };
-        std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
-        let file = dir.join(name);
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Failure::new(1, e.to_string()))?;
+        }
         if std::fs::read(&file).is_ok_and(|old| old == text.as_bytes()) {
             return Ok(file);
         }
@@ -270,45 +276,32 @@ impl Launch {
         AgentChoice::resolve(&session.config, role.name(), flag)
     }
 
-    /// `kind`'s argv for `role`, started as `start`.
+    /// `kind`'s argv for `role`, with the model and effort `started`; `child`: a rexompTab another
+    /// one spawned.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn argv(
         session: &Session,
         ctx: &Ctx<'_>,
         kind: AgentKind,
         role: Role,
+        child: bool,
         slug: &str,
-        model: Option<&str>,
+        started: &ModelArgs,
         extra: &str,
         start: Start<'_>,
     ) -> Result<Vec<String>, Failure> {
         let agent = kind.agent();
         let package = Self::package(session, agent)?;
         let prompt = Self::prompt(session, ctx, agent, &package, role, slug, extra, None)?;
-        let models = session.config.models();
-        let omp = match role {
-            Role::Master => models.master,
-            Role::RexompTab => models.rexomp_tab,
-            Role::Ask => models.ask,
-            Role::Setup => models.setup,
-            Role::Dashboard => models.dashboard,
-            Role::Trigger => models.trigger,
-            Role::Sub => return Err(Failure::new(1, "a subagent has its own launch")),
-        };
-        let configured = ModelArgs {
-            model: session.config.agent_model(kind.name(), role.name()),
-            effort: session.config.agent_effort(kind.name(), role.name()),
-        };
-        let chosen = Self::model(session, ctx, agent, model, &omp, configured);
         let config = session.config.subagents();
-        let native_off =
-            Self::subagents(&config, role).is_some_and(|subagents| subagents.rule == Rule::Only);
+        let native_off = Self::subagents(&config, role, child)
+            .is_some_and(|subagents| subagents.native_refusal(&Self::bin(ctx)).is_some());
         Ok(agent.argv(&rexomp_agent::Launch {
             role,
             package: &package,
             prompt: &prompt,
-            model: chosen.model.as_deref(),
-            effort: chosen.effort.as_deref(),
+            model: started.model.as_deref(),
+            effort: started.effort.as_deref(),
             unattended: matches!(
                 role,
                 Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
@@ -318,27 +311,9 @@ impl Launch {
         }))
     }
 
-    fn model(
-        session: &Session,
-        ctx: &Ctx<'_>,
-        agent: &dyn Agent,
-        requested: Option<&str>,
-        omp: &str,
-        configured: ModelArgs,
-    ) -> ModelArgs {
-        let cache = RolesCache::new(
-            ctx.dir.path().join("cache").join("omp-roles.json"),
-            &std::env::current_dir().unwrap_or_default(),
-            ctx.clock.millis(),
-        );
-        agent.model(&ModelSettings {
-            requested,
-            omp,
-            configured,
-            runner: &System,
-            deadline: session.config.timeouts().omp_config,
-            cache: &cache,
-        })
+    /// Where this process runs, and so the agent it becomes looks up its settings.
+    pub(super) fn cwd() -> PathBuf {
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
     }
 
     /// The argv of a subagent, not yet inside its sandbox. A new one's first message is its task.
@@ -352,17 +327,18 @@ impl Launch {
         let agent = sub.agent.agent();
         let package = Self::package(session, agent)?;
         let prompt = Self::prompt(session, ctx, agent, &package, Role::Sub, "", "", Some(sub))?;
-        let configured = ModelArgs {
-            model: None,
-            effort: sub.effort.map(str::to_owned),
+        let flags = ModelFlags {
+            model: sub.model,
+            effort: sub.effort,
         };
-        let chosen = Self::model(session, ctx, agent, sub.model, "", configured);
+        let deadline = session.config.timeouts().omp_config;
+        let started = StartSettings::named(sub.agent, flags, deadline).resolve(ctx, &Self::cwd());
         Ok(agent.argv(&rexomp_agent::Launch {
             role: Role::Sub,
             package: &package,
             prompt: &prompt,
-            model: chosen.model.as_deref(),
-            effort: chosen.effort.as_deref(),
+            model: started.model.as_deref(),
+            effort: started.effort.as_deref(),
             // One that may write asks what its caller's harness would ask: the sandbox does not
             // hold what leaves by the network.
             unattended: sub.rights.is_read_only(),
@@ -382,9 +358,14 @@ impl Launch {
     }
 
     /// The environment of an agent told of subagents; empty for every other one.
-    fn caller_vars(session: &Session, ctx: &Ctx<'_>, role: Role) -> Vec<(&'static str, String)> {
+    pub(super) fn caller_vars(
+        session: &Session,
+        ctx: &Ctx<'_>,
+        role: Role,
+        child: bool,
+    ) -> Vec<(&'static str, String)> {
         let config = session.config.subagents();
-        let Some(subagents) = Self::subagents(&config, role) else {
+        let Some(subagents) = Self::subagents(&config, role, child) else {
             return Vec::new();
         };
         std::iter::once((CALLER_ENV, "1".to_owned()))
@@ -398,20 +379,18 @@ impl Launch {
 
     /// Becomes the agent (omp, or the test hook) with the role's environment; returns only on error.
     pub(super) fn exec(
-        session: &Session,
         ctx: &Ctx<'_>,
         agent: Vec<String>,
         cwd: &Path,
         role: Role,
         vars: &[(&str, String)],
     ) -> Failure {
-        let (program, mut command) = Self::command(session, ctx, agent, cwd, role, vars);
+        let (program, mut command) = Self::command(ctx, agent, cwd, role, vars);
         let error = command.exec();
         Failure::new(1, format!("cannot run {program}: {error}"))
     }
 
     fn command(
-        session: &Session,
         ctx: &Ctx<'_>,
         agent: Vec<String>,
         cwd: &Path,
@@ -436,8 +415,7 @@ impl Launch {
             .env("REXOMP_ROOT_PATH", &ctx.root)
             .env("REXOMP_BIN", &bin)
             .env("REXOMP_SOCKET", ctx.dir.socket())
-            .env("REXOMP_CONFIG_DIR", &ctx.env.config_dir)
-            .envs(Self::caller_vars(session, ctx, role));
+            .env("REXOMP_CONFIG_DIR", &ctx.env.config_dir);
         for (key, value) in vars {
             command.env(key, value);
         }
@@ -450,29 +428,36 @@ impl Launch {
 pub(super) enum Opening<'a> {
     Fresh {
         agent: Option<&'a str>,
-        model: Option<&'a str>,
+        flags: ModelFlags<'a>,
+        /// Those of the master a restart replaces.
+        defaults: Option<&'a AgentDefaults>,
     },
     Resume {
-        model: Option<&'a str>,
+        flags: ModelFlags<'a>,
     },
 }
 
 impl<'a> Opening<'a> {
-    pub(super) fn fresh(args: &'a MasterArgs) -> Opening<'a> {
+    pub(super) fn fresh(args: &'a MasterArgs, defaults: Option<&'a AgentDefaults>) -> Opening<'a> {
         Opening::Fresh {
             agent: args.agent.as_deref(),
-            model: args.model.as_deref(),
+            flags: ModelFlags {
+                model: args.model.as_deref(),
+                effort: args.effort.as_deref(),
+            },
+            defaults,
         }
     }
 }
 
-/// The master to start: the session it resumes, if any, its agent and the model asked for it.
+/// The master to start: the session it resumes, if any, and what its agent starts with.
 struct Opened {
     session_file: Option<String>,
-    agent: AgentKind,
+    start: StartSettings,
     /// `--agent` for a new master in another pane; none when nobody named one, or on a resume.
     agent_args: Vec<String>,
-    model: Option<String>,
+    /// Started before: with the defaults recorded then, if any were.
+    recorded: Option<Option<AgentDefaults>>,
 }
 
 pub(super) struct MasterCli;
@@ -490,17 +475,13 @@ impl MasterCli {
             return Self::master(session, ctx, opening);
         }
         let opened = Self::open(session, &ctx.state()?, opening, "")?;
-        let (command, agent, model) = match opening {
-            Opening::Fresh { model, .. } => ("master", opened.agent_args, model),
-            Opening::Resume { model } => ("resume", Vec::new(), model),
+        let (command, agent, flags) = match opening {
+            Opening::Fresh { flags, .. } => ("master", opened.agent_args, flags),
+            Opening::Resume { flags } => ("resume", Vec::new(), flags),
         };
         let args = std::iter::once(command.to_owned())
             .chain(agent)
-            .chain(
-                model
-                    .into_iter()
-                    .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
-            )
+            .chain(flags.args().map(str::to_owned))
             .collect();
         let rex = RexCli::new(session.config.timeouts().rex);
         Self::open_session(&rex, ctx, args, console)
@@ -560,12 +541,14 @@ impl MasterCli {
         let state = ctx.state()?;
         let Opened {
             session_file,
-            agent: kind,
-            model,
+            start: settings,
+            recorded,
             ..
         } = Self::open(session, &state, opening, &block)?;
+        let started = settings.resolve(ctx, &Launch::cwd());
+        let defaults = recorded.unwrap_or_else(|| Some(settings.defaults_of(&started)));
         let master =
-            MasterCommand::register(ctx, &block, session_file.clone(), kind, model.clone())?;
+            MasterCommand::register(ctx, &block, session_file.clone(), &settings, defaults)?;
         match super::trigger::TriggerCli::files(session).clear_temp() {
             Ok(ids) => ids
                 .iter()
@@ -588,10 +571,11 @@ impl MasterCli {
         let argv = Launch::argv(
             session,
             ctx,
-            kind,
+            settings.kind,
             Role::Master,
+            false,
             "",
-            model.as_deref(),
+            &started,
             &Self::memory_context(&state),
             start,
         )?;
@@ -649,17 +633,12 @@ impl MasterCli {
             let _ = super::onboard::save_seen(session)
                 .map_err(|error| eprintln!("rexomp: warning: {error}"));
         }
-        let (program, mut command) = Launch::command(
-            session,
-            ctx,
-            argv,
-            &ctx.root,
-            Role::Master,
-            &[
-                ("REXOMP_INBOX_ON_OPEN", on_open),
-                ("REXOMP_NOTICES", notices),
-            ],
-        );
+        let mut vars = Launch::caller_vars(session, ctx, Role::Master, false);
+        vars.extend([
+            ("REXOMP_INBOX_ON_OPEN", on_open),
+            ("REXOMP_NOTICES", notices),
+        ]);
+        let (program, mut command) = Launch::command(ctx, argv, &ctx.root, Role::Master, &vars);
         let status = rexomp_exec::Attached::status(&mut command)
             .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
         if let Ok(state) = ctx.state() {
@@ -672,29 +651,36 @@ impl MasterCli {
         Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
     }
 
-    /// A resumed session keeps the agent and model it was started with, unless `--model` names
-    /// another one.
+    /// A resumed session keeps the agent, model and effort it was started with, unless a flag
+    /// names another one.
     fn open(
         session: &Session,
         state: &State,
         opening: Opening<'_>,
         block: &str,
     ) -> Result<Opened, Failure> {
-        let (resumed, flag, model) = match opening {
-            Opening::Fresh { agent, model } => (None, agent, model),
-            Opening::Resume { model } => (MasterCommand::resume_from(state, block), None, model),
+        let role = Role::Master.settings(false);
+        let (resumed, agent, flags, defaults) = match opening {
+            Opening::Fresh {
+                agent,
+                flags,
+                defaults,
+            } => (None, agent, flags, defaults),
+            Opening::Resume { flags } => {
+                (MasterCommand::resume_from(state, block), None, flags, None)
+            }
         };
-        let model = model.map(str::to_owned);
         let Some(master) = resumed else {
-            let choice = Launch::choose(session, Role::Master, flag)?;
+            let choice = Launch::choose(session, Role::Master, agent)?;
+            flags.check(choice.kind, choice.named_by())?;
             return Ok(Opened {
                 session_file: None,
-                agent: choice.kind,
+                start: StartSettings::recorded(&session.config, choice.kind, role, flags, defaults),
                 agent_args: choice.args(),
-                model,
+                recorded: defaults.map(|defaults| Some(defaults.clone())),
             });
         };
-        let agent = AgentKind::recorded(master.agent.as_deref()).map_err(|error| {
+        let kind = AgentKind::recorded(master.agent.as_deref()).map_err(|error| {
             Failure::new(
                 1,
                 format!(
@@ -702,11 +688,18 @@ impl MasterCli {
                 ),
             )
         })?;
+        flags.check(kind, None)?;
         Ok(Opened {
             session_file: master.session_file.clone(),
-            agent,
+            start: StartSettings::recorded(
+                &session.config,
+                kind,
+                role,
+                flags.or(master.model.as_deref(), master.effort.as_deref()),
+                master.defaults.as_ref(),
+            ),
             agent_args: Vec::new(),
-            model: model.or_else(|| master.model.clone()),
+            recorded: Some(master.defaults.clone()),
         })
     }
 
@@ -947,13 +940,19 @@ impl MasterCli {
         } else {
             String::new()
         };
+        let flags = ModelFlags {
+            model,
+            effort: None,
+        };
+        let settings = StartSettings::choose(&session.config, role.name(), agent, flags)?;
         let argv = Launch::argv(
             session,
             ctx,
-            Launch::choose(session, role, agent)?.kind,
+            settings.kind,
             role,
+            false,
             "",
-            model,
+            &settings.resolve(ctx, &Launch::cwd()),
             &extra,
             Start::New {
                 message: Some(text.as_str()),
@@ -965,14 +964,14 @@ impl MasterCli {
             Role::Setup => std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default(),
             _ => ctx.env.rex_block.clone().unwrap_or_default(),
         };
-        let mut vars = vec![("REXOMP_ANCHOR_BLOCK", anchor)];
+        let mut vars = Launch::caller_vars(session, ctx, role, false);
+        vars.push(("REXOMP_ANCHOR_BLOCK", anchor));
         // `rexomp report` names the ask by its request id, so the master can read the request.
         if let (Role::Ask, Some(id)) = (role, file.file_stem()) {
             vars.push(("REXOMP_ASK", id.to_string_lossy().into_owned()));
         }
         vars.extend(trigger.map(|id| ("REXOMP_TRIGGER", id.to_owned())));
         Err(Launch::exec(
-            session,
             ctx,
             argv,
             cwd.unwrap_or(&ctx.root),
@@ -1058,6 +1057,8 @@ impl MasterCli {
                         session_file: register.session_file,
                         agent: None,
                         model: None,
+                        effort: None,
+                        defaults: None,
                         started_at: known.as_ref().map_or(now, |m| m.started_at),
                         last_active_at: now,
                         dashboard_block: None,

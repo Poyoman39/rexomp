@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use rexomp_agent::subagents::{CALLER_ENV, SUB_ENV};
 use rexomp_client::lifecycle::{Ctx, Failure};
-use rexomp_domain::naming::{ROLE_MASTER, ROLE_REXOMP_TAB, ROLE_SUB};
+use rexomp_domain::naming::{ROLE_CHILD_TAB, ROLE_MASTER, ROLE_REXOMP_TAB, ROLE_SUB};
 use rexomp_domain::state::{RexompTabStatus, State, SubCaller};
 use rexomp_store::paths::Project;
 
@@ -11,6 +11,7 @@ use rexomp_store::paths::Project;
 pub(super) struct Caller {
     pub(super) block: String,
     role: String,
+    is_child: bool,
     slug: Option<String>,
     /// The folder it works in, its subagents' too.
     pub(super) cwd: PathBuf,
@@ -39,6 +40,7 @@ impl Caller {
             return Ok(Caller {
                 block,
                 role: ROLE_REXOMP_TAB.to_owned(),
+                is_child: tab.parent.is_some(),
                 slug: Some(tab.slug.clone()),
                 cwd: PathBuf::from(&tab.worktree),
             });
@@ -58,6 +60,7 @@ impl Caller {
         Ok(Caller {
             block,
             role: role.to_owned(),
+            is_child: false,
             slug: None,
             cwd,
         })
@@ -81,6 +84,15 @@ impl Caller {
             1,
             "a subagent has no subagents: do the work yourself, then answer",
         )
+    }
+
+    /// The role its settings go by; none for a shell, which is the user's.
+    pub(super) fn settings_role(&self) -> Option<&str> {
+        match self.role.as_str() {
+            "" => None,
+            ROLE_REXOMP_TAB if self.is_child => Some(ROLE_CHILD_TAB),
+            role => Some(role),
+        }
     }
 
     pub(super) fn record(&self) -> SubCaller {

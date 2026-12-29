@@ -30,7 +30,7 @@ use rexomp_domain::calendar::Utc;
 use rexomp_domain::clock::Clock;
 use rexomp_domain::layout::SubagentLayout;
 use rexomp_domain::memory::MemoryKit;
-use rexomp_domain::naming::Naming;
+use rexomp_domain::naming::{Naming, ROLE_REXOMP_TAB};
 use rexomp_domain::ops::{ClientInfo, Op};
 use rexomp_domain::ports::{Gh, Git, PortError, Rex};
 use rexomp_domain::state::{RexompTab, State};
@@ -200,6 +200,14 @@ impl TabFiles {
 
     pub fn summary(rexomp_tab: &RexompTab) -> String {
         Self::nested("summaries", rexomp_tab.parent.as_deref(), &rexomp_tab.slug)
+    }
+
+    /// Its role prompt, in the state dir: two tabs that start together each read their own.
+    pub fn prompt(dir: &StateDir, slug: &str) -> PathBuf {
+        dir.path()
+            .join("prompts")
+            .join(ROLE_REXOMP_TAB)
+            .join(format!("{slug}.md"))
     }
 
     /// `<folder>/<slug>.md`, or `<folder>/<parent>/<slug>.md` for a child.

@@ -157,6 +157,8 @@ mod tests {
             tab: None,
             status,
             model: None,
+            effort: None,
+            defaults: None,
             prepared: false,
             links: Vec::new(),
             session_file: None,

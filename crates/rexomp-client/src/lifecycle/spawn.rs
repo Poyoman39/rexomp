@@ -4,12 +4,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rexomp_agent::AgentKind;
 use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{FetchOutcome, Terminal, WorktreeStart};
 use rexomp_domain::spawn::{Spawn, SpawnInput, SpawnRefusal};
 use rexomp_domain::state::{Link, Project, RexompTab, RexompTabStatus};
+
+use crate::agent::{ModelFlags, StartSettings};
 
 use super::init::{Init, InitFiles};
 use super::ready::ReadyWorktree;
@@ -24,8 +25,8 @@ pub struct SpawnArgs<'a> {
     pub branch: Option<&'a str>,
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
-    pub model: Option<&'a str>,
-    pub agent: AgentKind,
+    /// Its agent, and the model and effort it starts with.
+    pub start: StartSettings,
     pub issue: Option<&'a str>,
     pub branch_template: &'a str,
     /// `worktree.location` as resolved for the project, recorded on the rexompTab.
@@ -246,6 +247,7 @@ impl SpawnCommand {
             })
             .map_err(leftover)?;
         }
+        let started = args.start.resolve(ctx, &worktree);
         let rexomp_tab = RexompTab {
             slug: plan.slug.clone(),
             kind: plan.kind.clone(),
@@ -264,7 +266,9 @@ impl SpawnCommand {
             window: None,
             tab: Some("opening".to_owned()),
             status: RexompTabStatus::Active,
-            model: args.model.map(str::to_owned),
+            model: args.start.named.model.clone(),
+            effort: args.start.named.effort.clone(),
+            defaults: Some(args.start.defaults_of(&started)),
             prepared: false,
             links: args
                 .issue
@@ -277,7 +281,7 @@ impl SpawnCommand {
                 .into_iter()
                 .collect(),
             session_file: None,
-            agent: Some(args.agent.name().to_owned()),
+            agent: Some(args.start.kind.name().to_owned()),
             created_at: ctx.now(),
             wrapped_at: None,
             result: None,
@@ -444,9 +448,11 @@ impl SpawnCommand {
         respawn: bool,
     ) -> Result<String, Failure> {
         let mut args = vec!["_run", ROLE_REXOMP_TAB, rexomp_tab.slug.as_str()];
-        if let Some(model) = rexomp_tab.model.as_deref() {
-            args.extend(["--model", model]);
-        }
+        let named = ModelFlags {
+            model: rexomp_tab.model.as_deref(),
+            effort: rexomp_tab.effort.as_deref(),
+        };
+        args.extend(named.args());
         if respawn {
             args.push("--respawn");
         }
@@ -482,6 +488,8 @@ impl SpawnCommand {
             block: block.clone(),
             window: window.clone(),
             tab: "open".to_owned(),
+            model: rexomp_tab.model.clone(),
+            effort: rexomp_tab.effort.clone(),
         })?;
         // After the last active sibling spawned before it, else after the parent, so Rex shows
         // children in spawn order. Cosmetic: a closed tab or another session leaves it in place.

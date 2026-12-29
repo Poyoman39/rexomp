@@ -28,6 +28,22 @@ enabled = false
 "#;
 const TAB: &str = "b1";
 const MASTER: &str = "bm";
+const CHILD: &str = "bc";
+/// A settings role, its block and its environment.
+type CallerCase = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+/// The last one is a plain shell.
+const CALLERS: [CallerCase; 5] = [
+    ("master", MASTER, &[]),
+    ("rexomp_tab", TAB, &[]),
+    // The environment of a child says `rexomp_tab`.
+    ("child_tab", CHILD, &[("REXOMP_ROLE", "rexomp_tab")]),
+    ("ask", "ba", &[("REXOMP_ROLE", "ask")]),
+    ("", "bs", &[]),
+];
 
 struct Project {
     tmp: TempDir,
@@ -110,6 +126,18 @@ impl Project {
         let output = self.run(args, block, env);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         String::from_utf8(output.stderr).unwrap()
+    }
+
+    /// A child of the tab `x`, in block `bc`.
+    fn add_child(&self) {
+        let file = self.path("state/rexomp-tabs.json");
+        let mut doc: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let mut child = doc["rexomp_tabs"][0].clone();
+        child["slug"] = json!("y");
+        child["block"] = json!(CHILD);
+        child["parent"] = json!("x");
+        doc["rexomp_tabs"].as_array_mut().unwrap().push(child);
+        fs::write(file, doc.to_string()).unwrap();
     }
 
     /// Starts `coder` from `block` and returns its id.
@@ -275,6 +303,90 @@ fn a_refused_start_leaves_nothing_behind() {
         let error = project.refused(&["sub", "coder", "x"], TAB, &[]);
         assert!(error.contains(reason), "{error}");
     }
+}
+
+#[test]
+fn a_def_starts_for_its_roles_and_for_the_user_s_shell_only() {
+    for (allowed, ..) in &CALLERS[..4] {
+        let project = Project::new();
+        project.add_child();
+        let roles = format!("roles = [\"{allowed}\"]\nmodel =");
+        project.configure(&CONFIG.replacen("model =", &roles, 1));
+        for (role, block, env) in CALLERS
+            .iter()
+            .filter(|(role, ..)| role != allowed && !role.is_empty())
+        {
+            let error = project.refused(&["sub", "coder", "x"], block, env);
+            assert!(
+                error.contains(&format!(
+                    "`coder` is not for the role `{role}`: `subagents.coder.roles` names only {allowed}"
+                )),
+                "{error}"
+            );
+            let error = project.refused(&["sub", "codr", "x"], block, env);
+            assert!(error.contains("the known ones: reader\n"), "{error}");
+            project.assert_nothing_left();
+        }
+        for (_, block, env) in CALLERS
+            .iter()
+            .filter(|(role, ..)| role == allowed || role.is_empty())
+        {
+            project.ok(&["sub", "coder", "x"], block, env);
+            let error = project.refused(&["sub", "codr", "x"], block, env);
+            assert!(error.contains("the known ones: coder, reader\n"), "{error}");
+        }
+        // A child is recorded as the rexompTab it is.
+        if *allowed == "child_tab" {
+            let caller = json!({"block": CHILD, "role": "rexomp_tab", "slug": "y"});
+            assert!(project.subs().iter().any(|sub| sub["caller"] == caller));
+        }
+    }
+}
+
+#[test]
+fn a_role_whose_policy_is_off_starts_none() {
+    let project = Project::new();
+    project.add_child();
+    project.configure(&format!(
+        "[subagents.use_by_role]\nchild_tab = \"off\"\n{CONFIG}"
+    ));
+    let error = project.refused(&["sub", "coder", "x"], CHILD, &[]);
+    assert!(
+        error.contains("off for the role `child_tab`: `subagents.use_by_role.child_tab`"),
+        "{error}"
+    );
+    project.assert_nothing_left();
+    project.start(TAB);
+
+    project.configure(&format!(
+        "[subagents]\nuse = \"off\"\n[subagents.use_by_role]\nchild_tab = \"native\"\n{CONFIG}"
+    ));
+    project.start(CHILD);
+    let error = project.refused(&["sub", "coder", "x"], "bs", &[]);
+    assert!(error.contains("config set subagents.use prefer"), "{error}");
+}
+
+#[test]
+fn native_and_explicit_refuse_no_call() {
+    let project = Project::new();
+    project.configure(&format!("[subagents]\nuse = \"native\"\n{CONFIG}"));
+    project.start(TAB);
+    project.configure(&CONFIG.replacen("model =", "explicit = true\nmodel =", 1));
+    project.start(TAB);
+}
+
+#[test]
+fn a_def_that_no_longer_allows_the_caller_leaves_its_subs_reachable() {
+    let project = Project::new();
+    let id = project.start(TAB);
+    project.configure(&CONFIG.replacen("model =", "roles = [\"master\"]\nmodel =", 1));
+    project.refused(&["sub", "coder", "x"], TAB, &[]);
+    project.ok(&["sub", "send", &id, "more"], TAB, &[]);
+    assert_eq!(project.inbox(&id).len(), 1);
+    project.settle(&id, json!({"status": "done", "ended_at": 5}));
+    let line = project.ok(&["sub", "send", &id, "again"], TAB, &[("GONE", "b9")]);
+    assert!(line.starts_with("reopened coder"), "{line}");
+    project.ok(&["sub", "stop", &id], TAB, &[]);
 }
 
 #[test]

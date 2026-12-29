@@ -1,14 +1,19 @@
 //! Which agent a role runs (§14.9): `--agent`, else `agent.<role>`, else `agent.kind`, else the
-//! first of omp and claude installed. One that was named is never replaced by another.
+//! first of omp and claude installed. One that was named is never replaced by another. Then the
+//! model and effort it starts with.
 
 use std::cell::LazyCell;
+use std::path::Path;
+use std::time::Duration;
 
-use rexomp_agent::AgentKind;
 use rexomp_agent::agent::AgentCommand;
-use rexomp_agent::prompt::Role;
-use rexomp_config::Config;
+use rexomp_agent::omp::roles::RolesCache;
+use rexomp_agent::{AgentKind, ModelArgs, ModelSettings};
+use rexomp_config::{Config, SETTINGS_ROLES};
+use rexomp_domain::state::AgentDefaults;
+use rexomp_exec::System;
 
-use crate::lifecycle::Failure;
+use crate::lifecycle::{Ctx, Failure};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AgentChoice {
@@ -27,7 +32,7 @@ pub enum AgentSource {
 impl AgentChoice {
     pub const FLAG: &str = "--agent";
 
-    /// The agent `role` runs, `flag` being the user's `--agent`. Refuses a named agent that is not
+    /// The agent the settings role `role` runs, `flag` being the user's `--agent`. Refuses a named agent that is not
     /// installed, so call it before any side effect.
     pub fn resolve(
         config: &Config,
@@ -45,13 +50,12 @@ impl AgentChoice {
 
     fn used_with(config: &Config, installed: impl Fn(AgentKind) -> bool) -> Vec<&'static str> {
         let automatic = LazyCell::new(|| AgentKind::automatic(&installed));
-        let roles =
-            Role::CONFIGURED
-                .into_iter()
-                .filter_map(|role| match config.agent(role.name()) {
-                    Some(setting) => AgentKind::parse(&setting.name).ok(),
-                    None => Some(*automatic),
-                });
+        let roles = SETTINGS_ROLES
+            .into_iter()
+            .filter_map(|role| match config.agent(role) {
+                Some(setting) => AgentKind::parse(&setting.name).ok(),
+                None => Some(*automatic),
+            });
         let subagents = config.subagents();
         let mut used: Vec<&str> = roles
             .chain(
@@ -113,12 +117,17 @@ impl AgentChoice {
         })
     }
 
+    /// The flag or the key that named it.
+    pub fn named_by(&self) -> Option<&str> {
+        match &self.source {
+            AgentSource::Flag => Some(Self::FLAG),
+            AgentSource::Key(key) => Some(key),
+            AgentSource::Automatic => None,
+        }
+    }
+
     fn missing(&self, installed: impl Fn(AgentKind) -> bool) -> Option<String> {
-        let source = match &self.source {
-            AgentSource::Flag => Self::FLAG,
-            AgentSource::Key(key) => key,
-            AgentSource::Automatic => return None,
-        };
+        let source = self.named_by()?;
         (!installed(self.kind)).then(|| {
             format!(
                 "the agent {} is not installed (chosen by `{source}`): install it or choose another one",
@@ -134,6 +143,183 @@ impl AgentChoice {
             AgentSource::Flag | AgentSource::Key(_) => {
                 vec![Self::FLAG.to_owned(), self.kind.name().to_owned()]
             }
+        }
+    }
+}
+
+/// The user's `--model` and `--effort`.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct ModelFlags<'a> {
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+}
+
+impl<'a> ModelFlags<'a> {
+    const MODEL: &'static str = "--model";
+    const EFFORT: &'static str = "--effort";
+
+    /// Refuses an effort `kind` does not have, so call it before any side effect. `named_by`: the
+    /// flag or the key that chose that agent.
+    pub fn check(&self, kind: AgentKind, named_by: Option<&str>) -> Result<(), Failure> {
+        let Some(effort) = self
+            .effort
+            .filter(|effort| !kind.efforts().contains(effort))
+        else {
+            return Ok(());
+        };
+        let source = named_by
+            .map(|source| format!(" (chosen by `{source}`)"))
+            .unwrap_or_default();
+        Err(Failure::new(
+            1,
+            format!(
+                "`{}`: the agent {}{source} has no effort `{effort}`; pick one of {}",
+                Self::EFFORT,
+                kind.name(),
+                kind.efforts().join(", ")
+            ),
+        ))
+    }
+
+    /// These, then the recorded ones.
+    pub fn or(self, model: Option<&'a str>, effort: Option<&'a str>) -> ModelFlags<'a> {
+        ModelFlags {
+            model: self.model.or(model),
+            effort: self.effort.or(effort),
+        }
+    }
+
+    /// Hands them over to the process that starts the agent, in a new tab or pane.
+    pub fn args(&self) -> impl Iterator<Item = &'a str> {
+        [(Self::MODEL, self.model), (Self::EFFORT, self.effort)]
+            .into_iter()
+            .filter_map(|(flag, value)| value.map(|value| [flag, value]))
+            .flatten()
+    }
+}
+
+/// The agent to start, the model and effort named for it, and those it gets for the rest.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct StartSettings {
+    pub kind: AgentKind,
+    pub named: ModelArgs,
+    /// An omp `@role` is still to look up.
+    defaults: ModelArgs,
+    omp_deadline: Duration,
+}
+
+impl StartSettings {
+    /// A new agent of the settings role `role`. Refuses what [`AgentChoice::resolve`] and
+    /// [`ModelFlags::check`] do.
+    pub fn choose(
+        config: &Config,
+        role: &str,
+        agent: Option<&str>,
+        flags: ModelFlags<'_>,
+    ) -> Result<StartSettings, Failure> {
+        let choice = AgentChoice::resolve(config, role, agent)?;
+        flags.check(choice.kind, choice.named_by())?;
+        Ok(Self::configured(config, choice.kind, role, flags))
+    }
+
+    /// `kind` with the config's settings for the settings role `role`.
+    fn configured(
+        config: &Config,
+        kind: AgentKind,
+        role: &str,
+        flags: ModelFlags<'_>,
+    ) -> StartSettings {
+        let model = match kind {
+            AgentKind::Omp => {
+                let models = config.models();
+                Some(match role {
+                    "master" => models.master,
+                    "rexomp_tab" => models.rexomp_tab,
+                    "child_tab" => models.child_tab,
+                    "ask" => models.ask,
+                    "setup" => models.setup,
+                    "dashboard" => models.dashboard,
+                    "trigger" => models.trigger,
+                    _ => String::new(),
+                })
+            }
+            _ => config.agent_model(kind.name(), role),
+        };
+        StartSettings {
+            defaults: ModelArgs {
+                model,
+                effort: config.agent_effort(kind.name(), role),
+            },
+            ..Self::named(kind, flags, config.timeouts().omp_config)
+        }
+    }
+
+    /// An agent started before, with the `defaults` recorded then; the config's when none were.
+    pub fn recorded(
+        config: &Config,
+        kind: AgentKind,
+        role: &str,
+        flags: ModelFlags<'_>,
+        defaults: Option<&AgentDefaults>,
+    ) -> StartSettings {
+        let Some(defaults) = defaults else {
+            return Self::configured(config, kind, role, flags);
+        };
+        StartSettings {
+            defaults: ModelArgs {
+                model: defaults.model.clone(),
+                effort: defaults.effort.clone(),
+            },
+            ..Self::named(kind, flags, config.timeouts().omp_config)
+        }
+    }
+
+    /// `kind` with only what `flags` name.
+    pub fn named(kind: AgentKind, flags: ModelFlags<'_>, omp_deadline: Duration) -> StartSettings {
+        StartSettings {
+            kind,
+            named: ModelArgs {
+                model: flags.model.map(str::to_owned),
+                effort: flags.effort.map(str::to_owned),
+            },
+            defaults: ModelArgs::default(),
+            omp_deadline,
+        }
+    }
+
+    /// The model and effort for the agent's command line, started in `cwd`.
+    pub fn resolve(&self, ctx: &Ctx<'_>, cwd: &Path) -> ModelArgs {
+        let cache = RolesCache::new(
+            ctx.dir.path().join("cache").join("omp-roles.json"),
+            cwd,
+            ctx.now(),
+        );
+        self.kind.agent().model(&ModelSettings {
+            requested: self.named.model.as_deref(),
+            omp: self.defaults.model.as_deref().unwrap_or_default(),
+            configured: ModelArgs {
+                model: self.defaults.model.clone(),
+                effort: self
+                    .named
+                    .effort
+                    .clone()
+                    .or_else(|| self.defaults.effort.clone()),
+            },
+            runner: &System,
+            deadline: self.omp_deadline,
+            cache: &cache,
+        })
+    }
+
+    /// What to record of `started`, this agent's [`StartSettings::resolve`]: the part no flag named.
+    pub fn defaults_of(&self, started: &ModelArgs) -> AgentDefaults {
+        let unnamed = |named: &Option<String>, started: &Option<String>| match named {
+            Some(_) => None,
+            None => started.clone(),
+        };
+        AgentDefaults {
+            model: unnamed(&self.named.model, &started.model),
+            effort: unnamed(&self.named.effort, &started.effort),
         }
     }
 }
@@ -199,6 +385,47 @@ mod tests {
             decide(&config, "ask", Some("codex")),
             (AgentKind::Codex, AgentSource::Flag)
         );
+    }
+
+    #[test]
+    fn a_child_s_agent_falls_back_to_the_tabs_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = |name: &str| AgentSource::Key(name.to_owned());
+        let config = load(tmp.path(), "agent.rexomp_tab = \"agy\"\n", "");
+        assert_eq!(
+            decide(&config, "child_tab", None),
+            (AgentKind::Agy, key("agent.rexomp_tab"))
+        );
+        let config = load(
+            tmp.path(),
+            "agent.child_tab = \"codex\"\n",
+            "agent.rexomp_tab = \"agy\"\n",
+        );
+        assert_eq!(
+            decide(&config, "child_tab", None),
+            (AgentKind::Codex, key("agent.child_tab"))
+        );
+        assert_eq!(
+            AgentChoice::used_with(&config, |_| true),
+            ["agy", "codex", "omp"]
+        );
+    }
+
+    #[test]
+    fn the_efforts_of_an_agent_are_those_its_keys_take() {
+        let tmp = tempfile::tempdir().unwrap();
+        for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
+            let name = kind.name();
+            for effort in AgentKind::Codex.efforts() {
+                let key = format!("agents.{name}.effort.ask = \"{effort}\"\n");
+                let taken = load(tmp.path(), &key, "").agent_effort(name, "ask");
+                assert_eq!(
+                    taken.is_some(),
+                    kind.efforts().contains(effort),
+                    "{name} {effort}"
+                );
+            }
+        }
     }
 
     #[test]

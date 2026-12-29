@@ -42,6 +42,14 @@ impl Role {
         }
     }
 
+    /// The role its settings are given by; `child`: a rexompTab that another one spawned.
+    pub fn settings(self, child: bool) -> &'static str {
+        match self {
+            Role::RexompTab if child => "child_tab",
+            _ => self.name(),
+        }
+    }
+
     pub fn template(self) -> &'static str {
         match self {
             Role::Master => include_str!("../../../omp-extension/prompts/master.md"),
@@ -510,15 +518,34 @@ mod tests {
                     name: "coder",
                     description: "Writes code",
                     write: true,
+                    explicit: false,
                 },
                 Entry {
                     name: "reader",
                     description: "Reads code",
                     write: false,
+                    explicit: false,
                 },
             ],
             read_only,
         }
+    }
+
+    const MUST: &str = "- When a piece of the work fits one of these descriptions, you MUST hand it to that subagent, however small it is.\n";
+    const ENTRIES: &str = "- `coder`: Writes code\n- `reader` (read-only): Reads code\n";
+
+    fn section(subagents: &Subagents<'_>) -> String {
+        let words = Omp.words(Role::Ask, Path::new("/pkg"));
+        Prompt::fill(&subagents.section(), &VARS, &words)
+    }
+
+    /// `subagents` with these entries explicit.
+    fn explicit(rule: Rule, names: &[&str]) -> Subagents<'static> {
+        let mut subagents = subagents(rule, false);
+        for entry in &mut subagents.entries {
+            entry.explicit = names.contains(&entry.name);
+        }
+        subagents
     }
 
     #[test]
@@ -550,40 +577,90 @@ mod tests {
     }
 
     #[test]
-    fn each_use_has_its_own_rule_and_only_one_refuses_native_subagents() {
-        const MUST: &str = "- When a piece of the work fits one of these descriptions, you MUST hand it to that subagent, however small it is.\n";
-        let tmp = tempfile::tempdir().unwrap();
-        let words = Omp.words(Role::Master, Path::new("/pkg"));
-        let render = |subagents: &Subagents<'_>| {
-            let vars = PromptVars {
-                subagents: Some(subagents),
-                ..VARS
-            };
-            Prompt::render(Role::Ask, Omp.prompt(Role::Ask), &vars, &words, tmp.path())
-        };
-        for (rule, must, asks) in [
-            (Rule::Prefer, true, false),
-            (Rule::Only, true, false),
-            (Rule::Ask, false, true),
+    fn without_explicit_entries_each_use_keeps_its_exact_text() {
+        const REPLACE: &str =
+            "- They replace the subagents of your own tools, which are refused.\n";
+        const LIMITED: &str = "- They cannot change a file here, whatever their description says: a change of code or project files still goes the way your other instructions say.\n";
+        const INTRO: &str = "## Subagents\n\nThese subagents work for you, each a full agent of its own, in the background:\n\n";
+        let ask = "- Use them only when Jonas asks for one.\n".to_owned();
+        for (rule, rules) in [
+            (Rule::Prefer, MUST.to_owned()),
+            (Rule::Only, format!("{MUST}{REPLACE}")),
+            (Rule::Ask, ask),
         ] {
-            let subagents = subagents(rule, false);
-            let text = render(&subagents);
-            assert_eq!(text.contains(MUST), must, "{rule:?}");
-            assert_eq!(
-                text.contains("only when Jonas asks for one."),
-                asks,
-                "{rule:?}"
+            let start = "- Start one with `rexomp sub <name> \"<task>\"`, or";
+            let text = section(&subagents(rule, false));
+            assert!(
+                text.starts_with(&format!("{INTRO}{ENTRIES}\n{rules}{start}")),
+                "{text}"
             );
-            let refusal = subagents.native_refusal("rexomp");
-            assert_eq!(refusal.is_some(), rule == Rule::Only);
-            if let Some(refusal) = refusal {
-                assert!(refusal.contains("`rexomp sub <name>"));
-                assert!(refusal.contains("`coder` (Writes code), `reader` (Reads code)"));
-            }
+            let limited = section(&subagents(rule, true));
+            let entries = ENTRIES.replace("`coder`:", "`coder` (read-only):");
+            assert!(
+                limited.starts_with(&format!("{INTRO}{entries}\n{rules}{LIMITED}{start}")),
+                "{limited}"
+            );
         }
-        let limited = render(&subagents(Rule::Prefer, true));
-        assert!(limited.contains("- `coder` (read-only): Writes code"));
-        assert!(limited.contains("still goes the way your other instructions say"));
+    }
+
+    #[test]
+    fn an_explicit_entry_is_listed_apart_and_out_of_the_rule_and_the_refusal() {
+        for rule in [Rule::Prefer, Rule::Only] {
+            let some = explicit(rule, &["reader"]);
+            let text = section(&some);
+            let (before, after) = text.split_once("- Use one of the subagents below").unwrap();
+            assert!(before.contains(&format!("\n\n- `coder`: Writes code\n\n{MUST}")));
+            assert!(!before.contains("reader"));
+            assert!(after.starts_with(
+                " only when Jonas, or a skill or instruction you are running, names it."
+            ));
+            assert!(after.contains("\n  - `reader` (read-only): Reads code\n- Start one"));
+
+            let all = section(&explicit(rule, &["coder", "reader"]));
+            assert!(all.contains(&format!(
+                "{ENTRIES}\n- Use one of the subagents above only when Jonas, or a skill"
+            )));
+            assert!(
+                !all.contains("MUST") && !all.contains("They replace"),
+                "{all}"
+            );
+        }
+        for rule in [Rule::Ask, Rule::Native] {
+            let plain = section(&subagents(rule, false));
+            assert_eq!(section(&explicit(rule, &["reader"])), plain);
+            assert_eq!(section(&explicit(rule, &["coder", "reader"])), plain);
+        }
+    }
+
+    #[test]
+    fn native_delegates_to_the_harness_and_starts_ours_only_by_name() {
+        let text = section(&subagents(Rule::Native, false));
+        assert!(text.contains(&format!(
+            "{ENTRIES}\n- Delegate on your own initiative to the subagents of your own tools"
+        )));
+        assert!(text.contains("- Use one of the subagents above only when Jonas, or a skill"));
+        assert!(
+            !text.contains("MUST") && !text.contains("They replace"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn native_subagents_are_refused_only_when_ours_replace_them() {
+        for rule in [Rule::Prefer, Rule::Ask, Rule::Native] {
+            assert_eq!(subagents(rule, false).native_refusal("rexomp"), None);
+        }
+        let refusal = |names: &[&str]| explicit(Rule::Only, names).native_refusal("rexomp");
+        assert_eq!(
+            refusal(&[]).unwrap(),
+            "rexomp: your own subagents are off here. Hand this work to one of these with `rexomp sub <name> \"<task>\"`: `coder` (Writes code), `reader` (Reads code). Then end your turn: a ping brings the answer."
+        );
+        assert!(
+            refusal(&["reader"])
+                .unwrap()
+                .contains(": `coder` (Writes code). Then")
+        );
+        assert_eq!(refusal(&["coder", "reader"]), None);
     }
 
     #[test]

@@ -5,6 +5,8 @@ pub const TYPES: [&str; 7] = ["Feat", "Fix", "Chore", "Refactor", "Docs", "Test"
 
 pub const ROLE_MASTER: &str = "master";
 pub const ROLE_REXOMP_TAB: &str = "rexomp_tab";
+/// A settings role only: a child's `REXOMP_ROLE` and records say [`ROLE_REXOMP_TAB`].
+pub const ROLE_CHILD_TAB: &str = "child_tab";
 pub const ROLE_CORE: &str = "core";
 pub const ROLE_SUB: &str = "sub";
 

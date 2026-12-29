@@ -3,16 +3,19 @@
 
 use std::path::Path;
 
-use rexomp_agent::AgentKind;
 use rexomp_domain::ops::Op;
-use rexomp_domain::state::{Master, State};
+use rexomp_domain::state::{AgentDefaults, Master, State};
 use rexomp_exec::Process;
 
 use super::{Ctx, Failure};
+use crate::agent::StartSettings;
 
 pub struct MasterCommand;
 
 impl MasterCommand {
+    /// Hands over the recorded [`AgentDefaults`], as JSON, to a master started anew.
+    pub const DEFAULTS: &str = "--defaults";
+
     /// The master session to resume in `block`: the most recently active master whose file still
     /// exists and that no live process holds (omp moves a second writer to a sibling file anyway).
     pub fn resume_from<'a>(state: &'a State, block: &str) -> Option<&'a Master> {
@@ -33,8 +36,8 @@ impl MasterCommand {
         ctx: &Ctx<'_>,
         block: &str,
         resume: Option<String>,
-        agent: AgentKind,
-        model: Option<String>,
+        start: &StartSettings,
+        defaults: Option<AgentDefaults>,
     ) -> Result<Master, Failure> {
         let (rex_session, window) = ctx
             .rex
@@ -48,8 +51,10 @@ impl MasterCommand {
             window,
             pid: Some(std::process::id()),
             session_file: resume,
-            agent: Some(agent.name().to_owned()),
-            model,
+            agent: Some(start.kind.name().to_owned()),
+            model: start.named.model.clone(),
+            effort: start.named.effort.clone(),
+            defaults,
             started_at: now,
             last_active_at: now,
             dashboard_block: None,

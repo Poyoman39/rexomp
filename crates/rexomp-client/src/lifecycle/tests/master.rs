@@ -1,11 +1,13 @@
-use rexomp_domain::state::Master;
+use rexomp_agent::AgentKind;
+use rexomp_domain::state::{AgentDefaults, Master};
 use rexomp_store::apply::Applier;
 
 use super::super::fakes::Lines;
 use super::super::fakes::{CLOCK, MASTER, Scratch};
 use super::super::master::MasterCommand;
 use super::super::restart::RestartCommand;
-use super::Kit;
+use super::{Kit, started};
+use crate::agent::{ModelFlags, StartSettings};
 
 const DEAD: u32 = 0x7fff_fff0;
 
@@ -19,10 +21,20 @@ fn master(id: &str, pid: u32, active: u64, file: Option<&str>) -> Master {
         session_file: file.map(str::to_owned),
         agent: None,
         model: None,
+        effort: None,
+        defaults: None,
         started_at: 1,
         last_active_at: active,
         dashboard_block: None,
     }
+}
+
+fn named(kind: AgentKind, model: &str) -> StartSettings {
+    let flags = ModelFlags {
+        model: Some(model),
+        effort: None,
+    };
+    started(kind, flags)
 }
 
 #[test]
@@ -66,8 +78,8 @@ fn registering_queues_the_master_with_its_rex_place() {
         &ctx,
         MASTER,
         Some("/t.jsonl".to_owned()),
-        rexomp_agent::AgentKind::Claude,
-        Some("opus".to_owned()),
+        &named(AgentKind::Claude, "opus"),
+        None,
     )
     .unwrap();
     assert_eq!(registered.pid, Some(std::process::id()));
@@ -85,7 +97,8 @@ fn registering_queues_the_master_with_its_rex_place() {
 fn a_restart_waits_for_the_subs_of_the_agents_it_closes() {
     let s = Scratch::new();
     let ctx = s.master();
-    MasterCommand::register(&ctx, MASTER, None, rexomp_agent::AgentKind::Omp, None).unwrap();
+    let omp = started(AgentKind::Omp, ModelFlags::default());
+    MasterCommand::register(&ctx, MASTER, None, &omp, None).unwrap();
     s.start_sub("s1", "block:an ask it leaves open", None);
     let busy = || RestartCommand::count_busy(&ctx, &RestartCommand::get_targets(&ctx).unwrap());
     assert_eq!(busy(), 0);
@@ -95,7 +108,7 @@ fn a_restart_waits_for_the_subs_of_the_agents_it_closes() {
 
 #[test]
 fn a_restart_resumes_a_master_with_a_session_and_starts_one_without_anew_as_it_was() {
-    let reopened = |has_session: bool| {
+    let reopened = |has_session: bool, defaults: Option<AgentDefaults>| {
         let s = Scratch::new();
         let ctx = s.master();
         let file = s.base.join("t.jsonl");
@@ -106,8 +119,8 @@ fn a_restart_resumes_a_master_with_a_session_and_starts_one_without_anew_as_it_w
             &ctx,
             MASTER,
             Some(file.display().to_string()),
-            rexomp_agent::AgentKind::Agy,
-            Some("m".to_owned()),
+            &named(AgentKind::Agy, "m"),
+            defaults,
         )
         .unwrap();
         let targets = RestartCommand::get_targets(&ctx).unwrap();
@@ -117,6 +130,14 @@ fn a_restart_resumes_a_master_with_a_session_and_starts_one_without_anew_as_it_w
         let argv = opened.last().unwrap().argv.join(" ");
         argv.rsplit_once("/usr/bin/true ").unwrap().1.to_owned()
     };
-    assert_eq!(reopened(true), "resume");
-    assert_eq!(reopened(false), "master --agent agy --model m");
+    assert_eq!(reopened(true, None), "resume");
+    assert_eq!(reopened(false, None), "master --agent agy --model m");
+    let high = AgentDefaults {
+        model: None,
+        effort: Some("high".to_owned()),
+    };
+    assert_eq!(
+        reopened(false, Some(high)),
+        r#"master --agent agy --model m --defaults {"effort":"high"}"#
+    );
 }

@@ -9,21 +9,22 @@ use rexomp_domain::state::RexompTabStatus;
 
 use super::spawn::SpawnCommand;
 use super::{Console, Ctx, Failure};
+use crate::agent::ModelFlags;
 
 pub struct RespawnCommand;
 
 impl RespawnCommand {
     /// Each slug on its own: a refusal is reported and the others still run. `Ok(false)` when any
-    /// slug failed.
+    /// slug failed. `flags` replace what the record says, from now on.
     pub fn run(
         ctx: &Ctx<'_>,
         slugs: &[String],
-        model: Option<&str>,
+        flags: ModelFlags<'_>,
         console: &mut dyn Console,
     ) -> Result<bool, Failure> {
         let mut all = true;
         for slug in slugs {
-            if let Err(error) = Self::one(ctx, slug, model, console) {
+            if let Err(error) = Self::one(ctx, slug, flags, console) {
                 console.warn(&format!("rexomp: respawn {slug}: {error}"));
                 all = false;
             }
@@ -34,7 +35,7 @@ impl RespawnCommand {
     fn one(
         ctx: &Ctx<'_>,
         slug: &str,
-        model: Option<&str>,
+        flags: ModelFlags<'_>,
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         if !Naming::slug_valid(slug) {
@@ -45,7 +46,7 @@ impl RespawnCommand {
         if rexomp_tab.status != RexompTabStatus::Active {
             return Err(Failure::new(1, "not active"));
         }
-        AgentKind::recorded(rexomp_tab.agent.as_deref()).map_err(|error| {
+        let kind = AgentKind::recorded(rexomp_tab.agent.as_deref()).map_err(|error| {
             Failure::new(
                 1,
                 format!(
@@ -53,6 +54,7 @@ impl RespawnCommand {
                 ),
             )
         })?;
+        flags.check(kind, None)?;
         if let Some(block) = rexomp_tab.block.as_deref()
             && ctx.rex.block_inspect(block).is_ok()
         {
@@ -74,8 +76,11 @@ impl RespawnCommand {
                 .clone()
                 .ok_or_else(|| Failure::new(1, "no Rex session: run respawn inside a Rex pane"))?,
         };
-        if let Some(model) = model {
+        if let Some(model) = flags.model {
             rexomp_tab.model = Some(model.to_owned());
+        }
+        if let Some(effort) = flags.effort {
+            rexomp_tab.effort = Some(effort.to_owned());
         }
         let old = rexomp_tab.block.clone();
         SpawnCommand::open_tab(ctx, &rexomp_tab, &session, true)?;

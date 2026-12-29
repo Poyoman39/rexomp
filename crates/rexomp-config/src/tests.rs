@@ -138,6 +138,7 @@ fn later_layers_win_record_their_origin_and_the_repo_file_is_ignored() {
         Models {
             master: "env".into(),
             rexomp_tab: "dir".into(),
+            child_tab: "dir".into(),
             ask: "dir".into(),
             setup: "@rexomp-setup".into(),
             dashboard: "@rexomp-dashboard".into(),
@@ -355,6 +356,91 @@ fn a_role_s_agent_is_its_own_key_else_the_kind() {
 }
 
 #[test]
+fn a_child_tab_s_settings_fall_back_to_the_rexomp_tabs_whatever_the_layer() {
+    let read = |global: &str, project: &str| {
+        let files = MemFiles::default()
+            .with(GLOBAL, global)
+            .with(PROJECT_DIR, project);
+        let loaded = load(&files, &[]);
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        let config = &loaded.config;
+        let agent = config.agent("child_tab").unwrap();
+        (
+            agent.key,
+            agent.project,
+            [
+                Some(agent.name),
+                config.agent_model("claude", "child_tab"),
+                config.agent_effort("claude", "child_tab"),
+                Some(config.models().child_tab),
+            ],
+            config.subagents().usage_for("child_tab"),
+        )
+    };
+    let values = |values: [&str; 4]| values.map(|value| Some(value.to_owned()));
+    let kind = "agent.kind = \"agy\"\nsubagents.use = \"ask\"\n";
+    let tab = "agent.rexomp_tab = \"codex\"\nagents.claude.models.rexomp_tab = \"opus\"\nagents.claude.effort.rexomp_tab = \"low\"\nmodels.rexomp_tab = \"@tab\"\nsubagents.use_by_role.rexomp_tab = \"only\"\n";
+    let child = "agent.child_tab = \"omp\"\nagents.claude.models.child_tab = \"sonnet\"\nagents.claude.effort.child_tab = \"high\"\nmodels.child_tab = \"x/y:high\"\nsubagents.use_by_role.child_tab = \"native\"\n";
+
+    assert_eq!(
+        read(kind, ""),
+        (
+            "agent.kind".to_owned(),
+            false,
+            [
+                Some("agy".to_owned()),
+                None,
+                None,
+                Some("@rexomp-tab".to_owned())
+            ],
+            SubagentUse::Ask
+        )
+    );
+    let from_tab = values(["codex", "opus", "low", "@tab"]);
+    for (global, project, in_project) in [
+        (&format!("{kind}{tab}"), "", false),
+        (&kind.to_owned(), tab, true),
+    ] {
+        assert_eq!(
+            read(global, project),
+            (
+                "agent.rexomp_tab".to_owned(),
+                in_project,
+                from_tab.clone(),
+                SubagentUse::Only
+            )
+        );
+    }
+    // The child's own key wins even over a rexompTab key of a higher layer.
+    let from_child = values(["omp", "sonnet", "high", "x/y:high"]);
+    for (global, project, in_project) in [
+        (format!("{kind}{tab}{child}"), String::new(), false),
+        (child.to_owned(), format!("{kind}{tab}"), false),
+        (format!("{kind}{tab}"), child.to_owned(), true),
+    ] {
+        assert_eq!(
+            read(&global, &project),
+            (
+                "agent.child_tab".to_owned(),
+                in_project,
+                from_child.clone(),
+                SubagentUse::Native
+            )
+        );
+    }
+
+    let files = MemFiles::default().with(GLOBAL, &format!("{kind}{child}"));
+    let loaded = load(&files, &[]);
+    assert_eq!(loaded.config.agent("rexomp_tab").unwrap().name, "agy");
+    assert_eq!(loaded.config.agent_model("claude", "rexomp_tab"), None);
+    assert_eq!(loaded.config.models().rexomp_tab, "@rexomp-tab");
+    assert_eq!(
+        loaded.config.subagents().usage_for("rexomp_tab"),
+        SubagentUse::Ask
+    );
+}
+
+#[test]
 fn the_removed_command_agent_is_reported_and_kept_for_the_launch_to_refuse() {
     let files = MemFiles::default().with(
         GLOBAL,
@@ -416,6 +502,8 @@ fn subagents_merge_per_field_across_the_user_and_project_files() {
             write: true,
             prompt: None,
             enabled: true,
+            roles: None,
+            explicit: false,
         }
     );
     assert!(!subagents.defs["reviewer"].write);
@@ -427,6 +515,151 @@ fn subagents_merge_per_field_across_the_user_and_project_files() {
         )) && shown.contains(&format!("model = \"sonnet\"  # {PROJECT_DIR}:4:9\n")),
         "{shown}"
     );
+}
+
+fn visible(loaded: &Loaded, role: &str) -> Vec<String> {
+    loaded
+        .config
+        .subagents()
+        .visible(role)
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+#[test]
+fn a_subagent_s_roles_are_exact_and_replaced_by_a_higher_layer() {
+    let global = format!(
+        "{CODER}roles = [\"rexomp_tab\", \"ask\"]\nexplicit = true\n[subagents.reviewer]\ndescription = \"Reviews\"\nagent = \"codex\"\n"
+    );
+    let loaded = load(&MemFiles::default().with(GLOBAL, &global), &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    assert!(loaded.config.subagents().defs["coder"].explicit);
+    for role in SETTINGS_ROLES {
+        let expected: &[&str] = if ["rexomp_tab", "ask"].contains(&role) {
+            &["coder", "reviewer"]
+        } else {
+            &["reviewer"]
+        };
+        assert_eq!(visible(&loaded, role), expected, "{role}");
+    }
+
+    let files = MemFiles::default().with(GLOBAL, &global).with(
+        PROJECT_DIR,
+        "subagents.coder.roles = [\"child_tab\"]\nsubagents.reviewer.enabled = false\n",
+    );
+    let loaded = load(&files, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    assert_eq!(visible(&loaded, "child_tab"), ["coder"]);
+    assert!(visible(&loaded, "rexomp_tab").is_empty());
+    assert!(loaded.config.subagents().defs["coder"].explicit);
+    assert_eq!(enabled(&loaded), ["coder"]);
+}
+
+#[test]
+fn a_policy_by_role_turns_subagents_on_or_off_for_that_role_only() {
+    let one_on = format!(
+        "[subagents]\nuse = \"off\"\nuse_by_role.rexomp_tab = \"prefer\"\nuse_by_role.child_tab = \"off\"\n{CODER}[subagents.asker]\ndescription = \"Asks\"\nagent = \"omp\"\nroles = [\"ask\", \"child_tab\"]\n"
+    );
+    let loaded = load(&MemFiles::default().with(GLOBAL, &one_on), &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    for role in SETTINGS_ROLES {
+        let expected: &[&str] = if role == "rexomp_tab" {
+            &["coder"]
+        } else {
+            &[]
+        };
+        assert_eq!(visible(&loaded, role), expected, "{role}");
+    }
+    // `asker` is only for roles whose policy is `off`.
+    assert_eq!(enabled(&loaded), ["coder"]);
+    assert_eq!(loaded.config.subagent_view(), SubagentView::Panel);
+
+    let one_off = format!("subagents.use_by_role.master = \"off\"\n{CODER}");
+    let loaded = load(&MemFiles::default().with(GLOBAL, &one_off), &[]);
+    assert!(visible(&loaded, "master").is_empty());
+    assert_eq!(visible(&loaded, "rexomp_tab"), ["coder"]);
+    assert_eq!(
+        loaded.config.subagents().usage_for("ask"),
+        SubagentUse::Prefer
+    );
+    assert_eq!(enabled(&loaded), ["coder"]);
+
+    let hidden = format!("{one_off}roles = [\"master\"]\n");
+    let loaded = load(&MemFiles::default().with(GLOBAL, &hidden), &[]);
+    assert!(enabled(&loaded).is_empty());
+    assert_eq!(loaded.config.subagent_view(), SubagentView::Panes);
+}
+
+#[test]
+fn a_wrong_role_or_policy_is_reported_with_its_key_value_and_accepted_ones() {
+    const ROLES: &str = "master, rexomp_tab, child_tab, ask, setup, dashboard, trigger";
+    const OFF: &str = "; the subagent is off until this is fixed";
+    for (line, expected) in [
+        (
+            "roles = [\"rexomp_tab\", \"kid\"]",
+            format!(
+                "roles`: expected a list of roles among {ROLES}, found [\"rexomp_tab\", \"kid\"]{OFF}"
+            ),
+        ),
+        (
+            "roles = \"rexomp_tab\"",
+            format!("roles`: expected a list of roles among {ROLES}, found \"rexomp_tab\"{OFF}"),
+        ),
+        (
+            "roles = [1]",
+            format!("roles`: expected a list of roles among {ROLES}, found [1]{OFF}"),
+        ),
+        (
+            "roles = []",
+            format!(
+                "roles`: expected at least one role (to turn the subagent off, use `enabled = false`), found []{OFF}"
+            ),
+        ),
+        (
+            "explicit = \"yes\"",
+            format!("explicit`: expected a boolean, found \"yes\"{OFF}"),
+        ),
+    ] {
+        let loaded = load(
+            &MemFiles::default().with(GLOBAL, &format!("{CODER}{line}\n")),
+            &[],
+        );
+        let errors = messages(&loaded, Severity::Error);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].ends_with(&format!("`subagents.coder.{expected}")),
+            "{errors:?}"
+        );
+        assert!(enabled(&loaded).is_empty(), "{line}");
+        assert!(!loaded.config.subagents().defs["coder"].write, "{line}");
+    }
+
+    for (line, expected) in [
+        (
+            "use_by_role.kid = \"ask\"",
+            format!("`subagents.use_by_role.kid`: unknown role; expected one of {ROLES}; ignored"),
+        ),
+        (
+            "use_by_role.ask = \"never\"",
+            "`subagents.use_by_role.ask`: expected one of prefer, only, ask, off, native, found \"never\"; value ignored".to_owned(),
+        ),
+        (
+            "use_by_role = \"native\"",
+            "`subagents.use_by_role`: expected a table, found \"native\"; value ignored".to_owned(),
+        ),
+    ] {
+        let text = format!("[subagents]\n{line}\n{CODER}");
+        let loaded = load(&MemFiles::default().with(GLOBAL, &text), &[]);
+        let errors = messages(&loaded, Severity::Error);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].ends_with(&expected), "{errors:?}");
+        assert_eq!(visible(&loaded, "ask"), ["coder"], "{line}");
+    }
+
+    let named = "[subagents.use_by_role]\ndescription = \"x\"\nagent = \"omp\"\n";
+    let loaded = load(&MemFiles::default().with(GLOBAL, named), &[]);
+    assert_eq!(loaded.errors(), 2, "{:?}", loaded.diagnostics);
+    assert_eq!(loaded.config.subagents(), Subagents::default());
 }
 
 #[test]
@@ -485,7 +718,7 @@ fn a_wrong_subagent_is_reported_with_its_key_and_fix_and_never_runs() {
         ),
         (
             "[subagents.coder]\ndescription = \"x\"\nagent = \"omp\"\nwirte = false\n",
-            "`subagents.coder.wirte`: unknown field (expected description, agent, model, effort, write, prompt, enabled)",
+            "`subagents.coder.wirte`: unknown field (expected description, agent, model, effort, write, prompt, enabled, roles, explicit)",
         ),
         (
             "[subagents]\nusage = \"only\"\n",
@@ -516,11 +749,22 @@ fn a_wrong_project_override_does_not_fall_back_to_the_user_s_subagent() {
 
 #[test]
 fn subagents_of_the_repo_file_and_the_environment_are_ignored_with_a_warning() {
-    let files = MemFiles::default().with(REPO_DIR, &format!("user.name = \"repo\"\n{CODER}"));
-    let loaded = load(&files, &[("REXOMP_SUBAGENTS__USE", "only")]);
+    let files = MemFiles::default().with(
+        REPO_DIR,
+        &format!(
+            "user.name = \"repo\"\nagent.child_tab = \"codex\"\nsubagents.use_by_role.child_tab = \"native\"\n{CODER}"
+        ),
+    );
+    let loaded = load(
+        &files,
+        &[
+            ("REXOMP_SUBAGENTS__USE", "only"),
+            ("REXOMP_SUBAGENTS__USE_BY_ROLE__MASTER", "only"),
+        ],
+    );
     assert_eq!(
         (loaded.errors(), loaded.warnings()),
-        (0, 2),
+        (0, 3),
         "{:?}",
         loaded.diagnostics
     );
@@ -529,6 +773,7 @@ fn subagents_of_the_repo_file_and_the_environment_are_ignored_with_a_warning() {
     );
     assert_eq!(loaded.config.subagents(), Subagents::default());
     assert_eq!(loaded.config.user().name, "repo");
+    assert_eq!(loaded.config.agent("child_tab").unwrap().name, "codex");
 }
 
 #[test]

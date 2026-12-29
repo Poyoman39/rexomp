@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rexomp_client::agent::AgentChoice;
+use rexomp_client::agent::{AgentChoice, ModelFlags, StartSettings};
 use rexomp_client::core::CoreProcess;
 use rexomp_client::lifecycle::ready::{READY, ReadyWorktree};
 use rexomp_client::lifecycle::spawn::{SpawnArgs, SpawnCommand};
@@ -43,8 +43,7 @@ pub struct Spawn<'a> {
     pub branch: Option<&'a str>,
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
-    pub model: Option<&'a str>,
-    pub agent: AgentChoice,
+    pub start: StartSettings,
     pub issue: Option<&'a str>,
     pub base: Option<&'a str>,
     pub parent: bool,
@@ -120,6 +119,12 @@ impl Session {
         AgentChoice::resolve(&config, role, None)
     }
 
+    /// The same for a new agent of `role`, with its model and effort.
+    pub fn current_start(&self, role: &str) -> Result<StartSettings, Failure> {
+        let (_, config) = Self::load(&self.root, &self.project)?;
+        StartSettings::choose(&config, role, None, ModelFlags::default())
+    }
+
     pub fn ctx(&self) -> Result<Ctx<'_>, Failure> {
         let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
         let bin =
@@ -182,8 +187,7 @@ impl Session {
                 branch: spawn.branch,
                 kind: spawn.kind,
                 title: spawn.title,
-                model: spawn.model,
-                agent: spawn.agent.kind,
+                start: spawn.start.clone(),
                 issue: spawn.issue,
                 branch_template: &template,
                 location_policy: &policy,

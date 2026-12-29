@@ -10,7 +10,7 @@ fn spawn_creates_the_worktree_tab_and_init_pane_and_records_them() {
         &scratch.master(),
         &SpawnArgs {
             issue: Some("https://github.com/acme/demo/issues/7"),
-            agent: AgentKind::Claude,
+            start: started(AgentKind::Claude, ModelFlags::default()),
             ..spawn_args("add-export", &brief, &placement)
         },
         &mut Lines::default(),
@@ -391,7 +391,15 @@ fn an_in_place_spawn_opens_the_main_checkout_with_no_git_and_no_init() {
         .block_close(&block_of(&scratch, "add-export"))
         .unwrap();
     let mut lines = Lines::default();
-    assert!(RespawnCommand::run(&ctx, &["add-export".to_owned()], None, &mut lines).unwrap());
+    assert!(
+        RespawnCommand::run(
+            &ctx,
+            &["add-export".to_owned()],
+            ModelFlags::default(),
+            &mut lines
+        )
+        .unwrap()
+    );
     assert_eq!(lines.out, vec!["respawned add-export in the main checkout"]);
 }
 

@@ -6,7 +6,8 @@ use std::fmt;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::subagents::Subagents;
+use crate::roles;
+use crate::subagents::{Subagents, USE_BY_ROLE};
 use crate::tree::{Layer, Node, Origin, Tree, Value};
 
 pub(crate) enum Kind {
@@ -18,6 +19,8 @@ pub(crate) enum Kind {
     },
     Enum(&'static [&'static str]),
     StrList,
+    /// A non-empty list of settings roles.
+    Roles,
     Table(Fields),
     /// An array of tables with these fields (`[[worktree.tasks.list]]`).
     TableList(Fields),
@@ -60,6 +63,7 @@ const V1_58_0: &str = "1.58.0";
 const V1_59_0: &str = "1.59.0";
 const V1_60_0: &str = "1.60.0";
 const V1_61_0: &str = "1.61.0";
+const V1_63_0: &str = "1.63.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -86,13 +90,7 @@ const CODEX_EFFORT: Kind = Kind::Enum(&[
 
 const AGY_EFFORT: Kind = Kind::Enum(&["none", "low", "medium", "high", "xhigh", "max"]);
 
-pub(crate) const SUBAGENTS: Fields = &[(
-    "use",
-    Kind::Enum(&["prefer", "only", "ask", "off"]),
-    V1_61_0,
-    true,
-    "When agents hand work to the subagents you define ([subagents.<name>]; ask rx-config for one): prefer (whenever a description fits), only (the same, and the agent's own subagents are refused), ask (when you ask for it) or off; defaults to prefer.",
-)];
+const USE: Kind = Kind::Enum(&["prefer", "only", "ask", "off", "native"]);
 
 /// The fields of one `[subagents.<name>]` table.
 pub(crate) const SUBAGENT: Fields = &[
@@ -145,21 +143,36 @@ pub(crate) const SUBAGENT: Fields = &[
         false,
         "Whether agents may use it; defaults to true.",
     ),
+    (
+        "roles",
+        Kind::Roles,
+        V1_63_0,
+        false,
+        "The roles that see it and may start it, among master, rexomp_tab (top-level rexompTabs only), child_tab, ask, setup, dashboard and trigger; defaults to every role.",
+    ),
+    (
+        "explicit",
+        Kind::Bool,
+        V1_63_0,
+        false,
+        "true keeps agents from using it on their own: only when you, or a skill or instruction they are running, name it; defaults to false.",
+    ),
 ];
 
-/// One setting per agent role; `$note` completes the master's description.
+/// One setting per settings role; `$note` completes the master's description.
 macro_rules! roles {
     ($kind:expr, $since:expr, $simple:expr, $what:literal, $note:literal, $default:literal) => {
-        roles!(@table $kind, $since, $simple, $what, $default,
-            "master" => "the master agent" $note,
-            "rexomp_tab" => "the rexompTabs" "",
-            "ask" => "the ask agents" "",
-            "setup" => "the setup agent" "",
-            "dashboard" => "the dashboard agent" "",
-            "trigger" => "the trigger agents" "")
+        roles!(@table $kind, $simple, $what,
+            "master" => $since, "the master agent" $note, $default;
+            "rexomp_tab" => $since, "the rexompTabs" "", $default;
+            "child_tab" => V1_63_0, "the child rexompTabs" "", "the rexompTabs' value";
+            "ask" => $since, "the ask agents" "", $default;
+            "setup" => $since, "the setup agent" "", $default;
+            "dashboard" => $since, "the dashboard agent" "", $default;
+            "trigger" => $since, "the trigger agents" "", $default)
     };
-    (@table $kind:expr, $since:expr, $simple:expr, $what:literal, $default:literal,
-        $($role:literal => $who:literal $note:literal),+) => {
+    (@table $kind:expr, $simple:expr, $what:literal,
+        $($role:literal => $since:expr, $who:literal $note:literal, $default:literal);+) => {
         Kind::Table(&[$((
             $role,
             $kind,
@@ -169,6 +182,30 @@ macro_rules! roles {
         )),+])
     };
 }
+
+pub(crate) const SUBAGENTS: Fields = &[
+    (
+        "use",
+        USE,
+        V1_61_0,
+        true,
+        "When agents hand work to the subagents you define ([subagents.<name>]; ask rx-config for one): prefer (whenever a description fits), only (the same, and the agent's own subagents are refused), ask (when you ask for it), off, or native (the agent's own subagents do the work, yours only when named); defaults to prefer.",
+    ),
+    (
+        USE_BY_ROLE,
+        roles!(
+            USE,
+            V1_63_0,
+            true,
+            "Subagent policy",
+            " (same values as subagents.use)",
+            "subagents.use"
+        ),
+        V1_63_0,
+        false,
+        "When agents hand work to subagents, by role.",
+    ),
+];
 
 const TIMEOUT: Kind = Kind::Int {
     min: 1,
@@ -221,6 +258,13 @@ pub(crate) const ROOT: Fields = &[
                 V1_60_0,
                 true,
                 "The coding agent of the rexompTabs; defaults to agent.kind.",
+            ),
+            (
+                "child_tab",
+                AGENT,
+                V1_63_0,
+                true,
+                "The coding agent of the child rexompTabs; defaults to the rexompTabs' value.",
             ),
             (
                 "ask",
@@ -387,6 +431,13 @@ pub(crate) const ROOT: Fields = &[
                 RC1,
                 false,
                 "omp model role of the rexompTabs; defaults to @rexomp-tab.",
+            ),
+            (
+                "child_tab",
+                Kind::Str,
+                V1_63_0,
+                false,
+                "omp model role of the child rexompTabs; defaults to the rexompTabs' value.",
             ),
             (
                 "ask",
@@ -897,6 +948,11 @@ pub(crate) fn kind_at(path: &[String]) -> Option<&'static Kind> {
     Some(kind)
 }
 
+/// Whether `subagents.<name>` is a subagent rather than a setting.
+pub(crate) fn is_subagent(name: &str) -> bool {
+    field(SUBAGENTS, name).is_none()
+}
+
 fn field(fields: Fields, name: &str) -> Option<&'static Kind> {
     fields
         .iter()
@@ -996,6 +1052,11 @@ impl Check<'_> {
                     at,
                     format!("`{full}`: the `command` agent was removed in rexomp 1.60.0, ignored"),
                 ),
+                None if path.strip_prefix("subagents.") == Some(USE_BY_ROLE) => self.report(
+                    Severity::Error,
+                    at,
+                    format!("`{full}`: {}; ignored", roles::unknown()),
+                ),
                 None => self.report(
                     Severity::Warning,
                     at,
@@ -1034,6 +1095,23 @@ impl Check<'_> {
                 })
                 .collect::<Result<_, _>>()
                 .map(Value::Array),
+            (Kind::Roles, DeValue::Array(items)) => items
+                .iter()
+                .map(|item| match item.get_ref() {
+                    DeValue::String(text) => Ok(text.as_ref()),
+                    _ => Err(roles::expected()),
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|names| {
+                    roles::check(&names)?;
+                    Ok(Value::Array(
+                        names
+                            .into_iter()
+                            .map(|name| Value::String(name.to_owned()))
+                            .collect(),
+                    ))
+                }),
+            (Kind::Roles, _) => Err(roles::expected()),
             (Kind::Table(fields), DeValue::Table(table)) => {
                 Ok(Value::Table(self.table(table, fields, path)))
             }
@@ -1084,8 +1162,19 @@ impl Check<'_> {
                 })
             }
             Err(expected) => {
-                let found = describe(value.get_ref());
-                let outcome = if path.starts_with("subagents.") && path != "subagents.use" {
+                let found = match (kind, value.get_ref()) {
+                    (Kind::Roles, DeValue::Array(items)) => {
+                        let items: Vec<_> =
+                            items.iter().map(|item| describe(item.get_ref())).collect();
+                        format!("[{}]", items.join(", ")).into()
+                    }
+                    (_, value) => describe(value),
+                };
+                let subagent = path
+                    .strip_prefix("subagents.")
+                    .and_then(|rest| rest.split('.').next())
+                    .is_some_and(is_subagent);
+                let outcome = if subagent {
                     "the subagent is off until this is fixed"
                 } else {
                     "value ignored"
@@ -1121,7 +1210,7 @@ impl Check<'_> {
                     Severity::Error,
                     self.offset(value),
                     format!(
-                        "`{path}`: expected a subagent's table (the only setting here is `use`), found {}; ignored",
+                        "`{path}`: expected a subagent's table (the only settings here are `use` and `{USE_BY_ROLE}`), found {}; ignored",
                         describe(value.get_ref())
                     ),
                 );
@@ -1345,6 +1434,47 @@ mod tests {
                 .is_some_and(|key| key.description.contains("Zed's tasks.json"))
         );
         assert!(all.iter().all(|key| !key.description.is_empty()));
+    }
+
+    #[test]
+    fn every_per_role_table_has_the_settings_roles_and_a_child_names_its_fallback() {
+        let all = keys();
+        for table in [
+            "agent",
+            "models",
+            "agents.claude.models",
+            "agents.claude.effort",
+            "agents.codex.models",
+            "agents.codex.effort",
+            "agents.agy.models",
+            "agents.agy.effort",
+            "subagents.use_by_role",
+        ] {
+            let of_table = |key: &&KeyInfo| {
+                key.path
+                    .strip_prefix(table)
+                    .and_then(|rest| rest.strip_prefix('.'))
+                    .is_some_and(|role| role != "kind" && !role.contains('.'))
+            };
+            let roles: Vec<&str> = all
+                .iter()
+                .filter(of_table)
+                .filter_map(|key| key.path.rsplit('.').next())
+                .collect();
+            assert_eq!(roles, crate::SETTINGS_ROLES, "{table}");
+            let child = all
+                .iter()
+                .find(|key| key.path == format!("{table}.child_tab"))
+                .unwrap();
+            assert_eq!(child.since, "1.63.0", "{table}");
+            assert!(
+                child
+                    .description
+                    .ends_with("; defaults to the rexompTabs' value."),
+                "{table}: {}",
+                child.description
+            );
+        }
     }
 
     #[test]

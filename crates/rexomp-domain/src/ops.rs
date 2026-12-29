@@ -67,6 +67,11 @@ pub enum Op {
         block: String,
         window: String,
         tab: String,
+        /// What its agent was started with; a missing one keeps the recorded value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     RexompTabRenamed {
         slug: String,
@@ -305,7 +310,7 @@ impl Reducer {
             },
             Op::MasterStarted { master } => {
                 if let Some(current) = state.masters.iter_mut().find(|m| m.id == master.id) {
-                    // Only the launch names the agent and its model; the session's own report does not.
+                    // Only the launch names the agent and its settings; the session's own report does not.
                     let launch = if master.agent.is_some() {
                         master
                     } else {
@@ -314,6 +319,8 @@ impl Reducer {
                     let next = Master {
                         agent: launch.agent.clone(),
                         model: launch.model.clone(),
+                        effort: launch.effort.clone(),
+                        defaults: launch.defaults.clone(),
                         ..master.clone()
                     };
                     return Ok(Self::set(current, next));
@@ -372,6 +379,8 @@ impl Reducer {
                 block,
                 window,
                 tab,
+                model,
+                effort,
             } => {
                 let Some(rexomp_tab) = state.rexomp_tabs.iter_mut().find(|w| &w.slug == slug)
                 else {
@@ -381,6 +390,8 @@ impl Reducer {
                     && rexomp_tab.block.as_ref() == Some(block)
                     && rexomp_tab.window.as_ref() == Some(window)
                     && rexomp_tab.tab.as_ref() == Some(tab)
+                    && (model.is_none() || &rexomp_tab.model == model)
+                    && (effort.is_none() || &rexomp_tab.effort == effort)
                 {
                     return Ok(Effect::Unchanged);
                 }
@@ -388,6 +399,12 @@ impl Reducer {
                 rexomp_tab.block = Some(block.clone());
                 rexomp_tab.window = Some(window.clone());
                 rexomp_tab.tab = Some(tab.clone());
+                if model.is_some() {
+                    rexomp_tab.model.clone_from(model);
+                }
+                if effort.is_some() {
+                    rexomp_tab.effort.clone_from(effort);
+                }
                 Ok(Effect::Changed)
             }
             Op::RexompTabRenamed { slug, kind, title } => {

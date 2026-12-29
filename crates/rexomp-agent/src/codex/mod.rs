@@ -72,7 +72,7 @@ impl Agent for Codex {
             ask_forms: "questions",
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
-            models_help: " Codex's settings for rexomp live in rexomp's config, never in Codex's own (`~/.codex` is refused): `agents.codex.models.<role>` takes a model id and `agents.codex.effort.<role>` one of none, minimal, low, medium, high, xhigh, max, ultra (each model accepts only some of them), for the roles master, rexomp_tab, ask, setup, dashboard and trigger; unset, Codex's default applies. `agents.codex.sandbox` is `workspace-write` (the default) or `danger-full-access`. Ask before touching anything outside rexomp's config dir.",
+            models_help: " Codex's settings for rexomp live in rexomp's config, never in Codex's own (`~/.codex` is refused): `agents.codex.models.<role>` takes a model id and `agents.codex.effort.<role>` one of none, minimal, low, medium, high, xhigh, max, ultra (each model accepts only some of them), for the roles master, rexomp_tab, child_tab (a rexompTab spawned by another one; unset, as rexomp_tab), ask, setup, dashboard and trigger; unset, Codex's default applies. `agents.codex.sandbox` is `workspace-write` (the default) or `danger-full-access`. Ask before touching anything outside rexomp's config dir.",
             notes: if role == Role::Sub {
                 Cow::Borrowed(
                     "- To push, when your task asks for it, use `git push origin HEAD`, without `-u`: the sandbox keeps `.git/config` read-only.",

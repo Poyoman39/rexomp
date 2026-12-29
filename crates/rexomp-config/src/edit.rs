@@ -12,7 +12,9 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value as TomlValue};
 use crate::history::Versioned;
 use crate::load::{Files, RealFiles, Sources, build};
 use crate::migrate;
+use crate::roles;
 use crate::schema::{self, Kind, Severity};
+use crate::subagents::USE_BY_ROLE;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
@@ -111,7 +113,7 @@ impl<'a> ConfigEdit<'a> {
     pub fn add(&self, key: &str, json: &str) -> Result<String, EditError> {
         let path: Vec<&str> = key.split('.').collect();
         if let ["subagents", name] = path[..]
-            && name != "use"
+            && schema::is_subagent(name)
         {
             return self.add_subagent(key, &path, json);
         }
@@ -278,6 +280,13 @@ impl<'a> ConfigEdit<'a> {
                 (Kind::StrList, Json::Array(items)) if items.iter().all(Json::is_string) => {
                     TomlValue::Array(items.iter().filter_map(Json::as_str).collect())
                 }
+                (Kind::Roles, Json::Array(items)) if items.iter().all(Json::is_string) => {
+                    let names: Vec<&str> = items.iter().filter_map(Json::as_str).collect();
+                    roles::check(&names).map_err(|reason| {
+                        bad(format!("field `{name}`: {reason}, found {value}"))
+                    })?;
+                    TomlValue::Array(names.into_iter().collect())
+                }
                 _ => return Err(bad(format!("field `{name}` has the wrong type"))),
             };
             table.insert(name, Item::Value(value));
@@ -377,8 +386,22 @@ impl<'a> ConfigEdit<'a> {
                 .ok()
                 .and_then(|doc| doc.get("v").and_then(Item::as_value).cloned())
         };
+        let list = || match parsed() {
+            Some(TomlValue::Array(array)) if array.iter().all(TomlValue::is_str) => array,
+            _ => raw
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(|s| s.trim().trim_matches('"'))
+                .filter(|s| !s.is_empty())
+                .collect(),
+        };
         let kind = match schema::kind_at(&owned) {
             Some(kind) => kind,
+            None if matches!(path, ["subagents", USE_BY_ROLE, _]) => {
+                return Err(bad(roles::unknown()));
+            }
             None if free_form => {
                 return Ok(parsed().unwrap_or_else(|| raw.into()));
             }
@@ -397,21 +420,14 @@ impl<'a> ConfigEdit<'a> {
             },
             Kind::Enum(options) if options.contains(&raw) => Ok(raw.into()),
             Kind::Enum(options) => Err(bad(format!("expected one of {}", options.join(", ")))),
-            Kind::StrList => match parsed() {
-                Some(TomlValue::Array(array)) if array.iter().all(TomlValue::is_str) => {
-                    Ok(TomlValue::Array(array))
-                }
-                _ => Ok(TomlValue::Array(
-                    raw.trim()
-                        .trim_start_matches('[')
-                        .trim_end_matches(']')
-                        .split(',')
-                        .map(|s| s.trim().trim_matches('"'))
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                )),
-            },
-            Kind::Table(_) if path[0] == "subagents" => Err(bad(
+            Kind::StrList => Ok(TomlValue::Array(list())),
+            Kind::Roles => {
+                let list = list();
+                let names: Vec<&str> = list.iter().filter_map(TomlValue::as_str).collect();
+                roles::check(&names).map_err(|reason| bad(format!("{reason}, found {raw:?}")))?;
+                Ok(TomlValue::Array(list))
+            }
+            Kind::Table(_) if path[0] == "subagents" && schema::is_subagent(path[1]) => Err(bad(
                 "is a subagent; set one of its fields, or create it with `rexomp config add`"
                     .to_owned(),
             )),
@@ -703,6 +719,73 @@ mod tests {
             Err(EditError::Invalid(_))
         ));
         let text = global.unset("subagents.coder").unwrap();
+        assert!(!text.contains("subagents"), "{text}");
+    }
+
+    #[test]
+    fn roles_and_policies_by_role_are_set_checked_and_unset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sources = sources(tmp.path());
+        let global = ConfigEdit::new(&sources, Scope::Global).unwrap();
+        let project = ConfigEdit::new(&sources, Scope::Project).unwrap();
+        let bad = |result: Result<String, EditError>, expected: &str| {
+            assert!(
+                matches!(&result, Err(EditError::BadValue { reason, .. }) if reason.contains(expected)),
+                "{expected}: {result:?}"
+            );
+        };
+        let task = |roles: &str| {
+            format!(r#"{{"description":"Codes","agent":"claude","roles":{roles},"explicit":true}}"#)
+        };
+        bad(
+            global.add("subagents.task", &task(r#"["kid"]"#)),
+            "`roles`: expected a list of roles among master, rexomp_tab, child_tab",
+        );
+        bad(
+            global.add("subagents.task", &task("[]")),
+            "`enabled = false`",
+        );
+        let text = global
+            .add("subagents.task", &task(r#"["rexomp_tab"]"#))
+            .unwrap();
+        assert!(
+            text.contains("roles = [\"rexomp_tab\"]\nexplicit = true\n"),
+            "{text}"
+        );
+
+        let roles = "subagents.task.roles";
+        for (raw, written) in [
+            ("child_tab", "roles = [\"child_tab\"]"),
+            ("rexomp_tab, ask", "roles = [\"rexomp_tab\", \"ask\"]"),
+            (r#"["master"]"#, "roles = [\"master\"]"),
+        ] {
+            let text = project.set(roles, raw).unwrap();
+            assert!(text.contains(written), "{text}");
+        }
+        bad(project.set(roles, "kid"), "found \"kid\"");
+        bad(project.set(roles, "[]"), "`enabled = false`");
+
+        let policy = "subagents.use_by_role.child_tab";
+        let text = project.set(policy, "native").unwrap();
+        assert!(
+            text.contains("[subagents.use_by_role]\nchild_tab = \"native\""),
+            "{text}"
+        );
+        bad(project.set(policy, "never"), "off, native");
+        bad(
+            project.set("subagents.use_by_role.kid", "native"),
+            "unknown role; expected one of master",
+        );
+        bad(
+            project.set("subagents.use_by_role", "native"),
+            "is a table; set one of its keys",
+        );
+        bad(
+            global.add("subagents.use_by_role", &task(r#"["ask"]"#)),
+            "config set",
+        );
+        project.unset(policy).unwrap();
+        let text = project.unset(roles).unwrap();
         assert!(!text.contains("subagents"), "{text}");
     }
 

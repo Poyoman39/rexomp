@@ -12,9 +12,10 @@ use rexomp_store::paths::StateDir;
 use serde_json::{Value, json};
 
 use super::init::InitFiles;
+use super::master::MasterCommand;
 use super::respawn::RespawnCommand;
 use super::{Console, Ctx, Failure};
-use crate::agent::AgentChoice;
+use crate::agent::{AgentChoice, ModelFlags};
 use crate::rpc::Core;
 
 pub struct RestartCommand;
@@ -201,23 +202,34 @@ impl RestartCommand {
             .for_each(|tab| Self::respawn_tab(ctx, tab, console));
     }
 
-    /// `resume` takes the agent and model back from the state; a master closed before it had a
-    /// session is started anew with its own.
-    fn reopen_args(master: &Master) -> Vec<&str> {
+    /// `resume` takes the agent and its settings back from the state; a master closed before it had
+    /// a session is started anew with its own.
+    fn reopen_args(master: &Master) -> Vec<String> {
         let resumable = master
             .session_file
             .as_deref()
             .is_some_and(|file| Path::new(file).is_file());
         if resumable {
-            return vec!["resume"];
+            return vec!["resume".to_owned()];
         }
         let agent = master
             .agent
             .as_deref()
             .map(|agent| [AgentChoice::FLAG, agent]);
-        let model = master.model.as_deref().map(|model| ["--model", model]);
+        let named = ModelFlags {
+            model: master.model.as_deref(),
+            effort: master.effort.as_deref(),
+        };
+        let defaults = master
+            .defaults
+            .as_ref()
+            .and_then(|defaults| serde_json::to_string(defaults).ok())
+            .map(|defaults| [MasterCommand::DEFAULTS.to_owned(), defaults]);
         std::iter::once("master")
-            .chain([agent, model].into_iter().flatten().flatten())
+            .chain(agent.into_iter().flatten())
+            .chain(named.args())
+            .map(str::to_owned)
+            .chain(defaults.into_iter().flatten())
             .collect()
     }
 
@@ -227,10 +239,12 @@ impl RestartCommand {
         focus: bool,
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
+        let args = Self::reopen_args(master);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let terminal = Terminal {
             label: format!("Master: {}", ctx.project),
             cwd: ctx.root.clone(),
-            argv: ctx.pane_argv(&[], &Self::reopen_args(master)),
+            argv: ctx.pane_argv(&[], &args),
             focus,
         };
         let created = ctx.rex.window_new(&master.rex_session, &terminal)?;
@@ -264,9 +278,8 @@ impl RestartCommand {
     }
 
     fn respawn_tab(ctx: &Ctx<'_>, tab: &RexompTab, console: &mut dyn Console) {
-        if !RespawnCommand::run(ctx, std::slice::from_ref(&tab.slug), None, console)
-            .unwrap_or(false)
-        {
+        let slug = std::slice::from_ref(&tab.slug);
+        if !RespawnCommand::run(ctx, slug, ModelFlags::default(), console).unwrap_or(false) {
             return;
         }
         let (Some(session), Some(old)) = (tab.rex_session.as_deref(), tab.window.as_deref()) else {

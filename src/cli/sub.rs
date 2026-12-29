@@ -130,7 +130,7 @@ impl SubCli {
         let mut words = words.into_iter();
         let name = words.next().unwrap_or_default();
         let subagents = session.config.subagents();
-        let def = Self::definition(&subagents, &name)?;
+        let def = Self::definition(&subagents, &name, caller.settings_role())?;
         let task = Self::text(words.collect())?;
         let kind = AgentKind::parse(&def.agent)
             .map_err(|error| Failure::new(1, format!("`subagents.{name}.agent`: {error}")))?;
@@ -174,23 +174,48 @@ impl SubCli {
         Ok(())
     }
 
-    fn definition<'a>(subagents: &'a Subagents, name: &str) -> Result<&'a SubagentDef, Failure> {
-        if subagents.usage == SubagentUse::Off {
-            return Err(Failure::new(
-                1,
-                "subagents are off: `rexomp config set subagents.use prefer`",
-            ));
+    /// The definition of `name` for a caller of this settings `role`, none being the user in a
+    /// shell.
+    fn definition<'a>(
+        subagents: &'a Subagents,
+        name: &str,
+        role: Option<&str>,
+    ) -> Result<&'a SubagentDef, Failure> {
+        let usage = role.map_or(subagents.usage, |role| subagents.usage_for(role));
+        if usage == SubagentUse::Off {
+            let refusal = match role.filter(|_| !subagents.by_role.is_empty()) {
+                None => "subagents are off: `rexomp config set subagents.use prefer`".to_owned(),
+                Some(role) => format!(
+                    "subagents are off for the role `{role}`: `subagents.use_by_role.{role}` turns them on"
+                ),
+            };
+            return Err(Failure::new(1, refusal));
         }
-        let known: Vec<&str> = subagents.enabled().map(|(name, _)| name).collect();
-        let refusal = match subagents.defs.get(name) {
-            Some(def) if def.enabled => return Ok(def),
-            Some(_) => format!(
+        let known: Vec<&str> = match role {
+            Some(role) => subagents.visible(role).map(|(name, _)| name).collect(),
+            None => subagents
+                .defs
+                .iter()
+                .filter(|(_, def)| def.enabled)
+                .map(|(name, _)| name.as_str())
+                .collect(),
+        };
+        let refusal = match (subagents.defs.get(name), role) {
+            (Some(def), Some(role)) if def.enabled && !def.allows(role) => format!(
+                "the subagent `{name}` is not for the role `{role}`: `subagents.{name}.roles` names only {}",
+                def.roles.as_deref().unwrap_or_default().join(", ")
+            ),
+            (Some(def), _) if def.enabled => return Ok(def),
+            (Some(_), _) => format!(
                 "the subagent `{name}` is disabled: `rexomp config set subagents.{name}.enabled true`"
             ),
-            None if known.is_empty() => {
+            (None, Some(role)) if known.is_empty() && subagents.defs.values().any(|def| def.enabled) => {
+                format!("no subagent `{name}`, and none is for the role `{role}`: see `subagents.<name>.roles`")
+            }
+            (None, _) if known.is_empty() => {
                 "no subagent is defined: add `[subagents.<name>]` with a `description` and an `agent` to the config".to_owned()
             }
-            None => format!("no subagent `{name}`; the known ones: {}", known.join(", ")),
+            (None, _) => format!("no subagent `{name}`; the known ones: {}", known.join(", ")),
         };
         Err(Failure::new(1, refusal))
     }
@@ -441,7 +466,6 @@ impl SubCli {
             vars.push((RIGHTS_ENV, LIMITED.to_owned()));
         }
         Ok(Launch::exec(
-            session,
             ctx,
             argv,
             Path::new(&sub.cwd),
