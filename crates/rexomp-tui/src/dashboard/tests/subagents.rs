@@ -31,19 +31,41 @@ fn row(kind: &str, id: &str, state: &str, more: Value) -> Value {
     row.as_object_mut()
         .unwrap()
         .extend(more.as_object().unwrap().clone());
+    if row["group"].is_null() {
+        let is_open = running || row["shown"] == true;
+        row["group"] = json!(if is_open { "open" } else { "closed" });
+    }
     row
+}
+
+fn data(items: Value, blocked: u64) -> SourceData {
+    serde_json::from_value(
+        json!({ "items": items, "meta": { "running": items.as_array().unwrap().iter()
+            .filter(|row| row["running"] == true).count(), "blocked": blocked } }),
+    )
+    .unwrap()
 }
 
 fn panel(items: Value, blocked: u64) -> Dashboard {
     let def = Definitions::load(&Definitions::layers(&[]).unwrap()).unwrap();
     let mut dash = Dashboard::new(def, "subagents", "demo");
-    let data: SourceData = serde_json::from_value(
-        json!({ "items": items, "meta": { "running": items.as_array().unwrap().iter()
-            .filter(|row| row["running"] == true).count(), "blocked": blocked } }),
-    )
-    .unwrap();
-    dash.set_data(SOURCE, data);
+    dash.set_data(SOURCE, data(items, blocked));
     dash
+}
+
+/// One that works, one that is done but still open, and three closed ones.
+fn both_groups() -> Dashboard {
+    let omp = json!({"model": "opus-5-6", "effort": "high", "tokens": "48.2k", "cost": "$0.31"});
+    panel(
+        json!([
+            row("sub", "coder", "working", omp),
+            row("sub", "tester", "done", json!({"group": "open"})),
+            row("sub", "writer", "done", json!({"model": "gpt-6-codex"})),
+            row("sub", "linter", "failed", json!({})),
+            row("sub", "porter", "stopped", json!({})),
+        ]),
+        0,
+    )
 }
 
 fn every_state() -> Dashboard {
@@ -243,9 +265,9 @@ fn lines(text: &str) -> Vec<&str> {
 #[test]
 fn each_state_has_its_card() {
     let mut dash = every_state();
-    let text = render(&mut dash, 44, 27);
+    let text = render(&mut dash, 44, 29);
     assert_eq!(
-        lines(&text)[..26],
+        lines(&text)[..28],
         [
             " 4 running · 1 asking you ─────────────────",
             "",
@@ -260,6 +282,8 @@ fn each_state_has_its_card() {
             "",
             "  π    Explore the parser         ● working",
             "       sonnet-5 · 812 · 1m",
+            "",
+            " 4 closed ─────────────────────────────────",
             "",
             "  π    writer                        ✔ done",
             "       gpt-6-codex · medium · 12.0k · 12m",
@@ -276,7 +300,122 @@ fn each_state_has_its_card() {
         ]
     );
     let (first, _) = dash.get_bar_buttons().next().unwrap();
-    assert_eq!((first.x, first.y), (1, 26));
+    assert_eq!((first.x, first.y), (1, 28));
+}
+
+#[test]
+fn the_closed_ones_come_after_a_rule_between_the_cards() {
+    let text = render(&mut both_groups(), 60, 20);
+    let rule = |title: &str| format!(" {title} {}", "─".repeat(57 - title.len()));
+    let (title, closed) = (rule("1 running"), rule("3 closed"));
+    assert_eq!(
+        lines(&text)[..19],
+        [
+            title.as_str(),
+            "",
+            "  π    coder                                      ● working",
+            "       opus-5-6 · high · 48.2k · $0.31 · 1m",
+            "",
+            "  π    tester                                        ✔ done",
+            "       12m",
+            "",
+            closed.as_str(),
+            "",
+            "  π    writer                                        ✔ done",
+            "       gpt-6-codex · 12m",
+            "",
+            "  π    linter                                      ✗ failed",
+            "       12m",
+            "",
+            "  π    porter                                     ■ stopped",
+            "       12m",
+            "",
+        ]
+    );
+}
+
+#[test]
+fn the_rule_shows_only_while_one_is_closed_and_under_the_title_when_all_are() {
+    let mut dash = panel(json!([row("sub", "one", "working", json!({}))]), 0);
+    assert!(!render(&mut dash, 60, 12).contains("closed"));
+    let rows = ["one", "two"].map(|id| row("sub", id, "done", json!({})));
+    let text = render(&mut panel(json!(rows), 0), 60, 12);
+    let lines = lines(&text);
+    assert!(lines[0].starts_with(" 0 running ─") && lines[2].starts_with(" 2 closed ─"));
+    assert_eq!([lines[1], lines[3], lines[6]], [""; 3]);
+    assert!(lines[4].contains("one") && lines[7].contains("two"));
+}
+
+#[test]
+fn a_low_panel_keeps_the_rule_between_its_rows() {
+    let mut dash = both_groups();
+    // Five cards and the rule, without an empty line.
+    let text = render(&mut dash, 60, 1 + 11 + 1);
+    assert!(!text.contains("effort") && lines(&text)[5].starts_with(" 3 closed ─"));
+    let text = render(&mut dash, 60, 1 + 10 + 1);
+    let shown = lines(&text);
+    assert!(shown[1].contains("effort") && shown[3].contains("tester"));
+    assert!(shown[4].starts_with(" 3 closed ─") && shown[5].contains("writer"));
+    // The rule is not one of those left out.
+    let text = render(&mut dash, 60, 7);
+    let shown = lines(&text);
+    assert!(shown[4].starts_with(" 3 closed ─"));
+    assert_eq!(shown[5], "   … 3 more");
+}
+
+#[test]
+fn the_selection_skips_the_rule_and_follows_its_subagent() {
+    let mut dash = both_groups();
+    let selected = |dash: &mut Dashboard| {
+        let buf = draw(dash, 60, 20);
+        let lit = (0..20).find(|&y| buf[(0, y)].bg == Color::Rgb(0x28, 0x2c, 0x38));
+        text_at(&buf, 7, lit.unwrap(), 6)
+    };
+    assert_eq!(selected(&mut dash), "coder ");
+    dash.key("Down");
+    dash.key("Down");
+    assert_eq!(selected(&mut dash), "writer");
+    dash.press(3, 8);
+    assert_eq!(dash.release(3, 8, NOW), None);
+    assert_eq!(dash.click(3, 8, NOW), None);
+    assert_eq!(selected(&mut dash), "writer");
+    dash.key("Up");
+    assert_eq!(selected(&mut dash), "tester");
+    assert_eq!(dash.key("t"), run(&["rexomp", "sub", "open", "tester"]));
+
+    let ended = json!([
+        row("sub", "newer", "working", json!({})),
+        row("sub", "coder", "working", json!({})),
+        row("sub", "writer", "done", json!({})),
+        row("sub", "tester", "done", json!({})),
+    ]);
+    dash.set_data(SOURCE, data(ended, 0));
+    assert_eq!(selected(&mut dash), "tester");
+    assert_eq!(dash.key("t"), None);
+}
+
+#[test]
+fn a_closed_sub_has_nothing_to_do_and_a_closed_native_one_its_view() {
+    let rows = json!([
+        row("sub", "one", "done", json!({})),
+        row("native", "two", "done", json!({})),
+    ]);
+    let mut dash = panel(rows, 0);
+    let text = render(&mut dash, 60, 12);
+    assert!(footer(&dash).is_empty());
+    for key in ["Enter", "t", "h", "x"] {
+        assert_eq!(dash.key(key), None, "{key}");
+    }
+    assert_eq!(
+        (dash.click(10, 4, NOW), dash.click(10, 4, NOW)),
+        (None, None)
+    );
+    assert!(dash.confirm.is_none());
+    dash.key("Down");
+    let with_button = render(&mut dash, 60, 12);
+    assert_eq!(footer(&dash), ["Enter View"]);
+    assert_eq!(dash.key("Enter"), run(&["rexomp", "pane", "show", "two"]));
+    assert_eq!(lines(&text)[..11], lines(&with_button)[..11]);
 }
 
 /// The columns of every card at any width: its icon, its two lines, and its state.
@@ -293,7 +432,7 @@ fn cards_share_their_columns_whatever_the_name_the_state_and_the_icon() {
             .enumerate()
             .map(|(n, state)| {
                 let more = json!({"name": "name-".repeat(1 + n * 3), "shown": n % 2 == 0,
-                    "model": "m", "agent": if n == 1 { "" } else { "omp" }});
+                    "model": "m", "agent": if n == 1 { "" } else { "omp" }, "group": "open"});
                 row("sub", &n.to_string(), state, more)
             })
             .collect();
@@ -343,14 +482,14 @@ fn a_low_panel_drops_the_empty_lines_then_the_cards() {
         let below = footer.y - y("Read the docs") - 2;
         is_card.then(|| (y("reviewer") - 1, y("coder") - y("reviewer") - 2, below))
     };
-    assert_eq!(find(26), Some((1, 1, 2)));
-    assert_eq!(find(25), Some((1, 1, 1)));
-    assert_eq!(find(24), Some((1, 1, 0)));
-    assert_eq!(find(23), Some((0, 1, 0)));
-    assert_eq!(find(22), Some((0, 0, 6)));
-    assert_eq!(find(16), Some((0, 0, 0)));
+    assert_eq!(find(28), Some((1, 1, 2)));
+    assert_eq!(find(27), Some((1, 1, 1)));
+    assert_eq!(find(26), Some((1, 1, 0)));
+    assert_eq!(find(25), Some((0, 1, 0)));
+    assert_eq!(find(24), Some((0, 0, 7)));
+    assert_eq!(find(17), Some((0, 0, 0)));
     let mut dash = every_state();
-    assert!(render(&mut dash, 60, 15 + 2).contains("effort"));
+    assert!(render(&mut dash, 60, 16 + 2).contains("effort"));
 }
 
 #[test]
@@ -385,20 +524,23 @@ fn a_card_is_selected_whole_by_key_or_by_a_click_on_either_line() {
         (0..buf.area.height).filter(|&y| lit(y) > 0).collect()
     };
     let mut dash = every_state();
-    assert_eq!(selected(&draw(&mut dash, 44, 27)), [2, 3]);
+    assert_eq!(selected(&draw(&mut dash, 44, 29)), [2, 3]);
     dash.key("Down");
-    assert_eq!(selected(&draw(&mut dash, 44, 27)), [5, 6]);
-    for (x, y, lit, id) in [(2, 8, [8, 9], "tester"), (30, 15, [14, 15], "writer")] {
+    assert_eq!(selected(&draw(&mut dash, 44, 29)), [5, 6]);
+    for (x, y, lit, via, id) in [
+        (2, 8, [8, 9], "sub", "tester"),
+        (30, 12, [11, 12], "pane", "Explore the parser"),
+    ] {
         assert_eq!(dash.click(x, y, NOW), None);
-        assert_eq!(selected(&draw(&mut dash, 44, 27)), lit);
-        let show = run(&["rexomp", "sub", "show", id]);
+        assert_eq!(selected(&draw(&mut dash, 44, 29)), lit);
+        let show = run(&["rexomp", via, "show", id]);
         assert_eq!(dash.key("Enter"), show);
         assert_eq!(dash.click(x, y, NOW + 100), show);
     }
     // The empty line between two cards is nobody's.
     dash.press(10, 4);
     assert_eq!(dash.release(10, 4, NOW), None);
-    assert_eq!(selected(&draw(&mut dash, 44, 27)), [14, 15]);
+    assert_eq!(selected(&draw(&mut dash, 44, 29)), [11, 12]);
 }
 
 #[test]

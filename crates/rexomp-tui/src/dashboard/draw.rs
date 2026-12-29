@@ -204,11 +204,20 @@ impl Dashboard {
             target.filter(|_| !still),
         );
         self.scroll.insert(built.id.clone(), offset);
-        let marker = |hidden: usize| format!("{indent}{}", fill_overflow(&built.overflow, hidden));
+        let count = |rows: &[Shown<'_>]| rows.iter().filter(|(row, _)| !row.rule).count();
+        let marker = |hidden: usize| {
+            let mut line = Line::new();
+            let text = fill_overflow(&built.overflow, hidden);
+            line.push(format!("{indent}{text}"), Theme::dim());
+            line
+        };
         if offset > 0 && y < bottom.saturating_sub(tail) {
-            Line::new()
-                .push(marker(offset), Theme::dim())
-                .draw(buf, x, y, w, Style::default());
+            let line = match count(&rows[..offset]) {
+                // Only a group's rule is above: it takes the line itself.
+                0 => rows[0].0.line.clone(),
+                hidden => marker(hidden),
+            };
+            line.draw(buf, x, y, w, Style::default());
             y += 1;
         }
         self.selectable
@@ -226,18 +235,16 @@ impl Dashboard {
                 .extend(folded.iter().filter_map(|row| row.bound.clone()));
             if let (Some(cards), Some(card)) = (cards, &row.card) {
                 self.draw_card(row, card, Rect::new(x, y, w, BuiltCard::HEIGHT), buf);
-                y += cards.step;
+                y += BuiltCard::HEIGHT + cards.gap;
                 continue;
             }
             self.draw_row(built, row, Rect::new(x, y, w, 1), buf, number, lettered);
-            y += 1;
+            y += 1 + cards.map_or(0, |cards| cards.gap);
         }
         self.selectable
             .extend(rows[offset + show..].iter().flat_map(get_bounds).cloned());
         if offset + show < rows.len() && y < bottom.saturating_sub(tail) {
-            Line::new()
-                .push(marker(rows.len() - offset - show), Theme::dim())
-                .draw(buf, x, y, w, Style::default());
+            marker(count(&rows[offset + show..])).draw(buf, x, y, w, Style::default());
         }
         let inner = Rect {
             x,
@@ -249,27 +256,25 @@ impl Dashboard {
         self.bindings.extend(built.keys.iter().cloned());
     }
 
-    /// The cards in `height`, with an empty line above, between and below them. Those go when
-    /// there is no room for them: the last one, the first one, then the others. `None` when the
-    /// cards do not all fit, or a row has none.
+    /// The cards and the rules of their groups in `height`, with an empty line above, between and
+    /// below them. Those go when there is no room for them: the last one, the first one, then the
+    /// others. `None` when they do not all fit, or another row has no card.
     fn get_card_layout(built: &Built, height: u16) -> Option<CardLayout> {
-        let count = u16::try_from(built.rows.len()).ok()?;
+        let gaps = u16::try_from(built.rows.len()).ok()?.checked_sub(1)?;
+        let rules = u16::try_from(built.rows.iter().filter(|row| row.rule).count()).ok()?;
+        let lines = (gaps + 1 - rules)
+            .saturating_mul(BuiltCard::HEIGHT)
+            .saturating_add(rules);
         let room = height.checked_sub(u16::from(built.footer.is_some()) + built.button_height)?;
-        let has_cards = count > 0 && built.rows.iter().all(|row| row.card.is_some());
-        const SPACED: u16 = BuiltCard::HEIGHT + 1;
-        [
-            (1, SPACED, 1),
-            (1, SPACED, 0),
-            (0, SPACED, 0),
-            (0, BuiltCard::HEIGHT, 0),
-        ]
-        .into_iter()
-        .filter(|_| has_cards)
-        .find(|(top, step, below)| {
-            let last = step.saturating_mul(count - 1) + BuiltCard::HEIGHT;
-            last.saturating_add(top + below) <= room
-        })
-        .map(|(top, step, _)| CardLayout { top, step })
+        let has_cards = built.rows.iter().all(|row| row.card.is_some() || row.rule);
+        [(1, 1, 1), (1, 1, 0), (0, 1, 0), (0, 0, 0)]
+            .into_iter()
+            .filter(|_| has_cards)
+            .find(|(top, gap, below)| {
+                let empty = gaps.saturating_mul(*gap).saturating_add(top + below);
+                lines.saturating_add(empty) <= room
+            })
+            .map(|(top, gap, _)| CardLayout { top, gap })
     }
 
     fn draw_card(&mut self, row: &Row, card: &BuiltCard, area: Rect, buf: &mut Buffer) {

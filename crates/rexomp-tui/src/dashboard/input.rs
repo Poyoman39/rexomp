@@ -276,6 +276,7 @@ impl Dashboard {
                 self.typing = true;
                 None
             }
+            Request::Select => None,
             request => Some(request),
         }
     }

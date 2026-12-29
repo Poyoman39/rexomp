@@ -1,5 +1,6 @@
 //! The panel of an agent's subagents: its rows, and when it ends.
 
+use std::cmp::Reverse;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -27,6 +28,9 @@ const UNKNOWN: &str = "-";
 /// The symbol and the name of a state.
 const WORKING: (&str, &str) = ("●", "working");
 const DONE: (&str, &str) = ("✔", "done");
+/// The groups of the panel, as its definition names them.
+const OPEN: &str = "open";
+const CLOSED: &str = "closed";
 
 /// The subagents of the agent in `anchor`: rexomp's, and those of its own harness.
 struct Listed<'a> {
@@ -66,6 +70,23 @@ impl Listed<'_> {
                 && pane.anchor == self.anchor
                 && pane.key.as_ref() == Some(&native.key)
         })
+    }
+
+    /// A finished sub is open until its block closes.
+    fn sub_group(sub: &Sub) -> &'static str {
+        if sub.status.is_running() || sub.block.is_some() {
+            OPEN
+        } else {
+            CLOSED
+        }
+    }
+
+    fn native_group(native: &Native, shown: bool) -> &'static str {
+        if native.ended_at.is_none() || shown {
+            OPEN
+        } else {
+            CLOSED
+        }
     }
 
     /// Whether the panel is still needed.
@@ -135,10 +156,11 @@ impl DashHost {
             .iter()
             .filter(|sub| sub.status == SubStatus::Blocked)
             .count();
-        let (live, ended): (Vec<&Native>, Vec<&Native>) = listed
+        let (live, mut ended): (Vec<&Native>, Vec<&Native>) = listed
             .natives
             .iter()
             .partition(|native| native.ended_at.is_none());
+        ended.sort_by_key(|native| Reverse(native.ended_at));
         let (busy, idle): (Vec<&Sub>, Vec<&Sub>) =
             subs.iter().partition(|sub| sub.status.is_running());
         let sub_row = |sub: &Sub| self.sub_row(sub, listed.is_sub_shown(sub));
@@ -149,7 +171,7 @@ impl DashHost {
             .map(sub_row)
             .chain(live.into_iter().map(native_row))
             .chain(idle.into_iter().map(sub_row))
-            .chain(ended.into_iter().rev().map(native_row))
+            .chain(ended.into_iter().map(native_row))
             .collect();
         Ok(SourceData {
             items: Self::records(items).items,
@@ -185,6 +207,7 @@ impl DashHost {
         row["symbol"] = json!(symbol);
         row["state"] = json!(state);
         row["asks"] = json!(sub.status == SubStatus::Blocked);
+        row["group"] = json!(Listed::sub_group(sub));
         row["effort"] = json!(sub.effort.as_deref().unwrap_or(UNKNOWN));
         row["shown"] = json!(shown);
         Self::set_time(&mut row, sub.turn_started_at(), sub.ended_at);
@@ -205,6 +228,7 @@ impl DashHost {
         row["symbol"] = json!(symbol);
         row["state"] = json!(state);
         row["asks"] = json!(false);
+        row["group"] = json!(Listed::native_group(native, shown));
         row["effort"] = json!(UNKNOWN);
         row["shown"] = json!(shown);
         Self::set_time(&mut row, native.started_at, native.ended_at);
@@ -370,6 +394,33 @@ mod tests {
             ..listed
         };
         assert!(other.subs().is_empty() && !other.is_busy());
+    }
+
+    #[test]
+    fn an_ended_one_is_closed_without_a_block_or_a_view() {
+        let mut state = state(
+            &[("a", "done", 1), ("b", "done", 2), ("c", "starting", 3)],
+            &[],
+        );
+        for id in ["b", "c"] {
+            state.subs.get_mut(id).unwrap().block = None;
+        }
+        let groups = ["a", "b", "c"].map(|id| Listed::sub_group(&state.subs[id]));
+        assert_eq!(groups, ["open", "closed", "open"]);
+
+        let group = |panes: &[Value], ended_at: Option<u64>| {
+            let native = native(ended_at);
+            let listed = Listed {
+                state: &self::state(&[], panes),
+                anchor: ANCHOR,
+                natives: Vec::new(),
+            };
+            Listed::native_group(&native, listed.is_native_shown(&native))
+        };
+        assert_eq!(group(&[], None), "open");
+        assert_eq!(group(&[], Some(2)), "closed");
+        let view = pane("agent", "block:v", Some("k"));
+        assert_eq!(group(&[view], Some(2)), "open");
     }
 
     #[test]

@@ -66,10 +66,38 @@ impl Dashboard {
                 (Built { border, ..built }, rect)
             })
             .collect();
+        if self.is_small() {
+            self.follow_row(&placed);
+        }
         for (built, rect) in &placed {
             self.draw_panel(built, *rect, buf, &mut number, &mut lettered, now);
         }
         self.draw_overlay(area, buf, now);
+    }
+
+    /// Keeps the selection on the row with the same `id` when new data moves it.
+    fn follow_row(&mut self, placed: &[(Built, Rect)]) {
+        let ids = placed
+            .iter()
+            .flat_map(|(built, _)| &built.rows)
+            .filter(|row| row.bound.is_some())
+            .map(|row| {
+                let at = row.record.as_ref()?;
+                let item = self.data.get(&*at.source)?.items.get(at.index)?;
+                item.get("id").cloned()
+            })
+            .collect();
+        let before = std::mem::replace(&mut self.row_ids, ids);
+        let moved = self
+            .row_focus
+            .and_then(|at| before.get(at)?.as_ref())
+            .and_then(|id| self.row_ids.iter().position(|row| row.as_ref() == Some(id)))
+            .filter(|&at| self.row_focus != Some(at));
+        if moved.is_some() {
+            self.row_focus = moved;
+            self.wheel_focus = self.wheel_focus.and(moved);
+            self.last_click = None;
+        }
     }
 
     fn draw_header_and_footer(&mut self, area: Rect, buf: &mut Buffer, now: u64) -> Rect {

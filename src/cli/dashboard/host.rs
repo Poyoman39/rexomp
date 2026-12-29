@@ -551,7 +551,10 @@ impl Host for DashHost {
                 item,
                 confirmed,
             } => self.plugin_action(action, item, confirmed),
-            Request::Refresh(_) | Request::ToggleFilter(_) | Request::StartFilter => Ok(None),
+            Request::Refresh(_)
+            | Request::ToggleFilter(_)
+            | Request::StartFilter
+            | Request::Select => Ok(None),
         }
     }
 

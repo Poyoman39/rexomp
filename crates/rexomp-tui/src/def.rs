@@ -64,7 +64,7 @@ pub const WIDGETS: [&str; 10] = [
     "sections",
 ];
 
-pub const ACTIONS: [&str; 15] = [
+pub const ACTIONS: [&str; 16] = [
     "refresh",
     "jump",
     "open_url",
@@ -79,6 +79,7 @@ pub const ACTIONS: [&str; 15] = [
     "dropdown",
     "toggle_filter",
     "start_filter",
+    "select",
     "none",
 ];
 
@@ -447,6 +448,9 @@ pub struct Panel {
     pub group_by: Option<String>,
     #[serde(default)]
     pub groups: Vec<String>,
+    /// The first of `groups` has no heading, the others a dim rule: `3 closed ───`.
+    #[serde(default)]
+    pub group_rule: bool,
     #[serde(default)]
     pub buttons: Vec<Button>,
     #[serde(default)]

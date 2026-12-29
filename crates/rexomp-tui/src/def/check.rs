@@ -575,6 +575,7 @@ impl Definitions {
                 "dropdown",
                 "toggle_filter",
                 "start_filter",
+                "select",
                 "none",
             ]
             .contains(&name)

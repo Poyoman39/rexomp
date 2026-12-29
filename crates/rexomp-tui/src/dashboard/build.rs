@@ -317,13 +317,18 @@ impl Dashboard {
             .collect();
         let title = {
             let mut line = to_title_line(&title_parts, Theme::title());
-            let rule = usize::from(width).saturating_sub(line.width() + 1);
-            if rule > 0 {
-                line.push(format!(" {}", "─".repeat(rule)), Theme::dim());
-            }
+            Self::push_rule(&mut line, width);
             line
         };
         (title_text, title_parts, title)
+    }
+
+    /// Fills `line` up to `width` with a dim rule.
+    pub(super) fn push_rule(line: &mut Line, width: u16) {
+        let rule = usize::from(width).saturating_sub(line.width() + 1);
+        if rule > 0 {
+            line.push(format!(" {}", "─".repeat(rule)), Theme::dim());
+        }
     }
 
     fn header_and_footer(
@@ -573,6 +578,7 @@ impl Dashboard {
             "quit" => Request::Quit,
             "toggle_filter" => Request::ToggleFilter(fill(&spec.target)),
             "start_filter" => Request::StartFilter,
+            "select" => Request::Select,
             "dropdown" | "none" => return None,
             other => Request::Plugin {
                 action: other.to_owned(),

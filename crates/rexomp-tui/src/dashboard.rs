@@ -65,6 +65,8 @@ pub enum Request {
     ThenQuit(Box<Request>),
     ToggleFilter(String),
     StartFilter,
+    /// Nothing to run: the row can only be selected.
+    Select,
     /// `plugin:<plugin>/<action>`, on the row it was bound to.
     Plugin {
         action: String,
@@ -95,6 +97,8 @@ struct Row {
     /// Takes a number (digits) or a `dN` key.
     keyed: bool,
     heading: bool,
+    /// The heading of a group under `group_rule`, which goes between cards.
+    rule: bool,
     record: Option<RowRef>,
     icons: Vec<BuiltIcon>,
     window: Option<Arc<SectionWindow>>,
@@ -123,8 +127,8 @@ impl BuiltCard {
 struct CardLayout {
     /// The empty lines above the first one.
     top: u16,
-    /// The lines from one to the next.
-    step: u16,
+    /// The empty lines from one to the next.
+    gap: u16,
 }
 
 impl Row {
@@ -134,6 +138,7 @@ impl Row {
             bound: None,
             keyed: false,
             heading: false,
+            rule: false,
             record: None,
             icons: Vec::new(),
             window: None,
@@ -320,6 +325,8 @@ pub struct Dashboard {
     last_click: Option<(u64, usize)>,
     /// The rows with an action of the last frame, in drawing order.
     selectable: Vec<Bound>,
+    /// The `id` of each of them, in a small view.
+    row_ids: Vec<Option<Value>>,
     scroll: HashMap<String, usize>,
     wheel_focus: Option<usize>,
     /// The `/` filter of the filterable panels, and whether keys type into it.
@@ -370,6 +377,7 @@ impl Dashboard {
             row_focus: in_rows.then_some(0),
             last_click: None,
             selectable: Vec::new(),
+            row_ids: Vec::new(),
             scroll: HashMap::new(),
             wheel_focus: None,
             filter: String::new(),

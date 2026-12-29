@@ -200,12 +200,22 @@ impl Dashboard {
             if let Some(by) = &panel.group_by {
                 let value = Format::text(row.get(by).unwrap_or(&Value::Null));
                 if group.as_deref() != Some(value.as_str()) {
-                    let mut line = Line::new();
-                    line.push(
-                        value.clone(),
-                        Theme::warn().add_modifier(ratatui::style::Modifier::BOLD),
-                    );
-                    rows.push(Row::heading(line));
+                    if !panel.group_rule {
+                        let mut line = Line::new();
+                        line.push(
+                            value.clone(),
+                            Theme::warn().add_modifier(ratatui::style::Modifier::BOLD),
+                        );
+                        rows.push(Row::heading(line));
+                    } else if panel.groups.first() != Some(&value) {
+                        let count = records
+                            .iter()
+                            .filter(|(_, row)| {
+                                Format::text(row.get(by).unwrap_or(&Value::Null)) == value
+                            })
+                            .count();
+                        rows.push(self.group_rule(&value, count, width));
+                    }
                     group = Some(value);
                 }
             }
@@ -215,6 +225,7 @@ impl Dashboard {
                 bound: self.row_bound(panel, row, data, now, measure),
                 keyed: true,
                 heading: false,
+                rule: false,
                 record: source.clone().map(|source| RowRef { source, index }),
                 icons: self.row_icons(panel, row, data, now, measure),
                 window: None,
@@ -231,6 +242,19 @@ impl Dashboard {
             });
         }
         (rows, labels, u16::try_from(need).unwrap_or(u16::MAX))
+    }
+
+    /// Between the same columns as the panel's title.
+    fn group_rule(&self, group: &str, count: usize, width: u16) -> Row {
+        let inset = u16::from(self.is_small()).min(width / 2);
+        let mut line = Line::new();
+        line.push(" ".repeat(usize::from(inset)), Style::default())
+            .push(format!("{count} {group}"), Theme::dim());
+        Self::push_rule(&mut line, width - inset);
+        Row {
+            rule: true,
+            ..Row::heading(line)
+        }
     }
 
     fn card_title(
@@ -544,6 +568,7 @@ impl Dashboard {
                     line,
                     bound,
                     heading: false,
+                    rule: false,
                     record: source.clone().map(|source| RowRef { source, index }),
                     icons: self.row_icons(panel, row, data, now, measure),
                     window: None,

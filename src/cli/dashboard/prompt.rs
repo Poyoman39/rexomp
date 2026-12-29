@@ -44,7 +44,8 @@ panel of the layout is its own pane. The master view's header and footer are not
 number_rows, row_keys = digits|d|none, row_action (one action, or a list: the first whose `when` holds), \
 row_icons = [{{ key, kind, action, target, text, command, pane, confirm, when, quit }}] (clickable kind glyphs after a row's text, when over the row; keys while it is focused), \
 keys = {{ <key> = action }}, empty, hide_when = empty|source_missing|never|<expr>, \
-overflow, header, footer, hint (templates), group_by + groups, frame = rounded|rule|none, border, title_style (styles), \
+overflow, header, footer, hint (templates), group_by + groups, group_rule = true (no heading for the first group, `N <group> ───` for the others), \
+frame = rounded|rule|none, border, title_style (styles), \
 icon (Nerd Font glyph before the title, dropped when ui.icons = false), height.fill = true (takes the room left), \
 filterable = true (`/` fuzzy-filters rows; `{{filter}}`), keep = <expr> (rows always shown, past the `/` filter and a section's height.max row cap), buttons = [{{ id, key, label, kind, action, target, text, command, pane, confirm, when, enabled, row, quit }}] \
 (label, kind, when and enabled are templates over the panel's source; row = true: the button acts on the focused row, its templates and \
@@ -62,6 +63,7 @@ colors also as #rrggbb, backgrounds as bg:<color>. [styles] selected (the focuse
 Expressions: comparisons, &&, ||, !, in [..], + -, field paths (row fields, meta.x, width, height, need).\n\
 Actions: {actions}. jump target \"{{rexomp_tab}}\"; open_url target; run command = [argv] (pane = true for a service pane, zoom = true to open it zoomed); \
 send_to_master text; send_to_agent target (a block) + text; copy text; open_editor target (a path, editor.command); \
+select (row_action: the row can be selected, for its buttons, and does nothing itself); \
 quit; confirm = \"question\"; quit = true (any action that runs something: run it, then quit the view, which closes its pane; an error keeps it open). `when` may hold templates: \"{{source:git.commits/meta.behind}} > 0\".\n\n\
 [sources.<id>] command = [argv] (no shell unless `sh -c`), cwd = root|worktree|config, every = \"2m\", timeout = \"10s\" (max 60 s), \
 env = [allowed vars], shape = lines. The command prints JSON: {{\"items\": [..], \"meta\": {{..}}}}, a bare array, \

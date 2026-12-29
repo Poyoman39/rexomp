@@ -32,14 +32,21 @@ frame = "rule"
 source = "builtin:agent.subagents"
 height = { min = 2, fill = true }
 header_row = true
-row_action = { action = "run", command = ["rexomp", "{via}", "show", "{id}"] }
+group_by = "group"
+groups = ["open", "closed"]
+group_rule = true
+# A closed sub has no pane to show; a native one is read from its transcript.
+row_action = [
+  { action = "run", command = ["rexomp", "{via}", "show", "{id}"], when = "kind == 'native' || group == 'open'" },
+  { action = "select" },
+]
 # A panel too narrow for all of them drops the last ones first; their keys still work.
 buttons = [
-  { id = "show", key = "Enter", label = "Show", kind = "review", action = "run", command = ["rexomp", "sub", "show", "{id}"], when = "kind == 'sub' && shown != true", row = true },
+  { id = "show", key = "Enter", label = "Show", kind = "review", action = "run", command = ["rexomp", "sub", "show", "{id}"], when = "kind == 'sub' && group == 'open' && shown != true", row = true },
   { id = "hide", key = "h", label = "Hide", kind = "close", action = "run", command = ["rexomp", "sub", "hide", "{id}"], when = "kind == 'sub' && shown == true", row = true },
   { id = "view", key = "Enter", label = "View", kind = "review", action = "run", command = ["rexomp", "pane", "show", "{id}"], when = "kind == 'native' && shown != true", row = true },
   { id = "close", key = "h", label = "Close", kind = "close", action = "run", command = ["rexomp", "pane", "hide", "{id}"], when = "kind == 'native' && shown == true", row = true },
-  { id = "open", key = "t", label = "Tab", kind = "tab", action = "run", command = ["rexomp", "sub", "open", "{id}"], when = "kind == 'sub'", row = true },
+  { id = "open", key = "t", label = "Tab", kind = "tab", action = "run", command = ["rexomp", "sub", "open", "{id}"], when = "kind == 'sub' && group == 'open'", row = true },
   { id = "stop", key = "x", label = "Stop", kind = "remove", action = "run", command = ["rexomp", "sub", "stop", "{id}"], when = "kind == 'sub' && running == true", confirm = "Stop {name}?", row = true },
 ]
 columns = [
