@@ -126,15 +126,15 @@ pub(crate) struct Swept {
     closed: BTreeSet<String>,
     /// Blocks of subs and of their callers that Rex does not have any more.
     gone: Vec<String>,
-    /// Those of them that are in a window.
-    shown: Vec<String>,
+    /// Those of them that a window has, `None` as when `closed` is unknown.
+    in_window: Option<BTreeSet<String>>,
     /// All the records of a sub's block, for what its follower may have missed.
     records: Vec<(String, Vec<Value>)>,
 }
 
 pub(crate) struct Looked {
     block: String,
-    /// Whether no window shows it, and its records; `None` when Rex did not say.
+    /// Whether a window has it, and its records; `None` when Rex did not say.
     seen: Option<(bool, Vec<Value>)>,
 }
 
@@ -680,8 +680,8 @@ impl Loop<'_> {
             thread::spawn(move || {
                 for block in step.look {
                     let seen = rex.block_inspect(&block).ok().and_then(|place| {
-                        let is_hidden = place.block.window_id.is_empty();
-                        Some((is_hidden, rex.program_status(&block).ok()?))
+                        let in_window = !place.block.window_id.is_empty();
+                        Some((in_window, rex.program_status(&block).ok()?))
                     });
                     let _ = events.send(Event::Looked(Looked { block, seen }));
                 }
@@ -764,12 +764,12 @@ impl Loop<'_> {
                 return;
             }
             let live = Core::live_blocks(rex.as_ref(), &sessions);
-            let is_shown = |block: &&String| {
-                live.as_ref()
-                    .and_then(|live| live.get(*block))
-                    .is_some_and(|window| !window.is_empty())
-            };
-            let shown = asked.blocks.iter().filter(is_shown).cloned().collect();
+            let in_window = live.as_ref().map(|live| {
+                live.iter()
+                    .filter(|(block, window)| asked.blocks.contains(*block) && !window.is_empty())
+                    .map(|(block, _)| block.clone())
+                    .collect()
+            });
             let gone: Vec<String> = asked
                 .blocks
                 .into_iter()
@@ -792,7 +792,7 @@ impl Loop<'_> {
             let _ = events.send(Event::Swept(Swept {
                 closed: known,
                 gone,
-                shown,
+                in_window,
                 records,
             }));
         }));
@@ -963,18 +963,20 @@ impl Loop<'_> {
     fn on_swept(&mut self, swept: Swept, state: &State) {
         self.closed(state, |block| swept.closed.contains(block));
         self.subs.closed(swept.gone);
-        self.subs.seen(swept.shown, self.clock.millis());
+        if let Some(in_window) = swept.in_window {
+            self.subs.swept(state, &in_window, self.clock.millis());
+        }
         for (block, records) in swept.records {
             self.hub.set_records(&block, records);
         }
     }
 
     fn on_looked(&mut self, Looked { block, seen }: Looked) {
-        let is_hidden = seen.map(|(is_hidden, records)| {
+        let in_window = seen.map(|(in_window, records)| {
             self.hub.set_records(&block, records);
-            is_hidden
+            in_window
         });
-        self.subs.looked(block, is_hidden, self.clock.millis());
+        self.subs.looked(block, in_window, self.clock.millis());
     }
 
     /// What a sweep may find closed: a block opened after it asked Rex is not in Rex's answer.

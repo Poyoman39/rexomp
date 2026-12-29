@@ -70,13 +70,31 @@ impl Listed<'_> {
 
     /// Whether the panel is still needed.
     fn is_busy(&self) -> bool {
-        self.subs()
-            .into_iter()
-            .any(|sub| sub.status.is_running() || self.is_sub_shown(sub))
+        self.subs().into_iter().any(|sub| sub.status.is_running())
             || self
                 .natives
                 .iter()
                 .any(|native| native.ended_at.is_none() || self.is_native_shown(native))
+    }
+
+    /// Whether a sub shows below the panel, which stays as long, but no longer.
+    fn is_any_sub_shown(&self) -> bool {
+        self.subs().into_iter().any(|sub| self.is_sub_shown(sub))
+    }
+
+    /// When the panel closes: as long after its last use as a finished pane does. A finished sub
+    /// that shows closes on its own time, and the panel with it. `idle_since` is kept between calls.
+    fn closes_at(&self, idle_since: &mut u64, now: u64) -> u64 {
+        if self.is_busy() {
+            *idle_since = u64::MAX;
+            return u64::MAX;
+        }
+        *idle_since = (*idle_since).min(now);
+        if self.is_any_sub_shown() {
+            u64::MAX
+        } else {
+            *idle_since + Layout::CLOSE_MS
+        }
     }
 
     /// The harness of the agent itself, so of its native subagents; only recorded for a master
@@ -220,18 +238,11 @@ impl DashHost {
         row["seconds"] = json!(ended_at.map(|at| at.saturating_sub(since) / 1000));
     }
 
-    /// The panel closes as long after its last use as a finished pane does.
     fn plan_close(&self, listed: &Listed<'_>, now: u64) {
-        if listed.is_busy() {
-            self.closes_at.store(u64::MAX, Ordering::Relaxed);
-        } else {
-            let _ = self.closes_at.compare_exchange(
-                u64::MAX,
-                now + Layout::CLOSE_MS,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            );
-        }
+        let mut idle_since = self.idle_since.load(Ordering::Relaxed);
+        let closes_at = listed.closes_at(&mut idle_since, now);
+        self.idle_since.store(idle_since, Ordering::Relaxed);
+        self.closes_at.store(closes_at, Ordering::Relaxed);
     }
 
     /// Whether the panel's time is up. Its row turns `closing` under the layout lock: a subagent
@@ -251,9 +262,11 @@ impl DashHost {
             return true;
         };
         let state = read.state;
-        if self.listed(&state).is_ok_and(|listed| listed.is_busy()) {
-            self.closes_at.store(u64::MAX, Ordering::Relaxed);
-            return false;
+        if let Ok(listed) = self.listed(&state) {
+            self.plan_close(&listed, SystemClock.millis());
+            if self.closes_at.load(Ordering::Relaxed) == u64::MAX {
+                return false;
+            }
         }
         for pane in state
             .panes
@@ -360,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_is_needed_while_one_runs_or_shows() {
+    fn a_panel_is_needed_while_one_runs_or_a_native_view_shows() {
         let is_busy = |status: &str, panes: &[Value], natives: Vec<Native>| {
             let state = state(&[("a", status, 1)], panes);
             Listed {
@@ -375,8 +388,32 @@ mod tests {
             assert!(is_busy(status, &[], Vec::new()));
         }
         assert!(is_busy("done", &[], vec![native(None)]));
-        assert!(is_busy("done", &[pane("sub", "block:a", None)], Vec::new()));
         let view = pane("agent", "block:v", Some("k"));
         assert!(is_busy("done", &[view], vec![native(Some(2))]));
+    }
+
+    #[test]
+    fn a_panel_closes_15_s_after_the_last_end_with_the_sub_that_shows() {
+        let mut idle_since = u64::MAX;
+        let mut closes_at = |status: &str, panes: &[Value], now: u64| {
+            let state = state(&[("a", status, 1)], panes);
+            let natives = vec![native(Some(2))];
+            let listed = Listed {
+                state: &state,
+                anchor: ANCHOR,
+                natives,
+            };
+            listed.closes_at(&mut idle_since, now)
+        };
+        let shown = [pane("sub", "block:a", None)];
+        assert_eq!(closes_at("working", &shown, 1_000), u64::MAX);
+        assert_eq!(closes_at("done", &shown, 2_000), u64::MAX);
+        // The sub closes on time, or later when the user wrote in it: the panel does not wait more.
+        assert_eq!(closes_at("done", &[], 17_010), 17_000);
+        assert_eq!(closes_at("done", &[], 40_000), 17_000);
+        // A native view is no finished pane: the time counts from when it is hidden.
+        let view = [pane("agent", "block:v", Some("k"))];
+        assert_eq!(closes_at("done", &view, 41_000), u64::MAX);
+        assert_eq!(closes_at("done", &[], 42_000), 57_000);
     }
 }

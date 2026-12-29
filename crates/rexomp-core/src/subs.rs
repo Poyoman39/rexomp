@@ -11,6 +11,7 @@ use rexomp_client::answer::LastAnswer;
 use rexomp_domain::calendar::Utc;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
+use rexomp_domain::layout::Layout;
 use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, State, Sub, SubCaller, SubStatus};
@@ -24,10 +25,11 @@ use crate::server::{Hub, Records};
 /// How long a sub must stay done before it ended: an agent wakes again right after its last
 /// background job ends, or for a message just delivered to it.
 const SETTLE: Duration = Duration::from_secs(1);
+/// The same for an agent that stopped on an error. omp, Claude Code and Codex say so once their own
+/// retries are over; agy, which waits up to 12 s and more between two, is not known to.
+const ERROR_SETTLE: Duration = Duration::from_secs(15);
 /// A sub without a block for this long will never get one: its start died.
 const START: u64 = 60_000;
-/// How long a finished sub waits for a follow-up in memory, about 300 MB, before its block closes.
-const KEEP: u64 = 5 * 60_000;
 /// Characters of the answer a ping carries; the file has all of it.
 const PING_CHARS: usize = 600;
 
@@ -45,11 +47,18 @@ pub(crate) struct Now {
     pub(crate) millis: u64,
 }
 
-/// An agent that says it is done, until that is its end.
+/// An agent that says it is done, or stopped on an error, until that is its end.
 struct Settling {
     since: Instant,
     /// When Rex heard it, the same after a restart of the core.
-    done_at: u64,
+    said_at: u64,
+    is_error: bool,
+}
+
+impl Settling {
+    fn due(&self) -> Instant {
+        self.since + if self.is_error { ERROR_SETTLE } else { SETTLE }
+    }
 }
 
 #[derive(Default)]
@@ -57,10 +66,12 @@ pub(crate) struct Subs {
     settling: BTreeMap<String, Settling>,
     /// Blocks Rex closed.
     gone: BTreeSet<String>,
-    /// When the block of a finished sub was last seen on the screen or at work (Unix ms).
+    /// When the block of a finished sub was last seen in its own tab or at work (Unix ms).
     in_use: BTreeMap<String, u64>,
-    /// Blocks past their time: whether Rex said that they are hidden, or was only asked.
-    looks: BTreeMap<String, bool>,
+    /// Blocks of finished subs in their own tab, until a sweep no longer finds them there.
+    in_tab: BTreeSet<String>,
+    /// Blocks past their time: whether a window has them, once Rex answered.
+    looks: BTreeMap<String, Option<bool>>,
     /// Blocks given up by the last step, closed once the state agrees: a message may have put
     /// their sub back to work first.
     closing: Vec<(String, String)>,
@@ -68,23 +79,38 @@ pub(crate) struct Subs {
 }
 
 impl Subs {
-    pub(crate) fn seen(&mut self, blocks: impl IntoIterator<Item = String>, millis: u64) {
-        self.in_use
-            .extend(blocks.into_iter().map(|block| (block, millis)));
+    /// A sweep's list of the blocks that a window has.
+    pub(crate) fn swept(&mut self, state: &State, in_window: &BTreeSet<String>, millis: u64) {
+        let in_tab = Self::open(state)
+            .filter_map(|sub| sub.block.as_ref())
+            .filter(|block| in_window.contains(*block) && !Self::is_beside(state, block))
+            .cloned()
+            .collect();
+        let before = std::mem::replace(&mut self.in_tab, in_tab);
+        for block in before.into_iter().chain(self.in_tab.iter().cloned()) {
+            self.in_use.insert(block, millis);
+        }
     }
 
-    /// Rex's answer to [`Step::look`], `None` when it gave none.
-    pub(crate) fn looked(&mut self, block: String, hidden: Option<bool>, millis: u64) {
+    /// Rex's answer to [`Step::look`]: whether a window has it, `None` when it did not say.
+    pub(crate) fn looked(&mut self, block: String, in_window: Option<bool>, millis: u64) {
         // Forgotten when it was used since the question.
         let Some(look) = self.looks.get_mut(&block) else {
             return;
         };
-        if hidden == Some(true) {
-            *look = true;
+        if in_window.is_some() {
+            *look = in_window;
         } else {
             self.looks.remove(&block);
-            self.seen([block], millis);
+            self.in_use.insert(block, millis);
         }
+    }
+
+    fn is_beside(state: &State, block: &str) -> bool {
+        state
+            .panes
+            .iter()
+            .any(|pane| pane.kind == PaneKind::Sub && pane.block == block)
     }
 
     pub(crate) fn closed(&mut self, blocks: impl IntoIterator<Item = String>) {
@@ -95,7 +121,7 @@ impl Subs {
     pub(crate) fn due(&self) -> Option<Instant> {
         self.settling
             .values()
-            .map(|s| s.since + SETTLE)
+            .map(Settling::due)
             .chain(self.next_close)
             .min()
     }
@@ -144,7 +170,7 @@ impl Subs {
                 self.settling.remove(&sub.id);
                 let gone = self.gone.contains(block);
                 turn.finished(sub, block, gone);
-                if sub.status == SubStatus::Done && !gone {
+                if sub.status != SubStatus::Stopped && !gone {
                     self.outstay(&mut turn, sub, block, hub, now);
                 }
             }
@@ -156,6 +182,7 @@ impl Subs {
             .filter_map(|sub| sub.block.as_ref())
             .collect();
         self.in_use.retain(|block, _| open.contains(block));
+        self.in_tab.retain(|block| open.contains(block));
         self.looks.retain(|block, _| open.contains(block));
         self.forget_callers(dir, state);
         self.settling.retain(|id, _| {
@@ -170,16 +197,17 @@ impl Subs {
         turn.step
     }
 
-    /// Closes a finished sub that nobody uses, [`KEEP`] after its end or its last use. The state
-    /// does not know a sub in its own tab, nor a new core what its agent does: Rex is asked first.
+    /// Closes a finished sub as long after its end, or its last use, as any finished pane. The
+    /// state does not know a sub in its own tab, nor a new core what its agent does: Rex is asked
+    /// first.
     fn outstay(&mut self, turn: &mut Turn<'_>, sub: &Sub, block: &str, hub: &Hub, now: &Now) {
-        if turn.is_used(sub, block, &hub.records(block)) {
+        if self.in_tab.contains(block) || turn.is_used(sub, &hub.records(block)) {
             self.looks.remove(block);
-            self.seen([block.to_owned()], now.millis);
+            self.in_use.insert(block.to_owned(), now.millis);
             return;
         }
         let used = self.in_use.get(block).copied().unwrap_or(0);
-        let close_at = sub.ended_at.unwrap_or(0).max(used) + KEEP;
+        let close_at = sub.ended_at.unwrap_or(0).max(used) + Layout::CLOSE_MS;
         if now.millis < close_at {
             self.looks.remove(block);
             let at = now.at + Duration::from_millis(close_at - now.millis);
@@ -187,10 +215,14 @@ impl Subs {
             return;
         }
         match self.looks.get(block) {
-            Some(true) => turn.close(sub, block, false),
-            Some(false) => {}
+            Some(Some(true)) if !Self::is_beside(turn.state, block) => {
+                self.looks.remove(block);
+                self.in_tab.insert(block.to_owned());
+            }
+            Some(Some(_)) => turn.close(sub, block, false),
+            Some(None) => {}
             None => {
-                self.looks.insert(block.to_owned(), false);
+                self.looks.insert(block.to_owned(), None);
                 turn.step.look.push(block.to_owned());
             }
         }
@@ -206,8 +238,8 @@ impl Subs {
         };
         if self.gone.contains(block) {
             match self.settling.remove(&sub.id) {
-                Some(settling) => turn.done(sub, settling.done_at),
-                None => turn.set(sub, SubStatus::Failed, None),
+                Some(settling) if !settling.is_error => turn.done(sub, settling.said_at),
+                _ => turn.lost(sub),
             }
             return;
         }
@@ -216,28 +248,38 @@ impl Subs {
         let state = own
             .and_then(|own| own["state"].as_str())
             .unwrap_or_default();
-        if state == "done" {
-            let done_at = Self::updated_at(own).unwrap_or_else(|| sub.turn_started_at());
-            if !turn.is_end(sub, &records, done_at) {
+        if matches!(state, "done" | "error") {
+            let is_error = state == "error";
+            let said_at = Self::updated_at(own).unwrap_or_else(|| sub.turn_started_at());
+            if !turn.is_end(sub, &records, said_at) {
                 self.settling.remove(&sub.id);
                 return;
             }
-            let settling = self.settling.entry(sub.id.clone()).or_insert(Settling {
+            let new = || Settling {
                 since: now.at,
-                done_at,
-            });
-            if now.at >= settling.since + SETTLE {
-                turn.done(sub, settling.done_at);
+                said_at,
+                is_error,
+            };
+            let settling = self.settling.entry(sub.id.clone()).or_insert_with(new);
+            if settling.is_error != is_error || is_error && settling.said_at != said_at {
+                *settling = new();
+            }
+            if now.at >= settling.due() {
+                if is_error {
+                    turn.failed(sub, own, said_at);
+                } else {
+                    turn.done(sub, settling.said_at);
+                }
                 self.settling.remove(&sub.id);
             }
             return;
         }
         self.settling.remove(&sub.id);
         match state {
-            "blocked" | "question" | "error" => {
+            "blocked" | "question" => {
                 if sub.status != SubStatus::Blocked {
                     let at = Self::updated_at(own).unwrap_or(now.millis);
-                    turn.blocked(sub, state, own, at);
+                    turn.blocked(sub, own, at);
                 }
             }
             "working" => turn.set(sub, SubStatus::Working, None),
@@ -278,25 +320,19 @@ struct Turn<'a> {
 }
 
 impl<'a> Turn<'a> {
-    fn is_used(&self, sub: &Sub, block: &str, records: &Records) -> bool {
-        let is_shown = self
-            .state
-            .panes
-            .iter()
-            .any(|pane| pane.kind == PaneKind::Sub && pane.block == block);
+    fn is_used(&self, sub: &Sub, records: &Records) -> bool {
         let state = records
             .own
             .as_ref()
             .and_then(|own| own["state"].as_str())
             .unwrap_or_default();
-        is_shown
-            || records.job_working
+        records.job_working
             || matches!(state, "working" | "blocked" | "question")
             || Inbox::in_flight(self.dir, &InboxTarget::Sub(sub.id.clone())).unwrap_or(true)
     }
 
-    fn is_end(&self, sub: &Sub, records: &Records, done_at: u64) -> bool {
-        done_at >= sub.turn_started_at()
+    fn is_end(&self, sub: &Sub, records: &Records, said_at: u64) -> bool {
+        said_at >= sub.turn_started_at()
             && !records.job_working
             && !Inbox::in_flight(self.dir, &InboxTarget::Sub(sub.id.clone())).unwrap_or(false)
     }
@@ -345,13 +381,15 @@ impl<'a> Turn<'a> {
         self.set(sub, SubStatus::Done, file);
     }
 
+    fn last_answer(sub: &Sub) -> io::Result<Option<String>> {
+        sub.transcript.as_ref().map_or(Ok(None), |transcript| {
+            LastAnswer::read(&sub.agent, Path::new(transcript), sub.turn_started_at())
+        })
+    }
+
     /// Writes `answer.md`; the start of the answer and the file, relative to the state dir.
     fn answer(&self, sub: &Sub) -> io::Result<Option<(String, String)>> {
-        let Some(transcript) = &sub.transcript else {
-            return Ok(None);
-        };
-        let since = sub.turn_started_at();
-        let Some(answer) = LastAnswer::read(&sub.agent, Path::new(transcript), since)? else {
+        let Some(answer) = Self::last_answer(sub)? else {
             return Ok(None);
         };
         let folder = self.dir.sub(&sub.id);
@@ -370,40 +408,53 @@ impl<'a> Turn<'a> {
         }
     }
 
-    fn blocked(&mut self, sub: &'a Sub, state: &str, own: Option<&Value>, at: u64) {
+    fn blocked(&mut self, sub: &'a Sub, own: Option<&Value>, at: u64) {
         let said = own
             .and_then(|own| own["msg"].as_str().or_else(|| own["title"].as_str()))
             .map(|text| format!(": {}", Self::start(text)))
             .unwrap_or_default();
-        let what = if state == "error" {
-            "stopped on an error"
-        } else {
-            "is blocked and waits for the user"
-        };
         let text = format!(
-            "{what}{said}. The user can answer in its pane: `rexomp sub show {}`.",
+            "is blocked and waits for the user{said}. The user can answer in its pane: `rexomp sub show {}`.",
             sub.id
         );
         self.ping(sub, at, &text);
         self.set(sub, SubStatus::Blocked, None);
     }
 
-    /// Running with no block and no start under way.
-    fn lost(&mut self, sub: &'a Sub) {
+    /// Its agent stopped on an error, which only omp and agy put in their record. Claude Code
+    /// writes it as its last message.
+    fn failed(&mut self, sub: &'a Sub, own: Option<&Value>, at: u64) {
+        let said = own
+            .and_then(|own| own["msg"].as_str())
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| format!(": {}", Self::start(text)))
+            .or_else(|| {
+                let last = Self::last_answer(sub).ok().flatten()?;
+                Some(format!(". Its last message: {}", Self::start(&last)))
+            })
+            .unwrap_or_default();
+        let text = format!(
+            "failed: it stopped on an error{said}. `rexomp sub send {} \"…\"` retries it.",
+            sub.id
+        );
         self.ended.insert(&sub.id);
-        self.ping(sub, sub.turn_started_at(), "failed: its pane is closed.");
+        self.ping(sub, at, &text);
         self.set(sub, SubStatus::Failed, None);
     }
 
-    /// A finished sub whose block was still open. Stopped and failed ones are told here, from the
-    /// state, whoever ended them.
+    /// Running with no block and no start under way.
+    fn lost(&mut self, sub: &'a Sub) {
+        self.ended.insert(&sub.id);
+        let text = "failed: its pane closed before it answered.";
+        self.ping(sub, sub.turn_started_at(), text);
+        self.set(sub, SubStatus::Failed, None);
+    }
+
+    /// A finished sub whose block was still open. A stopped one is told here, from the state,
+    /// whoever stopped it.
     fn finished(&mut self, sub: &'a Sub, block: &str, gone: bool) {
-        let told = match sub.status {
-            SubStatus::Stopped => Some("was stopped before it answered."),
-            SubStatus::Failed => Some("failed: its pane closed before it answered."),
-            _ => None,
-        };
-        if let Some(text) = told {
+        if sub.status == SubStatus::Stopped {
+            let text = "was stopped before it answered.";
             self.ping(sub, sub.ended_at.unwrap_or(sub.started_at), text);
             self.close(sub, block, gone);
         } else if gone {
@@ -438,7 +489,7 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// A caller's finished subs stay open for a follow-up while it has room for them.
+    /// Finished subs that are still open give their place to new ones.
     fn make_room(&mut self) {
         let mut callers: BTreeMap<&str, Vec<&Sub>> = BTreeMap::new();
         for sub in Subs::open(self.state) {
@@ -446,7 +497,7 @@ impl<'a> Turn<'a> {
         }
         for mut open in callers.into_values() {
             let excess = open.len().saturating_sub(Sub::MAX_RUNNING);
-            open.retain(|sub| sub.status == SubStatus::Done);
+            open.retain(|sub| matches!(sub.status, SubStatus::Done | SubStatus::Failed));
             open.sort_by_key(|sub| sub.ended_at);
             for sub in open.into_iter().take(excess) {
                 let closing = self

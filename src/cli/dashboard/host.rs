@@ -107,6 +107,8 @@ pub(super) struct DashHost {
     pub(super) pr_feedbacks: Memo<u64, String, Value>,
     /// When the panel of subagents closes, in Unix ms; `u64::MAX` while it is needed.
     pub(super) closes_at: AtomicU64,
+    /// Since when it is not needed any more, but for a finished sub that shows.
+    pub(super) idle_since: AtomicU64,
     natives: std::sync::OnceLock<notify::RecommendedWatcher>,
     tiles: Option<Tiles>,
 }
@@ -197,6 +199,7 @@ impl DashHost {
             window_label: Mutex::new(None),
             pr_feedbacks: Memo::new(Duration::MAX),
             closes_at: AtomicU64::new(u64::MAX),
+            idle_since: AtomicU64::new(u64::MAX),
             natives: std::sync::OnceLock::new(),
             tiles: Tiles::locate(),
             system: sysinfo::System::new_with_specifics(
