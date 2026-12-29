@@ -62,6 +62,7 @@ fn start(args: &Args) -> Result<ExitCode, String> {
     let bin = CoreProcess::binary().map_err(|error| error.to_string())?;
     let home = std::env::home_dir().ok_or("no home directory")?;
     let session = Shared::session().map_err(|failure| failure.message)?;
+    let git_configs = flags::git_configs(&home, &session.config_home);
     let pane = Pane::from_env(&args.role);
 
     acp::check_version(&agy)?;
@@ -97,6 +98,7 @@ fn start(args: &Args) -> Result<ExitCode, String> {
                 cwd: &cwd,
                 package: &package,
                 protected: protected.as_deref(),
+                git_configs: &git_configs,
                 permissions,
                 model: args.model.as_deref(),
                 effort: args.effort.as_deref(),

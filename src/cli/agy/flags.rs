@@ -16,6 +16,14 @@ pub(super) fn protected(role: &str, cwd: &Path, root: &Path) -> Option<PathBuf> 
     (!free).then(|| root.to_owned())
 }
 
+/// The folders of the user's git config: agy's sandbox hides `~/.config`, and git fails on a file
+/// of theirs that `~/.gitconfig` includes.
+pub(super) fn git_configs(home: &Path, config_home: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![home.join(".config/git"), config_home.join("git")];
+    folders.dedup();
+    folders
+}
+
 /// The secret of this launch's local API.
 pub(super) fn token() -> io::Result<String> {
     let mut bytes = [0u8; 32];
@@ -52,6 +60,7 @@ pub(super) struct Tui<'a> {
     pub(super) cwd: &'a Path,
     pub(super) package: &'a Path,
     pub(super) protected: Option<&'a Path>,
+    pub(super) git_configs: &'a [PathBuf],
     pub(super) permissions: Map<String, Value>,
     pub(super) model: Option<&'a str>,
     pub(super) effort: Option<&'a str>,
@@ -94,26 +103,44 @@ impl Tui<'_> {
 
     fn settings(&self) -> Value {
         let mut permissions = self.permissions.clone();
-        let deny = permissions.entry("deny").or_insert_with(|| json!([]));
-        if !deny.is_array() {
-            *deny = json!([]);
-        }
-        if let Some(deny) = deny.as_array_mut() {
-            let mut paths: Vec<PathBuf> = Vec::new();
-            for path in std::iter::once(self.package).chain(self.protected) {
-                paths.push(path.to_owned());
-                paths.extend(path.canonicalize().ok().filter(|real| real != path));
-            }
-            deny.extend(
-                paths
-                    .iter()
-                    .map(|path| json!(format!("write_file({})", path.display()))),
+        let writes = std::iter::once(self.package).chain(self.protected);
+        let mut deny = rules("write_file", writes.map(Path::to_owned));
+        if self.protected.is_some() {
+            let git = self.git_configs.iter();
+            add(
+                &mut permissions,
+                "allow",
+                rules("read_file", git.clone().cloned()),
             );
+            // Git's own store of passwords. A deny wins over an allow.
+            deny.extend(rules("read_file", git.map(|git| git.join("credentials"))));
         }
+        add(&mut permissions, "deny", deny);
         json!({
             "trustedWorkspaces": [self.cwd, self.package],
             "permissions": permissions,
         })
+    }
+}
+
+/// One rule per path, and one for where it leads when it is a link.
+fn rules(tool: &str, paths: impl Iterator<Item = PathBuf>) -> Vec<Value> {
+    paths
+        .flat_map(|path| {
+            let real = path.canonicalize().ok().filter(|real| *real != path);
+            std::iter::once(path).chain(real)
+        })
+        .map(|path| json!(format!("{tool}({})", path.display())))
+        .collect()
+}
+
+fn add(permissions: &mut Map<String, Value>, key: &str, rules: Vec<Value>) {
+    let own = permissions.entry(key).or_insert_with(|| json!([]));
+    if !own.is_array() {
+        *own = json!([]);
+    }
+    if let Some(own) = own.as_array_mut() {
+        own.extend(rules);
     }
 }
 
@@ -124,7 +151,7 @@ mod tests {
 
     use serde_json::{Map, Value, json};
 
-    use super::{Tui, protected, token, user_permissions};
+    use super::{Tui, git_configs, protected, token, user_permissions};
 
     fn argv(
         protected: Option<&Path>,
@@ -136,6 +163,7 @@ mod tests {
             cwd: Path::new("/w"),
             package: Path::new("/pkg"),
             protected,
+            git_configs: &git_configs(Path::new("/h"), Path::new("/xdg")),
             permissions: permissions.as_object().cloned().unwrap_or_default(),
             model: message.map(|_| "m"),
             effort: message.map(|_| "low"),
@@ -188,8 +216,14 @@ mod tests {
         assert_eq!(
             settings["permissions"],
             json!({
-                "allow": ["command(ls)"],
-                "deny": ["read_file(/secret)", "write_file(/pkg)", "write_file(/repo)"],
+                "allow": ["command(ls)", "read_file(/h/.config/git)", "read_file(/xdg/git)"],
+                "deny": [
+                    "read_file(/secret)",
+                    "write_file(/pkg)",
+                    "write_file(/repo)",
+                    "read_file(/h/.config/git/credentials)",
+                    "read_file(/xdg/git/credentials)",
+                ],
             })
         );
     }
