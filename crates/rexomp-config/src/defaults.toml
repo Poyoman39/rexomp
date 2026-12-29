@@ -59,6 +59,11 @@ tab_pr_emoji = true
 work_band = true
 subagent_pane_percent = 18
 subagent_layout = "auto"
+subagent_view = "auto"
+
+[subagents]
+# Applies once a [subagents.<name>] table defines one.
+use = "prefer"
 
 [update]
 # Every interactive launch checks for a new release in the background; the new

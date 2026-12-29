@@ -13,6 +13,7 @@ mod render;
 mod schema;
 pub mod scripts;
 mod setup;
+mod subagents;
 mod tree;
 pub mod triggers;
 pub mod version;
@@ -24,8 +25,11 @@ pub use load::{
 pub use render::{render, render_defaults};
 pub use schema::{COLOR_THEMES, Choice, Diagnostic, KeyInfo, PANEL_COLORS, Severity, keys};
 pub use setup::SetupProgress;
+pub use subagents::{SubagentDef, SubagentUse, Subagents};
 pub use tree::{Layer, Node, Origin, Tree, Value, get};
-pub use views::{AgentSetting, Config, Location, Models, Placement, Timeouts, User, Wrap, Zed};
+pub use views::{
+    AgentSetting, Config, Location, Models, Placement, SubagentView, Timeouts, User, Wrap, Zed,
+};
 
 #[cfg(test)]
 mod tests;

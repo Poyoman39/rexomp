@@ -6,6 +6,7 @@ use std::fmt;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
+use crate::subagents::Subagents;
 use crate::tree::{Layer, Node, Origin, Tree, Value};
 
 pub(crate) enum Kind {
@@ -22,6 +23,19 @@ pub(crate) enum Kind {
     TableList(Fields),
     /// `plugins`: the `enabled` list, then one free-form table per plugin, owned by that plugin.
     Plugins,
+    /// `subagents`: the [`SUBAGENTS`] keys, then one [`SUBAGENT`] table per free name.
+    Subagents,
+}
+
+impl Kind {
+    /// The fixed keys of a section, for the kinds that are one.
+    pub(crate) fn section(&self) -> Option<Fields> {
+        match self {
+            Kind::Table(fields) => Some(fields),
+            Kind::Subagents => Some(SUBAGENTS),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) type Fields = &'static [(&'static str, Kind, &'static str, bool, &'static str)];
@@ -45,6 +59,7 @@ const V1_56_0: &str = "1.56.0";
 const V1_58_0: &str = "1.58.0";
 const V1_59_0: &str = "1.59.0";
 const V1_60_0: &str = "1.60.0";
+const V1_61_0: &str = "1.61.0";
 
 pub const COLOR_THEMES: [&str; 10] = [
     "btop",
@@ -70,6 +85,67 @@ const CODEX_EFFORT: Kind = Kind::Enum(&[
 ]);
 
 const AGY_EFFORT: Kind = Kind::Enum(&["none", "low", "medium", "high", "xhigh", "max"]);
+
+pub(crate) const SUBAGENTS: Fields = &[(
+    "use",
+    Kind::Enum(&["prefer", "only", "ask", "off"]),
+    V1_61_0,
+    true,
+    "When agents hand work to the subagents you define ([subagents.<name>]; ask rx-config for one): prefer (whenever a description fits), only (the same, and the agent's own subagents are refused), ask (when you ask for it) or off; defaults to prefer.",
+)];
+
+/// The fields of one `[subagents.<name>]` table.
+pub(crate) const SUBAGENT: Fields = &[
+    (
+        "description",
+        Kind::Str,
+        V1_61_0,
+        false,
+        "What to hand it, in one sentence; required.",
+    ),
+    (
+        "agent",
+        AGENT,
+        V1_61_0,
+        false,
+        "The coding agent it runs: omp, claude, codex or agy; required.",
+    ),
+    (
+        "model",
+        Kind::Str,
+        V1_61_0,
+        false,
+        "Its model; defaults to the agent's own.",
+    ),
+    (
+        "effort",
+        Kind::Str,
+        V1_61_0,
+        false,
+        "Its reasoning effort, one its agent and model accept; defaults to the agent's own.",
+    ),
+    (
+        "write",
+        Kind::Bool,
+        V1_61_0,
+        false,
+        "Whether it may write, never more than its caller; false makes it read-only; defaults to true.",
+    ),
+    (
+        "prompt",
+        Kind::Str,
+        V1_61_0,
+        false,
+        "Extra instructions for it.",
+    ),
+    (
+        "enabled",
+        Kind::Bool,
+        V1_61_0,
+        false,
+        "Whether agents may use it; defaults to true.",
+    ),
+];
 
 /// One setting per agent role; `$note` completes the master's description.
 macro_rules! roles {
@@ -685,10 +761,24 @@ pub(crate) const ROOT: Fields = &[
                 true,
                 "Where subagent panes open: a column beside the agent pane, a strip above it, or auto (the strip in tabs under 240 columns); defaults to auto.",
             ),
+            (
+                "subagent_view",
+                Kind::Enum(&["auto", "panel", "panes"]),
+                V1_61_0,
+                true,
+                "How subagents show: panel (one panel lists them all), panes (a pane for each of the agent's own subagents) or auto (the panel once you define a subagent, else panes); defaults to auto.",
+            ),
         ]),
         RC1,
         false,
         "Look of the dashboard and panes.",
+    ),
+    (
+        "subagents",
+        Kind::Subagents,
+        V1_61_0,
+        false,
+        "Agents of any kind and model that your agents hand work to.",
     ),
     (
         "plugins",
@@ -749,16 +839,18 @@ pub fn keys() -> Vec<KeyInfo> {
 fn collect_keys(fields: Fields, prefix: &str) -> Vec<KeyInfo> {
     fields
         .iter()
-        .flat_map(|(name, kind, since, simple, description)| match kind {
-            Kind::Table(nested) => collect_keys(nested, &join(prefix, name)),
-            _ => vec![KeyInfo {
-                path: join(prefix, name),
-                since,
-                simple: *simple,
-                choice: to_choice(kind),
-                description,
-            }],
-        })
+        .flat_map(
+            |(name, kind, since, simple, description)| match kind.section() {
+                Some(nested) => collect_keys(nested, &join(prefix, name)),
+                None => vec![KeyInfo {
+                    path: join(prefix, name),
+                    since,
+                    simple: *simple,
+                    choice: to_choice(kind),
+                    description,
+                }],
+            },
+        )
         .collect()
 }
 
@@ -798,6 +890,7 @@ pub(crate) fn kind_at(path: &[String]) -> Option<&'static Kind> {
         kind = match kind {
             Kind::Table(fields) => field(fields, segment)?,
             Kind::Plugins if segment == "enabled" => &Kind::StrList,
+            Kind::Subagents => field(SUBAGENTS, segment).unwrap_or(&Kind::Table(SUBAGENT)),
             _ => return None,
         };
     }
@@ -879,6 +972,14 @@ impl Check<'_> {
             }
             let full = join(path, name);
             let at = self.offset(key);
+            if full == "subagents" && matches!(self.layer, Layer::Repo(_)) {
+                self.report(
+                    Severity::Warning,
+                    at,
+                    "`subagents` is not read from the repo's shared file, since a subagent sends code to a provider; define it in your own config, ignored".to_owned(),
+                );
+                continue;
+            }
             match fields.iter().find(|(field, _, _, _, _)| *field == name) {
                 Some((_, kind, _, _, _)) => {
                     if let Some(node) = self.value(value, kind, &full) {
@@ -937,6 +1038,7 @@ impl Check<'_> {
                 Ok(Value::Table(self.table(table, fields, path)))
             }
             (Kind::Plugins, DeValue::Table(table)) => Ok(Value::Table(self.plugins(table))),
+            (Kind::Subagents, DeValue::Table(table)) => Ok(Value::Table(self.subagents(table))),
             (Kind::TableList(fields), DeValue::Array(items)) => items
                 .iter()
                 .map(|item| match item.get_ref() {
@@ -950,7 +1052,9 @@ impl Check<'_> {
             (Kind::Bool, _) => Err("expected a boolean".to_owned()),
             (Kind::Int { .. }, _) => Err("expected an integer".to_owned()),
             (Kind::StrList, _) => Err("expected an array of strings".to_owned()),
-            (Kind::Table(_) | Kind::Plugins, _) => Err("expected a table".to_owned()),
+            (Kind::Table(_) | Kind::Plugins | Kind::Subagents, _) => {
+                Err("expected a table".to_owned())
+            }
         };
         match checked {
             Ok(checked) => Some(Node {
@@ -981,14 +1085,88 @@ impl Check<'_> {
             }
             Err(expected) => {
                 let found = describe(value.get_ref());
+                let outcome = if path.starts_with("subagents.") && path != "subagents.use" {
+                    "the subagent is off until this is fixed"
+                } else {
+                    "value ignored"
+                };
                 self.report(
                     Severity::Error,
                     at,
-                    format!("`{path}`: {expected}, found {found}; value ignored"),
+                    format!("`{path}`: {expected}, found {found}; {outcome}"),
                 );
                 None
             }
         }
+    }
+
+    fn subagents(&mut self, table: &DeTable<'_>) -> Tree {
+        let mut tree = Tree::new();
+        for (key, value) in in_file_order(table) {
+            let name = key.get_ref().as_ref();
+            let path = join("subagents", name);
+            let at = self.offset(key);
+            if let Some(kind) = field(SUBAGENTS, name) {
+                if let Some(node) = self.value(value, kind, &path) {
+                    tree.insert(name.to_owned(), node);
+                }
+                continue;
+            }
+            if let Err(reason) = Subagents::check_name(name) {
+                self.report(Severity::Error, at, format!("`{path}`: {reason}; ignored"));
+                continue;
+            }
+            let DeValue::Table(fields) = value.get_ref() else {
+                self.report(
+                    Severity::Error,
+                    self.offset(value),
+                    format!(
+                        "`{path}`: expected a subagent's table (the only setting here is `use`), found {}; ignored",
+                        describe(value.get_ref())
+                    ),
+                );
+                continue;
+            };
+            let value = Value::Table(self.subagent(fields, &path));
+            let origin = self.origin(at);
+            tree.insert(name.to_owned(), Node { value, origin });
+        }
+        tree
+    }
+
+    fn subagent(&mut self, table: &DeTable<'_>, path: &str) -> Tree {
+        let mut tree = Tree::new();
+        let reported = self.diagnostics.len();
+        for (key, value) in in_file_order(table) {
+            let name = key.get_ref().as_ref();
+            let Some(kind) = field(SUBAGENT, name) else {
+                let known: Vec<&str> = SUBAGENT.iter().map(|(field, ..)| *field).collect();
+                self.report(
+                    Severity::Error,
+                    self.offset(key),
+                    format!(
+                        "`{path}.{name}`: unknown field (expected {}); the subagent is off until this is fixed",
+                        known.join(", ")
+                    ),
+                );
+                continue;
+            };
+            if let Some(node) = self.value(value, kind, &join(path, name)) {
+                tree.insert(name.to_owned(), node);
+            }
+        }
+        // A mistyped `write = false` must not leave a subagent that writes, nor a mistyped agent
+        // the one of a lower layer.
+        if self.diagnostics.len() > reported {
+            for name in ["enabled", "write"] {
+                let node = Node {
+                    value: Value::Boolean(false),
+                    origin: self.origin(None),
+                };
+                tree.insert(name.to_owned(), node);
+            }
+        }
+        tree
     }
 
     fn plugins(&mut self, table: &DeTable<'_>) -> Tree {

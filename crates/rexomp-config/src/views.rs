@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::load::{Project, expand};
+use crate::subagents::Subagents;
 use crate::tree::{Layer, Node, Tree, Value, get};
 
 /// `git.worktree_directory` of Zed's settings: the project's `.zed/settings.json`, then the user's.
@@ -73,6 +74,13 @@ pub enum Location {
     Auto,
     Sibling,
     Zed,
+}
+
+/// One panel listing the subagents, or a pane for each of the agent's native ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubagentView {
+    Panel,
+    Panes,
 }
 
 /// Where new worktrees go (§7.3), resolved for one project.
@@ -329,6 +337,19 @@ impl Config {
     pub fn worktree_tasks(&self) -> serde_json::Value {
         get(&self.tree, &["worktree", "tasks"])
             .map_or(serde_json::Value::Null, |node| node.value.to_json())
+    }
+
+    pub fn subagents(&self) -> Subagents {
+        Subagents::from_tree(&self.tree)
+    }
+
+    /// `ui.subagent_view`, where `auto` is the panel only with an enabled subagent.
+    pub fn subagent_view(&self) -> SubagentView {
+        match self.string(&["ui", "subagent_view"]).as_str() {
+            "panel" => SubagentView::Panel,
+            "auto" if self.subagents().enabled().next().is_some() => SubagentView::Panel,
+            _ => SubagentView::Panes,
+        }
     }
 
     pub fn subagent_pane_percent(&self) -> u8 {

@@ -12,6 +12,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::schema::{self, Check, Diagnostic, Severity};
+use crate::subagents::Subagents;
 use crate::tree::{self, Layer, Node, Tree, Value};
 use crate::views::{Config, Zed};
 
@@ -302,6 +303,7 @@ pub fn build(
             tree::merge(&mut merged, tree);
         }
     }
+    Subagents::report_incomplete(&merged, &mut diagnostics);
     let zed = sources
         .project
         .as_ref()
@@ -439,6 +441,14 @@ fn env_layer(var: &str, raw: &str, diagnostics: &mut Vec<Diagnostic>) -> Option<
         text: "",
         diagnostics,
     };
+    if path[0] == "subagents" {
+        check.report(
+            Severity::Warning,
+            None,
+            format!("`{dotted}`: subagents are only read from your own config files, ignored"),
+        );
+        return None;
+    }
     let Some(kind) = schema::kind_at(&path) else {
         check.report(
             Severity::Warning,

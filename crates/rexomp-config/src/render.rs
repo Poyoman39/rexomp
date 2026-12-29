@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::iter;
 
 use crate::load;
-use crate::schema::{Fields, Kind, ROOT};
+use crate::schema::{Fields, Kind, ROOT, SUBAGENT};
 use crate::tree::{self, Node, Tree, Value};
 use crate::version;
 
@@ -26,20 +26,27 @@ pub fn render_defaults() -> String {
 fn build_sections(path: &[&str], header: String, fields: Fields, tree: &Tree) -> Vec<String> {
     let leaves: String = fields
         .iter()
-        .filter(|(_, kind, _, _, _)| !matches!(kind, Kind::Table(_)))
+        .filter(|(_, kind, _, _, _)| kind.section().is_none())
         .map(|(name, _, _, _, description)| build_leaf(path, name, description, tree))
         .collect();
     let nested = fields.iter().flat_map(|(name, kind, _, _, description)| {
         let child: Vec<&str> = path.iter().copied().chain(iter::once(*name)).collect();
-        match kind {
-            Kind::Table(fields) => build_sections(
+        let mut sections = kind.section().map_or_else(Vec::new, |fields| {
+            build_sections(
                 &child,
                 format!("# {description}\n[{}]\n", child.join(".")),
                 fields,
                 tree,
-            ),
-            _ => Vec::new(),
+            )
+        });
+        if matches!(kind, Kind::Subagents) {
+            let fields: String = SUBAGENT
+                .iter()
+                .map(|(name, _, _, _, description)| format!("# {description}\n# {name} =\n"))
+                .collect();
+            sections.push(format!("# [subagents.<name>]\n{fields}"));
         }
+        sections
     });
     iter::once(header + &leaves).chain(nested).collect()
 }

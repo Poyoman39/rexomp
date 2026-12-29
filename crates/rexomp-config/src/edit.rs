@@ -106,9 +106,15 @@ impl<'a> ConfigEdit<'a> {
         self.commit(doc.to_string())
     }
 
-    /// Appends one entry, a JSON object checked against the schema, to the list of tables `key`.
+    /// Appends one entry, a JSON object checked against the schema, to the list of tables `key`,
+    /// or creates the subagent `subagents.<name>`.
     pub fn add(&self, key: &str, json: &str) -> Result<String, EditError> {
         let path: Vec<&str> = key.split('.').collect();
+        if let ["subagents", name] = path[..]
+            && name != "use"
+        {
+            return self.add_subagent(key, &path, json);
+        }
         let fields = Self::table_list(key, &path)?;
         let entry = Self::entry(key, fields, json)?;
         let mut doc = self.document()?;
@@ -130,6 +136,23 @@ impl<'a> ConfigEdit<'a> {
                 });
             }
         }
+        self.commit(doc.to_string())
+    }
+
+    fn add_subagent(&self, key: &str, path: &[&str], json: &str) -> Result<String, EditError> {
+        let entry = Self::entry(key, schema::SUBAGENT, json)?;
+        let mut doc = self.document()?;
+        let (name, table) = self.parent(&mut doc, key, path)?;
+        if table.contains_key(name) {
+            return Err(EditError::BadValue {
+                key: key.to_owned(),
+                reason: format!(
+                    "already in {}; change a field with `rexomp config set {key}.<field>`, or remove it first with `rexomp config unset {key}`",
+                    self.file.file().display()
+                ),
+            });
+        }
+        table.insert(name, Item::Table(entry));
         self.commit(doc.to_string())
     }
 
@@ -202,7 +225,8 @@ impl<'a> ConfigEdit<'a> {
             Some(Kind::TableList(fields)) => Ok(fields),
             Some(_) => Err(EditError::BadValue {
                 key: key.to_owned(),
-                reason: "is not a list of tables; use `rexomp config set`".to_owned(),
+                reason: "is not a list of tables; use `rexomp config set` or `rexomp config unset`"
+                    .to_owned(),
             }),
             None => Err(EditError::UnknownKey(key.to_owned())),
         }
@@ -244,6 +268,12 @@ impl<'a> ConfigEdit<'a> {
                 }
                 (Kind::Enum(options), Json::String(text)) if options.contains(&text.as_str()) => {
                     text.as_str().into()
+                }
+                (Kind::Enum(options), _) => {
+                    return Err(bad(format!(
+                        "field `{name}`: expected one of {}",
+                        options.join(", ")
+                    )));
                 }
                 (Kind::StrList, Json::Array(items)) if items.iter().all(Json::is_string) => {
                     TomlValue::Array(items.iter().filter_map(Json::as_str).collect())
@@ -381,7 +411,11 @@ impl<'a> ConfigEdit<'a> {
                         .collect(),
                 )),
             },
-            Kind::Table(_) | Kind::Plugins => {
+            Kind::Table(_) if path[0] == "subagents" => Err(bad(
+                "is a subagent; set one of its fields, or create it with `rexomp config add`"
+                    .to_owned(),
+            )),
+            Kind::Table(_) | Kind::Plugins | Kind::Subagents => {
                 Err(bad("is a table; set one of its keys".to_owned()))
             }
             Kind::TableList(_) => Err(bad(
@@ -617,6 +651,59 @@ mod tests {
             fs::read_to_string(sources.global_file()).ok(),
             upgrade(GLOBAL)
         );
+    }
+
+    #[test]
+    fn a_subagent_is_added_changed_in_one_project_and_unset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sources = sources(tmp.path());
+        let global = ConfigEdit::new(&sources, Scope::Global).unwrap();
+        let project = ConfigEdit::new(&sources, Scope::Project).unwrap();
+        let coder = r#"{"description":"Writes code","agent":"omp"}"#;
+
+        // Nothing to complete it yet.
+        assert!(matches!(
+            project.set("subagents.coder.model", "opus"),
+            Err(EditError::Invalid(errors)) if errors[0].contains("config add subagents.coder")
+        ));
+        assert!(matches!(
+            global.add("subagents.send", coder),
+            Err(EditError::Invalid(errors)) if errors[0].contains("reserved")
+        ));
+        assert!(matches!(
+            global.add("subagents.coder", r#"{"description":"x","agent":"gemini"}"#),
+            Err(EditError::BadValue { reason, .. }) if reason.contains("omp, claude, codex, agy")
+        ));
+        assert!(!global.file().exists() && !project.file().exists());
+
+        let text = global.add("subagents.coder", coder).unwrap();
+        assert!(
+            text.contains("[subagents.coder]\ndescription = \"Writes code\"\nagent = \"omp\"\n"),
+            "{text}"
+        );
+        assert!(matches!(
+            global.add("subagents.coder", coder),
+            Err(EditError::BadValue { reason, .. }) if reason.contains("config set")
+        ));
+        let text = project.set("subagents.coder.model", "opus").unwrap();
+        assert!(
+            text.contains("[subagents.coder]\nmodel = \"opus\""),
+            "{text}"
+        );
+        let text = project.set("subagents.coder.write", "false").unwrap();
+        assert!(text.contains("write = false"), "{text}");
+        let text = project.set("subagents.use", "ask").unwrap();
+        assert!(text.contains("[subagents]\nuse = \"ask\""), "{text}");
+
+        project.unset("subagents.use").unwrap();
+        let text = project.unset("subagents.coder").unwrap();
+        assert!(!text.contains("subagents"), "{text}");
+        assert!(matches!(
+            global.unset("subagents.coder.agent"),
+            Err(EditError::Invalid(_))
+        ));
+        let text = global.unset("subagents.coder").unwrap();
+        assert!(!text.contains("subagents"), "{text}");
     }
 
     #[test]

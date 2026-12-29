@@ -377,6 +377,160 @@ fn the_removed_command_agent_is_reported_and_kept_for_the_launch_to_refuse() {
     assert_eq!(loaded.config.user().name, "Jonas");
 }
 
+const CODER: &str =
+    "[subagents.coder]\ndescription = \"Writes code\"\nagent = \"omp\"\nmodel = \"opus\"\n";
+
+fn enabled(loaded: &Loaded) -> Vec<String> {
+    loaded
+        .config
+        .subagents()
+        .enabled()
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+#[test]
+fn subagents_merge_per_field_across_the_user_and_project_files() {
+    let files = MemFiles::default()
+        .with(
+            GLOBAL,
+            &format!(
+                "{CODER}[subagents.reviewer]\ndescription = \"Reviews\"\nagent = \"codex\"\nwrite = false\n[projects.\"/code/app\"]\nsubagents.coder.effort = \"high\"\n"
+            ),
+        )
+        .with(
+            PROJECT_DIR,
+            "[subagents]\nuse = \"only\"\n[subagents.coder]\nmodel = \"sonnet\"\n[subagents.reviewer]\nenabled = false\n",
+        );
+    let loaded = load(&files, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    let subagents = loaded.config.subagents();
+    assert_eq!(subagents.usage, SubagentUse::Only);
+    assert_eq!(
+        subagents.defs["coder"],
+        SubagentDef {
+            description: "Writes code".to_owned(),
+            agent: "omp".to_owned(),
+            model: Some("sonnet".to_owned()),
+            effort: Some("high".to_owned()),
+            write: true,
+            prompt: None,
+            enabled: true,
+        }
+    );
+    assert!(!subagents.defs["reviewer"].write);
+    assert_eq!(enabled(&loaded), ["coder"]);
+    let shown = render(loaded.config.tree(), true, &[]);
+    assert!(
+        shown.contains(&format!(
+            "[subagents.coder]\nagent = \"omp\"  # {GLOBAL}:3:9\n"
+        )) && shown.contains(&format!("model = \"sonnet\"  # {PROJECT_DIR}:4:9\n")),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_subagent_view_is_the_panel_only_once_a_subagent_is_enabled() {
+    let view = |text: &str| {
+        let loaded = load(&MemFiles::default().with(GLOBAL, text), &[]);
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        (enabled(&loaded).len(), loaded.config.subagent_view())
+    };
+    assert_eq!(view(""), (0, SubagentView::Panes));
+    assert_eq!(view(CODER), (1, SubagentView::Panel));
+    assert_eq!(
+        view(&format!("subagents.use = \"off\"\n{CODER}")),
+        (0, SubagentView::Panes)
+    );
+    assert_eq!(
+        view(&format!("{CODER}enabled = false\n")),
+        (0, SubagentView::Panes)
+    );
+    assert_eq!(
+        view(&format!("ui.subagent_view = \"panes\"\n{CODER}")),
+        (1, SubagentView::Panes)
+    );
+    assert_eq!(
+        view("ui.subagent_view = \"panel\"\n"),
+        (0, SubagentView::Panel)
+    );
+}
+
+#[test]
+fn a_wrong_subagent_is_reported_with_its_key_and_fix_and_never_runs() {
+    for (text, expected) in [
+        (
+            "[subagents.coder]\ndescription = \"x\"\nagent = \"gemini\"\n",
+            "`subagents.coder.agent`: expected one of omp, claude, codex, agy, found \"gemini\"",
+        ),
+        (
+            "[subagents.coder]\nagent = \"omp\"\n",
+            "`subagents.coder`: `description` missing",
+        ),
+        (
+            "[subagents.coder]\ndescription = \"x\"\n",
+            "`subagents.coder`: `agent` missing",
+        ),
+        (
+            "[subagents.coder]\nmodel = \"opus\"\n",
+            "`subagents.coder`: `description` and `agent` missing",
+        ),
+        (
+            "[subagents.send]\ndescription = \"x\"\nagent = \"omp\"\n",
+            "`subagents.send`: this name is reserved",
+        ),
+        (
+            "[subagents.\"My coder\"]\ndescription = \"x\"\nagent = \"omp\"\n",
+            "`subagents.My coder`: invalid name; use lowercase letters",
+        ),
+        (
+            "[subagents.coder]\ndescription = \"x\"\nagent = \"omp\"\nwirte = false\n",
+            "`subagents.coder.wirte`: unknown field (expected description, agent, model, effort, write, prompt, enabled)",
+        ),
+        (
+            "[subagents]\nusage = \"only\"\n",
+            "`subagents.usage`: expected a subagent's table",
+        ),
+    ] {
+        let loaded = load(&MemFiles::default().with(GLOBAL, text), &[]);
+        let errors = messages(&loaded, Severity::Error);
+        assert_eq!(errors.len(), 1, "{text}: {errors:?}");
+        assert!(
+            errors[0].starts_with(GLOBAL) && errors[0].contains(expected),
+            "{errors:?}"
+        );
+        assert!(enabled(&loaded).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_wrong_project_override_does_not_fall_back_to_the_user_s_subagent() {
+    let files = MemFiles::default()
+        .with(GLOBAL, CODER)
+        .with(PROJECT_DIR, "[subagents.coder]\nwrite = \"no\"\n");
+    let loaded = load(&files, &[]);
+    assert_eq!(loaded.errors(), 1, "{:?}", loaded.diagnostics);
+    assert!(enabled(&loaded).is_empty());
+    assert!(!loaded.config.subagents().defs["coder"].write);
+}
+
+#[test]
+fn subagents_of_the_repo_file_and_the_environment_are_ignored_with_a_warning() {
+    let files = MemFiles::default().with(REPO_DIR, &format!("user.name = \"repo\"\n{CODER}"));
+    let loaded = load(&files, &[("REXOMP_SUBAGENTS__USE", "only")]);
+    assert_eq!(
+        (loaded.errors(), loaded.warnings()),
+        (0, 2),
+        "{:?}",
+        loaded.diagnostics
+    );
+    assert!(
+        messages(&loaded, Severity::Warning)[0].contains("not read from the repo's shared file")
+    );
+    assert_eq!(loaded.config.subagents(), Subagents::default());
+    assert_eq!(loaded.config.user().name, "repo");
+}
+
 #[test]
 fn a_broken_file_is_skipped_or_replaced_by_its_last_good_version() {
     let mut last_good = HashMap::new();

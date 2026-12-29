@@ -60,7 +60,8 @@ enum Command {
         #[arg(long)]
         project: bool,
     },
-    /// Append an entry to a list of tables (e.g. `worktree.tasks.list`); refused if invalid.
+    /// Append an entry to a list of tables (e.g. `worktree.tasks.list`), or create the subagent
+    /// `subagents.<name>`; refused if invalid.
     Add {
         key: String,
         /// The entry as a JSON object: `{"label":"dev","command":"bun","args":["run","dev"]}`.
@@ -151,7 +152,7 @@ fn edit(command: Command) -> ExitCode {
             .map(|_| format!("removed {key} from {file}")),
         Command::Add { key, json, .. } => edit
             .add(&key, &json)
-            .map(|_| format!("added an entry to {key} in {file}")),
+            .map(|_| format!("added to {key} in {file}")),
         Command::Remove {
             key,
             matching,
