@@ -415,7 +415,7 @@ The master sees none of the first three, because their `roles` name only `rexomp
 
 Each subagent is a card: the icon of its agent, its name and state, then its model, effort, tokens, cost and time. A panel too low for all the cards lists them one per line. The icons come from the glyphs of your Rex.app, on macOS; elsewhere, and with `ui.button_images = false`, a colored symbol replaces them.
 
-The panel opens by itself with the first subagent and closes 15 seconds after the last one is done and hidden. On the selected one, Enter shows the subagent, `h` hides it, and for yours `t` moves it to its own tab and `x` stops it. `rexomp sub ls` lists yours too.
+The panel opens by itself with the first subagent and closes 15 seconds after the last one is done. A finished or failed subagent closes after 15 seconds too, shown or not, unless you moved it to its own tab or work in it; `rexomp sub send <id> "…"` reopens it where it stopped. On the selected one, Enter shows the subagent, `h` hides it, and for yours `t` moves it to its own tab and `x` stops it. `rexomp sub ls` lists yours too.
 
 Definitions merge field by field across your files (layers 3 to 5 of [the list](#where-settings-live)); a list such as `roles` is replaced, not merged. The repo's `.rexomp/config.toml` cannot define subagents: a cloned repo would send your code to a provider and spend your money. Its `[subagents]` is ignored with a warning, and so are `REXOMP_SUBAGENTS__*` variables. A definition with a mistake is reported by `rexomp config check` and stays off until you fix it.
 
