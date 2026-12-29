@@ -53,9 +53,9 @@ omp is the default and the fully supported agent. rexomp also runs Claude Code (
 ```toml
 [agent]
 kind = "claude"            # "omp" | "claude" | "codex" | "agy"
-ask = "agy"                # one role only: master, rexomp_tab, ask, setup, dashboard, trigger; unset = kind
+ask = "agy"                # one role only: master, rexomp_tab, child_tab, ask, setup, dashboard, trigger; unset = kind
 
-[agents.claude.models]     # Claude Code models per role: master, rexomp_tab, ask, setup, dashboard, trigger
+[agents.claude.models]     # Claude Code models per role: master, rexomp_tab, child_tab, ask, setup, dashboard, trigger
 master = "opus"
 rexomp_tab = "sonnet"
 [agents.claude.effort]     # low | medium | high | xhigh | max, per role
@@ -74,7 +74,7 @@ master = "gemini-helium"   # `agy models` lists them
 master = "high"
 ```
 
-`[models]` stays omp's model roles.
+`[models]` stays omp's model roles. `child_tab` is for [child tabs](#child-tabs); unset, they use what `rexomp_tab` says.
 
 With Claude Code, rexomp loads its own plugin for each session and never writes to `~/.claude`. Claude Code's own one-time prompts (trusting the workspace, the bypass-permissions warning the first time an ask, setup, dashboard or trigger agent starts) are yours to answer.
 
@@ -135,7 +135,7 @@ rexomp config set agent.ask agy                      # questions run in Antigrav
 rexomp config set agent.rexomp_tab codex --project   # rexompTabs run in Codex, in this project
 ```
 
-The roles are `master`, `rexomp_tab`, `ask`, `setup`, `dashboard` and `trigger`. For one tab only, name the agent when you ask ("spawn this with codex"), or pass `--agent <kind>` to `rexomp spawn` or `rexomp ask`. For one master only, start it with the flag:
+The roles are `master`, `rexomp_tab`, `child_tab`, `ask`, `setup`, `dashboard` and `trigger`. For one tab only, name the agent when you ask ("spawn this with codex"), or pass `--agent <kind>` to `rexomp spawn` or `rexomp ask`. For one master only, start it with the flag:
 
 ```sh
 rexomp --agent claude --model opus   # one fresh master on Claude Code; the settings do not change
@@ -144,15 +144,15 @@ rexomp --agent claude --model opus   # one fresh master on Claude Code; the sett
 rexomp takes the first of these that is set:
 
 1. `--agent` (`rexomp`, `rexomp master`, spawn and ask);
-2. the role's key, such as `agent.ask`;
+2. the role's key, such as `agent.ask`; for a child tab, `agent.child_tab`, then `agent.rexomp_tab`;
 3. `agent.kind`;
 4. omp or Claude Code, the first one installed.
 
-A role's key wins over `agent.kind` whatever the layer: a global `agent.ask` also applies in a project that sets its own `agent.kind`. A child tab follows the same order: it does not take its parent's agent.
+A role's key wins over `agent.kind` whatever the layer: a global `agent.ask` also applies in a project that sets its own `agent.kind`. In the same way, a global `agent.child_tab` wins over a project's `agent.rexomp_tab`.
 
 **Not installed.** rexomp never replaces an agent you named, with the flag or a key, by another one. If it is not installed, rexomp refuses with a message that names the agent and where the choice came from; a master, a spawn or an ask is refused before anything is created.
 
-**Models.** `--model` takes a model of the chosen agent. Without it, the model and effort come from that agent's own settings for the role: `models.*` for omp, `agents.claude.*`, `agents.codex.*` or `agents.agy.*` for the others.
+**Models and effort.** `--model` takes a model of the chosen agent, and `--effort` one of its effort levels. Each one left out comes from that agent's own settings for the role: `models.*` for omp, `agents.claude.*`, `agents.codex.*` or `agents.agy.*` for the others. A level the agent does not have is refused before anything is created. With omp the levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent` and `auto`, and `--effort` wins over a level at the end of the model; the other agents take those of their `effort` keys. `--effort` exists on `rexomp`, `rexomp master`, `resume`, `spawn` and `respawn`.
 
 **Mixing.** Two roles can share an agent and use different models, or use different agents. For example, omp for both, with a model each:
 
@@ -164,13 +164,6 @@ rexomp config set models.rexomp_tab anthropic/claude-opus-5-6
 
 A rexompTab can also spawn a child tab that runs another agent: ask it ("spawn a child with codex"), and it shows you the agent before creating the tab.
 
-**What stays.** The choice is made when a master or a rexompTab starts, and recorded: respawn, `rexomp resume` and `rexomp restart` keep that agent, and the model you gave with `--model`, even if you change these settings later. So:
-
-- changing `agent.master` applies to the next fresh master (`rexomp`), not to `resume` or `restart`;
-- `rexomp resume` takes no `--agent`, since a session belongs to its agent. `rexomp resume --model <model>` changes the model of the resumed master from then on;
-- a master started without `--model` follows its agent's model setting, read again at each resume;
-- a model you change inside the agent (its own `/model`) is not recorded: a master or tab started with `--model` is given that model again when it reopens.
-
 **Coming from `agent.kind = "command"`.** Running any other terminal agent was removed in 1.60.0. A config that still says `command` is not rewritten: starting an agent from it is refused, with the file and line of the setting. Pick another agent:
 
 ```sh
@@ -179,6 +172,33 @@ rexomp config unset agents.command     # its old settings, now ignored with a wa
 ```
 
 A rexompTab started with `command` cannot be reopened: finish it with `rexomp wrap --slug <slug>`, or spawn a new one. Such a master cannot be resumed: start a new one with `rexomp`.
+
+#### Child tabs
+
+A child tab is a rexompTab that another rexompTab spawned. It can have its own agent, model and effort:
+
+```sh
+rexomp config set agent.child_tab omp
+rexomp config set models.child_tab anthropic/claude-opus-5-6:high   # omp: the effort is at the end of the model
+rexomp config set agents.claude.models.child_tab opus               # used when children run on Claude Code
+rexomp config set agents.claude.effort.child_tab high
+```
+
+Each key left out falls back to the same key of `rexomp_tab`, so without any of them children start like the other rexompTabs. A child never takes the agent, model or effort of its parent: a tab you started with `--agent codex` still has children on the agent your settings name.
+
+#### What stays
+
+A master or a rexompTab records its agent, model and effort when it starts. Respawn, `rexomp resume`, `rexomp restart` and the dashboard reopen it with them, even if you changed your settings since. So:
+
+- changing `agent.*`, `models.*` or `agents.*` applies to the masters and tabs started afterwards;
+- to change the model or the effort of one that exists, reopen it with `rexomp respawn <slug> --model <model> --effort <level>`, or `rexomp resume` with the same flags for a master. Give only one to keep the other. The new value is recorded. With omp, a level at the end of the model is part of the model, so a new `--model` replaces it too, but an `--effort` given before still wins over the level of a new model;
+- its agent cannot change, since a session belongs to its agent: neither command takes `--agent`;
+- a model you change inside the agent (its own `/model`) is not recorded: the recorded one comes back when it reopens;
+- with omp, a model role such as `@rexomp-tab` is recorded by its name: changing the model behind it in omp's own settings still changes the tab.
+
+A master or tab started before 1.63.0 recorded only its agent, and the model you gave with `--model`. The rest still comes from your settings each time it reopens.
+
+What it may do with [subagents](#subagents) is not recorded: it is read from your settings at each start, so a respawn is enough to apply a change.
 
 ### Codex
 
@@ -288,18 +308,106 @@ A new subagent needs `config add`, which sets its fields together: `config set` 
 | `model`, `effort` | Default to the agent's own. Give values that agent accepts. |
 | `write` | Default `true`: it may write what its caller may, never more, so a master's subagent only reads the checkout. `false` makes it read-only. On Linux, a read-only subagent is refused on omp, Claude Code and agy; use Codex. |
 | `prompt` | Extra instructions for it. |
+| `roles` | Who sees it and may start it: a list of `master`, `rexomp_tab`, `child_tab`, `ask`, `setup`, `dashboard`, `trigger`. Default: every role. There is no fallback here: `rexomp_tab` means the tabs that are not children, `child_tab` the children. An empty list is an error; use `enabled = false`. |
+| `explicit` | Default `false`. `true`: your agents never start it on their own initiative, only when you, or a skill or an instruction they are running, name it. |
 | `enabled` | Default `true`. `false` keeps the definition unused, for example in one project. |
 
 The limits of `write` prevent accidents. They are not a security boundary: a read-only subagent still reads all your files, uses the network and writes temporary folders, and one on Codex can start commands outside its sandbox through Rex if it tries to.
 
-The name uses lowercase letters, digits, `-` and `_`. `use`, `send`, `show`, `hide`, `open`, `stop`, `ls`, `wait` and `help` are reserved. A plugin of yours named `sub` is hidden by the `rexomp sub` command.
+The name uses lowercase letters, digits, `-` and `_`. `use`, `use_by_role`, `send`, `show`, `hide`, `open`, `stop`, `ls`, `wait` and `help` are reserved. A plugin of yours named `sub` is hidden by the `rexomp sub` command.
 
-`subagents.use` says when your agents use them:
+### When agents use them
 
-- `prefer` (default): whenever a piece of the work fits a description. Native subagents stay available.
-- `only`: the same, and native subagents are refused. This breaks what relies on them: skills that start native subagents (parallel reviewers, for example), Claude Code skills that fork, and agy's `/swarm`.
-- `ask`: only when you ask for one.
-- `off`: never, as if none were defined.
+`subagents.use` says when your agents use them, and `subagents.use_by_role.<role>` says it for one role:
+
+| Policy | What the agent does by itself | What it can still start by name |
+|---|---|---|
+| `prefer` (default) | Hands work to yours whenever a piece of it fits a description. Native ones stay available. | Those with `explicit = true` |
+| `only` | The same, and native ones are refused | Those with `explicit = true` |
+| `ask` | Uses none of yours. Native ones stay available. | All of yours, when you ask for one |
+| `native` | Hands work to its native ones, and to none of yours | All of yours, when you, or a skill or an instruction it is running, name one |
+| `off` | Uses none of yours, as if none were defined. Native ones stay available. | None: `rexomp sub` refuses |
+
+`only` breaks what relies on native subagents: skills that start them (parallel reviewers, for example), Claude Code skills that fork, and agy's `/swarm`. When every subagent a role sees is `explicit`, `only` refuses no native one, since nothing would replace them.
+
+A role without its own policy follows `subagents.use`; a child tab follows `use_by_role.child_tab`, then `use_by_role.rexomp_tab`, then `subagents.use`. An agent sees only the subagents its `roles` allow, and `rexomp sub <name>` refuses the others, naming the key to change. From a plain shell pane, you can start any enabled one, unless `subagents.use` is `off`. Like `write`, this prevents mistakes and is not a security boundary.
+
+### Example: another agent for each level
+
+The master runs on Codex. The tabs it spawns run on Antigravity and hand their work to three Claude Code subagents. Their child tabs run on omp and use omp's native subagents. A review subagent is there for every role, but only when it is named, for example by a review skill.
+
+```toml
+[agent]
+master = "codex"
+rexomp_tab = "agy"
+child_tab = "omp"
+
+[models]
+child_tab = "anthropic/claude-opus-5-6:high"
+
+[agents.codex.models]
+master = "gpt-6.3-astra"
+[agents.codex.effort]
+master = "high"
+
+[agents.agy.models]
+rexomp_tab = "gemini-4-neon-high"
+[agents.agy.effort]
+rexomp_tab = "high"
+
+[subagents]
+use = "prefer"
+[subagents.use_by_role]
+child_tab = "native"
+
+[subagents.task]
+description = "Writes and fixes code"
+agent = "claude"
+model = "claude-opus-5-6"
+roles = ["rexomp_tab"]
+
+[subagents.scout]
+description = "Explores the code and answers questions about it, without changing anything"
+agent = "claude"
+model = "claude-sonnet-5-5"
+write = false
+roles = ["rexomp_tab"]
+
+[subagents.sonic]
+description = "Makes small mechanical changes that are fully specified"
+agent = "claude"
+model = "claude-sonnet-5-6"
+roles = ["rexomp_tab"]
+
+[subagents.review-security]
+description = "Reviews a diff for security problems, without changing anything"
+agent = "codex"
+write = false
+explicit = true
+```
+
+The same with commands:
+
+```sh
+rexomp config set agent.master codex
+rexomp config set agent.rexomp_tab agy
+rexomp config set agent.child_tab omp
+rexomp config set models.child_tab anthropic/claude-opus-5-6:high
+rexomp config set agents.codex.models.master gpt-6.3-astra
+rexomp config set agents.codex.effort.master high
+rexomp config set agents.agy.models.rexomp_tab gemini-4-neon-high
+rexomp config set agents.agy.effort.rexomp_tab high
+rexomp config set subagents.use prefer
+rexomp config set subagents.use_by_role.child_tab native
+rexomp config add subagents.task --json '{"description":"Writes and fixes code","agent":"claude","model":"claude-opus-5-6","roles":["rexomp_tab"]}'
+rexomp config add subagents.scout --json '{"description":"Explores the code and answers questions about it, without changing anything","agent":"claude","model":"claude-sonnet-5-5","write":false,"roles":["rexomp_tab"]}'
+rexomp config add subagents.sonic --json '{"description":"Makes small mechanical changes that are fully specified","agent":"claude","model":"claude-sonnet-5-6","roles":["rexomp_tab"]}'
+rexomp config add subagents.review-security --json '{"description":"Reviews a diff for security problems, without changing anything","agent":"codex","write":false,"explicit":true}'
+```
+
+The master sees none of the first three, because their `roles` name only `rexomp_tab`; add `"master"` there if it should hand them work too. On Linux, a read-only subagent has to run on Codex, `scout` included.
+
+### Panel and files
 
 `ui.subagent_view` chooses how subagents show: `panel` lists yours and the native ones in one panel, `panes` opens a pane for each native subagent, and `auto` (default) is the panel once a subagent is enabled, else the panes.
 
@@ -307,9 +415,9 @@ Each subagent is a card: the icon of its agent, its name and state, then its mod
 
 The panel opens by itself with the first subagent and closes 15 seconds after the last one is done and hidden. On the selected one, Enter shows the subagent, `h` hides it, and for yours `t` moves it to its own tab and `x` stops it. `rexomp sub ls` lists yours too.
 
-Definitions merge field by field across your files (layers 3 to 5 of [the list](#where-settings-live)). The repo's `.rexomp/config.toml` cannot define subagents: a cloned repo would send your code to a provider and spend your money. Its `[subagents]` is ignored with a warning, and so are `REXOMP_SUBAGENTS__*` variables. A definition with a mistake is reported by `rexomp config check` and stays off until you fix it.
+Definitions merge field by field across your files (layers 3 to 5 of [the list](#where-settings-live)); a list such as `roles` is replaced, not merged. The repo's `.rexomp/config.toml` cannot define subagents: a cloned repo would send your code to a provider and spend your money. Its `[subagents]` is ignored with a warning, and so are `REXOMP_SUBAGENTS__*` variables. A definition with a mistake is reported by `rexomp config check` and stays off until you fix it.
 
-Changes apply to agents started afterwards.
+Changes apply to agents started afterwards, respawned and resumed ones included.
 
 ## Ask agent
 

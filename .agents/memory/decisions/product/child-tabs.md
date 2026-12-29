@@ -4,6 +4,8 @@ Decided: `/rx-spawn <goal>` run inside a rexompTab creates a child of that tab. 
 
 Decided: a child branches from `origin/main` by default; `--base <branch>` (the parent's or a sibling's branch) stacks it, recorded as the child's `base`.
 
+Decided (1.63.0): a child has its own agent, model, effort and subagent settings, `child_tab`, which fall back to those of `rexomp_tab` ([`agent-per-role.md`](agent-per-role.md)).
+
 Decided: one level only. A child cannot spawn ("only a tab spawned by the master can have children; ask your parent with rexomp report"). A parent has at most 6 active children and must be active.
 
 Decided: a child's wrap ping and its `rexomp report "<text>"` (PR opened or merged, blocked, question, plan change) go to its parent's inbox, never to the master. The parent uses `rexomp tell <child> "<text>"`, without approval; only the child's parent may. Each tab's inbox uses the master inbox protocol (new, claimed, held, done) and delivers like a master ping.
