@@ -16,7 +16,7 @@ Known limit: the prompt for a background command that no rule matches shows the 
 
 Claude Code rejects a mod that registers the same event twice without a matcher (seen on 2.1.358): the whole mod then stays off, write guards included, so run `claude plugin validate claude-mod` after each change.
 
-Usage meters needed no work: the panel runs `omp usage` whatever the tab's agent, so it needs omp installed and signed in to its providers ([`usage-panel.md`](../product/usage-panel.md)).
+Usage meters do not depend on the tab's agent: the panel asks Claude Code itself when the config uses it, and omp ([`usage-panel.md`](../product/usage-panel.md)).
 
 Known limit: after the user interrupts a turn, a ping is kept and delivered after their next message, not at once (seen on 2.1.358).
 

@@ -1094,6 +1094,7 @@ tests/                    dependency_rules.rs
 | `git fetch` interactive / background | 3 s / 30 s | warn, cached ref |
 | `gh` | 5 s | warn or `-` |
 | `omp config get`, `omp usage` | 5 s / 20 s | cached |
+| Usage read from `claude`, `codex`, `agy` | 20 s, in parallel with `omp usage` | omp's card, else `unavailable` |
 | `deploy.sh` | 60 s | stale |
 | Plugin `initialize` / call / render | 2 s / 2 s / 5 s (manifest may override up to 30 s) | §16.6 |
 
@@ -1579,7 +1580,7 @@ The `claude` agent, chosen as in §14.9 (automatically when omp is not installed
 - **Diff warning**: the ask, trigger, setup and dashboard roles get the same end-of-turn warning as with omp when the main checkout changed (§14.4).
 - **Plugin commands**: the mod registers the enabled plugins' `/rx-<plugin>-<name>` commands, as the omp extension does (§16.1), in the background after `session.start`.
 - **Transcript**: the model of assistant lines (not `<synthetic>`), and usage tokens (input, output and cache) counted once per `message.id`, since Claude writes one line per content block of a response. A tab's total leaves its subagents out, as with Codex and agy; only omp's counts them. The Work pane's screenshots are the `.png`, `.jpg` and `.jpeg` paths in the agent's last reply that mentions some.
-- **Usage meters** do not depend on the tab's agent: the panel runs `omp usage --json`, so it needs omp installed and signed in to the providers to show.
+- **Usage meters** do not depend on the tab's agent: the panel asks Claude Code itself when the config uses it, and omp (§18.4).
 - **Not supported with Claude Code**: cost in dollars. Only tokens are counted; the cost stays 0.
 
 ### 14.6 Command adapter (removed)
@@ -1896,7 +1897,7 @@ flowchart LR
 - `/rx-<plugin>-<name>` (the Claude Code mod registers them too, §14.5): the omp extension registers them at load from `$STATE/plugins/omp-commands.json`. It then refreshes that cache with `rexomp plugin omp-commands` in the background, only when the cache is missing or older (by ctime) than one of its inputs: `$REXOMP_BIN` (the built-in manifests), the global, project and repo `config.toml`, the `plugins/` dir and each `plugins/*/plugin.toml`. Plugins enabled only through `REXOMP_*` variables do not trigger a refresh. `rexomp plugin omp-commands` rewrites the cache only when the JSON changed; otherwise it only updates its mtime.
 - `hook/deploy` fires when the deploy source sees `prod.sha` change; `hook/masterStart` when a master registers with the core.
 - There is no `work` contribution and no `work/*` call: the assistant policy is deferred with the Notion and Slack plugins (§16.8).
-- Built-ins keep their own deadlines (`deploy.sh` 60 s as in eclips, `omp usage` 20 s) on background threads; external plugins are capped at 30 s.
+- Built-ins keep their own deadlines (`deploy.sh` 60 s as in eclips, usage 20 s) on background threads; external plugins are capped at 30 s.
 
 ### 16.2 Manifest `plugin.toml`
 
@@ -1991,7 +1992,7 @@ Hooks run in manifest-name order, sequentially, so their outcome is deterministi
   - `scripts` (deploy, init, init-cleanup);
   - `zed` (worktree location detection, `tasks.json` init source and task runner);
   - `issues` (ticket and review-request sources for the `issues` template: Notion databases, the repo's GitHub issues and review requests, §16.8);
-  - `usage` (omp usage panel);
+  - `usage` (usage panel: omp and the CLIs of the agents in use);
   - `rexomp_tabs` (active and done panels, always on as core UI);
   - `personas` (poirot, pistache, rules).
 - Versioning:
@@ -2451,7 +2452,7 @@ shape = "lines"                               # optional: a log tail; otherwise 
 | `table` | records | `columns`, `sort`, `filter`, numbering, row actions |
 | `list` | records | one `line` template per item, `style` rules |
 | `kv` | records (`key`, `value`) or `meta` | alignment, value formats |
-| `meter` | meters (`label`, `pct`, `text?`, `resets_at?`) | thresholds (`<50 green, <80 yellow, else red`), bar glyph, width rule `W−35`, eclips reset format |
+| `meter` | meters (`label`, `pct`, `text?`, `resets_at?`; with `provider`, cards: `card?`, `account?`, `status?` = `ok`, `warning`, `error` or `unavailable`) | thresholds (`<50 green, <80 yellow, else red`), bar glyph, width rule `W−35`, eclips reset format |
 | `sparkline` | records with a numeric field | `field`, `window`, min/max |
 | `text` | text (markdown subset: headings, bold, lists, code spans) | wrap or clip |
 | `log` | lines (streaming tail of a command or file) | `lines`, `follow`, regex `highlight` |
@@ -2485,7 +2486,10 @@ shape = "lines"                               # optional: a log tail; otherwise 
 - `masters`, `inbox.pending`, `sync_main`;
 - `system.stats` (one record, also in meta: `cpu`, `ram`, `ssd`, integer percents used; `ssd` is the disk holding the home directory);
 - `master` (meta `block`: the master agent's block, set in the master view only; buttons send slash commands to it with `send_to_agent`);
-- `usage.all` (meters for every provider connected to omp, from `omp usage --json` every 10 min, rendered as responsive multi-column provider cards; `usage.claude`, Anthropic only, is kept for compatibility; Spec §7.3);
+- `usage.all` (meters every 10 min, rendered as responsive multi-column provider cards; `usage.claude`, Anthropic only and from omp only, is kept for compatibility; Spec §7.3). It asks, in parallel and without a model turn:
+  - `omp usage --json`: every provider connected to omp. Not required once another CLI below gives a card;
+  - only the CLIs the config uses, as the agent of a role or of an enabled subagent (`Context.agents`): Claude Code through the `/usage` prompt of `claude -p` (its structured `usage_report`, documented but experimental) and `claude auth status --json` for the account; Codex through a short-lived `codex app-server` (`account/rateLimits/read`, `account/read`); Antigravity through `agy usage --json`, only its `gemini-*` buckets (the limits of its Claude and GPT models are left out), whose remaining fractions become used percentages. One that is not installed is skipped;
+  - **merge**: the direct answer replaces omp's report of the same provider and email (case-insensitive; when an email is missing, only if omp has a single report of that provider). Another account keeps its card. Without a direct answer, omp's report shows, else one item with the status `unavailable` and no figure; a login without a quota, such as an API key, has no card. Antigravity's card is never merged with omp's Google one, which counts another allowance. Order: Claude, Codex, Antigravity, then omp's others;
 - `prs` (cached gh by branch: number, state, draft, review decision, CI checks; refreshed by a detached `rexomp _pr-refresh`, one at a time through `locks/pr-refresh.lock`, in one GitHub query for the tabs' branches without a PR yet or with an open one; merged or closed PRs and wrapped tabs without a PR are never asked again);
 - `memory.index`, `memory.open_questions`, `memory.recent` (files changed in the last 7 days);
 - `rex.panes`;

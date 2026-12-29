@@ -136,7 +136,7 @@ Pick the agent you like: they all spawn, wrap and share the same memory. omp doe
 <sup>2</sup> In a rexompTab, the subagent types you defined yourself get no pane and no write guards.<br>
 <sup>3</sup> Only when the agent starts the service with `rexomp term`, as its prompt tells it to.<br>
 <sup>4</sup> For the master, ask, setup and dashboard agents, and trigger agents without a worktree.<br>
-<sup>5</sup> Read through omp, which must be installed and signed in to your providers.
+<sup>5</sup> Read from each agent your config uses; other providers are read through omp, when it is installed and signed in to them.
 
 Sandboxes prevent accidents; they are not a security boundary.
 

@@ -111,7 +111,7 @@ Short version: [Which agent does what](../README.md#which-agent-does-what).
 | Token count of each tab | yes, subagents included | partly: without its subagents | partly: without its subagents | partly: without its subagents |
 | Cost in dollars of each tab | yes | no, shows $0.00 | no, shows $0.00 | no, shows $0.00 |
 | Work pane screenshots | yes, from the agent's last report | yes, from its last reply that names images | yes, from its last reply that names images | yes, from its last reply that names images |
-| Usage meters | yes | yes, through omp | yes, through omp | yes, through omp |
+| Usage meters | yes | yes | yes | yes |
 | **Comfort** | | | | |
 | `/rx-*` commands | yes | yes | yes, typed `rx-<name>` | yes |
 | Plugin commands (`/rx-<plugin>-<command>`) | yes | yes | yes, typed `rx-<plugin>-<command>` | yes |
@@ -124,7 +124,7 @@ Short version: [Which agent does what](../README.md#which-agent-does-what).
 
 With Claude Code, every command the agent runs in the background opens a service pane, so background builds and tests get one too, not only dev servers. Your Claude Code permission rules (allow, ask, deny) apply to the command as the agent wrote it, so they need no change. An ask or deny rule that matches the rewritten `rexomp term …` command applies too.
 
-The usage meters come from `omp usage`, whichever agent runs in the tab: they need omp installed and signed in to the providers you want to see.
+The usage meters do not depend on the agent of the tab. rexomp asks Claude Code, Codex and Antigravity themselves, each only when your config uses it, for a role or an enabled subagent. Antigravity's card shows its Gemini limits only, not those of its Claude and GPT models. Every other provider comes from `omp usage`, when omp is installed and signed in to it. A login with an API key has no quota to show, and a card says `unavailable` when nobody could give its figures.
 
 ### Per role and per spawn
 
