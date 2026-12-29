@@ -81,6 +81,10 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`usage-panel.md`](decisions/product/usage-panel.md)
   - [`no-worktree-mode.md`](decisions/product/no-worktree-mode.md)
   - [`agent-per-role.md`](decisions/product/agent-per-role.md)
+  - [`mixed-subagents.md`](decisions/product/mixed-subagents.md)
+  - [`subagents-use.md`](decisions/product/subagents-use.md)
+  - [`subagents-stop-with-caller.md`](decisions/product/subagents-stop-with-caller.md)
+  - [`subagents-panel.md`](decisions/product/subagents-panel.md)
 - [`decisions/tech/`](decisions/tech/): technical decisions, one per file.
   - [`language.md`](decisions/tech/language.md)
   - [`preview-library.md`](decisions/tech/preview-library.md)
@@ -108,6 +112,9 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`codex-adapter.md`](decisions/tech/codex-adapter.md)
   - [`agy-adapter.md`](decisions/tech/agy-adapter.md)
   - [`command-agent-removed.md`](decisions/tech/command-agent-removed.md)
+  - [`subagents-detached-blocks.md`](decisions/tech/subagents-detached-blocks.md)
+  - [`subagents-ping.md`](decisions/tech/subagents-ping.md)
+  - [`subagents-rights.md`](decisions/tech/subagents-rights.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)
   - [`notion-tickets.md`](knowledge/notion-tickets.md)

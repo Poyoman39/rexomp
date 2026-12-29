@@ -171,8 +171,9 @@ Every section and sequence diagram is checked against these.
 
 | Process | Started by | Lifetime | Role |
 |---|---|---|---|
-| `rexomp core` (one per project) | Any client, lazily, detached; never waited on | Until 10 min with no live session and no client | Normal writer of state; event hub (Rex events, extension events, fs notify); layout executor; inbox notifier; scheduler for cached jobs (PR, usage, deploy, work sources); plugin host |
+| `rexomp core` (one per project) | Any client, lazily, detached; never waited on | Until 10 min with no live session, no client and no running sub (§14.10) | Normal writer of state; event hub (Rex events, extension events, fs notify); layout executor; inbox notifier; scheduler for cached jobs (PR, usage, deploy, work sources); plugin host |
 | `omp` with the embedded extension | `rexomp` (master), `_run rexomp_tab`, `_run-agent ask\|setup\|dashboard` (the ask and dashboard agents in their own tab, §18.6) | The pane's lifetime | The agent. The extension is a client of the core (§14) |
+| An agent of any kind, as a sub | `rexomp _sub <id>`, in a detached Rex block | Until it is stopped, its caller closes, or a new start needs its place | Work handed over by another agent (§14.10) |
 | `rexomp _pane <id>` (pane host) | Layout executor | The pane's lifetime | Runs the pane's child (view, pty runner, TUI), handles idle, handoff and close (§15) |
 | `rexomp dashboard`, `rexomp work` | Pane host | The pane's lifetime | TUI clients (§17) |
 | `rexomp <cmd>` CLI | User or agent bash | One shot | Client: runs effects, queues state as intents, reads the overlay (§5) |
@@ -221,7 +222,7 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 | Var | Meaning | eclips |
 |---|---|---|
 | `REX_BLOCK` | Pane identity (set by Rex) | same |
-| `REXOMP_ROLE` | `master`, `rexomp_tab`, `ask`, `trigger` (§16.9) or `dashboard` (§18.6) | `ECLIPS_ROLE` |
+| `REXOMP_ROLE` | `master`, `rexomp_tab`, `ask`, `trigger` (§16.9), `dashboard` (§18.6) or `sub` (§14.10) | `ECLIPS_ROLE` |
 | `REXOMP_PROJECT` | Project id (§12.4) | `ECLIPS_PROJECT` |
 | `REXOMP_STATE` | Project state dir | `ECLIPS_STATE` |
 | `REXOMP_SLUG` | rexompTab slug | `ECLIPS_SLUG` |
@@ -236,6 +237,10 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 | `REXOMP_SOCKET` | Core socket path | — |
 | `REXOMP_RELAY` | Socket of the Codex runner that runs a few commands outside Codex's sandbox (§14.7); unset with any other agent and with full access | — |
 | `REXOMP_AGY_PACKAGE`, `REXOMP_AGY_SANDBOX` | Set by the agy runner for its hook: the session's package, and `off` when agy runs without its sandbox (§14.8) | — |
+| `REXOMP_SUBAGENTS` | Set for an agent that may start subs: it also delivers the inbox of its block (§14.10) | — |
+| `REXOMP_NATIVE_REFUSAL` | What the hooks answer to a call of the harness's own subagent tool; unset where that tool is allowed (§14.10) | — |
+| `REXOMP_SUB` | A sub's own id (§14.10) | — |
+| `REXOMP_SUB_RIGHTS` | `limited` for a sub with fewer rights than a rexompTab: its `rexomp` commands and its guard read it (§14.10) | — |
 | `REXOMP_TEST_AGENT_CMD` | Test hook that replaces omp | `_ECLIPS_TEST_AGENT_CMD` |
 
 Rules (Spec lesson 3):
@@ -332,16 +337,16 @@ Measured baseline: a `rex` CLI call takes 10–20 ms and `git rev-parse` about 5
 - A project may have several live masters: tabs in one session, or masters in several sessions.
   - Each master registers in `masters.json` as `{id, block, rex_session, window, pid, session_file, started_at, last_active_at}`.
   - There is no exclusive ownership of the master role and no "already running" refusal.
-- **`rexomp` with no arguments always starts a master.** It never refuses and never focuses an existing one.
+- **`rexomp [--agent k] [--model m]` always starts a fresh master.** It never focuses an existing one, and refuses only an agent that cannot run (§14.9). The flags apply to this master only.
   1. Inside a Rex pane: turn this pane into a master.
      - It starts a fresh omp session, like omp.
      - omp's session lease moves a second writer to a sibling file anyway (`session.md`).
-  2. Outside Rex: run `rex new <project> -c <root> --json -- rexomp master`, then select it in the app.
-- **`rexomp master [--model m]`** always starts a fresh master in the current pane. This is how to open a second master on purpose.
-- **`rexomp resume [--model m]`** is `rexomp` resuming instead: it resumes the most recent master omp session whose file exists and is not leased by a live process, else starts a fresh one (outside Rex the new session runs `rexomp resume`).
+  2. Outside Rex: run `rex new <project> -c <root> --json -- rexomp master [--agent k] [--model m]`, then select it in the app. `--agent` is also passed when a config key names the agent.
+- **`rexomp master [--agent k] [--model m]`** always starts a fresh master in the current pane. This is how to open a second master on purpose.
+- **`rexomp resume [--model m]`** is `rexomp` resuming instead: it resumes the most recent master omp session whose file exists and is not leased by a live process, else starts a fresh one (outside Rex the new session runs `rexomp resume`). It keeps the master's recorded agent and model; `--model` replaces the recorded model, and there is no `--agent` (§14.9).
 - Each master tab gets its own stack of dashboard panes (§13.3).
 - Subagent, setup and service panes anchor at the master that opened them. The ask and dashboard agents open in their own tab instead (§9, §18.6).
-- Pings go to exactly one master (§6.4).
+- Pings go to exactly one master (§6.4). A sub's answer goes to the master that started it (§14.10).
 - Memory writes from several masters are serialized and merged (§6.5).
 
 ---
@@ -400,7 +405,7 @@ The summary format comes from eclips `/wrap` (Spec §1.2):
 
 ### 6.4 Flow and pings (exactly-once with several masters)
 
-The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "wrap"|"item"|"proposal"|"plugin"|"report"|"tell", from, text, ref}`. A wrap ping is `kind: "wrap"` with `ref = summaries/<slug>.md`. This inbox is the masters'. A rexompTab with children, or with a parent, also has its own inbox `inbox/tabs/<slug>/` with the same layout and rules, its block in place of the master's (§7.7).
+The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "wrap"|"item"|"proposal"|"plugin"|"report"|"tell"|"sub", from, text, ref}`. A wrap ping is `kind: "wrap"` with `ref = summaries/<slug>.md`. This inbox is the masters'. A rexompTab with children, or with a parent, also has its own inbox `inbox/tabs/<slug>/` with the same layout and rules, its block in place of the master's (§7.7). With subs, two more kinds of inbox work the same way: `inbox/subs/<id>/`, a sub's, and `inbox/agents/<block>/`, for the answers a caller that is no rexompTab gets (§14.10).
 
 **Delivery rule: claim by atomic rename, with staggered notification.**
 
@@ -674,7 +679,7 @@ With `spawn.ready_worktree` on (off by default; on globally or per project), eac
 
 Each step reports `wrap refused at <step>: <reason>; no ping sent` (Spec lesson 1).
 
-1. Role is rexompTab, or `--slug` is given. Resolve the project without the cwd: a deleted worktree falls back to `masters.json.root` (Spec lesson 5). The rexompTab entry must be `active`.
+1. Role is rexompTab, or `--slug` is given. Resolve the project without the cwd: a deleted worktree falls back to `masters.json.root` (Spec lesson 5). The rexompTab entry must be `active`. While a sub of the tab runs (§14.10), exit 2 with its name and id: wait for its ping, or stop it.
 2. Result: the arg, else a stored pending `wrap.result`. Must be `success`, `cancelled` or `error`.
 3. Summary `summaries/<slug>.md` exists and parses:
    - line 1 is `Result: <r>` and matches;
@@ -743,8 +748,10 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 
 | Command | Semantics | Changes |
 |---|---|---|
+| `rexomp [--agent k] [--model m]`, `rexomp master [--agent k] [--model m]` | Start one fresh master (§5.4) with that agent and model, the config unchanged. The agent is chosen as in §14.9; one that is not installed is refused with exit 1 before anything is registered or, outside Rex, before `rex new`. The flags before another command are a usage error (exit 2) | `--agent` new |
+| `rexomp resume [--model m]` | Resume the latest master session (§5.4) with its recorded agent and model. `--model` replaces the recorded model; `--agent` is a usage error (exit 2). With nothing to resume, start a fresh master with the config's agent | — |
 | `rexomp respawn <slug>… [--model m]` | Per slug, refuse and continue when it is unknown, not active, its pane is alive, or its worktree is gone (with the `wrap --slug` hint). Otherwise open the tab in respawn mode: resume `rexomp_tabs.<slug>.session_file` with the note `rexomp: your tab was reopened (respawn). Continue where you left off; check git status first.`, or send brief + note. Queue the new block, window and session and the pruning of pane rows of the old block. Exit 1 if any slug failed. | Session file pushed by the extension (§14.3). Panes of the old tab died with it; services whose owner died got HUP (§15.3). |
-| `rexomp restart [--now]` | Starts a detached `restart --background` (log `$STATE/logs/restart.log`) and returns. It updates like `rexomp update` (only a failed update stops it), then waits while an agent it would restart is `working` (as in `rexomp_tabs.active`), writing `$STATE/restart.json` (`{waiting, pid}`) every 2 s; `--now` skips the wait, or ends the wait of a restart already waiting (`$STATE/restart-now`). Then it closes the agent block of every active rexompTab whose pane is open and whose init is done, and every live master's block, stops the core, reopens each master in a new tab of its session running `rexomp resume` (its old tab's place and focus, old tab closed, old master entry ended), and respawns the rexompTabs, each new tab taking the old one's place, the old one (Work pane, service panes) closed. | Wrapping tabs, tabs with an init running or without a pane, ask, dashboard-agent and trigger tabs are left alone. Agents in a turn when `--now` is used are interrupted and resume their session. |
+| `rexomp restart [--now]` | Starts a detached `restart --background` (log `$STATE/logs/restart.log`) and returns. It updates like `rexomp update` (only a failed update stops it), then waits while an agent it would restart is `working` (as in `rexomp_tabs.active`) or has a running sub (§14.10; an agent waiting for one looks idle), writing `$STATE/restart.json` (`{waiting, pid}`) every 2 s; `--now` skips the wait, or ends the wait of a restart already waiting (`$STATE/restart-now`). Then it closes the agent block of every active rexompTab whose pane is open and whose init is done, and every live master's block, stops the core, reopens each master in a new tab of its session running `rexomp resume`, or `rexomp master` with its recorded agent and model when it has no session file yet (its old tab's place and focus, old tab closed, old master entry ended), and respawns the rexompTabs, each new tab taking the old one's place, the old one (Work pane, service panes) closed. | Wrapping tabs, tabs with an init running or without a pane, ask, dashboard-agent and trigger tabs are left alone. Agents in a turn when `--now` is used are interrupted and resume their session. |
 | `rexomp reinit [slug]` | Set `restarting` → signal the init runner (SIGUSR1 = graceful stop: INT 10 s, TERM 5 s, KILL 3 s on the child's process group) → after a KILL, run the `init-cleanup` hook → wait 3 s for the pane to go idle → `retries++`, rotate the log, relabel `Init (retry N)` → hand off to the idle pane, or open a new one | **No `pgrep`**: the runner knows its child's pgid (Spec lesson 2) |
 | `rexomp init-wait` | §7.5 | Event-driven |
 | `rexomp rename [--type] [--title]` | rexompTab only: `rex window rename` (effect), then queue the new type and title | — |
@@ -753,6 +760,7 @@ All of them keep eclips semantics (Spec §1.1). Changes are listed.
 | `rexomp tell <child> "<text>"` | The child's parent, or the master to any active rexompTab: post `kind: "tell"` to the tab's inbox (§7.7, `from = "master"` for the master). Exit 1 when the caller is neither its parent nor the master, the tab is unknown or wrapped, or the text is empty | new |
 | `rexomp ask [--agent k] [--model m] [--] <text>` or stdin | Master only. Choose the agent (§14.9), refusing before anything is written. Write `asks/<id>.md`; open a new Rex tab at the end of the master's session, focused, labelled `Ask: <first 39 characters>…`; it runs `rexomp _run-agent ask <file>`, using the ask config overlay (approvals `yolo`), cwd = root. No worktree, Work pane or dashboard, and nothing in rexomp state: the user closes the tab. Its subagents and services open inside that tab, and it stays open when the master's omp quits | Opened from the calling master, not "the" master |
 | `rexomp pane open --kind … --label … [--key K] -- cmd…`, `rexomp pane done <key>`, `rexomp pane stop <term dir>`, `rexomp pane restart <term dir>` | Public, as in eclips; `stop` ends a service as `term.stop` does, `restart` stops it then reruns its command in a fresh service pane | layout by the core, or in the client when the core is down; the pane row is queued |
+| `rexomp sub <name> "<task>"` or stdin, `rexomp sub send\|show\|hide\|open\|stop\|wait <id>`, `rexomp sub ls [--json]` | Hand work to a subagent of any harness, and follow it (§14.10) | new |
 | `rexomp view <transcript> [--done-key K]` | §15.4 | — |
 | `rexomp term --label L -- <cmd>` | §15.3 | — |
 | `rexomp memory get/put/rm/mv` | §6.5 | new |
@@ -1033,11 +1041,11 @@ crates/
   rexomp-gh/              gh port: pr list/view (cached)
   rexomp-agent/           agent adapters: `Agent` trait, kind resolver, role prompts; `omp` adapter (argv, model roles, launch package of embedded TS + md); `claude` adapter (argv, transcript reader, plugin package); `codex` adapter (the `_codex` argv, transcript reader, §14.7); `agy` adapter (the `_agy` argv, transcript reader, §14.8); no domain trait
   rexomp-plugin/          `Plugin` trait, registry, catalog, manifest, external host (stdio JSON-RPC), built-ins (issues, personas, scripts, usage, zed)
-  rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier; the CLI `Session` (project, config, ports, `Ctx`) shared by the binary and the trigger poller
+  rexomp-core/            daemon: actor loop, socket server, supervisors, scheduler, inbox notifier, the life of subs (§14.10); the CLI `Session` (project, config, ports, `Ctx`) shared by the binary and the trigger poller
   rexomp-client/          core client (kick, subscribe, layout fast path) + client-side effects: worktrees, Rex, hooks, and layout when the core is down (the P1 facade)
   rexomp-tui/             app shell, generic widgets, dashboard definition engine (schema, merge, layout, hot reload), theme, onboarding, screensaver
 omp-extension/            rexomp.ts, lib.ts, commands/rx-*.md, skills/rx-*/SKILL.md, prompts/*.md (embedded)
-src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor, the Codex runner and its hook (`_codex`, `_codex-hook`, §14.7), the agy runner and its hook (`_agy`, `_agy-hook`, §14.8)
+src/                      the `rexomp` bin: clap CLI, dispatch, self-update, what's new, doctor, the Codex runner and its hook (`_codex`, `_codex-hook`, §14.7), the agy runner and its hook (`_agy`, `_agy-hook`, §14.8), subs and their sandbox (`sub`, `_sub`, §14.10)
 tests/                    dependency_rules.rs
 ```
 
@@ -1114,6 +1122,8 @@ tests/                    dependency_rules.rs
 
 **Repo dir `<root>/.rexomp/`** mirrors the user's project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/`: `config.toml`, `init.sh`, `init-cleanup.sh`, `deploy.sh`, committed like code. The user's files override it: a user script, when present, replaces the repo one. A `projects` key in the repo file is ignored with a warning. rexomp 0.x's `<root>/.rexomp.toml` is ignored by rexomp. This reverses the earlier "no config in the repo" decision.
 
+**`[subagents]`** (§14.10) comes from the user's own files only, layers 3 to 5. In the repo file it is ignored with a warning, since a cloned repo would send the user's code to a provider and spend their money; so are `REXOMP_SUBAGENTS__*` variables. The definitions merge field by field like any table, and what one lacks is reported once every layer is merged. A definition with a wrong value or an unknown field is off, and read-only, so a mistyped `write` never gives write access.
+
 **Trust for repo scripts:**
 
 - The repo `config.toml` always applies. Repo scripts never run until the user runs `rexomp trust`.
@@ -1177,6 +1187,16 @@ trigger = "@rexomp-trigger"
 [agents.agy.effort]             # none | low | medium | high | xhigh | max, per role
 # master = "high"
 
+[subagents]                     # §14.10; global and project files only
+use = "prefer"                  # prefer | only | ask | off
+# [subagents.coder]             # one table per subagent; none by default
+# description = "Writes and fixes code"
+# agent = "omp"                 # omp | claude | codex | agy
+# model = "anthropic/claude-opus-5-6"   # and effort; unset = the agent's default
+# write = true                  # false: read-only
+# prompt = ""                   # extra instructions
+# enabled = true
+
 [spawn]
 branch_template = "{slug}"
 ready_worktree = false          # true keeps one worktree prepared ahead for the next spawn (§7.8)
@@ -1199,6 +1219,7 @@ screensaver = { enabled = true, idle_minutes = 10 }
 work_band = true
 subagent_pane_percent = 18      # agent column width, % of the tab (10–50); never under 30 columns
 subagent_layout = "auto"        # column | top (a strip above the agent pane) | auto: top under 240 columns
+subagent_view = "auto"          # panel | panes | auto: the panel once a subagent is enabled, else a pane per native one (§14.10)
 
 [editor]
 # command = "/Applications/Zed.app/Contents/MacOS/cli"   # run directly (no shell, so no aliases);
@@ -1285,13 +1306,17 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | File | Shape (abridged) | Normal writer | Readers |
 |---|---|---|---|
 | `project.json` | `{schema,seq,id,name,root,created_at,imported_from?}` | first launch | all |
-| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,session_file,agent?,started_at,last_active_at,dashboard_block?}]}` (`agent`: `omp`, `claude`, `codex` or `agy`, the agent the master was started with; absent = omp; a later register without it keeps it) | core (from intents by the launcher and the extension) | launcher, core, inbox |
+| `masters.json` | `{schema,seq,masters:[{id,block,rex_session,window,pid,session_file,agent?,model?,started_at,last_active_at,dashboard_block?}]}` (`agent`: `omp`, `claude`, `codex` or `agy`, the agent the master was started with; absent = omp; `model`: the `--model` it was started or resumed with, absent without one; a later register without `agent` keeps both) | core (from intents by the launcher and the extension) | launcher, core, inbox |
 | `rexomp-tabs.json` | `{schema,seq,rexomp_tabs:[{slug,type,title,branch,base,parent?,in_place?,worktree,location_policy,rex_session,block,window,tab,status,model,prepared,links:[{source,id,url,title}],session_file,agent?,created_at,wrapped_at?,result?,wrap?:{result,started_at,committed_at?,steps_done:[]},pr?:{number,url}}]}` (`parent`: the parent's slug, child tabs only, §7.7; `in_place`: true for a tab spawned with `spawn.worktree = false`, absent otherwise, §7.9; `agent`: the agent resolved at spawn, absent = omp, used by respawn and the transcript readers; `pr`: the tab's last PR seen by `_pr-refresh`, which `rexomp review` uses when gh fails) | core (from intents) | everyone, via the overlay |
-| `panes.json` | `{schema,seq,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|init\|band,label,key,rows?,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` (`rows`: the content rows a band asks for) | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
+| `panes.json` | `{schema,seq,panes:[{pane_id,block,anchor,col:L\|R,kind:agent\|service\|ask\|onboarding\|init\|band\|panel\|sub,label,key,rows?,state:running\|idle\|closing,done_at,host_pid,runner_pid?,child_pgid?,owner_pid?,created_at}]}` (`rows`: the content rows a band asks for; `panel` and `sub`: §14.10; a row of a kind this version does not know is left out) | core (its own layout, or `PaneOpened` intents from clients) | layout, wrap, reinit |
 | `intents/<op-id>.json`, `intents/rejected/` | §12.5 | clients (append-only) | core (apply), every reader (overlay) |
 | `journal.jsonl` | applied ops | core | core (replay) |
 | `inbox/{new,claimed/<m>,done}/<ulid>.json` | message (§6.4) | writers / ext | ext, core |
 | `inbox/tabs/<slug>/{new,claimed/<block>,held/<block>,done}/<ulid>.json` | a rexompTab's own inbox (§7.7) | children, parent / ext | ext, core |
+| `subs.json` | `{schema,seq,subs:{<id>:{id,name,caller:{block,role,slug?},agent,model?,effort?,write,cwd,rex_session,block?,status:starting\|working\|blocked\|done\|failed\|stopped,session?,transcript?,started_at,resumed_at?,ended_at?,answer?}}}`; absent until the first sub (§14.10) | core (from intents, and its own) | `rexomp sub`, panel, wrap, restart, `_codex` |
+| `subs/<id>/` | `task.md`, `instructions.md` (the definition's `prompt` when it started), `prompt.md`, `answer.md` | `rexomp sub`, `_sub`; the core for `answer.md` | `_sub`, the caller |
+| `views/<key>.json`, `views/<key>.done` | a native subagent the panel lists, `{key,anchor,name,transcript,started_at,ended_at?}` (§14.10), and the done mark of a view (§15.4) | `rexomp pane open`, `pane done` | the panel, `rexomp view` |
+| `inbox/subs/<id>/…`, `inbox/agents/<block>/…` | as a rexompTab's: what a sub gets, and what its caller gets when it is no rexompTab (§14.10) | caller, core / ext | ext, core |
 | `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
 | `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
 | `asks/<id>.md`, `prompts/<role>.md` | text | ask, launcher | omp |
@@ -1311,6 +1336,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
   - queues `RexompTabsPruned{wrapped_before}`, which removes the wrapped rexompTabs whose `wrapped_at` is more than 30 days old, and with a removed parent its wrapped children. `rexomp ls` and `rexomp-tabs.json` no longer show them, and `rexomp wrap --slug` can no longer retry them. The done log keeps their history;
   - deletes the `inbox/done/` messages last modified more than 30 days ago (the time they were posted). A message posted again after that is delivered again.
 - `intents/rejected/` keeps the newest 100.
+- On the same schedule, a sub that ended more than 30 days ago and has no block left is removed, with its `subs/<id>/` and its inbox. `inbox/agents/<block>/` goes when that block closes.
 - `terms/<id>/` is deleted 7 days after its `exit` file was written, the next time a term is created. A term with no `exit` file is kept.
 - Helper logs are emptied past 256 KB (§12.2).
 - `masters.json` and the done log are kept on purpose: `rexomp resume` reads `masters.json`, and the done log is the history.
@@ -1333,11 +1359,11 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | Method (client → core) | Params → result | When the core is unreachable |
 |---|---|---|
 | `hello` | see above | the client stops using RPC |
-| `subscribe` | `{topics, master?, tab?}` → `null`, which is an answer like any other (only a missing result or an error is not), then keeps the connection open for notifications. Topics: `state`, `inbox`, `memory`, `plugins` | the master's inbox link polls the inbox, the extension watches `inbox/new/`, the dashboard retries with backoff |
+| `subscribe` | `{topics, master?, tab?, agent?, sub?}` → `null`, which is an answer like any other (only a missing result or an error is not), then keeps the connection open for notifications. Topics: `state`, `inbox`, `memory`, `plugins` | the master's inbox link polls the inbox, the extension watches `inbox/new/`, the dashboard retries with backoff |
 | `intents.kick` (notification, no reply) | no params: apply now | the core's `intents/` watch on its next start |
 | `master.register` (notification) | `{id, block, pid, session_file?}` | the extension runs `rexomp _ext master.register …` |
-| `agent.report` (notification) | `{block, role?, slug?, state?, activity?, todo?, transcript?}` | dropped, except the transcript path, which the extension hands to `rexomp _ext agent.report …` |
-| `agent.status` | → `{reports, statuses}`: the last reports and Rex program states, by block | the dashboard gets `null` |
+| `agent.report` (notification) | `{block, role?, slug?, state?, activity?, todo?, transcript?, session?, sub?}` | dropped, except the transcript path, which the extension hands to `rexomp _ext agent.report …` |
+| `agent.status` | → `{reports, statuses}`: the last reports and Rex program states, by block (each agent's own record, §14.3) | the dashboard gets `null` |
 | `plugin.call` | `{plugin, method, params, deadline_ms}` → the plugin's answer; `-32001` when the core does not host the plugin, `-32002` for the plugin's own failure | the client runs the plugin itself |
 | `plugin.command` | `{plugin, name, args, tty, deadline_ms}` → `{code, output}` | the client runs the plugin itself |
 | `plugin.status` | → the core's plugins: running, crashes, broken (read by `rexomp plugin` and `doctor`) | no core view of the plugins |
@@ -1347,7 +1373,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | Notification (core → client) | Payload |
 |---|---|
 | `state.changed` | `{topic, rev}` |
-| `inbox.available` | `{count, tab?}` |
+| `inbox.available` | `{count, tab?, agent?, sub?}`: the inbox of the one named, the masters' when none is |
 | `memory.changed` | `{path, rev}` |
 | `plugin.invalidate` | `{plugin, source}`: a plugin's `data/invalidate`; dashboards showing `plugin:<plugin>/<source>` refetch |
 
@@ -1412,6 +1438,7 @@ Column widths are fractions of the tab. A new column's width is measured against
    - Height: every vertical split inside a column gets `Resize{ratio = |before leaves| / |all leaves|}`, so its panes are equal. In the right area, the bands (top to bottom) and column R form one column: a band with `rows` keeps `(rows + 4) / tab rows` of the height (4 rows of Rex chrome, measured) when the tab's rows are known, and every other pane shares the rest equally; with unknown rows, or fixed bands taking the whole height, all its panes are equal. In the anchor's column, the anchor keeps half and its stacked panes share the other half equally (1 pane: 50/50, 2 panes: 25/25); in `top`, that is the height under the strip. Rex rounds to whole cells; any spare cell goes to the first pane.
    - `resize_pane` takes `before_block_id`, `after_block_id`, `direction` and `ratio` **[verified]**. Its `ratio` is the before part's fraction, matching eclips' formula **[verified schema description]**.
 6. **Auto-close**: done → `done_at = now` → handoff window of 12 s → the host exits at 15 s → `plan_equalize` 1 s later (the delay covers Rex's close animation; Spec §4.2). The 12 s reuse limit stays under the 15 s close, so a handoff never races the close (Spec lesson 12).
+   - The panel of subagents and a sub on show (§14.10) have no such close.
 7. **Reclaim on respawn**:
    - Rows anchored at a dead block are pruned.
    - A resumed subagent reclaims its view by key (rule 1).
@@ -1478,7 +1505,7 @@ The validated decision said to load the extension with `--plugin-dir`. A probe o
 
 **Design**: the binary materializes `omp-extension/` into `$XDG_DATA_HOME/rexomp/omp/<version>-<hash8>/`, writing it only if that dir is missing (atomic dir rename). It then passes **`-e <that dir>`**.
 
-- The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `commands/rx-{spawn,wrap,ask,respawn,reinit,config,dashboard}.md` and the skills `skills/rx-cli/` (with `wrap.md`, the wrap steps shared by `/rx-wrap` and the rexompTab prompt) and `skills/rx-config/`.
+- The dir contains `package.json` (`omp.extensions: ["./rexomp.ts"]`), `rexomp.ts`, `lib.ts`, `ask.yml`, `sub.yml` and `only.yml` (config overlays, §14.10), `commands/rx-{spawn,wrap,ask,respawn,reinit,config,dashboard}.md` and the skills `skills/rx-cli/` (with `wrap.md`, the wrap steps shared by `/rx-wrap` and the rexompTab prompt) and `skills/rx-config/`.
 - **Every slash command and skill rexomp ships is prefixed `rx-`**, including plugin-contributed ones (§14.3). omp's built-in commands are dispatched before extension commands, so an unprefixed name can be shadowed: omp 19.4's built-in `/setup [providers]` hid a rexomp `/setup` **[verified]**. No omp 19.4 built-in starts with `rx-`.
 - There is still no global plugin link and nothing in the user's omp dirs, so the intent of decision 4 is kept.
 - Decided (OQ-1 closed).
@@ -1488,7 +1515,7 @@ The extension finds the binary through `REXOMP_BIN` and the socket through `REXO
 ### 14.2 Gate and roles
 
 - The extension returns without doing anything unless `REXOMP_ROLE`, `REXOMP_STATE` and `REX_BLOCK` are set (Spec §5.2).
-- Prompts: embedded `prompts/{master,rexomp_tab,ask,trigger,dashboard}.md` are rendered by the launcher and passed as `--append-system-prompt <file>`. The ask, trigger and dashboard roles also get `--config <pkg>/ask.yml` (`tools.approvalMode: yolo`).
+- Prompts: embedded `prompts/{master,rexomp_tab,ask,trigger,dashboard,sub}.md` are rendered by the launcher and passed as `--append-system-prompt <file>`. The ask, trigger and dashboard roles also get `--config <pkg>/ask.yml` (`tools.approvalMode: yolo`).
 - `rexomp_tab.md` also gets `{{parent}}` (the parent's slug, `none` without one), `{{brief}}` and `{{summary}}` (the tab's brief and summary paths, nested under the parent for a child, §7.7). Its `{{delivery}}` is the delivery rule of `wrap.delivery` (`pr` or `trunk`), then "Wrap only when the task is 100% done", then `wrap.instructions`; for an in-place tab (§7.9) it is instead: never commit nor push, tell the user the work is uncommitted in the main checkout with the files changed, wrap only when the user asks, then `wrap.instructions`.
 - Mode placeholders, shown below as (worktree text | in-place text), take the in-place text for an in-place tab (from its recorded `in_place`) and for a master whose project has `spawn.worktree = false`:
   - `rexomp_tab.md`: `{{checkout}}` (owns its worktree, commits and pushes, `init-wait` and `/rx-reinit` | works in `{{root}}` with no worktree, branch or PR, never changes git state, no init); `{{reviews}}` (PR report and review pings, fixed in the worktree | shares the checkout with other tabs: never revert, stash, reset or reformat others' files, check `git status` first); `{{children}}` (children one per PR, tracked by branch and PR | one per part, same checkout, tracked by files changed); `{{milestones}}` (a PR opened or merged | the work ready for review, with the files changed).
@@ -1521,6 +1548,7 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 - **Fallback status**: omp already reports `idle`, `working`, `blocked` and so on with OSC 7501, and Rex exposes it through `com.superlogical.terminal.program_status` **[verified: an omp pane returns `{"state":"blocked","kind":"question","app":"omp",…}`]**.
   - The core reads it for blocks with no connected extension.
   - It is refreshed on block events from `rex events -s S`: `block_event` with `name: "program_status_changed"` (payload `record.state`), and `program_status_removed` when the child exits **[verified, preview.25]**.
+  - A block has several records, told apart by their `id`: the agent's own has none, and each of its background jobs has one. The core keeps them apart, so a job's record, or its removal, never changes the agent's status. `program_status_removed` lists the ids it removes.
   - This retires the transcript-tail activity heuristics (Spec §7.2), which stay only as a last fallback in `domain`.
 - **Slash commands contributed by plugins**: at load time the factory reads `$REXOMP_STATE/omp/commands.json`, written by the launcher from enabled plugin manifests (static, so no plugin process is involved). It calls `pi.registerCommand("rx-<plugin>-<name>", {description, handler})`, so plugin commands carry the `rx-` prefix too.
   - The handler either sends the rendered template with `pi.sendUserMessage`, or runs `rexomp <plugin> <cmd> <args>` through `pi.exec` and shows the result with `ctx.ui.notify`.
@@ -1609,6 +1637,7 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
   - **Core**: a core started by a sandboxed command would be sandboxed too, so such a command never starts it; the runner checks every 15 s and does.
   - **`danger-full-access`**: `-s danger-full-access` for every role, no relay.
   - It prevents accidents and is not a security boundary: `rexomp term` and `rex` start commands outside it.
+- **As a sub** (§14.10): one with its caller's rights has the flags of a rexompTab in a worktree. A limited one has a permission profile of its own, `danger-full-access` or not: its folder read-only, or writable with the git data above, nothing of the state dir, and no relay.
 - **Limits**: `/rx-*` slash commands under that name, automatic service panes and cost in dollars are not supported. In the default sandbox, `rexomp config set` from a rexompTab, `rexomp project script test init` from the setup agent, and tools that write caches outside the writable paths are refused.
 
 ### 14.8 agy adapter
@@ -1619,7 +1648,7 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
 - **Session**: agy cannot be told the id of a new session, and an unknown id in `--conversation` silently opens another session. The runner therefore creates the session first, with a short `agy acp` call (`initialize`, `session/new`), which runs no turn. The version is read first with `agy --version`; an older one is refused, as is an agy that is not signed in. A resume is refused when the session has neither a transcript nor a conversation file. The transcript, `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`, is reported as `session_file`, as with Codex.
 - **Child**: `agy --no-server --csrf_token=<random> --add-dir <pkg> --settings <json> --dangerously-skip-permissions [--sandbox] [--model m] [--effort e] --conversation <uuid> [-i <message>]`, on the pane's own tty: rexomp types nothing into it. Exit code, Ctrl-C and a closed pane are handled as with Codex (§14.7). The runner's problems go to `logs/agy.log`. `PI_SESSION_ID` is set to the session's id, which `wrap.md` asks for in the summary.
   - **`--no-server`**: agy otherwise attaches to a server shared between terminals. Its own process loads the package's hooks and gives them the pane's `REXOMP_*` and `REX_BLOCK`.
-  - **`--settings`** holds for this session only and is never saved. It sets `trustedWorkspaces` (the cwd and the package, so no trust dialog) and `permissions`. A key given here replaces the user's whole key for the session, so the runner reads the `permissions` of `~/.gemini/antigravity-cli/settings.json` and adds its deny rules to them, `write_file(<path>)`: the package for every role, the main checkout for the sandboxed ones. A settings file that is not valid JSON refuses the launch, rather than drop the user's rules. `statusLine` is not passed: it would replace the user's. Nothing is written in the user's agy or Gemini settings.
+  - **`--settings`** holds for this session only and is never saved. It sets `trustedWorkspaces` (the cwd and the package, so no trust dialog) and `permissions`. A key given here replaces the user's whole key for the session, so the runner reads the `permissions` of `~/.gemini/antigravity-cli/settings.json` and adds its deny rules to them, `write_file(<path>)`: the package for every role, the main checkout for the sandboxed ones. The sandboxed ones also get `read_file(<path>)` allow rules for the folders of the user's git config, `~/.config/git` and `$XDG_CONFIG_HOME/git`, since agy's sandbox hides `~/.config` and git fails on a file there that `~/.gitconfig` includes; the `credentials` file in each is denied, and a deny wins. A git include that leads elsewhere under `~/.config` still fails. A settings file that is not valid JSON refuses the launch, rather than drop the user's rules. `statusLine` is not passed: it would replace the user's. Nothing is written in the user's agy or Gemini settings.
 - **Package**: one per session, `agy-hooks/<session>/package/` in the state dir (§12.5), rewritten at each launch. agy ignores links that leave the folder, so it holds real files, made from Claude's package dir (§14.5):
   - `.agents/hooks.json`;
   - the role prompt, as always-on rule files. agy cuts a rule above 24,000 bytes, so a longer prompt is split on line boundaries, in order. agy reads rules again at each turn, so a resumed session follows the current prompt;
@@ -1643,6 +1672,7 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
   - A turn the user interrupts can leave a stored message behind. At the next sweep, when one is more than 10 s old and Rex reports agy idle, the runner withdraws it and sends it again, which starts a turn.
   - agy keeps undelivered messages on disk and delivers them after a reopen. The runner withdraws them when agy exits and before opening the session again, removing only the message files it created, then recovers its claims as in §6.4. A ping is stored in agy or waiting, never both.
   - agy presents a ping as a system message the user did not send, so a rule of the role prompt says that those starting with `REXOMP-PING` are real rexomp messages to act on.
+  - A resumed agy loads its models after its API is up, and a message sent before that breaks every later one: the runner sends nothing until a turn has run or 10 s have passed.
   - agy starts no turn for a message sent to a session that has had none yet. On a new master, a live ping stays in `new/`, where another live master may take it, and is delivered right after the user's first turn starts. The dashboard's `i` waits the same way.
   - `inbox.on_open = "hold"` starts no turn, as with Codex.
 - **Commands**: `/rx-<name> <args>`, native, under their real names.
@@ -1658,6 +1688,8 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
   | rexompTab, trigger with a PR worktree | none | as with Claude Code. agy's sandbox refuses commits in a worktree |
   | master, ask, setup, dashboard, trigger without a worktree | `--sandbox` and a deny rule on the main checkout | the checkout is read-only for file tools and commands; other folders stay writable; unix sockets are refused |
 
+  A sub (§14.10) never runs in agy's sandbox: rexomp's holds it when it is limited.
+
   - **Escape**: `rexomp` and `rex` need sockets. For the sandboxed roles, the hook sets `BypassSandbox: true` on one plain command whose program is `rexomp` or `rex`, with no `;`, `&`, `|`, newline, backtick, `$(`, `<(`, redirection or environment assignment before it; quoted, these characters are plain text. Two more forms are accepted: `$NAME`, and one heredoc with a quoted delimiter (`<<'EOF'`, `<< 'EOF'` or `<<"EOF"`; not `<<-` nor an unquoted one) that ends the text, which feeds the command its stdin. A path is accepted only for the running binary, since a file named `rexomp` elsewhere may be the agent's own. A daemon rewritten to `rexomp term` leaves the sandbox too: `term` needs the core's socket. The hook sets `BypassSandbox` to false on every other command that asks for it.
   - It prevents accidents and is not a security boundary: `rexomp term`, daemons and `rex` run outside it. The prompt tells the agent to use them only to run things, never to change the main checkout.
 - **Limits**: cost in dollars is not supported. A new session has to have its first turn before a ping can start one. The todo depends on the model: some rarely call `update_steps`. A rexompTab's subagents of a type the user or the agent defined run without rexomp's guards and open no pane; `/swarm` workers are untested. The agent sees the package as a second workspace folder. The token, new at each launch, is visible in `ps`; rexomp neither stores nor logs it, and agy keeps it in its own `0600` `daemon/cli_<port>.json`.
@@ -1666,7 +1698,7 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
 
 One function, `AgentChoice::resolve(config, role, flag)` (`crates/rexomp-client/src/agent.rs`), decides which agent a role starts and where the choice came from. Every new launch goes through it: master, spawn, ask, setup, dashboard, and the core's trigger agents and trigger spawns. The first of these that is set wins:
 
-1. `--agent` (`rexomp spawn`, children too, and `rexomp ask`);
+1. `--agent` (`rexomp` and `rexomp master` for one fresh master, `rexomp spawn`, children too, and `rexomp ask`);
 2. `agent.<role>`: `master`, `rexomp_tab`, `ask`, `setup`, `dashboard` or `trigger`;
 3. `agent.kind`;
 4. automatic: omp, else Claude Code, the first installed; omp when neither is.
@@ -1676,9 +1708,97 @@ One function, `AgentChoice::resolve(config, role, flag)` (`crates/rexomp-client/
 - **Before any side effect**: spawn and ask refuse before any hook, git change, Rex call or file; setup and dashboard open no pane or tab; a master refuses before it registers, and outside Rex before its session is created. The automatic template-upgrade tab only prints a warning, and the master starts.
 - **Triggers**: the core reads the config again for each event. A refusal opens nothing, is the trigger's last error, and the event is tried again at the next poll.
 - **Unknown names**: an `agent.*` key with an unknown value, the removed `command` included (§14.6), is not ignored like other invalid values: starting the agent it names is refused, with the file and position of the key and the `rexomp config set` line that fixes it.
-- **Recorded agent**: once started, a master or rexompTab keeps the agent recorded on it (§12.5) for respawn, resume, `rexomp restart` and the dashboard's readers.
+- **Recorded agent**: once started, a master or rexompTab keeps the agent recorded on it (§12.5) for respawn, resume, `rexomp restart` and the dashboard's readers. A changed `agent.master` applies to the next fresh master only.
+- **Recorded model**: a `--model` given at launch or spawn is recorded beside the agent and reused by resume, respawn and restart. `rexomp resume --model` replaces it for good; `rexomp respawn --model` applies to that respawn only. Without a recorded model, the configured one is read at each start. A model changed inside the agent is not recorded.
 - **Models**: `--model` and the role's model and effort belong to the chosen agent (`models.*`, `agents.<agent>.*`).
+- **Subs** (§14.10) are not chosen here: `subagents.<name>` names their agent and model, and an agent that is not installed is refused the same way.
 - **Prompts**: the master's `{{agent_session}}` names the session of the rexompTabs' agent (`agent.rexomp_tab`), not its own.
+
+### 14.10 Subagents of any harness (subs)
+
+An agent of any kind can hand work to a **sub**: another real, interactive agent, of any harness and model, in a detached Rex block, whose answer comes back as a ping. The subagents a harness runs itself are called **native** here. The settings are in [Configuration](configuration.md#subagents).
+
+**Opt-in**: a sub exists only once the user enables a definition `[subagents.<name>]`. Without one, or with `subagents.use = "off"`, agents get the same prompts, hooks, tools, inboxes and panes as if this section did not exist. An agent is told of its subs when it starts, so a change of the definitions reaches its prompt at its next start.
+
+**What a caller is told**: its prompt gets the list of subs (`prompts/subagents.md`), how to start one, to end its turn and wait for the ping, and the rule of `subagents.use`.
+
+- `prefer` and `only`: "When a piece of the work fits one of these descriptions, you MUST hand it to that subagent, however small it is."
+- `ask`: only when the user asks for one.
+- `only` also turns off the native subagents: the hooks refuse `task` (omp), `Agent` and `Task` (Claude Code), `collaborationspawn_agent` and `spawn_agent` (Codex), `invoke_subagent` and `define_subagent` (agy) with a message naming the subs (`REXOMP_NATIVE_REFUSAL`), and `only.yml` sets omp's `task.maxRecursionDepth: 0`, which also covers `agent()` in its eval.
+- To a caller that is no rexompTab, every sub is listed as read-only.
+
+**Commands** (`src/cli/sub.rs`): they work with the core down, since they queue intents and run the Rex effects themselves (§5.1), but only the core follows a sub and pings.
+
+| Command | Semantics |
+|---|---|
+| `rexomp sub <name> "<task>"`, or the task on stdin | Start a sub in the caller's folder and Rex session, print its id and return at once. Exit 1, nothing started: outside Rex, from a sub, for an unknown or disabled name (the known ones are listed), an agent that is not installed, rights the system cannot enforce, or with 5 already running |
+| `rexomp sub send <id> "<text>"`, or stdin | A follow-up. A running sub gets it in its inbox; a finished one goes back to work; a closed one is reopened from its session, for the agent that asks |
+| `rexomp sub show <id>`, `hide <id>`, `open <id>` | Put its block beside its caller, detach it again (it goes on working), or move it to its own tab |
+| `rexomp sub stop <id>` | Stop it and close its block; `send` reopens it |
+| `rexomp sub ls [--json]` | The project's subs |
+| `rexomp sub wait <id>` | For scripts: return at its end with its answer, exit 1 without one. No prompt names it |
+
+**Launch**: the start queues `SubStarted`, checks that it was accepted, opens a block with `session.new_block` (in the session, in no tab), then queues `SubBlockSet`. The harness, model and effort are recorded, and the definition's `prompt` is copied to `subs/<id>/instructions.md`, so a later config change does not reach this sub, even reopened. A start that fails removes its record, folder and inbox. The block runs the hidden `rexomp _sub <id>`, which reads the sub's record, computes its rights and becomes the agent, through the same adapters as every role (§14.1, §14.5, §14.7, §14.8), with the role `sub` and the task as first message. Its problems go to `logs/sub.log`, since its block closes with it. `Rex` has four port methods for this: `block_new_detached`, `block_move`, `block_to_tab` and `block_detach`.
+
+**The sub itself**: its prompt (`prompts/sub.md`) says that its last message is its answer, that it shares the folder with its caller and must not revert others' work, that it does not commit unless its task says so, starts no subagent and asks the user nothing, then adds the definition's `prompt`. Its native subagent tools are refused by the hooks on every harness; on omp `sub.yml` turns them off, with the named bash, and on Claude Code `--disallowedTools=Agent,Task` does. Its background commands open no service pane. A read-only sub on omp or Claude Code asks for no approval; one that may write asks what its caller's harness would ask.
+
+**State**: `subs.json` and five ops: `SubStarted`, `SubBlockSet`, `SubTranscript`, `SubStatusSet` and `SubRemoved` (§12.5). The reducer refuses a sixth running sub of one caller block, and a caller that is itself a sub, so two starts at the same time cannot pass the limit.
+
+**Life**, in the core (`crates/rexomp-core/src/subs.rs`), from Rex's events:
+
+- **End**: the agent's own record (§14.3) says `done`, none of its background jobs is `working`, no message for it is waiting, and this holds for 1 s. `idle` is not an end: the agent just started, or was interrupted.
+- **Answer**: the last assistant message of its transcript, written to `subs/<id>/answer.md`. No step depends on the model reporting. The ping carries its first 600 characters: `REXOMP-PING <id> sub from your subagent <name> (<sub id>): <start of the answer> (<path>). N still running.`
+- **Blocked**: when the agent waits for the user or stops on an error, one ping with what it says. Nobody answers for the user, who can do it in its pane.
+- **Failed, stopped**: a block that closes before the answer, or a stop, is one ping too. A sub that still has no block 60 s after its start has failed: its start died.
+- **After its end** a sub stays open for a follow-up. A caller keeps at most 5 blocks open, finished subs included: beyond that, the oldest finished ones are closed.
+- **Its caller closes**: its subs are stopped and their blocks closed, whether the core sees the block close or finds it gone at a sweep, the first one after its start included. Only a rexompTab is told, in its own inbox, since it can be respawned.
+- A ping's id is made from what caused it, so a step repeated after a crash posts nothing twice. The core does not exit while a sub runs.
+
+**Inboxes** (§6.4): a rexompTab gets its answers in its own inbox. Any other caller gets them in `inbox/agents/<block>/`, a master too: the masters' inbox is shared, and another master could take the answer. Such a caller delivers that inbox only if a sub was enabled when it started (`REXOMP_SUBAGENTS`); otherwise, and from a plain shell in a Rex pane, `rexomp sub` prints where the answer will be instead of promising a ping. A sub delivers `inbox/subs/<id>/` only, at once even at open.
+
+**Panel** (`ui.subagent_view`): `panel` lists the caller's subs and its harness's native subagents in one pane; `panes` opens a view pane per native subagent, as without subs (§13.2); `auto`, the default, is the panel once a sub is enabled, else the panes.
+
+- **Opening and closing**: the first sub or native subagent opens it beside its agent, one per agent, without focus. It closes 15 s after nothing runs and nothing is shown; one that starts meanwhile keeps it open. A panel that cannot open is only a warning.
+- **Content**: the view `subagents` (`crates/rexomp-tui/src/subagents.toml`), a `table` over `builtin:agent.subagents` (§18.4). Subs that ask come first, then what runs, then what ended. The title counts those running and those asking. States: `starting`, `working`, `asking` for a blocked sub, `done`, `failed`, `stopped`.
+  - **Cards** (the view's `card`): two lines beside the icon of its harness, the caller's for a native subagent. The first has the name and the state; the second the model, effort, tokens, cost and time that are known. A mark after the name says that the sub shows. An empty line is above, between and below the cards. A long name is cut before its state; a narrow panel drops effort, cost, then tokens; a model that is still too long is cut on a card, and dropped from a row.
+  - **Rows**: when the panel is too low for all the cards, the empty lines go first: the one below, the one above, then those between. When they still do not fit, or under 28 columns, each subagent is a one-line row with the same values in columns, `-` when unknown. Only rows scroll.
+- **Icons** (`src/cli/dashboard/tiles.rs`): drawn on macOS from the glyphs of the Rex.app the panel runs in (`REX_APP`), with `osascript` and `harness-tiles.js`. The glyphs belong to Rex and the brands, so rexomp never ships them. They are drawn once per version of Rex and of the drawing, into `$XDG_STATE_HOME/rexomp/icons/<version>-<build>-<drawing>/<harness>.png`, which all projects share; older ones go then. This starts when a panel opens, in the background: the panel shows at once and the icons when they are ready. A panel that fails to get them does not try again. They are sent as image buttons are (§17.4); without images (`ui.button_images = false`, another terminal, tmux, Linux, no glyph) a colored symbol takes their place.
+- **Keys**, on the selected row, the first one at open:
+
+  | Key | Sub | Native subagent |
+  |---|---|---|
+  | Enter | shows it | opens `rexomp view` on its transcript |
+  | `h` | hides it; it goes on | closes the view |
+  | `t` | moves it to its own tab | — |
+  | `x` | stops it, after a confirmation | — |
+
+  Enter does not move the keyboard to what it shows.
+- **Native subagents** have no record in the state. The hooks report them as without a panel, with `rexomp pane open` and `pane done`; with one, `pane open` writes `views/<key>.json` instead of opening a view pane, and the panel watches that folder. The files of ended ones go when the panel closes. In `panes` mode nothing is written there but the done marks.
+- **Place**: the panel is a pane of kind `panel` in the agent column (§13.2). A shown sub is a pane of kind `sub`: its own block, moved, not a copy. One subagent shows at a time, below the panel, in the place of the one before, which is hidden; the panel does not move, and a width the user changed stays. Where subagents go in a strip (`ui.subagent_layout`, by default in tabs under 240 columns), the panel is that strip, about 12 rows high instead of 6, and the sub shows between it and the agent. Without a panel, a sub shares the agent's own column.
+- **Limits**: tokens and cost change only when the core reports a change, so they lag while a sub works. The native subagents of an ask, setup, dashboard or trigger agent show no model or tokens, since their harness is not recorded. A rexomp released before the panel cannot read `panes.json` while it has a `panel` or `sub` row: one still running during an update fails to read the panes until these close.
+
+**Rights** (`src/cli/sandbox.rs`): never above the caller's. They come from the state the caller is recorded in, never from its environment, which an agent can change; a caller that is no active rexompTab is read-only.
+
+| Caller | `write = true` | `write = false` |
+|---|---|---|
+| rexompTab in a worktree | as the caller, without a limit of its own; when the caller is a sandboxed Codex, the worktree and its git data only | read-only |
+| in-place rexompTab (§7.9) | the checkout except its `.git`: it cannot commit | read-only |
+| any other agent | read-only | read-only |
+
+Every case but "as the caller" is a **limited** sub:
+
+- **macOS**, omp, Claude Code and agy: the agent runs in `/usr/bin/sandbox-exec`, with a profile that refuses every write except to `/dev`, the temp folders, the harness's own folders (the user's settings, commands and rules in them stay read-only), the login keychain, `~/.npm`, and the folder the table allows. In the state dir, it leaves only the sub's inbox, `tmp`, `logs` and, for agy, `agy-hooks`: with `intents` refused, a sub cannot forge a record. It also refuses connections to Rex's and omp's daemon sockets, which start commands for whoever asks.
+- **Codex** uses its own sandbox on every system (§14.7): one inside another fails.
+- **Linux**, omp, Claude Code and agy: a read-only sub, and a sub of a sandboxed Codex, are refused, with the advice to use Codex. So there, every agent but a rexompTab can only have subs on Codex. In an in-place tab, "never commits" is then only in the sub's prompt, as it is for its caller.
+- `rexomp` itself refuses, in a limited sub, every command but those its hooks and the memory need, `rexomp term` included, and the guard refuses `rex`.
+
+**What this does not cover**: it prevents accidents and is not a security boundary.
+
+- A limited sub reads every file the user can read, uses the network, and writes the temp folders and its harness's own folders. What it does through a remote service or another program's socket is not held.
+- A limited Codex sub can reach Rex's socket: no Codex setting tried blocks it while the network is on. Only the guard refuses `rex`, and only an environment variable makes `rexomp` refuse `term`, so a script gets past both.
+- The core's socket stays open to every limited sub, since its hooks need it. Through it, a sub could report a false status for another block, or run a plugin's command outside the sandbox.
+- A limited agy sub can write the hook files of other agy sessions, in `agy-hooks/`.
+- A sub that is not limited can do all its caller can.
 
 ---
 
@@ -2372,6 +2492,7 @@ shape = "lines"                               # optional: a log tail; otherwise 
 - rexompTab view: `rexomp_tab.task` (meta `init_failed`: the worktree's init script exited non-zero; `in_place`: the tab runs in the main checkout, §7.9; `review_kind`: the Review button's kind, `review` when `dinoculus` is on `PATH`, else `editor_kind`, the editor `rexomp review` falls back to), `rexomp_tab.children` (fields: `slug name branch pr pr_state status dot report tab rexomp_tab created_at`; one row per child, active or wrapped this week; `report` is the newest report in the tab's inbox), `rexomp_tab.pr` (records with fields `status tone icon author place file text at url fix` and meta `checked number url title state summary checks checks_title badge threads comments review_message feedbacks_open feedbacks_total feedbacks_plural` (`checked` stays `false` until `_pr-refresh` has looked the branch up; without a PR only `checked` and `badge` = `no PR`; `feedbacks_plural` is true unless `feedbacks_total` is 1), where `threads` and `review_message` cover open and blocking threads only; status is open|answered|resolved|outdated|blocking; icon is ● ↩ ✓ ◌ ✖ respectively; tone equals status, except blocking for a blocking thread whose last comment is by the viewer (status answered); rows are ordered and counted by tone; author is `@login`; place is `path:line` or `path` or empty for a review row; file is absolute `<worktree>/<path>:<line>` or `<worktree>/<path>` or null; text is last comment body whitespace-collapsed; at is ms of last comment's createdAt; url is thread first comment or review url; fix is one-line Fix message; the PR comes from the shared PR cache (`cache/pr.json`, no `gh pr view`), and its review feedbacks are fetched again only when the PR's number or `updatedAt` changed), `agent.todo`, `git.status`, `git.commits`, `rexomp_tab.links`, `tasks.zed`;
 - `scripts.deploy` (records plus `meta`, the eclips deploy contract, from the `scripts` plugin);
 - `setup.new` (config keys and built-in templates new since the last version the user went through, §19; records `group` = `Settings`|`Templates`|`Upgraded templates`, `name`, `since`, `description` (the schema description for a setting; for an upgraded template, that it was merged into your panel and `rexomp dashboard undo` restores the previous one); meta `seen`, `settings`, `templates` (the two counts)).
+- `agent.subagents` (the panel of subagents, §14.10: the subs and native subagents of the agent the pane is anchored to, with fields `kind` (`sub` or `native`) `via id name agent symbol state asks model effort tokens cost shown running since seconds`; meta `running`, `blocked`). `dashboard schema` and `dashboard sources` name it only when `ui.subagent_view` resolves to the panel;
 - `triggers` (the `rexomp trigger list` listing, §16.9: a record per trigger with `id`, `source`, `action`, `every`, `file`, `last_run` (ms, null if never run), `next_run` (ms, `last_run` + `every`, null if never run), `error` (the last error), `seen` (null if not seeded) and `fired` (events posted this session), then a record per file that does not load with `id`, `file` and `error`).
 
 **Command source protocol**: the executable prints one JSON document on stdout. stderr is logged. Exit ≠ 0 or invalid JSON → `stale`.
@@ -2384,9 +2505,9 @@ shape = "lines"                               # optional: a log tail; otherwise 
 - A bare JSON array means items. `{"text": "…"}` means text. With `shape = "lines"`, the command streams lines and the core keeps the last N.
 - Sources receive `REXOMP_PROJECT`, `REXOMP_ROOT_PATH` and `REXOMP_SOURCE_PARAMS` (JSON).
 - **Execution**: in the core scheduler, at most 4 concurrent, with `timeout` and `every`. Without the core, each dashboard runs its visible sources itself in background tasks with the same limits (P1).
-- **Built-in refresh** (`every`), when the dashboard computes them: `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; `git.status` and `rexomp_tab.upstream` 300 s while the worktree watch is active; every other built-in 10 s, including `git.status` and `rexomp_tab.upstream` without a watch, `git.commits`, `rexomp_tabs.worktrees` and `system.stats`.
+- **Built-in refresh** (`every`), when the dashboard computes them: `agent.subagents` on events only (`state.changed`, at most every 250 ms in its panel, and changes in `views/`); `prs` and `rexomp_tab.pr` 60 s; `rexomp_tabs.active`, `rexomp_tabs.done_week`, `agent.todo` and `core.health` 2 s; `git.status` and `rexomp_tab.upstream` 300 s while the worktree watch is active; every other built-in 10 s, including `git.status` and `rexomp_tab.upstream` without a watch, `git.commits`, `rexomp_tabs.worktrees` and `system.stats`.
   - The worktree diff stats of `rexomp_tabs.worktrees` are recomputed when HEAD or the base moves, or after 60 s, so uncommitted edits can take up to 60 s to show.
-  - On `state.changed`, the dashboard refetches its state sources at once (`rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `rexomp_tab.children`, `rexomp_tab.pr`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback. `rexomp_tab.pr` is in the list because a tab getting a new PR changes the state.
+  - On `state.changed`, the dashboard refetches its state sources at once (`agent.subagents`, `rexomp_tabs.active`, `rexomp_tabs.worktrees`, `rexomp_tabs.done_week`, `masters`, `triggers`, `rexomp_tab.task`, `rexomp_tab.tasks`, `rexomp_tab.children`, `rexomp_tab.pr`, `memory.index`, `memory.open_questions`, `memory.recent`, `core.health`); the timers are the fallback. `rexomp_tab.pr` is in the list because a tab getting a new PR changes the state.
   - A refetch for a source the view does not show is ignored; the source is fetched when it appears. A burst of `state.changed` refetches at once, then at most every 2 s, its last change included: at 10 events per second, a dashboard measured 27 % CPU without this spacing and 2.6 % with it (debug build); a source asked again while it is fetched is fetched once more after.
   - The state sources share one state-only overlay read (§12.5), kept 1 s and reused while the state files are unchanged. The core's agent status is kept 1 s and shared too.
 

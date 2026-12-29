@@ -3,6 +3,8 @@
 Observed with Rex `0.1.0-preview.23` (API revision 19) and omp `19.4.0`.
 
 - omp already reports its state to the terminal with OSC 7501 (Program Status: `idle`, `working`, `done`, `blocked`, `error`). `rex block call -b "$REX_BLOCK" program_status` returns it.
+- A block has several status records, told apart by `id`: the agent's own has none, each of its background jobs has one. Keeping one per block lets a job's record, or its removal, hide the agent's state. omp says `done` while a job of it still works, in that other record; Claude Code and agy stay `working`.
+- Rex 1.0.1: a detached block (`session.new_block`) lives in its session without a window, is 80x24, survives the last tab closing, and closes when its program exits. `rex block <command> <id>` looks only in the caller's session unless `-s <block id>` is given.
 - omp does not emit OSC 7577 (Program Resume), so Rex cannot relaunch an omp session after a restart.
 - omp finds its pane through the `REX_BLOCK` environment variable.
 - `rex block call -b <block> process` returns the block's foreground process (`foreground.pid`). In a Rexomp pane this is the omp pid, since rexomp execs omp.

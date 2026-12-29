@@ -8,4 +8,6 @@ Decided: the ask prompt hands work over this way when the user wants the master 
 
 Decided: one-way, no reply route. An ask has no record in rexomp's state and no inbox delivery, so a `tell` to it would need a new inbox, delivery and cleanup for agents that can close at any time; the hand-off's result (a spawned rexompTab, the master's answer) is already visible to the user.
 
+Since 1.61.0 an ask agent has an inbox of its own, `inbox/agents/<block>/`, only for the answers of its subagents and only when the user defined one ([`subagents-ping.md`](../tech/subagents-ping.md)). A report stays one-way.
+
 Why: an ask agent that found a code change had no way to hand it to the master except asking the user to relay it.

@@ -61,11 +61,32 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **Optional onboarding.** The first launch runs on defaults and offers `rexomp onboard`, which walks you through settings, dashboard templates and theme; a what's new panel shows what a new version added.
 
-- **omp, Claude Code, Codex or Antigravity.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, `"codex"` to run OpenAI's Codex CLI, or `"agy"` to run Google's Antigravity CLI, with a few features missing. You can also pick the agent per role (`agent.ask = "agy"`) or for one tab (`rexomp spawn … --agent codex`). → [Which agent does what](#which-agent-does-what)
+- **omp, Claude Code, Codex or Antigravity.** omp is the default and fully supported agent. Set `agent.kind = "claude"` to run Claude Code, `"codex"` to run OpenAI's Codex CLI, or `"agy"` to run Google's Antigravity CLI, with a few features missing. You can also pick the agent per role (`agent.ask = "agy"`), for one tab (`rexomp spawn … --agent codex`) or for one master (`rexomp --agent claude`). → [Which agent does what](#which-agent-does-what)
 
 - **Subagents in plain sight.** Each subagent opens in its own pane beside the agent that runs it.
 
+- **Mix agents (optional).** Define subagents of any agent and model, and your agents hand them work by themselves. → [Mixing agents](#mixing-agents-optional)
+
 - **Pistache keeps watch.** Leave rexomp idle and the screensaver starts; any key brings your screen back.
+
+## Mixing agents (optional)
+
+Skip this if one agent is enough for you: until you define a subagent, nothing changes.
+
+A subagent is a second agent, of any kind and model, that your agents hand work to. It runs in the background of your Rex session, you can show its pane at any time, and its answer comes back to the agent that asked. For example, rexompTabs on Antigravity that leave the code to omp with an Opus model:
+
+```toml
+# ~/.config/rexomp/config.toml
+[agent]
+rexomp_tab = "agy"
+
+[subagents.coder]
+description = "Writes and fixes code"
+agent = "omp"
+model = "anthropic/claude-opus-5-6"
+```
+
+A subagent never has more rights than the agent that started it, so a master's only reads your code, and it stops with that agent. On Linux, a read-only subagent has to run on Codex, the only one that can enforce it there. All the settings: [Subagents](docs/configuration.md#subagents).
 
 ## Which agent does what
 
@@ -105,7 +126,8 @@ Pick the agent you like: they all spawn, wrap and share the same memory. omp doe
 | `rx-` commands | ✅ | ✅ | ✅ without the slash | ✅ |
 | Plugin commands | ✅ | ✅ | ✅ without the slash | ✅ |
 | Session resume | ✅ | ✅ | ✅ | ✅ |
-| Agent per role (`agent.<role>`) and per spawn (`--agent`) | ✅ | ✅ | ✅ | ✅ |
+| Agent per role (`agent.<role>`), per spawn and at launch for the master (`--agent`) | ✅ | ✅ | ✅ | ✅ |
+| Hands work to subagents of another agent, and can be one ([optional](#mixing-agents-optional)) | ✅ | ✅ | ✅ | ✅ |
 | Model per role | ✅ | ✅ | ✅ | ✅ |
 | Effort per role | ✅ | ✅ | ✅ | ✅ |
 | Picked automatically | ✅ first | ✅ without omp | ❌ you choose it | ❌ you choose it |
