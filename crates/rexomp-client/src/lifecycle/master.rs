@@ -34,6 +34,7 @@ impl MasterCommand {
         block: &str,
         resume: Option<String>,
         agent: AgentKind,
+        model: Option<String>,
     ) -> Result<Master, Failure> {
         let (rex_session, window) = ctx
             .rex
@@ -48,6 +49,7 @@ impl MasterCommand {
             pid: Some(std::process::id()),
             session_file: resume,
             agent: Some(agent.name().to_owned()),
+            model,
             started_at: now,
             last_active_at: now,
             dashboard_block: None,

@@ -30,6 +30,7 @@ use rexomp_rex::RexCli;
 use rexomp_store::clock::Millis;
 use rexomp_store::triggers::TriggerRecord;
 
+use super::lifecycle::MasterArgs;
 use super::shared::Shared;
 use super::update::UpdateCli;
 use rexomp_core::session::Session;
@@ -295,33 +296,73 @@ impl Launch {
     }
 }
 
+/// How the user opens a master.
+#[derive(Clone, Copy)]
+pub(super) enum Opening<'a> {
+    Fresh {
+        agent: Option<&'a str>,
+        model: Option<&'a str>,
+    },
+    Resume {
+        model: Option<&'a str>,
+    },
+}
+
+impl<'a> Opening<'a> {
+    pub(super) fn fresh(args: &'a MasterArgs) -> Opening<'a> {
+        Opening::Fresh {
+            agent: args.agent.as_deref(),
+            model: args.model.as_deref(),
+        }
+    }
+}
+
+/// The master to start: the session it resumes, if any, its agent and the model asked for it.
+struct Opened {
+    session_file: Option<String>,
+    agent: AgentKind,
+    /// `--agent` for a new master in another pane; none when nobody named one, or on a resume.
+    agent_args: Vec<String>,
+    model: Option<String>,
+}
+
 pub(super) struct MasterCli;
 
 impl MasterCli {
-    /// `rexomp` with no arguments starts a fresh master, `rexomp resume` resumes the latest one
+    /// `rexomp` without a command starts a fresh master, `rexomp resume` resumes the latest one
     /// (§5.4).
     pub(super) fn launch(
         session: &Session,
         ctx: &Ctx<'_>,
-        resume: bool,
-        model: Option<&str>,
+        opening: Opening<'_>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         if ctx.env.rex_block.is_some() {
-            return Self::master(session, ctx, resume, model);
+            return Self::master(session, ctx, opening);
         }
-        Self::start(session, &ctx.state()?, resume, "")?;
+        let opened = Self::open(session, &ctx.state()?, opening, "")?;
+        let (command, agent, model) = match opening {
+            Opening::Fresh { model, .. } => ("master", opened.agent_args, model),
+            Opening::Resume { model } => ("resume", Vec::new(), model),
+        };
+        let args = std::iter::once(command.to_owned())
+            .chain(agent)
+            .chain(
+                model
+                    .into_iter()
+                    .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
+            )
+            .collect();
         let rex = RexCli::new(session.config.timeouts().rex);
-        Self::open_session(&rex, ctx, resume, model, console)
+        Self::open_session(&rex, ctx, args, console)
     }
 
-    /// Outside Rex: a new session for the project whose pane runs `master` (or `resume`), then
-    /// shown in the app.
+    /// Outside Rex: a new session for the project whose pane runs `rexomp <args>`, then shown
+    /// in the app.
     fn open_session(
         rex: &RexCli,
         ctx: &Ctx<'_>,
-        resume: bool,
-        model: Option<&str>,
+        args: Vec<String>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
         let mut argv = vec!["env".to_owned()];
@@ -332,16 +373,8 @@ impl MasterCli {
                 .map(|(key, value)| format!("{key}={value}")),
         );
         argv.push(format!("REXOMP_STATE={}", ctx.dir.path().display()));
-        argv.extend([
-            ctx.env.bin.display().to_string(),
-            if resume { "resume" } else { "master" }.to_owned(),
-        ]);
-        argv.extend(
-            model
-                .map(|m| ["--model".to_owned(), m.to_owned()])
-                .into_iter()
-                .flatten(),
-        );
+        argv.push(ctx.env.bin.display().to_string());
+        argv.extend(args);
         let (session, window) = rex.session_new(&ctx.project, &ctx.root, &argv)?;
         let apps = rex.apps()?;
         match apps.first() {
@@ -364,13 +397,11 @@ impl MasterCli {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Turns this pane into a master: silent start, fresh unless `resume` asks for the latest
-    /// master session (§10.1).
+    /// Turns this pane into a master: silent start, fresh or on the latest master session (§10.1).
     pub(super) fn master(
         session: &Session,
         ctx: &Ctx<'_>,
-        resume: bool,
-        model: Option<&str>,
+        opening: Opening<'_>,
     ) -> Result<ExitCode, Failure> {
         let block = ctx
             .env
@@ -378,8 +409,14 @@ impl MasterCli {
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
         let state = ctx.state()?;
-        let (resume, kind) = Self::start(session, &state, resume, &block)?;
-        let master = MasterCommand::register(ctx, &block, resume.clone(), kind)?;
+        let Opened {
+            session_file,
+            agent: kind,
+            model,
+            ..
+        } = Self::open(session, &state, opening, &block)?;
+        let master =
+            MasterCommand::register(ctx, &block, session_file.clone(), kind, model.clone())?;
         match super::trigger::TriggerCli::files(session).clear_temp() {
             Ok(ids) => ids
                 .iter()
@@ -392,7 +429,7 @@ impl MasterCli {
         let _ = super::shared::Shared::nudge_core(ctx.dir);
         Self::rename(session, ctx, &master, &block);
         Launch::dashboard(ctx, &block);
-        let start = match resume.as_deref() {
+        let start = match session_file.as_deref() {
             Some(session_file) => Start::Resume {
                 session_file,
                 message: None,
@@ -405,7 +442,7 @@ impl MasterCli {
             kind,
             Role::Master,
             "",
-            model,
+            model.as_deref(),
             &Self::memory_context(&state),
             start,
         )?;
@@ -485,21 +522,29 @@ impl MasterCli {
         Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
     }
 
-    /// The session file to resume, if any, and the agent to start: the one that wrote it, else the
-    /// configured one.
-    fn start(
+    /// A resumed session keeps the agent and model it was started with, unless `--model` names
+    /// another one.
+    fn open(
         session: &Session,
         state: &State,
-        resume: bool,
+        opening: Opening<'_>,
         block: &str,
-    ) -> Result<(Option<String>, AgentKind), Failure> {
-        let resumed = resume
-            .then(|| MasterCommand::resume_from(state, block))
-            .flatten();
-        let Some(master) = resumed else {
-            return Ok((None, Launch::choose(session, Role::Master, None)?.kind));
+    ) -> Result<Opened, Failure> {
+        let (resumed, flag, model) = match opening {
+            Opening::Fresh { agent, model } => (None, agent, model),
+            Opening::Resume { model } => (MasterCommand::resume_from(state, block), None, model),
         };
-        let kind = AgentKind::recorded(master.agent.as_deref()).map_err(|error| {
+        let model = model.map(str::to_owned);
+        let Some(master) = resumed else {
+            let choice = Launch::choose(session, Role::Master, flag)?;
+            return Ok(Opened {
+                session_file: None,
+                agent: choice.kind,
+                agent_args: choice.args(),
+                model,
+            });
+        };
+        let agent = AgentKind::recorded(master.agent.as_deref()).map_err(|error| {
             Failure::new(
                 1,
                 format!(
@@ -507,7 +552,12 @@ impl MasterCli {
                 ),
             )
         })?;
-        Ok((master.session_file.clone(), kind))
+        Ok(Opened {
+            session_file: master.session_file.clone(),
+            agent,
+            agent_args: Vec::new(),
+            model: model.or_else(|| master.model.clone()),
+        })
     }
 
     /// The session, tab and pane labels, on a thread: omp starts without waiting on Rex (§5.2).
@@ -856,6 +906,7 @@ impl MasterCli {
                         pid: Some(register.pid),
                         session_file: register.session_file,
                         agent: None,
+                        model: None,
                         started_at: known.as_ref().map_or(now, |m| m.started_at),
                         last_active_at: now,
                         dashboard_block: None,

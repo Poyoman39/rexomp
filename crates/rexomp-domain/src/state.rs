@@ -110,6 +110,9 @@ pub struct Master {
     pub session_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The `--model` it was started with, kept when it is resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub started_at: u64,
     pub last_active_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

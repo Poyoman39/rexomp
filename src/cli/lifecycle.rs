@@ -22,8 +22,25 @@ use rexomp_domain::ports::PrState;
 use rexomp_domain::state::{RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
 
-use super::master::{Launch, MasterCli};
+use super::master::{Launch, MasterCli, Opening};
 use super::shared::Shared;
+
+// No doc comment: clap would show it as the description of `rexomp` itself.
+#[derive(clap::Args)]
+pub struct MasterArgs {
+    /// The coding agent of this new master only; default: `agent.master`, else `agent.kind`.
+    #[arg(long, value_parser = AgentKind::NAMES)]
+    pub agent: Option<String>,
+    /// A model of that agent, for this new master only.
+    #[arg(long)]
+    pub model: Option<String>,
+}
+
+impl MasterArgs {
+    pub fn given(&self) -> bool {
+        self.agent.is_some() || self.model.is_some()
+    }
+}
 
 #[derive(Subcommand)]
 pub enum LifecycleCommand {
@@ -115,12 +132,11 @@ pub enum LifecycleCommand {
     /// Fetch, then fast-forward the main checkout if it is clean and on the default branch.
     SyncMain,
     /// Start a fresh master in this Rex pane.
-    Master {
-        #[arg(long)]
-        model: Option<String>,
-    },
-    /// Start a master resuming the latest master session (a new Rex session outside Rex).
+    Master(MasterArgs),
+    /// Start a master resuming the latest master session (a new Rex session outside Rex), with the
+    /// agent and model it was started with.
     Resume {
+        /// Another model of that agent, from now on.
         #[arg(long)]
         model: Option<String>,
     },
@@ -254,11 +270,11 @@ impl Console for Terminal {
     }
 }
 
-/// `rexomp` with no arguments.
-pub fn launch() -> ExitCode {
+/// `rexomp` without a command.
+pub fn launch(args: &MasterArgs) -> ExitCode {
     let result = Shared::session().and_then(|session| {
         let ctx = session.ctx()?;
-        MasterCli::launch(&session, &ctx, false, None, &mut Terminal)
+        MasterCli::launch(&session, &ctx, Opening::fresh(args), &mut Terminal)
     });
     match result {
         Ok(code) => code,
@@ -376,12 +392,15 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
         } => run_rexomp_tab(&session, &ctx, &role, &slug, model.as_deref(), respawn),
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
         LifecycleCommand::ReadyPrepare => session.prepare_ready(&ctx).map(|()| ExitCode::SUCCESS),
-        LifecycleCommand::Master { model } => {
-            MasterCli::master(&session, &ctx, false, model.as_deref())
-        }
-        LifecycleCommand::Resume { model } => {
-            MasterCli::launch(&session, &ctx, true, model.as_deref(), console)
-        }
+        LifecycleCommand::Master(args) => MasterCli::master(&session, &ctx, Opening::fresh(&args)),
+        LifecycleCommand::Resume { model } => MasterCli::launch(
+            &session,
+            &ctx,
+            Opening::Resume {
+                model: model.as_deref(),
+            },
+            console,
+        ),
         LifecycleCommand::Ask { model, agent, text } => MasterCli::ask(
             &session,
             &ctx,

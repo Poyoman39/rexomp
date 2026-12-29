@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, error::ErrorKind};
+use clap::{CommandFactory, Parser, Subcommand, error::ErrorKind};
 
 mod cli;
 
@@ -13,9 +13,12 @@ mod cli;
         env!("CARGO_PKG_VERSION"),
         " — ",
         env!("REXOMP_RELEASE_NAME")
-    )
+    ),
+    override_usage = "rexomp [OPTIONS]\n       rexomp <COMMAND>"
 )]
 struct Cli {
+    #[command(flatten)]
+    master: cli::lifecycle::MasterArgs,
     /// Without a command: start a new master for this project.
     #[command(subcommand)]
     command: Option<Command>,
@@ -78,8 +81,18 @@ fn main() -> ExitCode {
         Err(error) => error.exit(),
     };
     let Some(command) = cli.command else {
-        return cli::lifecycle::launch();
+        return cli::lifecycle::launch(&cli.master);
     };
+    // Not `args_conflicts_with_subcommands`: it lets a plugin's command through, and says that
+    // rexomp's own are not recognized.
+    if cli.master.given() {
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "--agent and --model start a new master: they take no command",
+            )
+            .exit();
+    }
     match command {
         Command::Config(args) => cli::config::run(args),
         Command::Core(args) => cli::core::run(args),

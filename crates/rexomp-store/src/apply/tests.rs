@@ -113,6 +113,7 @@ fn script() -> Vec<Intent> {
                 pid: Some(1),
                 session_file: None,
                 agent: None,
+                model: None,
                 started_at: 1,
                 last_active_at: 1,
                 dashboard_block: None,

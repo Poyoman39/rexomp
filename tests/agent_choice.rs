@@ -1,15 +1,15 @@
-//! Which agent `ask` and `spawn` start, on the real binary with stub programs on its PATH.
+//! Which agent and model a master, `ask` and `spawn` start, on the real binary with stub programs on its PATH.
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use serde_json::json;
 use tempfile::TempDir;
 
-/// `rex` and `git` that log their calls.
+/// `rex`, `git` and an agent that log their calls.
 const STUBS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stubs");
 
 struct Project {
@@ -29,9 +29,7 @@ impl Project {
         fs::write(project.path("config/rexomp/config.toml"), config).unwrap();
         fs::write(project.path("brief.md"), "# Brief\n").unwrap();
         agents.iter().for_each(|agent| {
-            let path = project.path("bin").join(agent);
-            fs::write(&path, "").unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            symlink(format!("{STUBS}/agent"), project.path("bin").join(agent)).unwrap();
         });
         project
     }
@@ -202,4 +200,113 @@ fn a_master_or_tab_of_the_removed_agent_is_not_resumed_but_still_shown() {
     let shown = String::from_utf8(shown.stdout).unwrap();
     assert!(shown.contains("Old tab"), "{shown}");
     assert!(!shown.contains("not-omp-s"), "{shown}");
+}
+
+/// No pane: outside Rex.
+const OUTSIDE: &[(&str, &str)] = &[("REX_BLOCK", ""), ("REXOMP_ROLE", "")];
+
+impl Project {
+    /// The model the agent of a master started by `args` in this pane gets.
+    fn master_model(&self, args: &[&str]) -> Option<String> {
+        let output = self.run(args, &[]);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{errors}");
+        let calls = self.calls();
+        let line = calls
+            .lines()
+            .rfind(|line| line.starts_with("claude "))
+            .unwrap();
+        let model = line.split_once("--model ")?.1;
+        Some(model.split(' ').next().unwrap().to_owned())
+    }
+
+    /// The command line of the new Rex session `args` opens from outside Rex.
+    fn opened(&self, args: &[&str]) -> String {
+        let output = self.run(args, OUTSIDE);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{errors}");
+        let calls = self.calls();
+        let line = calls
+            .lines()
+            .rfind(|line| line.contains(" new demo "))
+            .unwrap();
+        line.split_once("/usr/bin/true ").unwrap().1.to_owned()
+    }
+}
+
+#[test]
+fn a_master_s_flags_are_refused_with_another_command() {
+    let project = Project::new("", &["omp"]);
+    [
+        &["--agent", "omp", "ls"][..],
+        &["--model", "m", "resume"],
+        &["--agent", "omp", "some-plugin", "run"],
+        &["resume", "--agent", "omp"],
+        &["--agent", "command"],
+        &["master", "--agent", "command"],
+    ]
+    .into_iter()
+    .for_each(|args| {
+        assert_eq!(project.run(args, &[]).status.code(), Some(2), "{args:?}");
+    });
+    assert_eq!(project.calls(), "");
+}
+
+#[test]
+fn outside_rex_the_new_session_gets_the_master_s_flags() {
+    let config = "agent.kind = \"omp\"\nagent.master = \"claude\"\n";
+    let project = Project::new(config, &["omp", "claude"]);
+    let flags = ["--agent", "omp", "--model", "m"];
+    assert_eq!(project.opened(&flags), "master --agent omp --model m");
+    assert_eq!(project.opened(&[]), "master --agent claude");
+    assert_eq!(
+        project.opened(&["resume", "--model", "m"]),
+        "resume --model m"
+    );
+    let plain = Project::new("", &["omp"]);
+    assert_eq!(plain.opened(&[]), "master");
+}
+
+#[test]
+fn a_master_s_agent_not_installed_is_refused_in_and_outside_rex() {
+    let project = Project::new("", &["omp"]);
+    [&["--agent", "agy"][..], &["master", "--agent", "agy"]]
+        .into_iter()
+        .for_each(|args| {
+            let error = project.refused(args);
+            assert!(error.contains("(chosen by `--agent`)"), "{error}");
+        });
+    let outside = project.run(&["--agent", "agy"], OUTSIDE);
+    assert_eq!(outside.status.code(), Some(1));
+    assert_eq!(project.calls(), "");
+}
+
+#[test]
+fn a_resumed_master_keeps_the_agent_and_model_it_was_started_with() {
+    let config = "agent.kind = \"omp\"\n[agents.claude.models]\nmaster = \"configured\"\n";
+    let project = Project::new(config, &["omp", "claude"]);
+    let model = |args: &[&str]| project.master_model(args);
+    // What the agent's own hook reports once its session exists.
+    let session = project.path("session.jsonl").display().to_string();
+    fs::write(&session, "{}").unwrap();
+    let report = || {
+        let params = json!({"id": "b", "block": "b", "pid": 1, "session_file": session});
+        let output = project.run(&["_ext", "master.register", &params.to_string()], &[]);
+        assert!(output.status.success());
+    };
+    let asked = Some("asked".to_owned());
+    assert_eq!(model(&["--agent", "claude", "--model", "asked"]), asked);
+    report();
+    assert_eq!(model(&["resume"]), asked);
+    assert!(project.calls().contains("--resume session"));
+    let other = Some("other".to_owned());
+    assert_eq!(model(&["resume", "--model", "other"]), other);
+    assert_eq!(model(&["resume"]), other);
+    // For that master only.
+    assert_eq!(
+        model(&["master", "--agent", "claude"]),
+        Some("configured".to_owned())
+    );
+    report();
+    assert_eq!(model(&["resume"]), Some("configured".to_owned()));
 }

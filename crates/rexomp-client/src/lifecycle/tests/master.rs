@@ -1,8 +1,10 @@
 use rexomp_domain::state::Master;
 use rexomp_store::apply::Applier;
 
+use super::super::fakes::Lines;
 use super::super::fakes::{CLOCK, MASTER, Scratch};
 use super::super::master::MasterCommand;
+use super::super::restart::RestartCommand;
 use super::Kit;
 
 const DEAD: u32 = 0x7fff_fff0;
@@ -16,6 +18,7 @@ fn master(id: &str, pid: u32, active: u64, file: Option<&str>) -> Master {
         pid: Some(pid),
         session_file: file.map(str::to_owned),
         agent: None,
+        model: None,
         started_at: 1,
         last_active_at: active,
         dashboard_block: None,
@@ -64,6 +67,7 @@ fn registering_queues_the_master_with_its_rex_place() {
         MASTER,
         Some("/t.jsonl".to_owned()),
         rexomp_agent::AgentKind::Claude,
+        Some("opus".to_owned()),
     )
     .unwrap();
     assert_eq!(registered.pid, Some(std::process::id()));
@@ -74,4 +78,33 @@ fn registering_queues_the_master_with_its_rex_place() {
     assert_eq!(state.masters[0].session_file.as_deref(), Some("/t.jsonl"));
     assert!(!state.masters[0].rex_session.is_empty());
     assert_eq!(state.masters[0].agent.as_deref(), Some("claude"));
+    assert_eq!(state.masters[0].model.as_deref(), Some("opus"));
+}
+
+#[test]
+fn a_restart_resumes_a_master_with_a_session_and_starts_one_without_anew_as_it_was() {
+    let reopened = |has_session: bool| {
+        let s = Scratch::new();
+        let ctx = s.master();
+        let file = s.base.join("t.jsonl");
+        if has_session {
+            std::fs::write(&file, "{}").unwrap();
+        }
+        MasterCommand::register(
+            &ctx,
+            MASTER,
+            Some(file.display().to_string()),
+            rexomp_agent::AgentKind::Agy,
+            Some("m".to_owned()),
+        )
+        .unwrap();
+        let targets = RestartCommand::get_targets(&ctx).unwrap();
+        let closed = RestartCommand::close(&ctx, targets);
+        RestartCommand::reopen(&ctx, &closed, &mut Lines::default());
+        let opened = s.rex.opened.lock().unwrap();
+        let argv = opened.last().unwrap().argv.join(" ");
+        argv.rsplit_once("/usr/bin/true ").unwrap().1.to_owned()
+    };
+    assert_eq!(reopened(true), "resume");
+    assert_eq!(reopened(false), "master --agent agy --model m");
 }

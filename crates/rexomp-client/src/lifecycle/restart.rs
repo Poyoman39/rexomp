@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rexomp_agent::AgentKind;
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::init::InitFiles;
 use super::respawn::RespawnCommand;
 use super::{Console, Ctx, Failure};
+use crate::agent::AgentChoice;
 use crate::rpc::Core;
 
 pub struct RestartCommand;
@@ -187,6 +188,26 @@ impl RestartCommand {
             .for_each(|tab| Self::respawn_tab(ctx, tab, console));
     }
 
+    /// `resume` takes the agent and model back from the state; a master closed before it had a
+    /// session is started anew with its own.
+    fn reopen_args(master: &Master) -> Vec<&str> {
+        let resumable = master
+            .session_file
+            .as_deref()
+            .is_some_and(|file| Path::new(file).is_file());
+        if resumable {
+            return vec!["resume"];
+        }
+        let agent = master
+            .agent
+            .as_deref()
+            .map(|agent| [AgentChoice::FLAG, agent]);
+        let model = master.model.as_deref().map(|model| ["--model", model]);
+        std::iter::once("master")
+            .chain([agent, model].into_iter().flatten().flatten())
+            .collect()
+    }
+
     fn reopen_master(
         ctx: &Ctx<'_>,
         master: &Master,
@@ -196,7 +217,7 @@ impl RestartCommand {
         let terminal = Terminal {
             label: format!("Master: {}", ctx.project),
             cwd: ctx.root.clone(),
-            argv: ctx.pane_argv(&[], &["resume"]),
+            argv: ctx.pane_argv(&[], &Self::reopen_args(master)),
             focus,
         };
         let created = ctx.rex.window_new(&master.rex_session, &terminal)?;

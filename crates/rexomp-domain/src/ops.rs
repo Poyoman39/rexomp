@@ -269,14 +269,18 @@ impl Reducer {
             },
             Op::MasterStarted { master } => {
                 if let Some(current) = state.masters.iter_mut().find(|m| m.id == master.id) {
-                    let agent = master.agent.clone().or_else(|| current.agent.clone());
-                    return Ok(Self::set(
-                        current,
-                        Master {
-                            agent,
-                            ..master.clone()
-                        },
-                    ));
+                    // Only the launch names the agent and its model; the session's own report does not.
+                    let launch = if master.agent.is_some() {
+                        master
+                    } else {
+                        &*current
+                    };
+                    let next = Master {
+                        agent: launch.agent.clone(),
+                        model: launch.model.clone(),
+                        ..master.clone()
+                    };
+                    return Ok(Self::set(current, next));
                 }
                 // A second start in the same pane is the same master announcing itself again.
                 if state.masters.iter().any(|m| m.block == master.block) {

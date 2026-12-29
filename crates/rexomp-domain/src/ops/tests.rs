@@ -74,6 +74,7 @@ fn master(id: &str, block: &str, active: u64) -> Master {
         pid: None,
         session_file: None,
         agent: None,
+        model: None,
         started_at: 0,
         last_active_at: active,
         dashboard_block: None,
@@ -200,10 +201,11 @@ fn a_second_master_start_in_the_same_block_is_a_no_op() {
 }
 
 #[test]
-fn a_restart_without_an_agent_keeps_the_recorded_one() {
+fn a_session_s_report_keeps_the_launch_s_agent_and_model_and_a_new_launch_replaces_them() {
     let mut state = State::default();
     let claude = Master {
         agent: Some("claude".to_owned()),
+        model: Some("opus".to_owned()),
         ..master("m", "b", 0)
     };
     let ops = [
@@ -217,7 +219,15 @@ fn a_restart_without_an_agent_keeps_the_recorded_one() {
     ];
     Reducer::fold(&mut state, &ops, &KIT);
     assert_eq!(state.masters[0].agent.as_deref(), Some("claude"));
+    assert_eq!(state.masters[0].model.as_deref(), Some("opus"));
     assert_eq!(state.masters[0].last_active_at, 5);
+    let plain = Master {
+        agent: Some("claude".to_owned()),
+        ..master("m", "b", 6)
+    };
+    let again = [intent(3, Op::MasterStarted { master: plain })];
+    Reducer::fold(&mut state, &again, &KIT);
+    assert_eq!(state.masters[0].model, None);
 }
 
 #[test]

@@ -318,6 +318,7 @@ impl Server {
             pid: Some(register.pid),
             session_file: register.session_file,
             agent: None,
+            model: None,
             started_at: now,
             last_active_at: now,
             dashboard_block: None,
