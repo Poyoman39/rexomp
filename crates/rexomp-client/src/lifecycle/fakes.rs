@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex};
 use rexomp_domain::checks::Checks;
 use rexomp_domain::layout::sim::Sim;
 use rexomp_domain::layout::{Dir, Layout, Place, RexView, SubagentLayout};
-use rexomp_domain::ops::{ClientInfo, ClientKind};
+use rexomp_domain::ops::{ClientInfo, ClientKind, Op};
 use rexomp_domain::ports::{
     AppClient, Block, BlockPlace, BlockSize, Change, Created, FetchOutcome, Gh, Git, PortError,
     PortResult, Pr, PrState, Rex, SessionInfo, Side, Status, Terminal, WorktreeEntry,
     WorktreeStart,
 };
+use rexomp_domain::state::{Sub, SubCaller, SubStatus};
 use rexomp_memory::Kit;
 use rexomp_plugin::api::{Context, NoServices};
 use rexomp_plugin::catalog::Catalog;
@@ -345,6 +346,52 @@ impl Rex for FakeRex {
             .lock()
             .unwrap()
             .push((before.to_owned(), after.to_owned(), ratio));
+        Ok(())
+    }
+    fn block_new_detached(
+        &self,
+        _: &str,
+        cwd: &Path,
+        argv: &[String],
+        _: &[(String, String)],
+        name: &str,
+    ) -> PortResult<String> {
+        self.up()?;
+        let block = self.id("block");
+        self.blocks.lock().unwrap().insert(block.clone());
+        self.opened.lock().unwrap().push(Terminal {
+            label: name.to_owned(),
+            cwd: cwd.to_owned(),
+            argv: argv.to_vec(),
+            focus: false,
+        });
+        Ok(block)
+    }
+    fn block_move(&self, block: &str, beside: &str, direction: Side) -> PortResult<()> {
+        self.block_detach(block)?;
+        let (dir, side) = match direction {
+            Side::Right => (Dir::Horizontal, Place::After),
+            Side::Left => (Dir::Horizontal, Place::Before),
+            Side::Below => (Dir::Vertical, Place::After),
+            Side::Above => (Dir::Vertical, Place::Before),
+        };
+        self.in_window(beside, |sim| sim.place(block, beside, dir, side, 0.5))
+    }
+    fn block_to_tab(&self, block: &str) -> PortResult<String> {
+        self.block_detach(block)?;
+        let window = self.id("window");
+        self.windows
+            .lock()
+            .unwrap()
+            .push(Sim::new(SESSION, &window, block));
+        Ok(window)
+    }
+    fn block_detach(&self, block: &str) -> PortResult<()> {
+        self.up()?;
+        if !self.alive(block) {
+            return Err(Self::missing(block));
+        }
+        let _ = self.in_window(block, |sim| sim.close(block));
         Ok(())
     }
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()> {
@@ -768,6 +815,35 @@ impl Scratch {
             plugins: &self.plugins,
             pause: |_| {},
         }
+    }
+
+    /// A running sub of the agent in `block`, queued as its start would.
+    pub fn start_sub(&self, id: &str, block: &str, slug: Option<&str>) {
+        let caller = SubCaller {
+            block: block.to_owned(),
+            role: slug.map_or("master", |_| "rexomp_tab").to_owned(),
+            slug: slug.map(str::to_owned),
+        };
+        let sub = Box::new(Sub {
+            id: id.to_owned(),
+            name: "coder".to_owned(),
+            caller,
+            agent: "omp".to_owned(),
+            model: None,
+            effort: None,
+            write: true,
+            cwd: self.root.display().to_string(),
+            rex_session: SESSION.to_owned(),
+            block: None,
+            status: SubStatus::Starting,
+            session: None,
+            transcript: None,
+            started_at: 1,
+            resumed_at: None,
+            ended_at: None,
+            answer: None,
+        });
+        self.shell().queue(Op::SubStarted { sub }).unwrap();
     }
 
     pub fn worktree(&self, slug: &str) -> PathBuf {

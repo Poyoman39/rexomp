@@ -18,8 +18,12 @@ mod load;
 /// The embedded default: the dashboard and the Work pane (§18.5).
 pub const DEFAULT: &str = include_str!("default.toml");
 
+/// The default with the panel of subagents, which only a project that shows it is told of.
+pub(crate) const EMBEDDED: &str =
+    concat!(include_str!("default.toml"), include_str!("subagents.toml"));
+
 /// Built-in sources (§18.4), computed by the host from rexomp's state.
-pub const BUILTINS: [&str; 24] = [
+pub const BUILTINS: [&str; 25] = [
     "rexomp_tabs.active",
     "rexomp_tabs.worktrees",
     "rexomp_tabs.done_week",
@@ -36,6 +40,7 @@ pub const BUILTINS: [&str; 24] = [
     "setup.new",
     "rexomp_tab.task",
     "agent.todo",
+    "agent.subagents",
     "git.status",
     "git.commits",
     "rexomp_tab.pr",
@@ -188,6 +193,30 @@ pub struct View {
     pub layouts: Vec<LayoutRule>,
     #[serde(default)]
     pub panes: Vec<PaneGroup>,
+    /// For a pane short on rows that is one list: the keyboard starts on its first row, without a
+    /// Tab, and buttons take one line without a margin, the last ones left out when it is full.
+    #[serde(default)]
+    pub small: bool,
+    /// Tables draw each row as a card while all their cards fit.
+    #[serde(default)]
+    pub card: Option<Card>,
+}
+
+/// A row on two lines beside an icon: a title with something at its right, then the known details.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    /// The row's field that names its icon.
+    pub icon: String,
+    /// The symbol in the place of an icon that has no image.
+    pub symbols: BTreeMap<String, Segment>,
+    pub title: Vec<Segment>,
+    /// Right after the title, never cut.
+    #[serde(default)]
+    pub mark: Vec<Segment>,
+    pub right: Vec<Segment>,
+    /// Fields of the table's columns, shown and dropped as those are.
+    pub details: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

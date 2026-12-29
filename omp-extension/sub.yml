@@ -1,0 +1,6 @@
+# Every subagent: it starts none itself, `agent()` in eval included, and omp's named bash would run
+# outside its limits, in a daemon its hidden pane cannot show.
+task:
+  maxRecursionDepth: 0
+launch:
+  enabled: false

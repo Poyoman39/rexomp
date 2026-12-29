@@ -170,6 +170,17 @@ describe("pings and index", () => {
 		);
 		expect(pingText(report, "/m")).toBe("REXOMP-PING 01R report: PR merged");
 	});
+	test("a subagent's answer and its caller's follow-up read the same in every inbox", () => {
+		for (const tab of [false, true]) {
+			expect(pingText({ id: "01S", kind: "sub", from: "coder (s1)", text: "Done (/s/a.md). 0 still running." }, "/m", tab)).toBe(
+				"REXOMP-PING 01S sub from your subagent coder (s1): Done (/s/a.md). 0 still running.",
+			);
+			expect(pingText({ id: "01C", kind: "tell", from: "caller", text: "more" }, "/m", tab)).toBe(
+				"REXOMP-PING 01C tell from your caller: more",
+			);
+		}
+	});
+
 	test("in the masters' inbox, an ask agent's report names the ask and its request file", () => {
 		expect(pingText({ id: "01A", kind: "report", from: "ask:01X", text: "spawn it" }, "/s/memory")).toBe(
 			"REXOMP-PING 01A report from ask 01X (its request: /s/asks/01X.md): spawn it",

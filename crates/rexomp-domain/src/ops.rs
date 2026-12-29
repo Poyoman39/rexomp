@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::OpId;
 use crate::memory::{MemoryConflict, MemoryKit};
+use crate::naming::ROLE_SUB;
 use crate::state::{
-    Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, TabPr, WrapProgress,
+    Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, Sub, SubStatus,
+    TabPr, WrapProgress,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -152,6 +154,30 @@ pub enum Op {
         slug: String,
         line: String,
     },
+    /// A new sub, or a finished one started again under the same id with a later `started_at`.
+    SubStarted {
+        sub: Box<Sub>,
+    },
+    SubBlockSet {
+        id: String,
+        block: Option<String>,
+    },
+    SubTranscript {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        transcript: String,
+    },
+    /// `Working` from a client puts a finished sub back to work; `Stopped` asks the core to close it.
+    SubStatusSet {
+        id: String,
+        status: SubStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+    },
+    SubRemoved {
+        id: String,
+    },
 }
 
 impl Op {
@@ -179,6 +205,11 @@ impl Op {
             | Op::MemoryRemoved { .. }
             | Op::MemoryMoved { .. }
             | Op::DoneLogged { .. } => Doc::Memory,
+            Op::SubStarted { .. }
+            | Op::SubBlockSet { .. }
+            | Op::SubTranscript { .. }
+            | Op::SubStatusSet { .. }
+            | Op::SubRemoved { .. } => Doc::Subs,
         }
     }
 
@@ -208,6 +239,11 @@ impl Op {
             Op::MemoryRemoved { .. } => "MemoryRemoved",
             Op::MemoryMoved { .. } => "MemoryMoved",
             Op::DoneLogged { .. } => "DoneLogged",
+            Op::SubStarted { .. } => "SubStarted",
+            Op::SubBlockSet { .. } => "SubBlockSet",
+            Op::SubTranscript { .. } => "SubTranscript",
+            Op::SubStatusSet { .. } => "SubStatusSet",
+            Op::SubRemoved { .. } => "SubRemoved",
         }
     }
 
@@ -548,7 +584,113 @@ impl Reducer {
                 lines.insert(slug.clone(), line.clone());
                 Ok(Effect::Changed)
             }
+            Op::SubStarted { sub } => Self::sub_started(state, sub),
+            Op::SubBlockSet { id, block } => {
+                let sub = state
+                    .subs
+                    .get_mut(id)
+                    .ok_or_else(|| Rejection::new(format!("no subagent {id}")))?;
+                Ok(Self::set(&mut sub.block, block.clone()))
+            }
+            Op::SubTranscript {
+                id,
+                session,
+                transcript,
+            } => {
+                let Some(sub) = state.subs.get_mut(id) else {
+                    return Ok(Effect::Unchanged);
+                };
+                let session = session.clone().or_else(|| sub.session.clone());
+                if sub.session == session && sub.transcript.as_ref() == Some(transcript) {
+                    return Ok(Effect::Unchanged);
+                }
+                sub.session = session;
+                sub.transcript = Some(transcript.clone());
+                Ok(Effect::Changed)
+            }
+            Op::SubStatusSet { id, status, answer } => {
+                Self::sub_status(state, intent, id, *status, answer.as_ref())
+            }
+            Op::SubRemoved { id } => Ok(match state.subs.remove(id) {
+                Some(_) => Effect::Changed,
+                None => Effect::Unchanged,
+            }),
         }
+    }
+
+    fn sub_started(state: &mut State, sub: &Sub) -> Result<Effect, Rejection> {
+        if let Some(current) = state.subs.get(&sub.id) {
+            if current.started_at >= sub.started_at {
+                return Ok(Effect::Unchanged);
+            }
+            if current.status.is_running() {
+                return Err(Rejection::new(format!(
+                    "subagent {} is already running",
+                    sub.id
+                )));
+            }
+        }
+        let caller = &sub.caller.block;
+        if sub.caller.role == ROLE_SUB
+            || state
+                .subs
+                .values()
+                .any(|other| other.block.as_ref() == Some(caller))
+        {
+            return Err(Rejection::new(
+                "a subagent cannot start a subagent".to_owned(),
+            ));
+        }
+        if sub.status.is_running() {
+            Self::sub_room(state, caller)?;
+        }
+        state.subs.insert(sub.id.clone(), sub.clone());
+        Ok(Effect::Changed)
+    }
+
+    fn sub_status(
+        state: &mut State,
+        intent: &Intent,
+        id: &str,
+        status: SubStatus,
+        answer: Option<&String>,
+    ) -> Result<Effect, Rejection> {
+        let Some(current) = state.subs.get(id) else {
+            return Ok(Effect::Unchanged);
+        };
+        if !current.status.is_running() {
+            // The first end wins, and only a client's message starts another turn: what the core
+            // saw before that end came too late.
+            if status != SubStatus::Working || intent.client.kind == ClientKind::Core {
+                return Ok(Effect::Unchanged);
+            }
+            Self::sub_room(state, &current.caller.block)?;
+        }
+        let Some(sub) = state.subs.get_mut(id) else {
+            return Ok(Effect::Unchanged);
+        };
+        if sub.status == status {
+            return Ok(Effect::Unchanged);
+        }
+        if !sub.status.is_running() {
+            sub.resumed_at = Some(intent.at);
+        }
+        sub.status = status;
+        sub.ended_at = (!status.is_running()).then_some(intent.at);
+        if let Some(answer) = answer {
+            sub.answer = Some(answer.clone());
+        }
+        Ok(Effect::Changed)
+    }
+
+    fn sub_room(state: &State, caller: &str) -> Result<(), Rejection> {
+        let running = state.running_subs(caller).count();
+        if running >= Sub::MAX_RUNNING {
+            return Err(Rejection::new(format!(
+                "{running} running, wait for a ping"
+            )));
+        }
+        Ok(())
     }
 
     /// Folds intents in id order, skipping rejected ones, as the core would apply them.

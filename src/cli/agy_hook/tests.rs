@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+use rexomp_agent::subagents::NO_NESTING;
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use serde_json::{Value, json};
 
@@ -285,6 +286,39 @@ fn a_subagent_agy_would_run_without_hooks_becomes_one_it_runs_with_them() {
             .is_some_and(|reason| reason.contains("TypeName \"self\""))
     );
     assert_eq!(f.denial("rexomp_tab", define()), None);
+}
+
+#[test]
+fn agys_own_subagents_are_refused_only_when_they_are_off_and_always_in_a_sub() {
+    let f = fixture();
+    let judge = |role: &str, refusal: Option<&str>, tool: &str| {
+        let mut hook = f.agy(role, "PreToolUse", call(tool, json!({"Prompt": "x"})));
+        hook.scope.native_refusal = refusal.map(str::to_owned);
+        denial(hook.answer().json)
+    };
+    for tool in ["invoke_subagent", "define_subagent"] {
+        assert_eq!(judge("rexomp_tab", None, tool), None);
+        assert_eq!(
+            judge("ask", Some("use coder"), tool).as_deref(),
+            Some("use coder")
+        );
+        assert_eq!(
+            judge("sub", Some(NO_NESTING), tool).as_deref(),
+            Some(NO_NESTING)
+        );
+    }
+    assert_eq!(judge("ask", Some("use coder"), "read_file"), None);
+}
+
+#[test]
+fn a_subs_daemon_command_gets_no_pane() {
+    let f = fixture();
+    let args = json!({"CommandLine": "npm run dev", "IsDaemon": true});
+    let hook = AgyHook {
+        unsandboxed: true,
+        ..f.agy("sub", "PreToolUse", call("run_command", args))
+    };
+    assert_eq!(hook.answer().json, None);
 }
 
 #[test]

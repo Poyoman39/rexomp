@@ -1,4 +1,4 @@
-// An inbox (§6.4, §7.7): the masters' or one rexompTab's. Files move by rename between `new/`,
+// An inbox (§6.4, §7.7): the masters', one rexompTab's, one subagent's or one block's. Files move by rename between `new/`,
 // `claimed/<block>/`, `held/<block>/` and `done/`, so each ping reaches exactly one agent exactly once.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -17,19 +17,37 @@ export const DELIVER = ".deliver";
 
 type Box = "new" | "claimed" | "held" | "done";
 
+/** Whose inbox, as `inbox.available` names it; none for the masters'. */
+export type Owner = { tab?: string; agent?: string; sub?: string };
+
+/** The inboxes an agent delivers. The masters' is shared, so a master told of subagents gets their answers
+ * in its block's own, like the agents that have no other. A subagent never reads its caller's. */
+export function owners(env: Record<string, string | undefined>): Owner[] {
+	const own = env.REXOMP_SUBAGENTS ? [{ agent: env.REX_BLOCK }] : [];
+	if (env.REXOMP_ROLE === "sub") return env.REXOMP_SUB ? [{ sub: env.REXOMP_SUB }] : [];
+	if (env.REXOMP_ROLE === "master") return [{}, ...own];
+	if (env.REXOMP_ROLE === "rexomp_tab" && env.REXOMP_SLUG) return [{ tab: env.REXOMP_SLUG }];
+	return own;
+}
+
 export class Inbox {
 	constructor(
 		private readonly root: string,
 		private readonly block: string,
 		private readonly memory: string,
-		/** The rexompTab owning this inbox; undefined for the masters'. */
-		private readonly tab?: string,
+		private readonly owner: Owner = {},
 	) {}
 
-	/** The inbox of `$REXOMP_STATE` `state`: the rexompTab `tab`'s, else the masters'. */
-	static open(state: string, block: string, tab?: string): Inbox {
-		const root = tab ? join(state, "inbox", "tabs", tab) : join(state, "inbox");
-		return new Inbox(root, block, join(state, "memory"), tab);
+	/** The inbox of `owner` in `$REXOMP_STATE` `state`. */
+	static open(state: string, block: string, owner: Owner = {}): Inbox {
+		const { tab, agent, sub } = owner;
+		const path = tab ? ["tabs", tab] : agent ? ["agents", agent] : sub ? ["subs", sub] : [];
+		return new Inbox(join(state, "inbox", ...path), block, join(state, "memory"), owner);
+	}
+
+	/** Whether an `inbox.available` naming `owner` is about this inbox. */
+	is(owner: Owner): boolean {
+		return owner.tab === this.owner.tab && owner.agent === this.owner.agent && owner.sub === this.owner.sub;
 	}
 
 	dir(name: Box): string {
@@ -64,7 +82,7 @@ export class Inbox {
 			let message: InboxMessage;
 			try {
 				message = JSON.parse(readFileSync(join(this.dir("claimed"), name), "utf8"));
-				put(pingText(message, this.memory, this.tab !== undefined));
+				put(pingText(message, this.memory, this.owner.tab !== undefined));
 			} catch {
 				this.move("claimed", "new", name);
 				continue;

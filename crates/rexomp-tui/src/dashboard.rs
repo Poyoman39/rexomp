@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::button::images::Images;
 use crate::button::{self, Compact, Face, Look};
 use crate::data::{Record, SourceData};
-use crate::def::{Button, Definition, Definitions, Node, Panel};
+use crate::def::{Button, Card, Definition, Definitions, Node, Panel};
 use crate::dropdown::Dropdown;
 use crate::format::{Format, Template};
 use crate::text::{self, Line};
@@ -98,6 +98,33 @@ struct Row {
     record: Option<RowRef>,
     icons: Vec<BuiltIcon>,
     window: Option<Arc<SectionWindow>>,
+    card: Option<BuiltCard>,
+}
+
+#[derive(Clone, Debug)]
+struct BuiltCard {
+    icon: String,
+    lines: [Line; 2],
+}
+
+impl BuiltCard {
+    const ICON: Rect = Rect::new(1, 0, 4, 2);
+    /// Where the lines start, with or without an image; one column stays free at their right.
+    const TEXT: u16 = 7;
+    /// Between the title and what is at its right, at least.
+    const GAP: usize = 2;
+    /// A narrower panel keeps its rows.
+    const MIN_WIDTH: u16 = 28;
+    const HEIGHT: u16 = 2;
+}
+
+/// Where the cards go, all of them shown.
+#[derive(Clone, Copy)]
+struct CardLayout {
+    /// The empty lines above the first one.
+    top: u16,
+    /// The lines from one to the next.
+    step: u16,
 }
 
 impl Row {
@@ -110,6 +137,7 @@ impl Row {
             record: None,
             icons: Vec::new(),
             window: None,
+            card: None,
         }
     }
 
@@ -312,10 +340,13 @@ pub struct Dashboard {
     exprs: RefCell<HashMap<String, Option<Arc<Expr>>>>,
     filters_off: HashSet<String>,
     pub images: Option<Images>,
+    /// The PNG of each card icon, by name.
+    tiles: HashMap<String, Vec<u8>>,
 }
 
 impl Dashboard {
     pub fn new(def: Definition, view: &str, project: &str) -> Dashboard {
+        let in_rows = def.views.get(view).is_some_and(|view| view.small);
         Dashboard {
             def,
             view: view.to_owned(),
@@ -335,8 +366,8 @@ impl Dashboard {
             pointing: false,
             focus: None,
             focusable: Vec::new(),
-            in_rows: false,
-            row_focus: None,
+            in_rows,
+            row_focus: in_rows.then_some(0),
             last_click: None,
             selectable: Vec::new(),
             scroll: HashMap::new(),
@@ -355,7 +386,21 @@ impl Dashboard {
             exprs: RefCell::default(),
             filters_off: HashSet::new(),
             images: None,
+            tiles: HashMap::new(),
         }
+    }
+
+    /// Whether the view draws icons that [`Dashboard::set_tiles`] would give an image.
+    pub fn wants_tiles(&self) -> bool {
+        self.images.is_some() && self.card().is_some()
+    }
+
+    pub fn set_tiles(&mut self, tiles: HashMap<String, Vec<u8>>) {
+        self.tiles = tiles;
+    }
+
+    fn card(&self) -> Option<&Card> {
+        self.def.views.get(&self.view)?.card.as_ref()
     }
 
     fn get_look(&self) -> Look {
@@ -598,6 +643,10 @@ impl Dashboard {
             i += 1;
         }
         panels
+    }
+
+    fn is_small(&self) -> bool {
+        self.def.views.get(&self.view).is_some_and(|v| v.small)
     }
 
     fn framed(&self) -> bool {

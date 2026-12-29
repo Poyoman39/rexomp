@@ -11,9 +11,11 @@ use std::time::Duration;
 use clap::{Subcommand, ValueEnum};
 use rexomp_client::layout::{How, LayoutExec};
 use rexomp_client::lifecycle::{Ctx, Failure};
-use rexomp_client::pane::{Host, PaneFiles, PaneSpec};
+use rexomp_client::pane::{Host, Native, PaneFiles, PaneSpec};
 use rexomp_client::term::{Term, TermDir, TermMeta};
 use rexomp_client::view::View;
+use rexomp_config::SubagentView;
+use rexomp_core::session::Session;
 use rexomp_domain::state::PaneKind;
 use rexomp_pty::{Pty, Spec};
 
@@ -78,6 +80,16 @@ pub enum PaneAction {
     Restart {
         dir: PathBuf,
     },
+    /// View the native subagent `key` below the panel that lists it.
+    #[command(hide = true)]
+    Show {
+        key: String,
+    },
+    /// Close that view.
+    #[command(hide = true)]
+    Hide {
+        key: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -132,7 +144,7 @@ pub fn run(command: PaneCommand) -> ExitCode {
     let result = match command {
         PaneCommand::Term { label, cmd } => term(&ctx, &label, &cmd.join(" ")),
         PaneCommand::View { .. } => Ok(ExitCode::SUCCESS),
-        PaneCommand::Pane { command } => pane(&ctx, command),
+        PaneCommand::Pane { command } => pane(&session, &ctx, command),
         PaneCommand::Host { pane_id } => Host::run(&ctx, &pane_id).map(|()| ExitCode::SUCCESS),
         PaneCommand::TermRun { dir } => term_run(&dir),
         PaneCommand::Layout { command } => layout(&ctx, command),
@@ -143,7 +155,85 @@ pub fn run(command: PaneCommand) -> ExitCode {
     })
 }
 
-pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
+/// A harness reports a subagent of its own by opening a view of its transcript.
+fn to_native(kind: Kind, label: &str, key: Option<&str>, cmd: &[String]) -> Option<Native> {
+    let (Kind::Agent, Some(key), [_, view, transcript, ..]) = (kind, key, cmd) else {
+        return None;
+    };
+    (view == "view").then(|| Native {
+        key: key.to_owned(),
+        anchor: String::new(),
+        name: label.strip_prefix("Subagent: ").unwrap_or(label).to_owned(),
+        transcript: PathBuf::from(transcript),
+        started_at: 0,
+        ended_at: None,
+    })
+}
+
+/// One subagent shows below the panel at a time: closes the native views beside `anchor` but
+/// `keep`'s, and takes the sub away.
+fn clear_slot(ctx: &Ctx<'_>, anchor: &str, keep: Option<&str>) -> Result<(), Failure> {
+    let panes = ctx.state()?.panes;
+    for pane in panes.iter().filter(|pane| pane.anchor == anchor) {
+        let is_other_view = pane.kind == PaneKind::Agent
+            && pane.key.as_deref() != keep
+            && pane
+                .key
+                .as_deref()
+                .is_some_and(|key| PaneFiles::native(ctx.dir, key).is_some());
+        if pane.kind == PaneKind::Sub {
+            LayoutExec::hide(ctx, &pane.block, anchor)?;
+        } else if is_other_view {
+            let _ = ctx.rex.block_close(&pane.block);
+        }
+    }
+    Ok(())
+}
+
+fn native(ctx: &Ctx<'_>, key: &str) -> Result<Native, Failure> {
+    PaneFiles::native(ctx.dir, key).ok_or_else(|| Failure::new(1, format!("no subagent {key}")))
+}
+
+fn show_native(ctx: &Ctx<'_>, key: &str) -> Result<ExitCode, Failure> {
+    let native = native(ctx, key)?;
+    clear_slot(ctx, &native.anchor, Some(key))?;
+    let bin = ctx.env.bin.display().to_string();
+    let mut argv = vec![
+        bin,
+        "view".to_owned(),
+        native.transcript.display().to_string(),
+    ];
+    // An ended one has no end left to wait for: its view stays until it is hidden.
+    if native.ended_at.is_none() {
+        argv.extend(["--done-key".to_owned(), native.key.clone()]);
+    }
+    let spec = PaneSpec {
+        anchor: native.anchor,
+        kind: PaneKind::Agent,
+        label: format!("Subagent: {}", native.name),
+        key: Some(native.key),
+        rows: None,
+        argv,
+        cwd: cwd(),
+    };
+    LayoutExec::open(ctx, &spec)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn hide_native(ctx: &Ctx<'_>, key: &str) -> Result<ExitCode, Failure> {
+    let native = native(ctx, key)?;
+    let panes = ctx.state()?.panes;
+    for pane in panes.iter().filter(|pane| {
+        pane.kind == PaneKind::Agent
+            && pane.anchor == native.anchor
+            && pane.key.as_ref() == Some(&native.key)
+    }) {
+        ctx.rex.block_close(&pane.block)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn pane(session: &Session, ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
     match action {
         PaneAction::Open {
             kind,
@@ -152,6 +242,19 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
             cmd,
         } => {
             let anchor = Shared::get_anchor_block(ctx)?;
+            if session.config.subagent_view() == SubagentView::Panel
+                && let Some(native) = to_native(kind, &label, key.as_deref(), &cmd)
+            {
+                let native = Native {
+                    anchor,
+                    started_at: ctx.now(),
+                    ..native
+                };
+                PaneFiles::put_native(ctx.dir, &native)
+                    .map_err(|e| Failure::new(1, format!("views: {e}")))?;
+                super::dashboard::ensure_panel(session, ctx, &native.anchor)?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let block = match kind {
                 Kind::Service => {
                     let term = new_term(ctx, &label, &Shared::quote_line(&cmd), None)?;
@@ -181,6 +284,8 @@ pub fn pane(ctx: &Ctx<'_>, action: PaneAction) -> Result<ExitCode, Failure> {
             PaneFiles::mark_done(ctx.dir, &key).map_err(|e| Failure::new(1, e.to_string()))?;
             Ok(ExitCode::SUCCESS)
         }
+        PaneAction::Show { key } => show_native(ctx, &key),
+        PaneAction::Hide { key } => hide_native(ctx, &key),
         PaneAction::Stop { dir } => {
             Term::stop(ctx, &TermDir::open(&dir), || Ok(()))
                 .map_err(|e| Failure::new(1, format!("{}: {e}", dir.display())))?;

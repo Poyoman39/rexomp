@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
+use crate::subagents::{SubVars, Subagents};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
     Master,
@@ -13,6 +15,8 @@ pub enum Role {
     Setup,
     Dashboard,
     Trigger,
+    /// A mixed subagent, in a detached Rex block.
+    Sub,
 }
 
 impl Role {
@@ -24,6 +28,7 @@ impl Role {
             Role::Setup => "setup",
             Role::Dashboard => "dashboard",
             Role::Trigger => "trigger",
+            Role::Sub => "sub",
         }
     }
 
@@ -35,6 +40,7 @@ impl Role {
             Role::Setup => include_str!("../../../omp-extension/prompts/setup.md"),
             Role::Dashboard => include_str!("../../../omp-extension/prompts/dashboard.md"),
             Role::Trigger => include_str!("../../../omp-extension/prompts/trigger.md"),
+            Role::Sub => include_str!("../../../omp-extension/prompts/sub.md"),
         }
     }
 }
@@ -58,6 +64,10 @@ pub struct PromptVars<'a> {
     /// rexompTab: spawned in the main checkout (`spawn.worktree = false`); master: the project
     /// spawns such tabs.
     pub in_place: bool,
+    /// The mixed subagents this agent may start.
+    pub subagents: Option<&'a Subagents<'a>>,
+    /// Role `sub` only.
+    pub sub: Option<SubVars<'a>>,
 }
 
 /// Placeholders whose text depends on the mode: (key, worktree tab, in-place tab).
@@ -141,6 +151,14 @@ impl Prompt {
             text.push_str("\n\n");
             text.push_str(&Self::fill(&words.notes, vars, words));
         }
+        if let Some(subagents) = vars.subagents {
+            text.push_str("\n\n");
+            text.push_str(&Self::fill(&subagents.section(), vars, words));
+        }
+        if let Some(sub) = vars.sub.filter(|sub| !sub.instructions.is_empty()) {
+            text.push_str("\n\n");
+            text.push_str(sub.instructions);
+        }
         if let Ok(extra) = fs::read_to_string(dir.join(format!("{}.append.md", role.name()))) {
             text.push('\n');
             text.push_str(&Self::fill(&extra, vars, words));
@@ -176,6 +194,9 @@ impl Prompt {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
+        let (sub_name, sub_access) = vars
+            .sub
+            .map_or(("", ""), |sub| (sub.name, sub.access_text()));
         MODE_TEXTS
             .iter()
             .map(|&(key, worktree, in_place)| {
@@ -189,6 +210,8 @@ impl Prompt {
                 ("{{wrap_doc}}", &words.wrap_doc),
                 ("{{peer_messaging}}", words.peer_messaging),
                 ("{{delivery}}", delivery.as_str()),
+                ("{{sub_name}}", sub_name),
+                ("{{sub_access}}", sub_access),
                 ("{{user_name}}", vars.user_name),
                 ("{{language}}", vars.language),
                 ("{{project}}", vars.project),
@@ -216,6 +239,7 @@ mod tests {
     use crate::claude::Claude;
     use crate::codex::Codex;
     use crate::omp::Omp;
+    use crate::subagents::{Access, Entry, Rule, SubVars, Subagents};
 
     const VARS: PromptVars<'static> = PromptVars {
         user_name: "Jonas",
@@ -229,6 +253,8 @@ mod tests {
         delivery: "pr",
         instructions: "",
         in_place: false,
+        subagents: None,
+        sub: None,
     };
 
     #[test]
@@ -470,6 +496,127 @@ mod tests {
                     "{role:?}"
                 );
             });
+        });
+    }
+
+    const AGENTS: [&dyn Agent; 4] = [&Omp, &Claude, &Codex, &Agy];
+
+    fn subagents(rule: Rule, read_only: bool) -> Subagents<'static> {
+        Subagents {
+            rule,
+            entries: vec![
+                Entry {
+                    name: "coder",
+                    description: "Writes code",
+                    write: true,
+                },
+                Entry {
+                    name: "reader",
+                    description: "Reads code",
+                    write: false,
+                },
+            ],
+            read_only,
+        }
+    }
+
+    #[test]
+    fn subagents_add_one_section_and_nothing_else_for_every_agent_and_role() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefer = subagents(Rule::Prefer, false);
+        let with = PromptVars {
+            subagents: Some(&prefer),
+            ..VARS
+        };
+        AGENTS.into_iter().for_each(|agent| {
+            ROLES.into_iter().for_each(|role| {
+                let words = agent.words(role, Path::new("/pkg"));
+                let render =
+                    |vars| Prompt::render(role, agent.prompt(role), vars, &words, tmp.path());
+                let plain = render(&VARS);
+                assert!(!plain.contains("rexomp sub"), "{role:?}");
+                let told = render(&with);
+                let section = told.strip_prefix(plain.as_str()).unwrap();
+                assert!(section.starts_with("\n\n## Subagents\n"));
+                assert!(!section.contains("{{"), "{section}");
+                assert!(
+                    section
+                        .contains("- `coder`: Writes code\n- `reader` (read-only): Reads code\n")
+                );
+                assert!(section.contains("never redo its work meanwhile"));
+            });
+        });
+    }
+
+    #[test]
+    fn each_use_has_its_own_rule_and_only_one_refuses_native_subagents() {
+        const MUST: &str = "- When a piece of the work fits one of these descriptions, you MUST hand it to that subagent, however small it is.\n";
+        let tmp = tempfile::tempdir().unwrap();
+        let words = Omp.words(Role::Master, Path::new("/pkg"));
+        let render = |subagents: &Subagents<'_>| {
+            let vars = PromptVars {
+                subagents: Some(subagents),
+                ..VARS
+            };
+            Prompt::render(Role::Ask, Omp.prompt(Role::Ask), &vars, &words, tmp.path())
+        };
+        for (rule, must, asks) in [
+            (Rule::Prefer, true, false),
+            (Rule::Only, true, false),
+            (Rule::Ask, false, true),
+        ] {
+            let subagents = subagents(rule, false);
+            let text = render(&subagents);
+            assert_eq!(text.contains(MUST), must, "{rule:?}");
+            assert_eq!(
+                text.contains("only when Jonas asks for one."),
+                asks,
+                "{rule:?}"
+            );
+            let refusal = subagents.native_refusal("rexomp");
+            assert_eq!(refusal.is_some(), rule == Rule::Only);
+            if let Some(refusal) = refusal {
+                assert!(refusal.contains("`rexomp sub <name>"));
+                assert!(refusal.contains("`coder` (Writes code), `reader` (Reads code)"));
+            }
+        }
+        let limited = render(&subagents(Rule::Prefer, true));
+        assert!(limited.contains("- `coder` (read-only): Writes code"));
+        assert!(limited.contains("still goes the way your other instructions say"));
+    }
+
+    #[test]
+    fn a_subs_prompt_says_what_it_may_change_and_ends_with_its_own_instructions() {
+        let tmp = tempfile::tempdir().unwrap();
+        AGENTS.into_iter().for_each(|agent| {
+            let words = agent.words(Role::Sub, Path::new("/pkg"));
+            let render = |access| {
+                let vars = PromptVars {
+                    sub: Some(SubVars {
+                        name: "coder",
+                        access,
+                        instructions: "Run `just {{x}}` first.",
+                    }),
+                    ..VARS
+                };
+                Prompt::render(
+                    Role::Sub,
+                    agent.prompt(Role::Sub),
+                    &vars,
+                    &words,
+                    tmp.path(),
+                )
+            };
+            let worktree = render(Access::Worktree);
+            assert!(worktree.starts_with("# rexomp subagent\n\nYou are the subagent `coder`"));
+            assert!(worktree.ends_with("\n\nRun `just {{x}}` first."));
+            assert_eq!(worktree.matches("{{").count(), 1, "{worktree}");
+            assert!(worktree.contains("unless your task says so"));
+            assert!(!worktree.contains("/rx-"));
+            let checkout = render(Access::Checkout);
+            assert!(checkout.contains("Jonas handles git here"));
+            assert!(!checkout.contains("unless your task says so"));
+            assert!(render(Access::ReadOnly).contains("You are read-only"));
         });
     }
 

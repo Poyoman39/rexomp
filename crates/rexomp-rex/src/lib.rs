@@ -112,6 +112,25 @@ impl RexCli {
         self.cmd(["api", "call", "-s", session, method, &payload.to_string()])
     }
 
+    /// `session.move_block`: unlike `rex block move`, it also takes a detached block.
+    fn place(&self, session: &str, block: &str, beside: &str, direction: Side) -> PortResult<()> {
+        let (dir, side) = match direction {
+            Side::Right => (Dir::Horizontal, Place::After),
+            Side::Left => (Dir::Horizontal, Place::Before),
+            Side::Below => (Dir::Vertical, Place::After),
+            Side::Above => (Dir::Vertical, Place::Before),
+        };
+        let payload = json!({
+            "session_id": session,
+            "block_id": block,
+            "anchor_block_id": beside,
+            "direction": dir.as_str(),
+            "side": side.as_str(),
+        });
+        self.run(&self.api(session, "session.move_block", payload))
+            .map(drop)
+    }
+
     fn first_block(cmd: &str, created: Created) -> PortResult<String> {
         created
             .block_ids
@@ -121,6 +140,20 @@ impl RexCli {
                 cmd: cmd.to_owned(),
                 reason: "no block created".to_owned(),
             })
+    }
+
+    /// Every record the programs of `block` report, as [`events`] sends them one by one.
+    pub fn program_status(&self, block: &str) -> PortResult<Vec<serde_json::Value>> {
+        let cmd = self.cmd(["block", "call", "-b", block, "-s", block, "program_status"]);
+        self.json(&cmd, Parse::records)
+    }
+
+    /// Whether Rex says that `block` does not exist; any other failure leaves it unknown.
+    pub fn block_gone(&self, block: &str) -> bool {
+        matches!(
+            self.block_inspect(block),
+            Err(PortError::Failed { stderr, .. }) if stderr.contains("not found")
+        )
     }
 
     pub fn session_new(
@@ -139,8 +172,9 @@ impl RexCli {
 }
 
 impl Rex for RexCli {
+    /// `-s <block>` names the session holding it: without it, Rex looks only in the caller's.
     fn block_inspect(&self, block: &str) -> PortResult<BlockPlace> {
-        let cmd = self.cmd(["block", "inspect", block, "--json"]);
+        let cmd = self.cmd(["block", "inspect", block, "-s", block, "--json"]);
         self.json(&cmd, Parse::block_place)
     }
 
@@ -260,13 +294,67 @@ impl Rex for RexCli {
             .map(drop)
     }
 
+    fn block_new_detached(
+        &self,
+        session: &str,
+        cwd: &Path,
+        argv: &[String],
+        env: &[(String, String)],
+        name: &str,
+    ) -> PortResult<String> {
+        let env: serde_json::Map<String, serde_json::Value> = env
+            .iter()
+            .map(|(key, value)| (key.clone(), json!(value)))
+            .collect();
+        let payload = json!({
+            "session_id": session,
+            "flavor": "com.superlogical.terminal.shell",
+            "label": name,
+            "options": {"command": argv, "cwd": cwd, "env": env},
+        });
+        self.json(
+            &self.api(session, "session.new_block", payload),
+            Parse::new_block,
+        )
+    }
+
+    fn block_move(&self, block: &str, beside: &str, direction: Side) -> PortResult<()> {
+        let session = self.block_inspect(beside)?.session_id;
+        self.place(&session, block, beside, direction)
+    }
+
+    /// Rex only creates windows with new blocks: the block takes the place of a stand-in.
+    fn block_to_tab(&self, block: &str) -> PortResult<String> {
+        let place = self.block_inspect(block)?;
+        let stand_in = Terminal {
+            label: place.block.label,
+            cwd: "/".into(),
+            argv: vec!["/bin/cat".to_owned()],
+            focus: true,
+        };
+        let created = self.window_new(&place.session_id, &stand_in)?;
+        let window = created.window_id.clone().unwrap_or_default();
+        let stand_in = Self::first_block("rex window new", created)?;
+        let moved = self.place(&place.session_id, block, &stand_in, Side::Right);
+        let closed = self.block_close(&stand_in);
+        moved.and(closed).map(|()| window)
+    }
+
+    fn block_detach(&self, block: &str) -> PortResult<()> {
+        let session = self.block_inspect(block)?.session_id;
+        let payload = json!({ "session_id": session, "block_id": block });
+        self.run(&self.api(&session, "session.detach_block", payload))
+            .map(drop)
+    }
+
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()> {
         self.run(&self.cmd(["block", "rename", block, label]))
             .map(drop)
     }
 
     fn block_close(&self, block: &str) -> PortResult<()> {
-        self.run(&self.cmd(["block", "close", block])).map(drop)
+        self.run(&self.cmd(["block", "close", block, "-s", block]))
+            .map(drop)
     }
 
     fn block_zoom(&self, block: &str) -> PortResult<()> {

@@ -1,6 +1,7 @@
 //! The core's Unix socket (§12.7): JSON-RPC 2.0, one message per line, peers of this uid only.
 //! Every handler is short; nothing here gates a client, which can always fall back to intents.
 
+use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -16,10 +17,12 @@ use rexomp_domain::naming::{ROLE_CORE, ROLE_MASTER, ROLE_REXOMP_TAB};
 use rexomp_domain::ops::{ClientInfo, ClientKind, Op};
 use rexomp_domain::state::Master;
 use rexomp_proto::rpc::{
-    AgentReport, AgentStatus, CoreStatus, HelloResult, INVALID_PARAMS, METHOD_NOT_FOUND,
-    MasterRegister, Message, Subscribe, Version, method,
+    AgentReport, AgentStatus, CoreStatus, HelloResult, INVALID_PARAMS, InboxAvailable,
+    METHOD_NOT_FOUND, MasterRegister, Message, Subscribe, Version, method, notification,
 };
+use rexomp_rex::events::RexEvents;
 use rexomp_store::clock::{Millis, SystemClock};
+use rexomp_store::inbox::InboxTarget;
 use rexomp_store::intents::Intents;
 use rexomp_store::paths::StateDir;
 use rexomp_store::status::CoreStatus as DiskStatus;
@@ -37,6 +40,8 @@ struct Subscriber {
     master: Option<String>,
     /// The rexompTab slug a tab's extension subscribed for, to hear of its own inbox.
     tab: Option<String>,
+    agent: Option<String>,
+    sub: Option<String>,
     stream: UnixStream,
 }
 
@@ -45,6 +50,15 @@ struct Inner {
     next: u64,
     subscribers: Vec<Subscriber>,
     agents: AgentStatus,
+    /// The records of background jobs, by block and id: never the agent's own state.
+    jobs: BTreeMap<String, BTreeMap<String, Value>>,
+}
+
+/// What Rex heard from the programs of one block.
+pub(crate) struct Records {
+    /// The agent's own record.
+    pub(crate) own: Option<Value>,
+    pub(crate) job_working: bool,
 }
 
 /// What the core keeps in memory: subscribers and the agents' last reports. Disk has the rest.
@@ -73,9 +87,29 @@ impl Hub {
         self.send_to(|sub| sub.master.as_deref() == Some(master), method, params)
     }
 
-    /// Sends to the subscribers registered for the rexompTab `slug`.
-    pub(crate) fn send_to_tab(&self, slug: &str, method: &str, params: Value) -> bool {
-        self.send_to(|sub| sub.tab.as_deref() == Some(slug), method, params)
+    /// Tells the one reader of an inbox that `count` messages wait. The masters' inbox has many
+    /// readers and its own order (§6.4).
+    pub(crate) fn announce(&self, target: &InboxTarget, count: usize) -> bool {
+        let mut params = InboxAvailable {
+            count,
+            ..InboxAvailable::default()
+        };
+        match target {
+            InboxTarget::Masters => return false,
+            InboxTarget::Tab(slug) => params.tab = Some(slug.clone()),
+            InboxTarget::Agent(block) => params.agent = Some(block.clone()),
+            InboxTarget::Sub(id) => params.sub = Some(id.clone()),
+        }
+        self.send_to(
+            |reader| match target {
+                InboxTarget::Masters => false,
+                InboxTarget::Tab(slug) => reader.tab.as_ref() == Some(slug),
+                InboxTarget::Agent(block) => reader.agent.as_ref() == Some(block),
+                InboxTarget::Sub(id) => reader.sub.as_ref() == Some(id),
+            },
+            notification::INBOX_AVAILABLE,
+            json!(params),
+        )
     }
 
     /// Sends to the subscribers `to` picks; one that cannot take it is dropped.
@@ -110,14 +144,60 @@ impl Hub {
         self.lock().subscribers.len()
     }
 
-    pub(crate) fn set_status(&self, block: &str, status: Value) {
-        self.lock().agents.statuses.insert(block.to_owned(), status);
+    pub(crate) fn set_status(&self, block: &str, id: String, status: Value) {
+        let mut inner = self.lock();
+        if id == RexEvents::OWN {
+            inner.agents.statuses.insert(block.to_owned(), status);
+        } else {
+            let jobs = inner.jobs.entry(block.to_owned()).or_default();
+            jobs.insert(id, status);
+        }
+    }
+
+    pub(crate) fn remove_status(&self, block: &str, ids: &[String]) {
+        let mut inner = self.lock();
+        for id in ids {
+            if id == RexEvents::OWN {
+                inner.agents.statuses.remove(block);
+            } else if let Some(jobs) = inner.jobs.get_mut(block) {
+                jobs.remove(id);
+            }
+        }
+    }
+
+    /// Replaces what is known of `block` by all its records, read from Rex.
+    pub(crate) fn set_records(&self, block: &str, records: Vec<Value>) {
+        {
+            let mut inner = self.lock();
+            inner.agents.statuses.remove(block);
+            inner.jobs.remove(block);
+        }
+        for record in records {
+            let id = RexEvents::record_id(&record);
+            self.set_status(block, id, json!({ "record": record }));
+        }
+    }
+
+    pub(crate) fn records(&self, block: &str) -> Records {
+        let inner = self.lock();
+        Records {
+            own: inner
+                .agents
+                .statuses
+                .get(block)
+                .map(|status| status["record"].clone()),
+            job_working: inner.jobs.get(block).is_some_and(|jobs| {
+                jobs.values()
+                    .any(|status| status["record"]["state"] == "working")
+            }),
+        }
     }
 
     pub(crate) fn forget_block(&self, block: &str) {
         let mut inner = self.lock();
         inner.agents.statuses.remove(block);
         inner.agents.reports.remove(block);
+        inner.jobs.remove(block);
     }
 }
 
@@ -270,9 +350,19 @@ impl Server {
                     topics: subscribe.topics,
                     master: subscribe.master.clone(),
                     tab: subscribe.tab.clone(),
+                    agent: subscribe.agent.clone(),
+                    sub: subscribe.sub.clone(),
                     stream,
                 });
-                if subscribe.master.is_some() || subscribe.tab.is_some() {
+                if [
+                    subscribe.master,
+                    subscribe.tab,
+                    subscribe.agent,
+                    subscribe.sub,
+                ]
+                .iter()
+                .any(Option::is_some)
+                {
                     let _ = self.events.send(Event::InboxChanged);
                 }
                 reply(Value::Null)
@@ -335,6 +425,13 @@ impl Server {
             self.queue(Op::RexompTabTranscript {
                 slug: slug.clone(),
                 file: file.clone(),
+            });
+        }
+        if let (Some(id), Some(transcript)) = (&report.sub, &report.transcript) {
+            self.queue(Op::SubTranscript {
+                id: id.clone(),
+                session: report.session.clone(),
+                transcript: transcript.clone(),
             });
         }
         if report.role.as_deref() == Some(ROLE_MASTER) && report.state.is_some() {
@@ -405,6 +502,7 @@ mod tests {
         ClientHello, Hello, InboxAvailable, Message, StateChanged, Subscribe, Version, method,
         notification, topic,
     };
+    use rexomp_store::inbox::InboxTarget;
     use rexomp_store::intents::Intents;
     use rexomp_store::paths::StateDir;
     use serde_json::json;
@@ -463,7 +561,7 @@ mod tests {
         let subscribe = Subscribe {
             topics: vec![topic::STATE.to_owned()],
             master: Some("m1".to_owned()),
-            tab: None,
+            ..Subscribe::default()
         };
         call(Message::request(4, method::SUBSCRIBE, subscribe));
         assert_eq!(hub.masters(), ["m1"]);
@@ -506,7 +604,7 @@ mod tests {
             let subscribe = Subscribe {
                 topics: vec![topic::STATE.to_owned()],
                 master: Some(master.to_owned()),
-                tab: None,
+                ..Subscribe::default()
             };
             client
                 .write_all(
@@ -525,30 +623,90 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_subscriber_hears_only_its_own_inbox() {
+    fn a_job_s_record_or_its_removal_never_changes_the_agent_s_status() {
         let hub = Hub::default();
-        let (ours, mut reader) = UnixStream::pair().unwrap();
-        let (theirs, _keep) = UnixStream::pair().unwrap();
-        for (tab, stream) in [("p", ours), ("q", theirs)] {
+        let set = |id: &str, state: &str| {
+            let status = json!({"record": {"id": id, "state": state}});
+            hub.set_status("b", id.to_owned(), status);
+        };
+        let state = || hub.lock().agents.get_state("b");
+        set("", "blocked");
+        set("jobs/a", "working");
+        assert_eq!(state(), "waiting");
+        assert!(hub.records("b").job_working);
+        hub.remove_status("b", &["jobs/a".to_owned()]);
+        assert_eq!(state(), "waiting");
+        assert!(!hub.records("b").job_working);
+
+        set("", "working");
+        set("jobs/b", "done");
+        assert_eq!(state(), "working");
+        hub.set_records("b", vec![json!({"id": "jobs/c", "state": "working"})]);
+        assert_eq!(state(), "idle");
+        hub.forget_block("b");
+        assert!(!hub.records("b").job_working);
+    }
+
+    #[test]
+    fn an_inbox_is_announced_to_its_own_reader_only() {
+        let hub = Hub::default();
+        let mut readers = Vec::new();
+        for (tab, agent, sub) in [
+            (Some("p"), None, None),
+            (Some("q"), None, None),
+            (None, Some("p"), None),
+            (None, None, Some("p")),
+        ] {
+            let (stream, reader) = UnixStream::pair().unwrap();
+            readers.push(reader);
             hub.lock().subscribers.push(Subscriber {
                 connection: 0,
                 topics: vec![topic::INBOX.to_owned()],
                 master: None,
-                tab: Some(tab.to_owned()),
+                tab: tab.map(str::to_owned),
+                agent: agent.map(str::to_owned),
+                sub: sub.map(str::to_owned),
                 stream,
             });
         }
         assert!(!hub.send_to_master("p", notification::INBOX_AVAILABLE, json!({})));
         assert!(hub.masters().is_empty());
-        let params = json!(InboxAvailable {
-            count: 2,
-            tab: Some("p".to_owned())
-        });
-        assert!(hub.send_to_tab("p", notification::INBOX_AVAILABLE, params));
+        for (target, count) in [
+            (InboxTarget::Tab("p".to_owned()), 1),
+            (InboxTarget::Agent("p".to_owned()), 2),
+            (InboxTarget::Sub("p".to_owned()), 3),
+        ] {
+            assert!(hub.announce(&target, count));
+        }
+        assert!(!hub.announce(&InboxTarget::Sub("q".to_owned()), 1));
         drop(hub);
-        let mut line = String::new();
-        reader.read_to_string(&mut line).unwrap();
-        let note: Message = serde_json::from_str(line.trim_end()).unwrap();
-        assert_eq!(note.params.unwrap()["tab"], "p");
+        let heard: Vec<Option<InboxAvailable>> = readers
+            .iter_mut()
+            .map(|reader| {
+                let mut line = String::new();
+                reader.read_to_string(&mut line).unwrap();
+                serde_json::from_str::<Message>(line.trim_end())
+                    .ok()?
+                    .params()
+            })
+            .collect();
+        let named = |count, tab, agent, sub| {
+            let some = |set: bool| set.then(|| "p".to_owned());
+            Some(InboxAvailable {
+                count,
+                tab: some(tab),
+                agent: some(agent),
+                sub: some(sub),
+            })
+        };
+        assert_eq!(
+            heard,
+            [
+                named(1, true, false, false),
+                None,
+                named(2, false, true, false),
+                named(3, false, false, true)
+            ]
+        );
     }
 }

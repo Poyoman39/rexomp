@@ -204,6 +204,20 @@ impl WrapCommand {
         console: &mut dyn Console,
     ) -> Result<(WrapResult, Option<Pr>), Failure> {
         let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
+        let subs: Vec<String> = state
+            .running_subs_of_tab(&rexomp_tab.slug)
+            .map(|sub| format!("{} ({})", sub.name, sub.id))
+            .collect();
+        if !subs.is_empty() {
+            return Err(refuse(WrapRefusal::new(
+                "subagents",
+                2,
+                format!(
+                    "subagents still running: {}; wait for their pings, or stop them with `rexomp sub stop <id>`",
+                    subs.join(", ")
+                ),
+            )));
+        }
         let stored = rexomp_tab.wrap.as_ref().map(|wrap| wrap.result);
         let result = result.or(stored).ok_or_else(|| {
             refuse(WrapRefusal::new(

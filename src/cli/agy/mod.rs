@@ -119,7 +119,7 @@ fn start(args: &Args) -> Result<ExitCode, String> {
     queue.withdraw()?;
     let log = |text: &str| mailbox::log(&session.dir, LOG, text);
     if let Some(pane) = &pane {
-        pane.register(&session, &transcript, log);
+        pane.register(&session, id, &transcript, log);
     }
     AgyHook::opening(&session.dir, id);
     let result = delivery::attend(&mut command, pane.as_ref(), transcript, queue, log);

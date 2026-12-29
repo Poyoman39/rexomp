@@ -9,10 +9,10 @@ use serde_json::{Map, Value, json};
 
 /// The main checkout, for the roles that must not change it: they run in agy's sandbox. A
 /// rexompTab has none, since the sandbox refuses the commits of a worktree, and neither has a
-/// trigger agent in its PR's worktree.
+/// trigger agent in its PR's worktree, nor a subagent, which `cli::sandbox` holds.
 pub(super) fn protected(role: &str, cwd: &Path, root: &Path) -> Option<PathBuf> {
     let worktree = || Project::git_dir(cwd).is_some_and(|git| git.join("commondir").is_file());
-    let free = role == "rexomp_tab" || (role == "trigger" && worktree());
+    let free = matches!(role, "rexomp_tab" | "sub") || (role == "trigger" && worktree());
     (!free).then(|| root.to_owned())
 }
 
@@ -245,6 +245,7 @@ mod tests {
         let of = |role: &str, cwd: &Path| -> Option<PathBuf> { protected(role, cwd, &root) };
         assert_eq!(of("rexomp_tab", &root), None);
         assert_eq!(of("trigger", &worktree), None);
+        assert_eq!(of("sub", &root), None);
         for (role, cwd) in [
             ("trigger", &root),
             ("master", &root),

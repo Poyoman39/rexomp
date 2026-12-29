@@ -65,7 +65,7 @@ impl Agent for Codex {
         role.template()
     }
 
-    fn words(&self, _role: Role, package: &Path) -> AgentWords {
+    fn words(&self, role: Role, package: &Path) -> AgentWords {
         AgentWords {
             session: "a Codex session",
             ask_with: "in chat",
@@ -73,16 +73,22 @@ impl Agent for Codex {
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
             models_help: " Codex's settings for rexomp live in rexomp's config, never in Codex's own (`~/.codex` is refused): `agents.codex.models.<role>` takes a model id and `agents.codex.effort.<role>` one of none, minimal, low, medium, high, xhigh, max, ultra (each model accepts only some of them), for the roles master, rexomp_tab, ask, setup, dashboard and trigger; unset, Codex's default applies. `agents.codex.sandbox` is `workspace-write` (the default) or `danger-full-access`. Ask before touching anything outside rexomp's config dir.",
-            notes: Cow::Owned(format!(
-                concat!(
-                    "- Wherever these instructions or {{{{user_name}}}} name `/rx-<name> [arguments]`, it is `rx-<name> [arguments]` here, without the slash: {{{{user_name}}}} types it as a message (`$rx-<name>` works too). To run one yourself, read `{0}/rx-commands/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.\n",
-                    "- The `rx-cli` and `rx-config` skills are `{0}/skills/<skill>/SKILL.md`.\n",
-                    "- Your todo list is the `update_plan` tool (`tools.update_plan` in the `exec` tool): for a request with two parts or more, call it before anything else with every step, then again each time a step starts or is done. {{{{user_name}}}} follows your progress only there.\n",
-                    "- Run every long-lived command (server, watcher) with `{{{{bin}}}} term --label <name> -- '<command line>'`, the whole command line as one quoted argument (put a multi-line script in a file first): it runs in a pane beside you.\n",
-                    "- When you push, use `git push origin HEAD`, without `-u`: the sandbox keeps `.git/config` read-only, and the main checkout too when you have a worktree. Where these instructions say to merge into `main` from the main checkout, rebase on `origin/main` and run `git push origin HEAD:main` instead.",
-                ),
-                package.display()
-            )),
+            notes: if role == Role::Sub {
+                Cow::Borrowed(
+                    "- To push, when your task asks for it, use `git push origin HEAD`, without `-u`: the sandbox keeps `.git/config` read-only.",
+                )
+            } else {
+                Cow::Owned(format!(
+                    concat!(
+                        "- Wherever these instructions or {{{{user_name}}}} name `/rx-<name> [arguments]`, it is `rx-<name> [arguments]` here, without the slash: {{{{user_name}}}} types it as a message (`$rx-<name>` works too). To run one yourself, read `{0}/rx-commands/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.\n",
+                        "- The `rx-cli` and `rx-config` skills are `{0}/skills/<skill>/SKILL.md`.\n",
+                        "- Your todo list is the `update_plan` tool (`tools.update_plan` in the `exec` tool): for a request with two parts or more, call it before anything else with every step, then again each time a step starts or is done. {{{{user_name}}}} follows your progress only there.\n",
+                        "- Run every long-lived command (server, watcher) with `{{{{bin}}}} term --label <name> -- '<command line>'`, the whole command line as one quoted argument (put a multi-line script in a file first): it runs in a pane beside you.\n",
+                        "- When you push, use `git push origin HEAD`, without `-u`: the sandbox keeps `.git/config` read-only, and the main checkout too when you have a worktree. Where these instructions say to merge into `main` from the main checkout, rebase on `origin/main` and run `git push origin HEAD:main` instead.",
+                    ),
+                    package.display()
+                ))
+            },
         }
     }
 
@@ -108,6 +114,8 @@ mod tests {
             prompt: Path::new("/prompt.md"),
             model,
             effort,
+            unattended: false,
+            native_subagents: true,
             start,
         })
     }

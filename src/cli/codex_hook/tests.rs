@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use rexomp_agent::subagents::NO_NESTING;
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use serde_json::{Value, json};
 
@@ -119,6 +120,47 @@ fn rex_split_is_refused_for_a_subagent_too_and_other_tools_pass() {
         ),
         None
     );
+}
+
+#[test]
+fn codexs_own_subagents_are_refused_only_when_they_are_off_and_always_in_a_sub() {
+    let f = fixture();
+    let v1 = json!({"tool_name": "spawn_agent", "tool_input": {"message": "p"}});
+    let v2 = json!({"tool_name": "collaborationspawn_agent", "tool_input": {"task_name": "p"}});
+    let judge = |role: &str, refusal: Option<&str>, fields: &Value| {
+        let mut hook = f.hook(role, "PreToolUse", fields.clone());
+        hook.scope.native_refusal = refusal.map(str::to_owned);
+        denial(hook.answer().json)
+    };
+    for spawn in [&v1, &v2] {
+        assert_eq!(judge("master", None, spawn), None);
+        assert_eq!(
+            judge("master", Some("use coder"), spawn).as_deref(),
+            Some("use coder")
+        );
+        assert_eq!(
+            judge("sub", Some(NO_NESTING), spawn).as_deref(),
+            Some(NO_NESTING)
+        );
+    }
+    assert_eq!(judge("master", Some("use coder"), &bash("ls")), None);
+}
+
+#[test]
+fn a_subs_own_turn_marks_its_callers_message_done_and_leaves_the_callers_inbox() {
+    let f = fixture();
+    let sub = InboxTarget::Sub("s1".to_owned());
+    let tab = InboxTarget::Tab("w1".to_owned());
+    for target in [&sub, &tab, &InboxTarget::Masters] {
+        f.post(target, "m1");
+    }
+    f.answer(
+        "sub",
+        "UserPromptSubmit",
+        prompt("REXOMP-PING m1 tell from your caller: x"),
+    );
+    assert!(f.is_done(&sub, "m1"));
+    assert!(!f.is_done(&tab, "m1") && !f.is_done(&InboxTarget::Masters, "m1"));
 }
 
 #[test]

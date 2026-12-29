@@ -39,9 +39,9 @@ impl Dashboard {
         if key == "Esc" {
             self.filter.clear();
             self.focus = None;
-            self.row_focus = None;
             self.last_click = None;
-            self.in_rows = false;
+            self.in_rows = self.is_small();
+            self.row_focus = self.in_rows.then_some(0);
             return None;
         }
         if matches!(key, "Tab" | "BackTab") && !self.selectable.is_empty() {

@@ -48,11 +48,10 @@ impl Agent for Claude {
     }
 
     fn argv(&self, launch: &Launch<'_>) -> Vec<String> {
-        let bypass = matches!(
-            launch.role,
-            Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
-        )
-        .then(|| {
+        // With `=`: the option takes every word after it otherwise, the first message included.
+        let no_nesting =
+            (launch.role == Role::Sub).then(|| "--disallowedTools=Agent,Task".to_owned());
+        let bypass = launch.unattended.then(|| {
             [
                 "--permission-mode".to_owned(),
                 "bypassPermissions".to_owned(),
@@ -90,6 +89,7 @@ impl Agent for Claude {
                 .into_iter()
                 .flat_map(|effort| ["--effort".to_owned(), effort.to_owned()]),
         )
+        .chain(no_nesting)
         .chain(bypass.into_iter().flatten())
         .chain(
             resume
@@ -174,6 +174,11 @@ mod tests {
             prompt: Path::new("/prompt.md"),
             model: Some("opus"),
             effort: Some("high"),
+            unattended: matches!(
+                role,
+                Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
+            ),
+            native_subagents: role != Role::Sub,
             start,
         })
     }
@@ -252,6 +257,17 @@ mod tests {
                     [&HEAD[..], &["--permission-mode", "bypassPermissions", "go"]].concat()
                 );
             });
+    }
+
+    #[test]
+    fn a_sub_has_no_subagent_tool_and_keeps_its_first_message() {
+        let start = Start::New {
+            message: Some("task"),
+        };
+        assert_eq!(
+            argv(Role::Sub, start),
+            [&HEAD[..], &["--disallowedTools=Agent,Task", "task"]].concat()
+        );
     }
 
     #[test]

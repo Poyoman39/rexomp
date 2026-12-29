@@ -14,7 +14,9 @@ use std::process::{Command, ExitCode};
 use std::thread;
 
 use rexomp_agent::codex::Codex;
+use rexomp_agent::subagents::SUB_ENV;
 use rexomp_client::core::{CoreProcess, RELAY_ENV};
+use rexomp_core::session::Session;
 use rexomp_store::clock::SystemClock;
 use rexomp_store::paths::StateDir;
 
@@ -25,6 +27,7 @@ use self::server::Server;
 use super::codex_hook::CodexHook;
 use super::delivery;
 use super::mailbox::{self, Pane, SWEEP};
+use super::sandbox::SubRights;
 use super::shared::Shared;
 
 const LOG: &str = "codex.log";
@@ -82,13 +85,13 @@ fn start(args: &Args) -> Result<ExitCode, String> {
     CodexHook::record_prompt(&session.dir, &opened.id, &prompt, args.resume.is_none());
 
     let full = session.config.codex_sandbox() == "danger-full-access";
-    let access = Access::new(
-        &args.role,
-        &cwd,
-        &session.dir,
-        &session.config_home.join("rexomp"),
-        full,
-    );
+    let config = session.config_home.join("rexomp");
+    let access = if args.role == "sub" {
+        let rights = sub_rights(&session, full)?;
+        Access::of_sub(&rights, &cwd, &session.dir, &config, full)
+    } else {
+        Access::new(&args.role, &cwd, &session.dir, &config, full)
+    };
     let mut command = Command::new(&codex);
     command.args(
         Tui {
@@ -102,19 +105,23 @@ fn start(args: &Args) -> Result<ExitCode, String> {
         }
         .argv(),
     );
-    let _relay = if full {
-        None
-    } else {
+    if access != Access::Full {
         keep_core(session.dir.clone(), bin.clone());
-        let relay = Relay::start(&session.dir, bin)
-            .map_err(|error| format!("listening for the sandbox's commands: {error}"))?;
-        command.env(RELAY_ENV, relay.socket());
-        Some(relay)
+    }
+    let _relay = match access {
+        // The relay's commands run outside the limits of a limited subagent.
+        Access::Full | Access::Sub { .. } => None,
+        Access::Workspace(_) | Access::ReadOnly(_) => {
+            let relay = Relay::start(&session.dir, bin)
+                .map_err(|error| format!("listening for the sandbox's commands: {error}"))?;
+            command.env(RELAY_ENV, relay.socket());
+            Some(relay)
+        }
     };
 
     let log = |text: &str| mailbox::log(&session.dir, LOG, text);
     if let Some(pane) = &pane {
-        pane.register(&session, &opened.rollout, log);
+        pane.register(&session, &opened.id, &opened.rollout, log);
     }
     let queue = CodexQueue {
         codex,
@@ -129,6 +136,18 @@ fn start(args: &Args) -> Result<ExitCode, String> {
     result
         .map(|code| ExitCode::from(u8::try_from(code).unwrap_or(1)))
         .map_err(|error| format!("cannot run Codex: {error}"))
+}
+
+/// From the subagent's own record; one without a record is read-only.
+fn sub_rights(session: &Session, full: bool) -> Result<SubRights, String> {
+    let id = std::env::var(SUB_ENV).unwrap_or_default();
+    let state = session
+        .ctx()
+        .and_then(|ctx| ctx.state())
+        .map_err(|failure| failure.message)?;
+    Ok(state.subs.get(&id).map_or(SubRights::ReadOnly, |sub| {
+        SubRights::of(&state, &sub.caller.block, sub.write, full)
+    }))
 }
 
 /// What Codex's footer shows.

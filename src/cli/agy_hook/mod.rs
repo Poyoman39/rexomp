@@ -45,6 +45,8 @@ const OTHER_WRITERS: [&str; 9] = [
     "edit_notebook",
     "apply_patch",
 ];
+/// agy's own subagent tools.
+const NATIVE_SUBAGENTS: [&str; 2] = ["invoke_subagent", "define_subagent"];
 /// The only subagent type agy runs hooks in.
 const HOOKED_TYPE: &str = "self";
 /// Its built-in one that cannot write, and what replaces it.
@@ -218,6 +220,9 @@ impl AgyHook {
 
     fn refusal(&self) -> Option<String> {
         let call = &self.event.tool_call;
+        if let Some(reason) = self.scope.native_refusal(&call.name, &NATIVE_SUBAGENTS) {
+            return Some(reason);
+        }
         match call.name.as_str() {
             "" => Some(COULD_NOT_RUN.to_owned()),
             "run_command" => match call.text("CommandLine") {
@@ -316,10 +321,11 @@ impl AgyHook {
         changed
     }
 
-    /// `command` in a service pane, when it is a service that has none yet.
+    /// `command` in a service pane, when it is a service that has none yet. No pane opens beside a
+    /// subagent's hidden one.
     fn service(&self, command: &str) -> Option<String> {
         let call = &self.event.tool_call;
-        if call.args["IsDaemon"] != true || command.trim().is_empty() {
+        if self.scope.role == "sub" || call.args["IsDaemon"] != true || command.trim().is_empty() {
             return None;
         }
         let path = self.scope.bin.display().to_string();

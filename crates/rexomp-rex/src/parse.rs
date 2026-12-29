@@ -27,6 +27,16 @@ impl From<RawBlock> for Block {
 }
 
 #[derive(Deserialize)]
+struct RawRecords {
+    records: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct RawNewBlock {
+    block_id: String,
+}
+
+#[derive(Deserialize)]
 struct RawPlace {
     session_id: String,
     block: RawBlock,
@@ -145,6 +155,16 @@ impl Parse {
             session_id: raw.session_id,
             block: raw.block.into(),
         })
+    }
+
+    pub fn new_block(text: &str) -> Result<String, String> {
+        let raw: RawNewBlock = Self::from(text)?;
+        Ok(raw.block_id)
+    }
+
+    pub fn records(text: &str) -> Result<Vec<serde_json::Value>, String> {
+        let raw: RawRecords = Self::from(text)?;
+        Ok(raw.records)
     }
 
     pub fn blocks(text: &str) -> Result<Vec<Block>, String> {

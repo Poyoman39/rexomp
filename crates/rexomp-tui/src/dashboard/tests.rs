@@ -10,6 +10,7 @@ use crate::text::{self, plain};
 mod buttons;
 mod input;
 mod selection;
+mod subagents;
 mod views;
 
 const NOW: u64 = 1_764_590_400_000;

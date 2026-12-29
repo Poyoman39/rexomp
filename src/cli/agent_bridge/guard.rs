@@ -3,6 +3,8 @@ use std::path::{Component, Path, PathBuf};
 
 use clap::ValueEnum;
 
+use crate::cli::sandbox;
+
 const INTERNAL_SCHEMES: [&str; 11] = [
     "local", "agent", "history", "proc", "skill", "omp", "mcp", "help", "issue", "pr", "ssh",
 ];
@@ -58,6 +60,9 @@ pub struct GuardScope {
 
 impl GuardScope {
     pub fn command_refusal(command: &str, agent: GuardAgent) -> Option<String> {
+        if sandbox::is_limited_here() && Self::runs_rex(command) {
+            return Some("rexomp: rex is refused in a subagent with limited rights: what it starts runs outside them. Run the command directly in your shell.".to_owned());
+        }
         Self::opens_pane(command).then(|| match agent {
             GuardAgent::Omp => "rexomp: never open panes with rex split; run the command with a named bash call (the bash tool's name parameter) and rexomp opens it in its command column.".to_owned(),
             GuardAgent::Claude => "rexomp: never open panes with rex split; run the command with a background Bash call (the Bash tool's run_in_background parameter) and rexomp opens it in its command column.".to_owned(),
@@ -186,6 +191,19 @@ impl GuardScope {
             .filter(|path| keep(path))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    /// Whether `rex` is the program of one of the command's parts, not a word it is given.
+    fn runs_rex(command: &str) -> bool {
+        command
+            .split([';', '&', '|', '(', ')', '`', '\n'])
+            .filter_map(|part| {
+                part.split_whitespace().find(|word| {
+                    !word.contains('=')
+                        && !matches!(*word, "env" | "exec" | "command" | "nohup" | "time")
+                })
+            })
+            .any(|program| program == "rex" || program.ends_with("/rex"))
     }
 
     fn opens_pane(command: &str) -> bool {
@@ -559,6 +577,16 @@ mod tests {
         assert!(refused(&dashboard, config.join("config.toml"), "refused"));
         assert!(refused(&dashboard, "src/main.rs", "refused"));
         assert!(refused(&dashboard, "/tmp/x", "refused"));
+    }
+
+    #[test]
+    fn rex_is_told_from_a_word_that_names_it() {
+        for command in ["rex api call x", "cd a && FOO=1 rex run", "(/opt/bin/rex)"] {
+            assert!(GuardScope::runs_rex(command), "{command}");
+        }
+        for command in ["rg rex src", "rexomp memory get", "git log --grep=rex"] {
+            assert!(!GuardScope::runs_rex(command), "{command}");
+        }
     }
 
     #[test]

@@ -1,11 +1,12 @@
 use std::fs;
 
+use rexomp_config::SubagentView;
 use rexomp_core::session::Session;
 use rexomp_tui::data::SourceData;
 use rexomp_tui::def::{self, BUILTINS, Definitions};
 use serde_json::Value;
 
-use super::Files;
+use super::{Files, subagents};
 
 pub(super) fn sample(data: &SourceData) -> String {
     data.items
@@ -14,8 +15,17 @@ pub(super) fn sample(data: &SourceData) -> String {
         .unwrap_or_default()
 }
 
+/// The built-in sources, the subagents' only where their panel is on.
+fn builtins(session: &Session) -> impl Iterator<Item = String> {
+    let panel = session.config.subagent_view() == SubagentView::Panel;
+    BUILTINS
+        .iter()
+        .filter(move |id| panel || **id != subagents::SOURCE)
+        .map(|id| format!("builtin:{id}"))
+}
+
 /// The catalog the dashboard agent works from (§18.6).
-pub(super) fn schema() -> String {
+pub(super) fn schema(session: &Session) -> String {
     format!(
         "Dashboard definition, version 1 (TOML). Files: ~/.config/rexomp/dashboard/dashboard.toml (global) and \
 dashboard/projects/<project>.toml; they merge over the built-in default by id; `remove = true` deletes a panel or \
@@ -61,11 +71,7 @@ data, marked stale.\n\nBuilt-in sources: {builtins}.",
         formats = rexomp_tui::format::Format::NAMES.join(", "),
         styles = rexomp_tui::theme::Theme::TOKENS.join(", "),
         actions = def::ACTIONS.join(", "),
-        builtins = BUILTINS
-            .iter()
-            .map(|b| format!("builtin:{b}"))
-            .collect::<Vec<_>>()
-            .join(", "),
+        builtins = builtins(session).collect::<Vec<_>>().join(", "),
     )
 }
 
@@ -74,9 +80,7 @@ pub(super) fn sources(session: &Session, files: &Files) -> String {
     let def = Definitions::layers(&files.live())
         .and_then(|layers| Definitions::load(&layers))
         .ok();
-    let ids: Vec<String> = BUILTINS
-        .iter()
-        .map(|b| format!("builtin:{b}"))
+    let ids: Vec<String> = builtins(session)
         .chain(
             def.iter()
                 .flat_map(|d| d.sources.keys().map(|k| format!("command:{k}"))),
@@ -114,7 +118,7 @@ pub(crate) fn agent_context(session: &Session) -> String {
     let files = Files::new(session);
     let mut out = format!(
         "\n## Schema\n\n{}\n\n## Sources (one cached sample each)\n\n{}\n## Staged files (edit these)\n",
-        schema(),
+        schema(session),
         sources(session, &files)
     );
     for path in files.staged() {

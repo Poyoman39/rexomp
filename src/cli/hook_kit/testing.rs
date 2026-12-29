@@ -11,6 +11,7 @@ use rexomp_store::paths::StateDir;
 use serde_json::Value;
 
 use super::HookScope;
+use crate::cli::mailbox::Reader;
 
 pub const BLOCK: &str = "b1";
 
@@ -36,12 +37,21 @@ pub fn fixture() -> Fixture {
 
 impl Fixture {
     pub fn scope(&self, role: &str) -> HookScope {
+        let slug = (role == "rexomp_tab").then(|| "w1".to_owned());
         HookScope {
+            reader: Reader {
+                role: role.to_owned(),
+                block: BLOCK.to_owned(),
+                slug: slug.clone(),
+                sub: (role == "sub").then(|| "s1".to_owned()),
+                is_caller: false,
+            },
+            native_refusal: None,
             role: role.to_owned(),
             dir: StateDir::new(self.dir.path()),
             block: BLOCK.to_owned(),
             bin: PathBuf::from("/none/rexomp"),
-            slug: (role == "rexomp_tab").then(|| "w1".to_owned()),
+            slug,
             parent: None,
             root: Some(self.root.clone()),
             config: None,

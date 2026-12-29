@@ -6,7 +6,8 @@ use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
 use crate::memory::MemoryKit;
 use crate::state::{
-    Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus, State, TabPr,
+    Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus, State, Sub,
+    SubCaller, SubStatus, TabPr,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -352,12 +353,147 @@ fn a_removal_on_a_stale_base_is_rejected_and_a_move_folds_once() {
     assert_eq!(state.memory.keys().collect::<Vec<_>>(), ["b.md"]);
 }
 
+fn sub(id: &str, caller: &str, at: u64) -> Op {
+    Op::SubStarted {
+        sub: Box::new(Sub {
+            id: id.to_owned(),
+            name: "coder".to_owned(),
+            caller: SubCaller {
+                block: caller.to_owned(),
+                role: "master".to_owned(),
+                slug: None,
+            },
+            agent: "omp".to_owned(),
+            model: None,
+            effort: None,
+            write: true,
+            cwd: "/r".to_owned(),
+            rex_session: "s".to_owned(),
+            block: None,
+            status: SubStatus::Starting,
+            session: None,
+            transcript: None,
+            started_at: at,
+            resumed_at: None,
+            ended_at: None,
+            answer: None,
+        }),
+    }
+}
+
+fn sub_status(id: &str, status: SubStatus) -> Op {
+    Op::SubStatusSet {
+        id: id.to_owned(),
+        status,
+        answer: None,
+    }
+}
+
+#[test]
+fn a_caller_has_at_most_five_running_subs_also_when_starts_race() {
+    let mut state = State::default();
+    // Six starts whose clients each saw at most four running before.
+    let starts: Vec<Intent> = (1..=6)
+        .map(|n| intent(n, sub(&format!("s{n}"), "caller", n)))
+        .collect();
+    let results: Vec<bool> = starts
+        .iter()
+        .map(|start| Reducer::reduce(&mut state, start, &KIT).is_ok())
+        .collect();
+    assert_eq!(results, [true, true, true, true, true, false]);
+    let mut reduce = |n, op| Reducer::reduce(&mut state, &intent(n, op), &KIT);
+    assert!(reduce(7, sub("other", "another caller", 7)).is_ok());
+
+    // An end makes room; a message to that finished one then counts like a start.
+    assert!(reduce(8, sub_status("s1", SubStatus::Done)).is_ok());
+    assert!(reduce(9, sub("s6", "caller", 9)).is_ok());
+    let over = reduce(10, sub_status("s1", SubStatus::Working)).unwrap_err();
+    assert_eq!(over.reason, "5 running, wait for a ping");
+    assert!(reduce(11, sub_status("s2", SubStatus::Stopped)).is_ok());
+    assert!(reduce(12, sub_status("s1", SubStatus::Working)).is_ok());
+    let resumed = &state.subs["s1"];
+    assert_eq!((resumed.turn_started_at(), resumed.ended_at), (12, None));
+}
+
+#[test]
+fn a_finished_sub_is_put_back_even_when_its_caller_has_no_room() {
+    let mut state = State::default();
+    let starts: Vec<Intent> = (1..=5)
+        .map(|n| intent(n, sub(&format!("s{n}"), "caller", n)))
+        .collect();
+    Reducer::fold(&mut state, &starts, &KIT);
+    let Op::SubStarted { sub: mut finished } = sub("old", "caller", 1) else {
+        unreachable!()
+    };
+    finished.status = SubStatus::Done;
+    let back = intent(6, Op::SubStarted { sub: finished });
+    assert_eq!(
+        Reducer::reduce(&mut state, &back, &KIT),
+        Ok(Effect::Changed)
+    );
+    assert_eq!(state.running_subs("caller").count(), 5);
+}
+
+#[test]
+fn a_sub_starts_no_sub_whatever_role_it_claims() {
+    let mut state = State::default();
+    let block = Op::SubBlockSet {
+        id: "s1".to_owned(),
+        block: Some("sub block".to_owned()),
+    };
+    Reducer::fold(
+        &mut state,
+        &[intent(1, sub("s1", "caller", 1)), intent(2, block)],
+        &KIT,
+    );
+    let nested = intent(3, sub("s2", "sub block", 3));
+    assert!(Reducer::reduce(&mut state, &nested, &KIT).is_err());
+}
+
+#[test]
+fn what_the_core_saw_before_a_sub_was_stopped_does_not_wake_it() {
+    let mut state = State::default();
+    let mut late = intent(3, sub_status("s1", SubStatus::Working));
+    late.client.kind = ClientKind::Core;
+    let ops = [
+        intent(1, sub("s1", "caller", 1)),
+        intent(2, sub_status("s1", SubStatus::Stopped)),
+        late,
+        intent(4, sub_status("s1", SubStatus::Done)),
+    ];
+    Reducer::fold(&mut state, &ops, &KIT);
+    let sub = &state.subs["s1"];
+    assert_eq!((sub.status, sub.ended_at), (SubStatus::Stopped, Some(2)));
+}
+
 fn key() -> impl Strategy<Value = String> {
     prop_oneof![Just("a"), Just("b"), Just("c")].prop_map(str::to_owned)
 }
 
 fn op() -> BoxedStrategy<Op> {
-    prop_oneof![state_op(), memory_op(), wrap_op()].boxed()
+    prop_oneof![state_op(), memory_op(), wrap_op(), sub_op()].boxed()
+}
+
+fn sub_op() -> impl Strategy<Value = Op> {
+    let status = prop_oneof![
+        Just(SubStatus::Working),
+        Just(SubStatus::Blocked),
+        Just(SubStatus::Done),
+        Just(SubStatus::Stopped)
+    ];
+    prop_oneof![
+        (key(), key(), 0..4u64).prop_map(|(id, caller, at)| sub(&id, &caller, at)),
+        (key(), proptest::option::of(key())).prop_map(|(id, block)| Op::SubBlockSet { id, block }),
+        (key(), proptest::option::of(key()), key()).prop_map(|(id, session, transcript)| {
+            Op::SubTranscript {
+                id,
+                session,
+                transcript,
+            }
+        }),
+        (key(), status).prop_map(|(id, status)| sub_status(&id, status)),
+        key().prop_map(|id| Op::SubRemoved { id }),
+    ]
 }
 
 fn wrap_op() -> impl Strategy<Value = Op> {
@@ -479,6 +615,7 @@ fn doc_of(state: &State, doc: Doc) -> String {
         Doc::Panes => format!("{:?}", state.panes),
         Doc::DebugNotes => format!("{:?}", state.debug_notes),
         Doc::Memory => format!("{:?} {:?}", state.memory, state.done),
+        Doc::Subs => format!("{:?}", state.subs),
     }
 }
 

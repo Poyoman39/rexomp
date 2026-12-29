@@ -59,8 +59,10 @@ impl Dashboard {
         };
         // A section's buttons and keys are not drawn: only its rows join the outer panel.
         let chrome = !measure && !nested;
+        // The title starts where the buttons do.
+        let inset = u16::from(self.is_small()).min(width / 2);
         let (title_text, title_parts, title) =
-            self.title_line(panel, source, &vars, width, chrome, now);
+            self.title_line(panel, source, &vars, width - 2 * inset, chrome, now);
         let (header, footer) = Self::header_and_footer(panel, source, &vars);
         let row_keys = panel.row_keys.clone().unwrap_or_else(|| "none".to_owned());
         let number = panel.number_rows || row_keys == "digits";
@@ -121,23 +123,33 @@ impl Dashboard {
             .filter(|b| b.enabled || b.row.is_some())
             .map(BuiltButton::face)
             .collect();
+        let small = self.is_small();
         let flush = match &self.solo {
             Some(Node::Panel(solo)) => solo == id,
             Some(Node::Col { col, .. }) => {
                 matches!(col.last(), Some(Node::Panel(last)) if last == id)
             }
-            _ => false,
+            _ => small,
         };
-        let look = button::settle(self.get_look(), width, &faces);
+        let look = match self.get_look() {
+            look if small => Look {
+                compact: Compact::Always,
+                ..look
+            },
+            look => button::settle(look, width, &faces),
+        };
         let narrow = self.look.compact == Compact::Auto
+            && !small
             && !faces.is_empty()
             && !button::fits(width, look, &faces);
         let button_height = if narrow {
             button::get_icon_bar_height(width, faces.len())
+        } else if small {
+            button::get_bar_height(width, look, &faces[..faces.len().min(1)])
         } else {
             button::get_bar_height(width, look, &faces)
         }
-        .saturating_sub(u16::from(flush));
+        .saturating_sub(u16::from(flush) + u16::from(small));
         let max = Self::max_height(panel, rows.len(), button_height);
         Some(Built {
             id: id.to_owned(),
@@ -164,7 +176,7 @@ impl Dashboard {
             button_height,
             look,
             flush,
-            lift: false,
+            lift: small,
             keys,
             row_keys,
             number,

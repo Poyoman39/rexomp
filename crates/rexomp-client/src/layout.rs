@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rexomp_domain::layout::{Fit, Layout, LayoutOp, OpenReq, RexView};
+use rexomp_domain::layout::{Dir, Fit, Layout, LayoutOp, OpenReq, RexView};
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{BlockSize, PortError, Terminal};
 use rexomp_domain::state::{Pane, PaneKind, PaneState};
@@ -110,6 +110,142 @@ impl LayoutExec {
             let _ = ctx.rex.block_close(&p.block);
         });
         specs.iter().map(|spec| Self::open(ctx, spec)).collect()
+    }
+
+    /// Shows a sub's `block` beside its caller `anchor`, in the place of the one shown.
+    pub fn show(ctx: &Ctx<'_>, block: &str, anchor: &str) -> Result<(), Failure> {
+        let session = Self::session(ctx, anchor)?;
+        let lock = LayoutLock::acquire(ctx.dir, &session);
+        let view = ctx.rex.session_view(&session)?;
+        let mut panes = Self::live(ctx, &view)?;
+        let fit = Self::fit(ctx, &view, anchor);
+        let Some(showing) = Layout::plan_show(&view, &panes, anchor, block, fit)
+            .map_err(|e| Failure::new(1, e.to_string()))?
+        else {
+            return Ok(());
+        };
+        ctx.rex.block_move(block, &showing.beside, showing.side)?;
+        let pane = Pane {
+            pane_id: Self::new_id(ctx),
+            block: block.to_owned(),
+            anchor: anchor.to_owned(),
+            col: Some(showing.col),
+            kind: PaneKind::Sub,
+            label: String::new(),
+            key: None,
+            rows: None,
+            state: PaneState::Running,
+            done_at: None,
+            host_pid: None,
+            runner_pid: None,
+            child_pgid: None,
+            owner_pid: None,
+            created_at: ctx.now(),
+        };
+        ctx.queue(Op::PaneOpened { pane: pane.clone() })?;
+        panes.push(pane);
+        let replaced = showing
+            .replaces
+            .and_then(|id| panes.iter().position(|p| p.pane_id == id))
+            .map(|at| panes.remove(at));
+        if let Some(old) = &replaced {
+            if old.kind == PaneKind::Sub {
+                ctx.rex.block_detach(&old.block)?;
+            } else {
+                ctx.rex.block_close(&old.block)?;
+            }
+            ctx.queue(Op::PaneClosed {
+                pane_id: old.pane_id.clone(),
+            })?;
+        } else {
+            let opened = Some((block, panes));
+            Self::equalize_in(ctx, &session, anchor, opened, Some(fit));
+        }
+        Self::settle(ctx, &session, lock, &showing.keeps, || {
+            if replaced.is_none() {
+                Self::equalize_in(ctx, &session, anchor, None, Some(fit));
+            }
+        });
+        Ok(())
+    }
+
+    /// Takes a sub's `block` off the screen; it keeps running. Nothing when it is not shown.
+    pub fn hide(ctx: &Ctx<'_>, block: &str, anchor: &str) -> Result<(), Failure> {
+        Self::leave(ctx, block, anchor, |shown| {
+            if shown {
+                ctx.rex.block_detach(block)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Gives a sub's `block` its own tab. Nothing when it has one.
+    pub fn open_tab(ctx: &Ctx<'_>, block: &str, anchor: &str) -> Result<(), Failure> {
+        Self::leave(ctx, block, anchor, |shown| {
+            let beside = ctx.state()?.panes.iter().any(|p| p.block == block);
+            if beside || !shown {
+                ctx.rex.block_to_tab(block)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Runs `go`, told whether a window shows `block`, then forgets its place beside `anchor`
+    /// and gives the panes left there their sizes back.
+    fn leave(
+        ctx: &Ctx<'_>,
+        block: &str,
+        anchor: &str,
+        go: impl FnOnce(bool) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let session = Self::session(ctx, block)?;
+        let lock = LayoutLock::acquire(ctx.dir, &session);
+        let view = ctx.rex.session_view(&session)?;
+        go(view.alive(block))?;
+        let panes = ctx.state()?.panes;
+        let mut rows = panes.iter().filter(|p| p.block == block).peekable();
+        if rows.peek().is_none() {
+            return Ok(());
+        }
+        for pane in rows {
+            ctx.queue(Op::PaneClosed {
+                pane_id: pane.pane_id.clone(),
+            })?;
+        }
+        let fixed = panes
+            .iter()
+            .find(|p| p.kind == PaneKind::Panel && p.anchor == anchor)
+            .map_or(anchor, |p| p.block.as_str());
+        let keep = view
+            .tree_of(fixed)
+            .and_then(|tree| Layout::keep_of(tree, fixed, Dir::Horizontal))
+            .map(|keep| (fixed.to_owned(), keep));
+        Self::equalize_in(ctx, &session, anchor, None, None);
+        Self::settle(ctx, &session, lock, keep.as_slice(), || {
+            Self::equalize_in(ctx, &session, anchor, None, None);
+        });
+        Ok(())
+    }
+
+    /// Puts the `keeps` back now and once more after [`Self::KEEP_DELAY`], `again` first.
+    fn settle(
+        ctx: &Ctx<'_>,
+        session: &str,
+        lock: LayoutLock,
+        keeps: &[(String, LayoutOp)],
+        again: impl FnOnce(),
+    ) {
+        let put_back = || {
+            keeps
+                .iter()
+                .for_each(|(block, keep)| Self::keep(ctx, session, block, keep));
+        };
+        put_back();
+        drop(lock);
+        (ctx.pause)(Self::KEEP_DELAY);
+        let _lock = LayoutLock::acquire(ctx.dir, session);
+        again();
+        put_back();
     }
 
     /// The session holding `block`, asked of Rex every time (P3); `session inspect` resolves a

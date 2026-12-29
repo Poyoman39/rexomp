@@ -17,6 +17,9 @@ use crate::cli::mailbox::Pane;
 const SEND: Duration = Duration::from_secs(20);
 /// An idle agy takes a message well within this.
 const STUCK: Duration = Duration::from_secs(10);
+/// A resumed agy loads its models after its API is up. A message sent before that fails, and so do
+/// all those after it.
+const LOADING: Duration = Duration::from_secs(10);
 
 /// Where one agy process listens: `daemon/cli_<port>.json`, without its token.
 #[derive(Deserialize)]
@@ -107,7 +110,17 @@ impl Queue for AgyQueue {
     }
 
     fn is_ready(&self) -> bool {
-        self.conversation.transcript().is_file() && self.port().is_some()
+        let Some((_, started)) = self.child else {
+            return false;
+        };
+        let Ok(last_turn) =
+            fs::metadata(self.conversation.transcript()).and_then(|meta| meta.modified())
+        else {
+            return false;
+        };
+        let loaded =
+            last_turn >= started || started.elapsed().is_ok_and(|elapsed| elapsed > LOADING);
+        loaded && self.port().is_some()
     }
 
     fn send(&self, text: &str) -> Result<(), String> {
@@ -159,7 +172,7 @@ impl Queue for AgyQueue {
         self.undelivered().iter().any(|(file, ..)| old(file))
             && self.pane.as_ref().is_some_and(|pane| {
                 Core::agent_status(&pane.dir)
-                    .is_some_and(|status| status.get_state(&pane.block) == "idle")
+                    .is_some_and(|status| status.get_state(&pane.reader.block) == "idle")
             })
     }
 
@@ -185,7 +198,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{AgyQueue, Conversation, Queue};
+    use super::{AgyQueue, Conversation, LOADING, Queue};
 
     fn queue(home: &Path) -> AgyQueue {
         let conversation = Conversation::new(home.to_owned(), "u".to_owned());
@@ -220,7 +233,13 @@ mod tests {
         assert!(!queue.is_ready(), "no turn yet");
         let transcript = queue.conversation.transcript();
         fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-        fs::write(transcript, "").unwrap();
+        fs::write(&transcript, "").unwrap();
+        assert!(queue.is_ready());
+
+        let resumed = fs::File::options().write(true).open(transcript).unwrap();
+        resumed.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        assert!(!queue.is_ready(), "its models may not be loaded");
+        queue.child = Some((7, SystemTime::now() - LOADING * 2));
         assert!(queue.is_ready());
     }
 

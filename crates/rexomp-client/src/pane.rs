@@ -16,6 +16,7 @@ use rexomp_domain::ops::Op;
 use rexomp_domain::state::{PaneKind, PaneState};
 use rexomp_exec::atomic::Atomic;
 use rexomp_exec::{Detached, Foreground};
+use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::paths::{STATE_ENV, StateDir};
 use serde::{Deserialize, Serialize};
 
@@ -35,20 +36,42 @@ pub struct PaneSpec {
     pub cwd: PathBuf,
 }
 
-/// The files panes are driven through: specs handed over, and done marks of views.
+/// A subagent of an agent's own harness, listed in its panel (`views/<key>.json`).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Native {
+    pub key: String,
+    pub anchor: String,
+    pub name: String,
+    pub transcript: PathBuf,
+    pub started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
+}
+
+/// The files panes are driven through: specs handed over, done marks of views, and what a panel
+/// lists instead of views.
 pub struct PaneFiles;
 
 impl PaneFiles {
+    /// An ended native subagent whose panel never closed by itself is forgotten this much later.
+    const NATIVE_KEPT_MS: u64 = 24 * 3_600_000;
+
     fn spec_path(dir: &StateDir, pane_id: &str) -> PathBuf {
         dir.path()
             .join("handoff")
             .join(format!("{}.json", Self::safe(pane_id)))
     }
 
+    pub fn views(dir: &StateDir) -> PathBuf {
+        dir.path().join("views")
+    }
+
     fn done_path(dir: &StateDir, key: &str) -> PathBuf {
-        dir.path()
-            .join("views")
-            .join(format!("{}.done", Self::safe(key)))
+        Self::views(dir).join(format!("{}.done", Self::safe(key)))
+    }
+
+    fn native_path(dir: &StateDir, key: &str) -> PathBuf {
+        Self::views(dir).join(format!("{}.json", Self::safe(key)))
     }
 
     fn safe(name: &str) -> String {
@@ -65,13 +88,57 @@ impl PaneFiles {
 
     /// Written whole (tmp + rename), so the host never reads half a spec (Spec lesson 12).
     pub fn put(dir: &StateDir, pane_id: &str, spec: &PaneSpec) -> io::Result<()> {
-        let path = Self::spec_path(dir, pane_id);
+        Self::write(dir, &Self::spec_path(dir, pane_id), spec)
+    }
+
+    fn write(dir: &StateDir, path: &Path, value: &impl Serialize) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
             fs::create_dir_all(dir.tmp())?;
         }
-        let bytes = serde_json::to_vec(spec).map_err(io::Error::other)?;
-        Atomic::write(&dir.tmp(), &path, &bytes)
+        let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+        Atomic::write(&dir.tmp(), path, &bytes)
+    }
+
+    pub fn put_native(dir: &StateDir, native: &Native) -> io::Result<()> {
+        Self::clear_done(dir, &native.key);
+        Self::write(dir, &Self::native_path(dir, &native.key), native)
+    }
+
+    pub fn native(dir: &StateDir, key: &str) -> Option<Native> {
+        serde_json::from_slice(&fs::read(Self::native_path(dir, key)).ok()?).ok()
+    }
+
+    /// The native subagents of the agent in `anchor`, by start.
+    pub fn natives(dir: &StateDir, anchor: &str) -> Vec<Native> {
+        let mut natives: Vec<Native> = Self::all_natives(dir)
+            .filter(|native| native.anchor == anchor)
+            .collect();
+        natives.sort_by_key(|native| native.started_at);
+        natives
+    }
+
+    fn all_natives(dir: &StateDir) -> impl Iterator<Item = Native> {
+        fs::read_dir(Self::views(dir))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .filter_map(|path| serde_json::from_slice(&fs::read(path).ok()?).ok())
+    }
+
+    /// Drops the ended native subagents of `anchor`, and those any other agent left long ago.
+    pub fn forget_natives(dir: &StateDir, anchor: &str, now: u64) {
+        for native in Self::all_natives(dir) {
+            let is_old = |at: u64| now.saturating_sub(at) > Self::NATIVE_KEPT_MS;
+            if native
+                .ended_at
+                .is_some_and(|at| native.anchor == anchor || is_old(at))
+            {
+                let _ = fs::remove_file(Self::native_path(dir, &native.key));
+                Self::clear_done(dir, &native.key);
+            }
+        }
     }
 
     /// The pending spec of `pane_id`, removed so it runs once.
@@ -88,6 +155,13 @@ impl PaneFiles {
 
     /// `pane.done{key}`: the subagent behind `key` finished (§14.3).
     pub fn mark_done(dir: &StateDir, key: &str) -> io::Result<()> {
+        if let Some(native) = Self::native(dir, key) {
+            let ended = Native {
+                ended_at: Some(SystemClock.millis()),
+                ..native
+            };
+            Self::write(dir, &Self::native_path(dir, key), &ended)?;
+        }
         let path = Self::done_path(dir, key);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -152,7 +226,9 @@ impl Host {
             | PaneKind::Ask
             | PaneKind::Onboarding
             | PaneKind::Init
-            | PaneKind::Band => AfterExit::Close,
+            | PaneKind::Band
+            | PaneKind::Panel
+            | PaneKind::Sub => AfterExit::Close,
         }
     }
 
@@ -343,7 +419,7 @@ mod tests {
     use rexomp_domain::state::PaneKind;
     use rexomp_store::paths::StateDir;
 
-    use super::{AfterExit, Host, PaneFiles, PaneSpec};
+    use super::{AfterExit, Host, Native, PaneFiles, PaneSpec};
 
     #[test]
     fn agents_wait_for_a_handoff_services_show_their_exit_others_close() {
@@ -371,6 +447,46 @@ mod tests {
         }
         assert_eq!(Host::after_exit(PaneKind::Agent, 0, true), AfterExit::Close);
         assert_eq!(Host::after_exit(PaneKind::Init, 1, false), AfterExit::Close);
+    }
+
+    #[test]
+    fn a_native_subagent_is_listed_until_it_ended_and_its_panel_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path());
+        dir.create().unwrap();
+        let native = |key: &str, anchor: &str, started_at| Native {
+            key: key.to_owned(),
+            anchor: anchor.to_owned(),
+            name: key.to_owned(),
+            transcript: "/t.jsonl".into(),
+            started_at,
+            ended_at: None,
+        };
+        let natives = [
+            native("b", "block:a", 2),
+            native("a", "block:a", 1),
+            native("c", "block:b", 3),
+        ];
+        natives
+            .iter()
+            .for_each(|native| PaneFiles::put_native(&dir, native).unwrap());
+        PaneFiles::mark_done(&dir, "a").unwrap();
+        PaneFiles::mark_done(&dir, "c").unwrap();
+        let listed = PaneFiles::natives(&dir, "block:a");
+        let ended: Vec<(&str, bool)> = listed
+            .iter()
+            .map(|native| (native.key.as_str(), native.ended_at.is_some()))
+            .collect();
+        assert_eq!(ended, [("a", true), ("b", false)]);
+        let now = listed[0].ended_at.unwrap();
+        PaneFiles::forget_natives(&dir, "block:a", now);
+        assert_eq!(PaneFiles::natives(&dir, "block:a"), [natives[0].clone()]);
+        assert!(!PaneFiles::done(&dir, "a"));
+        assert_eq!(PaneFiles::natives(&dir, "block:b").len(), 1);
+        // The same key at work again.
+        PaneFiles::put_native(&dir, &natives[2]).unwrap();
+        assert!(!PaneFiles::done(&dir, "c"));
+        assert_eq!(PaneFiles::native(&dir, "c").unwrap().ended_at, None);
     }
 
     #[test]

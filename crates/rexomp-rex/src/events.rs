@@ -14,11 +14,18 @@ pub enum RexEvent {
         session: String,
         block: String,
     },
-    /// Rex's view of the program in a block (omp reports idle, working, blocked… via OSC 7501).
+    /// What a program in a block says it does (idle, working, blocked… via OSC 7501), as one of
+    /// the block's records: [`RexEvents::OWN`] is the agent's own, the others are its background jobs.
     ProgramStatus {
         session: String,
         block: String,
+        id: String,
         status: Value,
+    },
+    ProgramStatusRemoved {
+        session: String,
+        block: String,
+        ids: Vec<String>,
     },
     WindowClosed {
         session: String,
@@ -29,6 +36,13 @@ pub enum RexEvent {
 pub struct RexEvents;
 
 impl RexEvents {
+    /// Id of the record reported without one.
+    pub const OWN: &str = "";
+
+    pub fn record_id(record: &Value) -> String {
+        record["id"].as_str().unwrap_or(Self::OWN).to_owned()
+    }
+
     /// Starts the stream of `session`, sending each event to `to` from a reader thread. The
     /// stream ends when the child exits; the caller restarts it.
     pub fn follow(session: &str, to: Sender<RexEvent>) -> std::io::Result<Child> {
@@ -82,12 +96,27 @@ impl RexEvents {
                 session,
                 window: text("window_id")?,
             }),
-            "block_event" if text("name")?.starts_with("program_status") => {
-                Some(RexEvent::ProgramStatus {
-                    session,
-                    block: text("block_id")?,
-                    status: inner.get("payload").cloned().unwrap_or(Value::Null),
-                })
+            "block_event" => {
+                let block = text("block_id")?;
+                let payload = inner.get("payload")?;
+                match text("name")?.as_str() {
+                    "program_status_changed" => Some(RexEvent::ProgramStatus {
+                        session,
+                        block,
+                        id: Self::record_id(&payload["record"]),
+                        status: payload.clone(),
+                    }),
+                    "program_status_removed" => Some(RexEvent::ProgramStatusRemoved {
+                        session,
+                        block,
+                        ids: payload["ids"]
+                            .as_array()?
+                            .iter()
+                            .map(|id| id.as_str().unwrap_or(Self::OWN).to_owned())
+                            .collect(),
+                    }),
+                    _ => None,
+                }
             }
             _ => None,
         }
@@ -115,14 +144,33 @@ mod tests {
                 block: "block:b".to_owned()
             })
         );
-        let status = line(
-            json!({"type": "block_event", "payload": {"block_id": "block:b",
-            "name": "program_status_changed", "payload": {"state": "blocked", "app": "omp"}}}),
-        );
-        let Some(RexEvent::ProgramStatus { status, .. }) = RexEvents::parse(&status) else {
+        let status = |payload| {
+            RexEvents::parse(&line(
+                json!({"type": "block_event", "payload": {"block_id": "block:b",
+                "name": "program_status_changed", "payload": payload}}),
+            ))
+        };
+        let own = json!({"record": {"state": "blocked", "app": "omp"}, "reason": "report"});
+        let Some(RexEvent::ProgramStatus {
+            id, status: own, ..
+        }) = status(own)
+        else {
             panic!("program status");
         };
-        assert_eq!(status["state"], "blocked");
+        assert_eq!(
+            (id.as_str(), &own["record"]["state"]),
+            (RexEvents::OWN, &json!("blocked"))
+        );
+        let job = json!({"id": "jobs/a", "record": {"id": "jobs/a", "state": "working"}});
+        assert!(matches!(status(job), Some(RexEvent::ProgramStatus { id, .. }) if id == "jobs/a"));
+        let removed = line(
+            json!({"type": "block_event", "payload": {"block_id": "block:b",
+            "name": "program_status_removed", "payload": {"ids": ["jobs/a"], "reason": "clear"}}}),
+        );
+        assert!(matches!(
+            RexEvents::parse(&removed),
+            Some(RexEvent::ProgramStatusRemoved { ids, .. }) if ids == ["jobs/a"]
+        ));
         let exited = line(
             json!({"type": "block_event", "payload": {"block_id": "block:b",
             "name": "child_exited", "payload": {"exit_code": 0}}}),

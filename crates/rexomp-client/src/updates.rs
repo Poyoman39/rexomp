@@ -18,8 +18,8 @@ pub fn running() -> Version {
     parse_version(VERSION).unwrap_or(Version::new(0, 0, 0))
 }
 
-/// `$XDG_STATE_HOME/rexomp/` (else `~/.local/state/rexomp/`): `updates/` is ours, the rest of the
-/// top level belongs to rexomp 0.x or is a project's state dir.
+/// `$XDG_STATE_HOME/rexomp/` (else `~/.local/state/rexomp/`): `updates/` and `icons/` are ours, the
+/// rest of the top level belongs to rexomp 0.x or is a project's state dir.
 #[derive(Clone, Debug)]
 pub struct UpdateFiles {
     base: PathBuf,
@@ -44,6 +44,11 @@ impl UpdateFiles {
 
     pub fn dir(&self) -> PathBuf {
         self.base.join("updates")
+    }
+
+    /// The harness icons drawn for the panel of subagents.
+    pub fn icons(&self) -> PathBuf {
+        self.base.join("icons")
     }
 
     /// The background update's output.

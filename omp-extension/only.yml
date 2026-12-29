@@ -1,0 +1,3 @@
+# `subagents.use = "only"`: omp's own subagents are off, `agent()` in eval included.
+task:
+  maxRecursionDepth: 0

@@ -18,7 +18,7 @@ import {
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { DELIVER, Inbox, type PingSink } from "./inbox.ts";
+import { DELIVER, Inbox, owners, type Owner, type PingSink } from "./inbox.ts";
 import {
 	capIndex,
 	changedFiles,
@@ -82,7 +82,6 @@ const STATE = env.REXOMP_STATE ?? "";
 const BLOCK = env.REX_BLOCK ?? "";
 const BIN = env.REXOMP_BIN || "rexomp";
 const MEMORY = join(STATE, "memory");
-const SLUG = env.REXOMP_SLUG ?? "";
 // The live env can lose REX_BLOCK after load; panes and services get it from here.
 const LAUNCH_ENV = launchEnv(env);
 const SWEEP_MS = 15_000;
@@ -103,7 +102,7 @@ let socket: Socket | undefined;
 let connected = false;
 let retryAt = 0;
 const queue: Queued[] = [];
-let lineHandler: ((message: { method?: string; params?: { tab?: string } }) => void) | undefined;
+let lineHandler: ((message: { method?: string; params?: Owner }) => void) | undefined;
 
 function line(method: string, params: unknown, id?: number): string {
 	return `${JSON.stringify({ jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, params })}\n`;
@@ -184,13 +183,12 @@ function report(fields: Record<string, unknown>, fallback = false) {
 	notify("agent.report", { block: BLOCK, role: ROLE, slug: env.REXOMP_SLUG, ...fields }, fallback);
 }
 
-// --- inbox (the masters', or a rexompTab's own, §7.7) ----------------------------------------
+// --- inboxes (§6.4, §7.7) ---------------------------------------------------------------------
 
-/** The rexompTab whose inbox this process delivers; undefined for a master. */
-const TAB = ROLE === "rexomp_tab" && SLUG ? SLUG : undefined;
 let inboxCtx: Ctx | undefined;
 let inboxWatcher: FSWatcher | undefined;
-const inbox = Inbox.open(STATE, BLOCK, TAB);
+const OWNERS = owners(env);
+const inboxes = OWNERS.map(owner => Inbox.open(STATE, BLOCK, owner));
 
 function sink(pi: Api): PingSink {
 	return {
@@ -206,8 +204,10 @@ function sink(pi: Api): PingSink {
 function deliver(pi: Api) {
 	const ctx = inboxCtx;
 	if (!ctx) return;
-	inbox.deliver(sink(pi), ctx.isIdle?.() ?? false);
-	if (inbox.deliverRequested() && inbox.held() > 0) {
+	let idle = ctx.isIdle?.() ?? false;
+	for (const inbox of inboxes) if (inbox.deliver(sink(pi), idle) > 0) idle = false;
+	// Not `some`: each inbox's request is used up.
+	if (inboxes.filter(inbox => inbox.deliverRequested() && inbox.held() > 0).length > 0) {
 		// The held pings are already in the context: a turn is all they need.
 		try {
 			pi.sendMessage(
@@ -241,10 +241,11 @@ function reinjectIndex(pi: Api) {
 function subscribe(pi: Api) {
 	if (!link()) return;
 	lineHandler = message => {
-		if (message.method === "inbox.available" && message.params?.tab === TAB) deliver(pi);
+		if (message.method === "inbox.available" && inboxes.some(inbox => inbox.is(message.params ?? {}))) deliver(pi);
 		else if (message.method === "memory.changed") reinjectIndex(pi);
 	};
-	const params = TAB ? { topics: ["inbox"], tab: TAB } : { topics: ["inbox", "memory"], master: BLOCK };
+	const role = ROLE === "master" ? { topics: ["inbox", "memory"], master: BLOCK } : { topics: ["inbox"] };
+	const params = Object.assign(role, ...OWNERS);
 	send(line("subscribe", params, 2));
 }
 
@@ -262,20 +263,20 @@ function startMaster(pi: Api, ctx: Ctx) {
 	}
 }
 
-/** A master's or a rexompTab's inbox: recovered, held at open, then delivered live (§6.4, §7.7). */
+/** The agent's inboxes: recovered, held at open, then delivered live (§6.4, §7.7). */
 function startInbox(pi: Api, ctx: Ctx) {
 	inboxCtx = ctx;
 	const file = ctx.sessionManager?.getSessionFile?.();
-	inbox.recover(full => transcriptText(file, full));
+	for (const inbox of inboxes) inbox.recover(full => transcriptText(file, full));
 	// Opening never starts a turn (inbox.on_open = "hold"): what was waiting joins the context.
 	if (env.REXOMP_INBOX_ON_OPEN !== "deliver") {
-		const held = inbox.hold(sink(pi));
+		const held = inboxes.reduce((count, inbox) => count + inbox.hold(sink(pi)), 0);
 		if (held > 0) {
 			try {
 				pi.sendMessage(
 					{
 						customType: "rexomp-notice",
-						content: `rexomp: ${held} pending message${held === 1 ? "" : "s"} held for your next message${TAB ? "" : ` (i in the dashboard hands ${held === 1 ? "it" : "them"} over now)`}`,
+						content: `rexomp: ${held} pending message${held === 1 ? "" : "s"} held for your next message${ROLE !== "master" ? "" : ` (i in the dashboard hands ${held === 1 ? "it" : "them"} over now)`}`,
 						display: true,
 						excludeFromContext: true,
 					},
@@ -288,18 +289,20 @@ function startInbox(pi: Api, ctx: Ctx) {
 	deliver(pi);
 	if (inboxWatcher) return;
 	try {
-		mkdirSync(inbox.dir("new"), { recursive: true });
-		mkdirSync(inbox.dir("held"), { recursive: true });
-		inboxWatcher = watch(inbox.dir("new"), () => {
-			try {
-				deliver(pi);
-			} catch {}
-		});
-		watch(inbox.dir("held"), (_kind, name) => {
-			try {
-				if (name === DELIVER) deliver(pi);
-			} catch {}
-		});
+		for (const inbox of inboxes) {
+			mkdirSync(inbox.dir("new"), { recursive: true });
+			mkdirSync(inbox.dir("held"), { recursive: true });
+			inboxWatcher = watch(inbox.dir("new"), () => {
+				try {
+					deliver(pi);
+				} catch {}
+			});
+			watch(inbox.dir("held"), (_kind, name) => {
+				try {
+					if (name === DELIVER) deliver(pi);
+				} catch {}
+			});
+		}
 	} catch {}
 	// fs.watch can miss events, and the core can restart: sweep and resubscribe now and then.
 	ctx.setInterval?.(() => {
@@ -458,7 +461,9 @@ export default function rexomp(pi: Api) {
 	if (!ROLE || !STATE || !BLOCK) return;
 	const root = env.REXOMP_ROOT_PATH;
 
+	const refusal = env.REXOMP_NATIVE_REFUSAL;
 	pi.on("tool_call", (event, ctx) => {
+		if (refusal && event.toolName === "task") return { block: true, reason: refusal };
 		const input = event.input ?? {};
 		const reason = guard(event.toolName ?? "", input, {
 			role: ROLE,
@@ -471,7 +476,8 @@ export default function rexomp(pi: Api) {
 			ompDir: env.HOME ? join(env.HOME, ".omp") : undefined,
 		});
 		if (reason) return { block: true, reason };
-		if (event.toolName !== "bash") return;
+		// No pane opens beside a subagent's hidden one.
+		if (event.toolName !== "bash" || ROLE === "sub") return;
 		const command = termRewrite(input, BIN, LAUNCH_ENV);
 		return command ? { input: { ...input, command } } : undefined;
 	});
@@ -495,13 +501,14 @@ export default function rexomp(pi: Api) {
 			} catch {}
 			respawnNote = undefined;
 		}
-		if (TAB) startInbox(pi, ctx);
+		if (ROLE === "sub" && file) report({ transcript: file, session: ctx.sessionManager?.getSessionId?.(), sub: env.REXOMP_SUB }, true);
+		if (ROLE !== "master" && inboxes.length) startInbox(pi, ctx);
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
 		const agent = ctx.agent;
 		if (agent?.kind === "main") {
-			if (inboxCtx) inbox.release();
+			if (inboxCtx) for (const inbox of inboxes) inbox.release();
 			report({ state: "working" });
 			return;
 		}

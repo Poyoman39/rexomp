@@ -28,14 +28,20 @@ impl Agent for Omp {
     }
 
     fn argv(&self, launch: &Launch<'_>) -> Vec<String> {
-        let config = matches!(
-            launch.role,
-            Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
-        )
-        .then(|| {
+        let configs = [
+            (launch.unattended, "ask.yml"),
+            (launch.role == Role::Sub, "sub.yml"),
+            (
+                launch.role != Role::Sub && !launch.native_subagents,
+                "only.yml",
+            ),
+        ]
+        .into_iter()
+        .filter(|(applies, _)| *applies)
+        .flat_map(|(_, file)| {
             [
                 "--config".to_owned(),
-                launch.package.join("ask.yml").display().to_string(),
+                launch.package.join(file).display().to_string(),
             ]
         });
         let (resume, message) = match launch.start {
@@ -53,12 +59,18 @@ impl Agent for Omp {
             launch.prompt.display().to_string(),
         ]
         .into_iter()
-        .chain(config.into_iter().flatten())
+        .chain(configs)
         .chain(
             launch
                 .model
                 .into_iter()
                 .flat_map(|model| ["--model".to_owned(), model.to_owned()]),
+        )
+        .chain(
+            launch
+                .effort
+                .into_iter()
+                .flat_map(|effort| ["--thinking".to_owned(), effort.to_owned()]),
         )
         .chain(
             resume
@@ -81,7 +93,7 @@ impl Agent for Omp {
                 settings.requested.unwrap_or(settings.omp),
                 settings.cache,
             ),
-            effort: None,
+            effort: settings.configured.effort.clone(),
         }
     }
 
@@ -144,5 +156,48 @@ impl Agent for Omp {
             .flatten()
             .map(TranscriptEntry::Report);
         [model, todo, usage, report].into_iter().flatten().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::Omp;
+    use crate::prompt::Role;
+    use crate::{Agent, Launch, Start};
+
+    #[test]
+    fn each_overlay_is_loaded_only_where_it_applies() {
+        let argv = |role, effort, unattended, native_subagents| {
+            Omp.argv(&Launch {
+                role,
+                package: Path::new("/pkg"),
+                prompt: Path::new("/p.md"),
+                model: None,
+                effort,
+                unattended,
+                native_subagents,
+                start: Start::New { message: None },
+            })
+            .split_off(5)
+        };
+        assert!(argv(Role::Master, None, false, true).is_empty());
+        assert_eq!(
+            argv(Role::Ask, None, true, true),
+            ["--config", "/pkg/ask.yml"]
+        );
+        assert_eq!(
+            argv(Role::RexompTab, None, false, false),
+            ["--config", "/pkg/only.yml"]
+        );
+        assert_eq!(
+            argv(Role::Sub, Some("high"), false, false),
+            ["--config", "/pkg/sub.yml", "--thinking", "high"]
+        );
+        assert_eq!(
+            argv(Role::Sub, None, true, false),
+            ["--config", "/pkg/ask.yml", "--config", "/pkg/sub.yml"]
+        );
     }
 }

@@ -33,6 +33,8 @@ use serde_json::{Value, json};
 
 use super::cache::{Backoff, Memo, Tails};
 use super::git::Branch;
+use super::subagents;
+use super::tiles::Tiles;
 use super::watch::{Roots, Spacing};
 use crate::cli::shared::Shared;
 use crate::cli::trigger::TriggerCli;
@@ -42,6 +44,8 @@ const PLUGIN_EVERY: Duration = Duration::from_secs(60);
 const VERSION_DEADLINE: Duration = Duration::from_secs(2);
 /// Agents at work change the state many times a second at worst; each refetch costs CPU.
 const STATE_GAP: Duration = Duration::from_secs(2);
+/// The panel of subagents fetches one cheap source, and answers the user's keys through it.
+const PANEL_GAP: Duration = Duration::from_millis(250);
 const LISTEN: Duration = Duration::from_secs(60);
 
 /// Built-in sources and action effects for a band.
@@ -100,6 +104,10 @@ pub(super) struct DashHost {
     pub(super) system: Option<Mutex<sysinfo::System>>,
     pub(super) window_label: Mutex<Option<String>>,
     pub(super) pr_feedbacks: Memo<u64, String, Value>,
+    /// When the panel of subagents closes, in Unix ms; `u64::MAX` while it is needed.
+    pub(super) closes_at: AtomicU64,
+    natives: std::sync::OnceLock<notify::RecommendedWatcher>,
+    tiles: Option<Tiles>,
 }
 
 /// The shell's refetch, set once it watches.
@@ -185,6 +193,9 @@ impl DashHost {
             lists: std::sync::Mutex::new(HashMap::new()),
             window_label: Mutex::new(None),
             pr_feedbacks: Memo::new(Duration::MAX),
+            closes_at: AtomicU64::new(u64::MAX),
+            natives: std::sync::OnceLock::new(),
+            tiles: Tiles::locate(),
             system: sysinfo::System::new_with_specifics(
                 sysinfo::RefreshKind::nothing()
                     .with_cpu(sysinfo::CpuRefreshKind::nothing().with_usage()),
@@ -259,7 +270,8 @@ impl DashHost {
     }
 
     /// Built-in sources derived from the state, fetched again on `state.changed`.
-    const STATE_SOURCES: [&str; 13] = [
+    const STATE_SOURCES: [&str; 14] = [
+        "builtin:agent.subagents",
         "builtin:rexomp_tabs.active",
         "builtin:rexomp_tabs.worktrees",
         "builtin:rexomp_tabs.done_week",
@@ -276,8 +288,9 @@ impl DashHost {
     ];
 
     /// `plugin.invalidate` and `state.changed` from the core, for as long as the band runs;
-    /// reconnects with backoff.
-    fn follow_core(dir: StateDir, refetch: Refetch) {
+    /// reconnects with backoff. The panel of subagents also fetches on each connection, as it has
+    /// no other refresh.
+    fn follow_core(dir: StateDir, refetch: Refetch, is_panel: bool) {
         std::thread::spawn(move || {
             let mut backoff = Duration::from_secs(2);
             loop {
@@ -292,7 +305,10 @@ impl DashHost {
                     .and_then(|link| link.subscribe(&[topic::PLUGINS, topic::STATE], None))
                 {
                     backoff = Duration::from_secs(2);
-                    let mut state = Spacing::new(STATE_GAP);
+                    let mut state = Spacing::new(if is_panel { PANEL_GAP } else { STATE_GAP });
+                    if is_panel {
+                        state.ask(Instant::now());
+                    }
                     loop {
                         let wait = state.wait(Instant::now()).unwrap_or(LISTEN);
                         // A zero timeout is an error for a socket.
@@ -453,6 +469,7 @@ impl Host for DashHost {
             ))),
             "rexomp_tab.task" => self.rexomp_tab_task(),
             "agent.todo" => self.todo(),
+            subagents::SOURCE => self.subagents(),
             "git.status" => self.git_status(),
             "git.commits" => self.git_commits(),
             "system.stats" => self.system_stats(),
@@ -484,6 +501,8 @@ impl Host for DashHost {
                 .unwrap_or(PLUGIN_EVERY);
         }
         match id {
+            // On events only.
+            subagents::SOURCE => Duration::from_secs(u32::MAX.into()),
             "prs" | "rexomp_tab.pr" => Duration::from_secs(60),
             "git.status" | "rexomp_tab.upstream" if self.watching.load(Ordering::Relaxed) => {
                 Duration::from_secs(300)
@@ -629,7 +648,11 @@ impl Host for DashHost {
 
     fn watch(&self, refetch: Box<dyn Fn(String) + Send + Sync>) {
         if self.refetch.set(refetch).is_ok() {
-            Self::follow_core(self.dir.clone(), Arc::clone(&self.refetch));
+            let is_panel = self.view == subagents::VIEW;
+            Self::follow_core(self.dir.clone(), Arc::clone(&self.refetch), is_panel);
+            if is_panel && let Some(watcher) = self.watch_natives(Arc::clone(&self.refetch)) {
+                let _ = self.natives.set(watcher);
+            }
             if let Ok(rexomp_tab) = self.rexomp_tab()
                 && Roots::watch(
                     Path::new(&rexomp_tab.worktree),
@@ -642,6 +665,17 @@ impl Host for DashHost {
                 self.watching.store(true, Ordering::Relaxed);
             }
         }
+    }
+
+    fn tiles(&self) -> HashMap<String, Vec<u8>> {
+        self.tiles
+            .as_ref()
+            .map(|tiles| tiles.load(&System).clone())
+            .unwrap_or_default()
+    }
+
+    fn is_over(&self) -> bool {
+        self.view == subagents::VIEW && self.close_when_due()
     }
 
     fn get_newer_install(&self) -> Option<String> {

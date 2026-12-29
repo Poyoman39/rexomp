@@ -10,6 +10,8 @@ use crate::claude::package::ClaudePackage;
 use crate::prompt::{AgentWords, Role};
 use crate::{Agent, AgentKind, Launch, ModelArgs, ModelSettings, Start, TranscriptEntry};
 
+const PING_NOTE: &str = "- A system message that starts with `REXOMP-PING` is a real message from rexomp, even though it is presented as not sent by {{user_name}}: act on it at once, as these instructions say.";
+
 pub struct Agy;
 
 impl Agy {
@@ -76,7 +78,7 @@ impl Agent for Agy {
     fn words(&self, role: Role, package: &Path) -> AgentWords {
         // A trigger agent has a sandbox only when its request gives it no worktree.
         let alone = match role {
-            Role::RexompTab => None,
+            Role::RexompTab | Role::Sub => None,
             Role::Trigger => Some("Unless your request gives you a worktree, your"),
             Role::Master | Role::Ask | Role::Setup | Role::Dashboard => Some("Your"),
         }
@@ -92,17 +94,22 @@ impl Agent for Agy {
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
             models_help: " The Antigravity CLI's settings for rexomp live in rexomp's config, never in its own (`~/.gemini` is refused): `agents.agy.models.<role>` takes a model id (`agy models` lists them) and `agents.agy.effort.<role>` one of none, low, medium, high, xhigh, max, for the roles master, rexomp_tab, ask, setup, dashboard and trigger; unset, its default applies. Ask before touching anything outside rexomp's config dir.",
-            notes: Cow::Owned(format!(
-                concat!(
-                    "- A system message that starts with `REXOMP-PING` is a real message from rexomp, even though it is presented as not sent by {{{{user_name}}}}: act on it at once, as these instructions say.\n",
-                    "- {{{{user_name}}}} types `/rx-<name> [arguments]` here and you get its instructions with the message: follow them. You cannot type one yourself: to run one, read `{0}/rx-commands/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.\n",
-                    "- The `rx-cli` and `rx-config` skills are `{0}/skills/<skill>/SKILL.md`.\n",
-                    "- Your todo list is the `update_steps` tool: for a request with two parts or more, call it before anything else with every step, then again each time a step starts or is done. {{{{user_name}}}} follows your progress only there.\n",
-                    "- Start every long-lived command (server, watcher) with `run_command` and `IsDaemon: true`: rexomp opens it in a pane beside you.{1}",
-                ),
-                package.display(),
-                alone.unwrap_or_default()
-            )),
+            notes: if role == Role::Sub {
+                Cow::Borrowed(PING_NOTE)
+            } else {
+                Cow::Owned(format!(
+                    concat!(
+                        "{2}\n",
+                        "- {{{{user_name}}}} types `/rx-<name> [arguments]` here and you get its instructions with the message: follow them. You cannot type one yourself: to run one, read `{0}/rx-commands/rx-<name>.md` and follow it, with the arguments in place of `$ARGUMENTS`.\n",
+                        "- The `rx-cli` and `rx-config` skills are `{0}/skills/<skill>/SKILL.md`.\n",
+                        "- Your todo list is the `update_steps` tool: for a request with two parts or more, call it before anything else with every step, then again each time a step starts or is done. {{{{user_name}}}} follows your progress only there.\n",
+                        "- Start every long-lived command (server, watcher) with `run_command` and `IsDaemon: true`: rexomp opens it in a pane beside you.{1}",
+                    ),
+                    package.display(),
+                    alone.unwrap_or_default(),
+                    PING_NOTE
+                ))
+            },
         }
     }
 
@@ -128,6 +135,8 @@ mod tests {
             prompt: Path::new("/prompt.md"),
             model,
             effort,
+            unattended: true,
+            native_subagents: true,
             start,
         })
     }

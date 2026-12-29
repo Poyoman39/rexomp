@@ -182,9 +182,9 @@ export function forwarded(env: Record<string, string | undefined>): string[] {
 		.sort();
 }
 
-/** The forwarded variables as omp launched this process, minus the master's one-shot notices. */
+/** The forwarded variables as omp launched this process, minus the texts only this process shows. */
 export function launchEnv(env: Record<string, string | undefined>): Record<string, string> {
-	return Object.fromEntries(forwarded(env).filter(k => k !== "REXOMP_NOTICES").map(k => [k, env[k]!]));
+	return Object.fromEntries(forwarded(env).filter(k => k !== "REXOMP_NOTICES" && k !== "REXOMP_NATIVE_REFUSAL").map(k => [k, env[k]!]));
 }
 
 /** A named bash call becomes a service pane: `term` runs the command under the pty runner (§14.3). */
@@ -239,7 +239,8 @@ export interface InboxMessage {
 /** The text an agent receives; recovery finds `REXOMP-PING <id>` in its transcript (§6.4). In a
  * rexompTab's inbox (`tab`), the sender is named: its parent (`from = parent:<slug>`), the master (`from = master`), a trigger
  * (`from = trigger:<id>`) or a child. In the masters', an ask agent (`from = ask` or `ask:<id>`) is
- * named with its request file, and a trigger agent's report (`from = trigger` or `trigger:<id>`) with its trigger. */
+ * named with its request file, and a trigger agent's report (`from = trigger` or `trigger:<id>`) with its trigger.
+ * A subagent's answer (`kind = sub`) and its caller's follow-up (`from = caller`) are named in every inbox. */
 export function pingText(message: InboxMessage, memory: string, tab = false): string {
 	const target = message.ref && (/^[a-z]+:\/\//.test(message.ref) ? message.ref : join(memory, message.ref));
 	const ref = target ? ` (${target})` : "";
@@ -248,7 +249,8 @@ export function pingText(message: InboxMessage, memory: string, tab = false): st
 	const triggerAgent = message.kind !== "report" ? undefined : message.from === "trigger" ? "" : trigger;
 	const ask = message.from === "ask" ? "" : message.from.startsWith("ask:") ? message.from.slice("ask:".length) : undefined;
 	const request = ask ? ` ${ask} (its request: ${join(dirname(memory), "asks", `${ask}.md`)})` : "";
-	const sender = tab
+	const own = message.kind === "sub" ? ` from your subagent ${message.from}` : message.from === "caller" ? " from your caller" : undefined;
+	const sender = own ?? (tab
 		? parent
 			? ` from your parent tab ${parent}`
 			: message.from === "master"
@@ -260,7 +262,7 @@ export function pingText(message: InboxMessage, memory: string, tab = false): st
 			? ` from trigger agent${triggerAgent ? ` ${triggerAgent}` : ""}`
 			: ask === undefined
 				? ""
-				: ` from ask${request}`;
+				: ` from ask${request}`);
 	return `REXOMP-PING ${message.id} ${message.kind}${sender}: ${message.text}${ref}`;
 }
 

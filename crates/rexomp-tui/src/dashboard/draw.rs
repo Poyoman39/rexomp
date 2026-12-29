@@ -2,14 +2,14 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Flex, Layout, Offset, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
 use super::{
-    Built, BuiltButton, BuiltIcon, Dashboard, Hit, Press, Request, Row, RowRef, Shown, TitleButton,
-    covers, fill_overflow, filled, get_bounds, get_section_offset, get_title_chips, get_title_hits,
-    get_window, to_title_line, wrap,
+    Built, BuiltButton, BuiltCard, BuiltIcon, CardLayout, Dashboard, Hit, Press, Request, Row,
+    RowRef, Shown, TitleButton, covers, fill_overflow, filled, get_bounds, get_section_offset,
+    get_title_chips, get_title_hits, get_window, to_title_line, wrap,
 };
 use crate::button::images::Images;
 use crate::button::{self, Compact, Face, Look, State};
@@ -95,6 +95,8 @@ impl Dashboard {
             (x, w, bottom, footer) = (x + 1, w - 2, bottom - 1, None);
             y += 1;
         } else if !built.bare {
+            let inset = u16::from(self.is_small()).min(w);
+            let (x, w) = (x + inset, w - inset);
             built.title.draw(buf, x, y, w, Style::default());
             self.paint_chips(
                 &get_title_chips(&built.title_parts, &built.title, x, y, w),
@@ -110,8 +112,10 @@ impl Dashboard {
             header.draw(buf, x, y, w, Style::default());
             y += 1;
         }
+        let cards = Self::get_card_layout(built, bottom.saturating_sub(y));
         if let Some(labels) = &built.labels
             && y < bottom
+            && cards.is_none()
         {
             labels.draw(buf, x, y, w, Self::labels_style());
             y += 1;
@@ -146,13 +150,18 @@ impl Dashboard {
         let focused = target
             .and_then(|index| rows.get(index))
             .and_then(|(row, _)| row.record.as_ref());
-        let buttons = self.bind_bar_buttons(built, focused, now);
+        let mut buttons = self.bind_bar_buttons(built, focused, now);
+        let small = self.is_small();
+        if small {
+            self.keep_one_line(&mut buttons, built.look, w);
+        }
         let footer_height = u16::from(footer.is_some());
         let overflows =
             built.button_height > bottom.saturating_sub(y).saturating_sub(footer_height);
         let size = if !buttons.is_empty()
             && (built.narrow
-                || (self.look.compact == Compact::Auto
+                || (!small
+                    && self.look.compact == Compact::Auto
                     && built.look.compact == Compact::Always
                     && overflows))
         {
@@ -204,6 +213,7 @@ impl Dashboard {
         }
         self.selectable
             .extend(rows[..offset].iter().flat_map(get_bounds).cloned());
+        y += cards.map_or(0, |cards| cards.top);
         for (row, folded) in rows.iter().skip(offset).take(show) {
             if let Some(window) = row
                 .window
@@ -214,6 +224,11 @@ impl Dashboard {
             }
             self.selectable
                 .extend(folded.iter().filter_map(|row| row.bound.clone()));
+            if let (Some(cards), Some(card)) = (cards, &row.card) {
+                self.draw_card(row, card, Rect::new(x, y, w, BuiltCard::HEIGHT), buf);
+                y += cards.step;
+                continue;
+            }
             self.draw_row(built, row, Rect::new(x, y, w, 1), buf, number, lettered);
             y += 1;
         }
@@ -232,6 +247,93 @@ impl Dashboard {
         };
         self.draw_buttons(built, &buttons, size, footer, inner, buf);
         self.bindings.extend(built.keys.iter().cloned());
+    }
+
+    /// The cards in `height`, with an empty line above, between and below them. Those go when
+    /// there is no room for them: the last one, the first one, then the others. `None` when the
+    /// cards do not all fit, or a row has none.
+    fn get_card_layout(built: &Built, height: u16) -> Option<CardLayout> {
+        let count = u16::try_from(built.rows.len()).ok()?;
+        let room = height.checked_sub(u16::from(built.footer.is_some()) + built.button_height)?;
+        let has_cards = count > 0 && built.rows.iter().all(|row| row.card.is_some());
+        const SPACED: u16 = BuiltCard::HEIGHT + 1;
+        [
+            (1, SPACED, 1),
+            (1, SPACED, 0),
+            (0, SPACED, 0),
+            (0, BuiltCard::HEIGHT, 0),
+        ]
+        .into_iter()
+        .filter(|_| has_cards)
+        .find(|(top, step, below)| {
+            let last = step.saturating_mul(count - 1) + BuiltCard::HEIGHT;
+            last.saturating_add(top + below) <= room
+        })
+        .map(|(top, step, _)| CardLayout { top, step })
+    }
+
+    fn draw_card(&mut self, row: &Row, card: &BuiltCard, area: Rect, buf: &mut Buffer) {
+        let width = area.width - BuiltCard::TEXT - 1;
+        for (line, y) in card.lines.iter().zip(area.y..) {
+            line.draw(buf, area.x + BuiltCard::TEXT, y, width, Style::default());
+        }
+        if let Some(style) = self.get_row_style(row, area) {
+            buf.set_style(area, style);
+        }
+        let icon = BuiltCard::ICON.offset(Offset::new(area.x.into(), area.y.into()));
+        if !self.draw_tile(&card.icon, icon, buf) {
+            let known = self.card().and_then(|c| c.symbols.get(&card.icon));
+            let (symbol, style) = known.map_or(("•", Theme::dim()), |symbol| {
+                let style = Self::cell_style(symbol.style.as_ref(), &Record::new());
+                (symbol.text.as_str(), style)
+            });
+            buf.set_string(icon.x + 1, icon.y, symbol, style);
+        }
+        self.push_row(row, area);
+    }
+
+    /// `false` when `name` has no image to draw.
+    fn draw_tile(&mut self, name: &str, area: Rect, buf: &mut Buffer) -> bool {
+        let Some(images) = self.images.as_mut().filter(|_| self.look.images) else {
+            return false;
+        };
+        let Some(png) = self.tiles.get(name) else {
+            return false;
+        };
+        let is_drawn = images.draw_tile(buf, area, name, png);
+        if !is_drawn {
+            self.tiles.remove(name);
+        }
+        is_drawn
+    }
+
+    /// How a row with an action shows that it is selected or under the mouse.
+    fn get_row_style(&self, row: &Row, area: Rect) -> Option<Style> {
+        row.bound.as_ref()?;
+        let name = if self.row_focus == Some(self.selectable.len()) {
+            if self.in_rows {
+                "selected"
+            } else {
+                "selected_inactive"
+            }
+        } else if !self.covered() && covers(area, self.hover) {
+            "hovered"
+        } else {
+            return None;
+        };
+        Some(self.named_style(name))
+    }
+
+    /// Makes the row drawn at `area` the next one to select.
+    fn push_row(&mut self, row: &Row, area: Rect) {
+        if let Some(bound) = &row.bound {
+            self.hits.push(Hit {
+                area,
+                bound: bound.clone(),
+                row: Some(self.selectable.len()),
+            });
+            self.selectable.push(bound.clone());
+        }
     }
 
     fn draw_row(
@@ -296,20 +398,12 @@ impl Dashboard {
             .map(|(area, _)| *area)
             .find(|area| !covered && covers(*area, self.hover));
         let row_area = Rect::new(x, y, w, 1);
-        let row_style = row.bound.as_ref().and_then(|_| {
-            if self.row_focus == Some(self.selectable.len()) {
-                Some(if self.in_rows {
-                    "selected"
-                } else {
-                    "selected_inactive"
-                })
-            } else {
-                (!covered && covers(row_area, self.hover) && hovered_icon.is_none())
-                    .then_some("hovered")
-            }
-        });
-        if let Some(name) = row_style {
-            buf.set_style(row_area, self.named_style(name));
+        let is_focused = self.row_focus == Some(self.selectable.len());
+        if let Some(style) = self
+            .get_row_style(row, row_area)
+            .filter(|_| is_focused || hovered_icon.is_none())
+        {
+            buf.set_style(row_area, style);
         }
         let field = self.typing || !self.filter.is_empty();
         icon_areas.iter().for_each(|(area, icon)| {
@@ -349,14 +443,7 @@ impl Dashboard {
             bound: icon.bound.clone(),
             row: None,
         }));
-        if let Some(bound) = &row.bound {
-            self.hits.push(Hit {
-                area: row_area,
-                bound: bound.clone(),
-                row: Some(self.selectable.len()),
-            });
-            self.selectable.push(bound.clone());
-        }
+        self.push_row(row, row_area);
     }
 
     fn row_key_line(
@@ -482,6 +569,22 @@ impl Dashboard {
             .partition(|b| b.enabled);
         self.inert.extend(disabled.into_iter().map(|b| b.key));
         enabled
+    }
+
+    /// Leaves out the last buttons until the others share one line; the keys of all still work.
+    fn keep_one_line(&mut self, buttons: &mut Vec<BuiltButton>, look: Look, width: u16) {
+        self.bindings
+            .extend(buttons.iter().filter_map(|b| match &b.press {
+                Press::Fire(bound) => Some((b.key.clone(), bound.clone())),
+                Press::Open(_) => None,
+            }));
+        let height = |buttons: &[BuiltButton]| {
+            let faces: Vec<Face<'_>> = buttons.iter().map(BuiltButton::face).collect();
+            button::get_bar_height(width, look, &faces)
+        };
+        while buttons.len() > 1 && height(buttons) > height(&buttons[..1]) {
+            buttons.pop();
+        }
     }
 
     fn draw_buttons(

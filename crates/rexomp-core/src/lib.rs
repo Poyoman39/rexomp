@@ -15,3 +15,6 @@ pub mod plugins;
 pub mod scheduler;
 
 pub mod session;
+
+/// The life of subs: end, questions, pings.
+pub(crate) mod subs;

@@ -296,6 +296,22 @@ pub trait Rex {
         dir: Dir,
         ratio: f64,
     ) -> PortResult<()>;
+    /// Runs `argv` in a block no window shows, labelled `name`; returns the block. It closes when
+    /// the program exits.
+    fn block_new_detached(
+        &self,
+        session: &str,
+        cwd: &Path,
+        argv: &[String],
+        env: &[(String, String)],
+        name: &str,
+    ) -> PortResult<String>;
+    /// Puts `block`, detached or in any window, in a new split on that side of `beside`.
+    fn block_move(&self, block: &str, beside: &str, direction: Side) -> PortResult<()>;
+    /// Puts `block` alone in a new tab named after it; returns the window.
+    fn block_to_tab(&self, block: &str) -> PortResult<String>;
+    /// Takes `block` out of its window; its program keeps running.
+    fn block_detach(&self, block: &str) -> PortResult<()>;
     fn block_rename(&self, block: &str, label: &str) -> PortResult<()>;
     fn block_close(&self, block: &str) -> PortResult<()>;
     fn block_zoom(&self, block: &str) -> PortResult<()>;

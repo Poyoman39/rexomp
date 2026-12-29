@@ -82,6 +82,18 @@ fn registering_queues_the_master_with_its_rex_place() {
 }
 
 #[test]
+fn a_restart_waits_for_the_subs_of_the_agents_it_closes() {
+    let s = Scratch::new();
+    let ctx = s.master();
+    MasterCommand::register(&ctx, MASTER, None, rexomp_agent::AgentKind::Omp, None).unwrap();
+    s.start_sub("s1", "block:an ask it leaves open", None);
+    let busy = || RestartCommand::count_busy(&ctx, &RestartCommand::get_targets(&ctx).unwrap());
+    assert_eq!(busy(), 0);
+    s.start_sub("s2", MASTER, None);
+    assert_eq!(busy(), 1);
+}
+
+#[test]
 fn a_restart_resumes_a_master_with_a_session_and_starts_one_without_anew_as_it_was() {
     let reopened = |has_session: bool| {
         let s = Scratch::new();

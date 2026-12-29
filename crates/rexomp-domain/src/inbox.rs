@@ -13,15 +13,17 @@ pub enum MessageKind {
     Plugin,
     /// A child rexompTab's `rexomp report` to its parent.
     Report,
-    /// A parent's `rexomp tell` to one of its children.
+    /// A parent's `rexomp tell` to one of its children, or a caller's `rexomp sub send` to its sub.
     Tell,
+    /// A sub's end or question, to its caller: `from` is `<name> (<id>)`.
+    Sub,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct InboxMessage {
     pub id: String,
     pub kind: MessageKind,
-    /// The sender: a slug, `dashboard`, a plugin, or `parent:<slug>` for a tell.
+    /// The sender: a slug, `dashboard`, a plugin, or `parent:<slug>` or [`Self::CALLER`] for a tell.
     pub from: String,
     pub text: String,
     /// For a wrap ping, `summaries/<slug>.md`.
@@ -38,11 +40,15 @@ impl MessageKind {
             MessageKind::Plugin => "plugin",
             MessageKind::Report => "report",
             MessageKind::Tell => "tell",
+            MessageKind::Sub => "sub",
         }
     }
 }
 
 impl InboxMessage {
+    /// `from` of what a caller sends to its sub.
+    pub const CALLER: &str = "caller";
+
     pub fn ping_text(&self, memory: &Path, tab: bool) -> String {
         let reference = self
             .reference
@@ -64,7 +70,11 @@ impl InboxMessage {
             .strip_prefix("parent:")
             .filter(|parent| !parent.is_empty());
         let trigger = from.strip_prefix("trigger:");
-        let sender = if tab {
+        let sender = if self.kind == MessageKind::Sub {
+            format!(" from your subagent {from}")
+        } else if self.kind == MessageKind::Tell && from == Self::CALLER {
+            " from your caller".to_owned()
+        } else if tab {
             match (parent, trigger) {
                 (Some(parent), _) => format!(" from your parent tab {parent}"),
                 _ if from == "master" => " from the master".to_owned(),
@@ -235,6 +245,27 @@ mod tests {
             .ping_text(Path::new("/m"), true),
             "REXOMP-PING 01H item from trigger x: new review (https://x/pull/1)"
         );
+    }
+
+    #[test]
+    fn a_sub_and_its_caller_are_named_the_same_in_every_inbox() {
+        for tab in [false, true] {
+            let ping = |kind, from, text| {
+                message("01S", kind, from, text, None).ping_text(Path::new("/m"), tab)
+            };
+            assert_eq!(
+                ping(
+                    MessageKind::Sub,
+                    "coder (k3x)",
+                    "Fixed (/s/a.md). 1 still running."
+                ),
+                "REXOMP-PING 01S sub from your subagent coder (k3x): Fixed (/s/a.md). 1 still running."
+            );
+            assert_eq!(
+                ping(MessageKind::Tell, InboxMessage::CALLER, "and the docs"),
+                "REXOMP-PING 01S tell from your caller: and the docs"
+            );
+        }
     }
 
     #[test]

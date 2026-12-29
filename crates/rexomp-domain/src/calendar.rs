@@ -52,6 +52,28 @@ impl Utc {
         Some(days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1000 + millis)
     }
 
+    /// Unix milliseconds of an RFC 3339 time, with any fraction and offset.
+    pub fn parse_rfc3339(text: &str) -> Option<u64> {
+        let text = Some(text).filter(|text| text.is_ascii())?;
+        let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+        let part = |from: usize| u32::try_from(number(from, from + 2)?).ok();
+        let days = Self::days_from_civil(number(0, 4)?, part(5)?, part(8)?);
+        let seconds = i64::from(part(11)? * 3600 + part(14)? * 60 + part(17)?);
+        let rest = text.get(19..)?;
+        let zone = rest.find(['Z', 'z', '+', '-'])?;
+        let digits = rest[..zone].trim_start_matches('.');
+        let millis: i64 = format!("{digits:0<3}").get(..3)?.parse().ok()?;
+        let offset = match rest.as_bytes()[zone] {
+            b'Z' | b'z' => 0,
+            sign => {
+                let (hours, minutes) = rest[zone + 1..].split_once(':')?;
+                let offset = hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60;
+                if sign == b'-' { -offset } else { offset }
+            }
+        };
+        u64::try_from((days * 86_400 + seconds - offset) * 1000 + millis).ok()
+    }
+
     /// ISO 8601 week, `2026-W49`: weeks start on Monday and belong to the year of their Thursday.
     pub fn iso_week(ms: u64) -> String {
         let days = (ms / 86_400_000) as i64;
@@ -109,6 +131,27 @@ mod tests {
         assert_eq!(Utc::parse_stamp(&Utc::from_millis(ms).stamp()), Some(ms));
         assert_eq!(Utc::parse_stamp("2026113OT000000000Z"), None);
         assert_eq!(Utc::from_millis(at(2024, 2, 29)).day, 29);
+    }
+
+    #[test]
+    fn rfc3339_times_keep_their_offset_and_milliseconds() {
+        let nine = at(2026, 12, 29) + 9 * 3_600_000 + 53 * 60_000 + 19_000;
+        for (text, millis) in [
+            ("2026-12-29T09:53:19Z", 0),
+            ("2026-12-29T10:53:19.7538+01:00", 753),
+            ("2026-12-29T04:23:19.7-05:30", 700),
+            ("2026-12-29T09:53:19.123456789Z", 123),
+        ] {
+            assert_eq!(Utc::parse_rfc3339(text), Some(nine + millis), "{text}");
+        }
+        for text in [
+            "",
+            "yesterday",
+            "2026-12-29T09:53:19",
+            "2026-12-29 at nine o'clock Z",
+        ] {
+            assert_eq!(Utc::parse_rfc3339(text), None, "{text}");
+        }
     }
 
     #[test]

@@ -144,13 +144,16 @@ impl DashHost {
         (tokens > 0).then_some((tokens, cost))
     }
 
-    pub(super) fn usage_text(tokens: u64, cost: f64) -> String {
-        let tokens = match tokens {
+    pub(super) fn tokens_text(tokens: u64) -> String {
+        match tokens {
             t if t >= 1_000_000 => format!("{:.1}M", t as f64 / 1_000_000.0),
             t if t >= 1_000 => format!("{:.1}k", t as f64 / 1_000.0),
             t => t.to_string(),
-        };
-        format!("{tokens} tokens · ${cost:.2}")
+        }
+    }
+
+    pub(super) fn usage_text(tokens: u64, cost: f64) -> String {
+        format!("{} tokens · ${cost:.2}", Self::tokens_text(tokens))
     }
 
     pub(super) fn tasks(value: &Value, list: Option<&str>, out: &mut Vec<Value>) {

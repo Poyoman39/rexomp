@@ -261,6 +261,18 @@ pub enum PlanError {
     AnchorMissing(String),
 }
 
+/// Where an existing block goes to show beside its caller.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Showing {
+    pub beside: String,
+    pub side: Side,
+    pub col: Column,
+    /// The pane whose place it takes, to hide once the block is there.
+    pub replaces: Option<String>,
+    /// A block and the [`LayoutOp::Keep`] of the split around it, as they were before.
+    pub keeps: Vec<(String, LayoutOp)>,
+}
+
 /// A pane's children beside its anchor: each column top to bottom, and the band stack.
 struct Children<'a> {
     anchor: Rect,
@@ -272,6 +284,21 @@ struct Children<'a> {
 }
 
 impl Children<'_> {
+    fn panel(&self) -> Option<&Pane> {
+        self.l
+            .iter()
+            .find_map(|(p, _)| (p.kind == PaneKind::Panel).then_some(*p))
+    }
+
+    /// The strip's share of the height in percent: a list with its keys needs more than a view.
+    fn strip_percent(&self, fit: Fit) -> u8 {
+        if self.panel().is_some() {
+            Layout::panel_strip_percent(fit)
+        } else {
+            fit.strip_percent
+        }
+    }
+
     fn column(&self, col: Column) -> &[(&Pane, Rect)] {
         match col {
             Column::L => &self.l,
@@ -324,6 +351,7 @@ impl Layout {
     const TOP_BELOW_COLUMNS: u16 = 240;
     const STRIP_ROWS: u16 = 6;
     const MAX_STRIP_PERCENT: u8 = 50;
+    const PANEL_STRIPS: u8 = 2;
     const REX_DEFAULT_ROWS: u16 = 24;
     const REX_PANE_ROWS: u16 = 4;
 
@@ -344,6 +372,12 @@ impl Layout {
             .unwrap_or(Self::REX_DEFAULT_ROWS);
         u8::try_from((u32::from(Self::STRIP_ROWS) * 100).div_ceil(u32::from(rows)))
             .unwrap_or(u8::MAX)
+            .min(Self::MAX_STRIP_PERCENT)
+    }
+
+    fn panel_strip_percent(fit: Fit) -> u8 {
+        fit.strip_percent
+            .saturating_mul(Self::PANEL_STRIPS)
             .min(Self::MAX_STRIP_PERCENT)
     }
 
@@ -374,8 +408,9 @@ impl Layout {
 
     pub fn column(kind: PaneKind, arrangement: Arrangement) -> Option<Column> {
         match (kind, arrangement) {
-            (PaneKind::Agent, _) | (PaneKind::Onboarding, Arrangement::Column) => Some(Column::L),
-            (PaneKind::Ask, _) => Some(Column::Stack),
+            (PaneKind::Agent | PaneKind::Panel, _)
+            | (PaneKind::Onboarding, Arrangement::Column) => Some(Column::L),
+            (PaneKind::Ask | PaneKind::Sub, _) => Some(Column::Stack),
             (PaneKind::Service, _) => Some(Column::Command),
             (PaneKind::Onboarding, Arrangement::Top) | (PaneKind::Init, _) => Some(Column::R),
             (PaneKind::Band, _) => None,
@@ -416,8 +451,22 @@ impl Layout {
     }
 
     /// The pane `req` reuses (Spec §4.2 rule 1): only agents reuse; the same key's pane first,
-    /// else the agent pane of this anchor done the longest, within [`Self::REUSE_MS`].
+    /// else the agent pane of this anchor done the longest, within [`Self::REUSE_MS`]. An anchor
+    /// has one panel.
     pub fn reusable(view: &RexView, panes: &[Pane], req: &OpenReq, now: u64) -> Option<LayoutOp> {
+        if req.kind == PaneKind::Panel {
+            return panes
+                .iter()
+                .find(|p| {
+                    p.kind == PaneKind::Panel
+                        && p.anchor == req.anchor
+                        && p.state == PaneState::Running
+                        && view.alive(&p.block)
+                })
+                .map(|p| LayoutOp::Noop {
+                    pane: p.pane_id.clone(),
+                });
+        }
         if req.kind != PaneKind::Agent {
             return None;
         }
@@ -496,12 +545,14 @@ impl Layout {
                 },
                 ratio: 50,
             }],
-            (Column::L, _) if strip => Self::beside(
-                tree,
-                &home,
-                Side::Above,
-                f64::from(fit.strip_percent) / 100.0,
-            ),
+            (Column::L, _) if strip => {
+                let percent = if req.kind == PaneKind::Panel {
+                    Self::panel_strip_percent(fit)
+                } else {
+                    fit.strip_percent
+                };
+                Self::beside(tree, &home, Side::Above, f64::from(percent) / 100.0)
+            }
             (Column::L, _) => Self::beside(
                 tree,
                 &home,
@@ -529,6 +580,90 @@ impl Layout {
             ),
         };
         Ok(ops)
+    }
+
+    /// Where the existing `block` shows beside `anchor`: in the place of what shows there, else
+    /// right below the panel (above the anchor when the panel is the strip), else in the anchor's
+    /// own column. `None` when it is already there.
+    pub fn plan_show(
+        view: &RexView,
+        panes: &[Pane],
+        anchor: &str,
+        block: &str,
+        fit: Fit,
+    ) -> Result<Option<Showing>, PlanError> {
+        let tree = view
+            .tree_of(anchor)
+            .ok_or_else(|| PlanError::AnchorMissing(anchor.to_owned()))?;
+        if tree.contains(block) {
+            return Ok(None);
+        }
+        let children = Self::children(tree, panes, anchor);
+        let top = children.placed().unwrap_or(fit.arrangement) == Arrangement::Top;
+        let panel = children.panel();
+        // Under a panel, an agent pane is a native subagent's view, opened from it.
+        let current = children
+            .l
+            .iter()
+            .chain(&children.stack)
+            .map(|(p, _)| *p)
+            .find(|p| {
+                p.kind == PaneKind::Sub || (p.kind == PaneKind::Agent && panel.is_some() && !top)
+            });
+        let (beside, side, col) = match (current, panel) {
+            (Some(current), _) => (
+                current.block.as_str(),
+                Side::Below,
+                current.col.unwrap_or(Column::Stack),
+            ),
+            (None, Some(panel)) if !top => (panel.block.as_str(), Side::Below, Column::L),
+            (None, None) if top => (anchor, Side::Below, Column::Stack),
+            (None, _) => (anchor, Side::Above, Column::Stack),
+        };
+        let fixed = panel.map_or(anchor, |p| p.block.as_str());
+        let keeps = [
+            (fixed, fixed, Some(Dir::Horizontal)),
+            (
+                fixed,
+                fixed,
+                (panel.is_some() && top).then_some(Dir::Vertical),
+            ),
+            (beside, block, current.map(|_| Dir::Vertical)),
+        ]
+        .into_iter()
+        .filter_map(|(from, to, dir)| Some((to.to_owned(), Self::keep_of(tree, from, dir?)?)))
+        .collect();
+        Ok(Some(Showing {
+            beside: beside.to_owned(),
+            side,
+            col,
+            replaces: current.map(|p| p.pane_id.clone()),
+            keeps,
+        }))
+    }
+
+    /// The [`LayoutOp::Keep`] of the lowest `dir` split around `block`, as it is now.
+    pub fn keep_of(tree: &Node, block: &str, dir: Dir) -> Option<LayoutOp> {
+        let mut splits = Vec::new();
+        tree.splits(&mut splits);
+        splits
+            .iter()
+            .rev()
+            .filter(|split| split.dir == dir)
+            .find_map(|split| {
+                let side = if split.before.contains(&block) {
+                    Place::Before
+                } else if split.after.contains(&block) {
+                    Place::After
+                } else {
+                    return None;
+                };
+                Some(LayoutOp::Keep {
+                    dir,
+                    side,
+                    ratio: split.ratio,
+                })
+            })
     }
 
     fn width_of(tree: &Node, blocks: &[&str]) -> f64 {
@@ -740,7 +875,7 @@ impl Layout {
                         Some(weight(before) / (weight(before) + weight(after)))
                     }
                     Dir::Vertical if top && exactly(&l, before) && exactly(&home, after) => {
-                        Some(f64::from(fit.strip_percent) / 100.0)
+                        Some(f64::from(children.strip_percent(fit)) / 100.0)
                     }
                     Dir::Vertical if inside(&right, before) && inside(&right, after) => {
                         Some(height(before) / (height(before) + height(after)))

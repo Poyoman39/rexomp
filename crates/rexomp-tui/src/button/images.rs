@@ -21,7 +21,13 @@ const LAST_ID: u32 = 0xFF_FFFF;
 const SCALE: u16 = 2;
 
 #[derive(PartialEq, Eq, Hash)]
-struct Key {
+enum Key {
+    Button(ButtonKey),
+    Tile { name: String, cols: u16, rows: u16 },
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct ButtonKey {
     style: &'static str,
     rgb: (u8, u8, u8),
     icon: char,
@@ -63,6 +69,19 @@ impl Images {
         })
     }
 
+    /// A terminal with cells of this size, without fonts.
+    #[cfg(test)]
+    pub fn with_cell(cell: (u16, u16)) -> Images {
+        Images {
+            raster: Raster::without_fonts(),
+            cell,
+            ratio: None,
+            ids: HashMap::new(),
+            next: FIRST_ID,
+            escapes: String::new(),
+        }
+    }
+
     pub fn draw(
         &mut self,
         buf: &mut Buffer,
@@ -74,7 +93,7 @@ impl Images {
     ) {
         let rect = Rect::new(area.x, area.y, area.width, size.rows());
         let id = (!area.is_empty() && usize::from(area.width) <= kitty::DIACRITICS.len())
-            .then(|| self.get_id(face, look, get_pose(state), rect.width, size))
+            .then(|| self.get_button_id(face, look, get_pose(state), rect.width, size))
             .flatten();
         match id {
             Some(id) => {
@@ -83,6 +102,28 @@ impl Images {
             }
             None => super::draw(buf, area, face, look, size, state),
         }
+    }
+
+    /// Draws the image `png`, known as `name`, whole and centered in `area`; `false` when it
+    /// cannot.
+    pub fn draw_tile(&mut self, buf: &mut Buffer, area: Rect, name: &str, png: &[u8]) -> bool {
+        let key = Key::Tile {
+            name: name.to_owned(),
+            cols: area.width,
+            rows: area.height,
+        };
+        let pixels = |cells: u16, side: u16| u32::from(cells) * u32::from(side) * u32::from(SCALE);
+        let size = (
+            pixels(area.width, self.cell.0),
+            pixels(area.height, self.cell.1),
+        );
+        let id = self.get_id(key, area.width, area.height, |_| {
+            raster::center(png, size).ok()
+        });
+        if let Some(id) = id {
+            kitty::draw(buf, area, id);
+        }
+        id.is_some()
     }
 
     pub fn resize(&mut self) {
@@ -119,7 +160,7 @@ impl Images {
         stdout.flush()
     }
 
-    fn get_id(
+    fn get_button_id(
         &mut self,
         face: &Face<'_>,
         look: Look,
@@ -127,7 +168,7 @@ impl Images {
         cols: u16,
         size: Size,
     ) -> Option<u32> {
-        let key = Key {
+        let key = Key::Button(ButtonKey {
             style: look.style.name(),
             rgb: face.kind.rgb,
             icon: face.kind.icon,
@@ -137,38 +178,37 @@ impl Images {
             pose,
             cols,
             size,
+        });
+        let canvas = Canvas {
+            cell: self.cell,
+            scale: SCALE,
+            cols,
+            size,
         };
-        match self.ids.get(&key) {
-            Some(id) => Some(*id),
-            None => {
-                let id = self.next;
-                let canvas = Canvas {
-                    cell: self.cell,
-                    scale: SCALE,
-                    cols,
-                    size,
-                };
-                let png = (id <= LAST_ID)
-                    .then(|| {
-                        self.raster
-                            .render(&svg::draw(
-                                look.style,
-                                face,
-                                look,
-                                pose,
-                                &canvas,
-                                &self.raster.family,
-                            ))
-                            .ok()
-                    })
-                    .flatten()?;
-                self.escapes
-                    .push_str(&kitty::get_transmission(id, &png, cols, size.rows()));
-                self.next = id + 1;
-                self.ids.insert(key, id);
-                Some(id)
-            }
+        self.get_id(key, cols, size.rows(), |raster| {
+            let svg = svg::draw(look.style, face, look, pose, &canvas, &raster.family);
+            raster.render(&svg).ok()
+        })
+    }
+
+    /// The id of `key`'s image, rendered and sent the first time.
+    fn get_id(
+        &mut self,
+        key: Key,
+        cols: u16,
+        rows: u16,
+        render: impl FnOnce(&Raster) -> Option<Vec<u8>>,
+    ) -> Option<u32> {
+        if let Some(id) = self.ids.get(&key) {
+            return Some(*id);
         }
+        let id = self.next;
+        let png = (id <= LAST_ID).then(|| render(&self.raster)).flatten()?;
+        self.escapes
+            .push_str(&kitty::get_transmission(id, &png, cols, rows));
+        self.next = id + 1;
+        self.ids.insert(key, id);
+        Some(id)
     }
 }
 

@@ -3,9 +3,12 @@ use std::sync::Arc;
 use ratatui::style::{Modifier, Style};
 use serde_json::Value;
 
-use super::{Bound, BuiltIcon, Dashboard, Press, Request, Row, RowRef, to_title_line, wrap};
+use super::scope::PanelVars;
+use super::{
+    Bound, BuiltCard, BuiltIcon, Dashboard, Press, Request, Row, RowRef, to_title_line, wrap,
+};
 use crate::data::{Record, SourceData};
-use crate::def::{Column, Panel, StyleRule};
+use crate::def::{Card, Column, Panel, Segment, StyleRule};
 use crate::format::{Format, Template};
 use crate::text::{self, Line, fit};
 use crate::theme::{BUTTON_KINDS, ButtonKind, Theme};
@@ -189,6 +192,9 @@ impl Dashboard {
         let none = SourceData::default();
         let data = data.unwrap_or(&none);
         let source = Self::row_source(panel, measure);
+        let card = self
+            .card()
+            .filter(|_| !measure && width >= BuiltCard::MIN_WIDTH);
         for i in order {
             let (index, row) = records[i];
             if let Some(by) = &panel.group_by {
@@ -212,9 +218,75 @@ impl Dashboard {
                 record: source.clone().map(|source| RowRef { source, index }),
                 icons: self.row_icons(panel, row, data, now, measure),
                 window: None,
+                card: card.map(|card| {
+                    let width = usize::from(width - BuiltCard::TEXT - 1);
+                    BuiltCard {
+                        icon: Format::text(row.get(&card.icon).unwrap_or(&Value::Null)),
+                        lines: [
+                            self.card_title(card, row, data, now, width),
+                            Self::card_details(card, panel, &cells[i], width),
+                        ],
+                    }
+                }),
             });
         }
         (rows, labels, u16::try_from(need).unwrap_or(u16::MAX))
+    }
+
+    fn card_title(
+        &self,
+        card: &Card,
+        row: &Record,
+        data: &SourceData,
+        now: u64,
+        width: usize,
+    ) -> Line {
+        let vars = self.vars(Some(data), Some(row), now, 0);
+        let line = |parts| Self::parts_line(parts, Style::default(), row, &vars);
+        let (title, mark, right) = (line(&card.title), line(&card.mark), line(&card.right));
+        let room = width.saturating_sub(right.width() + BuiltCard::GAP);
+        let shown = title.width().min(room.saturating_sub(mark.width()));
+        let mut left = title.fit(shown, false, Style::default());
+        left.spans.extend(mark.spans);
+        let mut line = left.fit(room, false, Style::default());
+        line.push(" ".repeat(BuiltCard::GAP), Style::default());
+        line.spans.extend(right.spans);
+        line
+    }
+
+    /// The details with a value, without the first to drop while they do not fit; the last of
+    /// those is cut instead.
+    fn card_details(card: &Card, panel: &Panel, cells: &[Line], width: usize) -> Line {
+        let mut details: Vec<(Option<u16>, String)> = card
+            .details
+            .iter()
+            .filter_map(|field| panel.columns.iter().position(|c| c.field == *field))
+            .map(|at| (panel.columns[at].drop, cells[at].plain()))
+            .filter(|(_, text)| !matches!(text.as_str(), "" | "-"))
+            .collect();
+        let join = |details: &[(Option<u16>, String)]| {
+            let texts: Vec<&str> = details.iter().map(|(_, text)| text.as_str()).collect();
+            texts.join(" · ")
+        };
+        loop {
+            let excess = text::width(&join(&details)).saturating_sub(width);
+            let droppable = || (0..details.len()).filter(|&at| details[at].0.is_some());
+            let Some(at) = droppable()
+                .min_by_key(|&at| details[at].0)
+                .filter(|_| excess > 0)
+            else {
+                break;
+            };
+            if droppable().count() == 1 {
+                let last = &mut details[at].1;
+                *last = text::cut(last, text::width(last).saturating_sub(excess));
+                break;
+            }
+            details.remove(at);
+        }
+        let mut line = Line::new();
+        line.push(join(&details), Theme::dim());
+        line
     }
 
     fn shown_columns(panel: &Panel, natural: &[usize], width: u16) -> (Vec<bool>, Vec<usize>) {
@@ -375,14 +447,21 @@ impl Dashboard {
             line.push(Self::cell(column, row, now), base);
             return line;
         }
-        let vars = self.vars(data, Some(row), now, 0);
+        Self::parts_line(
+            &column.parts,
+            base,
+            row,
+            &self.vars(data, Some(row), now, 0),
+        )
+    }
+
+    fn parts_line(parts: &[Segment], base: Style, row: &Record, vars: &PanelVars<'_>) -> Line {
         Line {
-            spans: column
-                .parts
+            spans: parts
                 .iter()
                 .map(|part| {
                     (
-                        Template::render(&part.text, &vars),
+                        Template::render(&part.text, vars),
                         part.style
                             .as_ref()
                             .map_or(base, |rule| base.patch(Self::cell_style(Some(rule), row))),
@@ -468,6 +547,7 @@ impl Dashboard {
                     record: source.clone().map(|source| RowRef { source, index }),
                     icons: self.row_icons(panel, row, data, now, measure),
                     window: None,
+                    card: None,
                 }
             })
             .collect()

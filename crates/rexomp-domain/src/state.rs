@@ -21,6 +21,7 @@ pub struct State {
     pub memory: BTreeMap<String, String>,
     /// Done log (§6.1): ISO week → slug → line.
     pub done: BTreeMap<String, BTreeMap<String, String>>,
+    pub subs: BTreeMap<String, Sub>,
 }
 
 impl State {
@@ -44,6 +45,20 @@ impl State {
         self.children(slug)
             .filter(|tab| tab.status != RexompTabStatus::Wrapped)
     }
+
+    /// The subs `block` started that did not end yet.
+    pub fn running_subs<'a>(&'a self, block: &'a str) -> impl Iterator<Item = &'a Sub> {
+        self.subs
+            .values()
+            .filter(move |sub| sub.caller.block == block && sub.status.is_running())
+    }
+
+    /// Those the rexompTab `slug` started, from whichever block it had.
+    pub fn running_subs_of_tab<'a>(&'a self, slug: &'a str) -> impl Iterator<Item = &'a Sub> {
+        self.subs
+            .values()
+            .filter(move |sub| sub.caller.slug.as_deref() == Some(slug) && sub.status.is_running())
+    }
 }
 
 /// One state file. Every op touches exactly one.
@@ -56,16 +71,18 @@ pub enum Doc {
     DebugNotes,
     /// `memory.json` (seq and done log) plus the markdown tree under `memory/`.
     Memory,
+    Subs,
 }
 
 impl Doc {
-    pub const ALL: [Doc; 6] = [
+    pub const ALL: [Doc; 7] = [
         Doc::Project,
         Doc::Masters,
         Doc::RexompTabs,
         Doc::Panes,
         Doc::DebugNotes,
         Doc::Memory,
+        Doc::Subs,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -76,6 +93,7 @@ impl Doc {
             Doc::Panes => "panes.json",
             Doc::DebugNotes => "debug-notes.json",
             Doc::Memory => "memory.json",
+            Doc::Subs => "subs.json",
         }
     }
 
@@ -224,6 +242,81 @@ pub struct WrapProgress {
     pub steps_done: Vec<WrapStep>,
 }
 
+/// Who started a sub, as recorded when it did.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SubCaller {
+    pub block: String,
+    pub role: String,
+    /// Its rexompTab, for a caller that is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubStatus {
+    Starting,
+    Working,
+    Blocked,
+    Done,
+    Failed,
+    Stopped,
+}
+
+impl SubStatus {
+    pub fn is_running(self) -> bool {
+        matches!(
+            self,
+            SubStatus::Starting | SubStatus::Working | SubStatus::Blocked
+        )
+    }
+}
+
+/// A subagent: an agent of any harness in a detached Rex block, whose end is pinged to its caller.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Sub {
+    pub id: String,
+    pub name: String,
+    pub caller: SubCaller,
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub write: bool,
+    pub cwd: String,
+    /// The Rex session of its block: its caller's.
+    pub rex_session: String,
+    /// `None` before its block is open and once it is closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<String>,
+    pub status: SubStatus,
+    /// The harness's own session id, when it reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<String>,
+    pub started_at: u64,
+    /// Set by the reducer when a message puts a finished sub back to work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
+    /// Its last answer, relative to the state dir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+impl Sub {
+    /// Running subs one caller may have.
+    pub const MAX_RUNNING: usize = 5;
+
+    /// When the work it does, or did last, started.
+    pub fn turn_started_at(&self) -> u64 {
+        self.resumed_at.unwrap_or(self.started_at)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Column {
     L,
@@ -243,6 +336,10 @@ pub enum PaneKind {
     Onboarding,
     Init,
     Band,
+    /// The one list of an agent's subagents.
+    Panel,
+    /// A sub's own block, while it shows beside its caller.
+    Sub,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

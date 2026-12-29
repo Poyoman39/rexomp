@@ -18,6 +18,8 @@ pub enum StoreError {
     NoHome,
     #[error("invalid rexompTab slug {0:?}")]
     Slug(String),
+    #[error("invalid inbox name {0:?}")]
+    InboxName(String),
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;

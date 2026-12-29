@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DELIVER, Inbox, type PingSink } from "./inbox.ts";
+import { DELIVER, Inbox, owners, type PingSink } from "./inbox.ts";
 
 function setup(...ids: string[]) {
 	const root = mkdtempSync(join(tmpdir(), "rexomp-inbox-"));
@@ -132,7 +132,7 @@ describe("master inbox", () => {
 describe("rexompTab inbox", () => {
 	function tab(slug: string, ...messages: object[]) {
 		const state = mkdtempSync(join(tmpdir(), "rexomp-tab-inbox-"));
-		const inbox = Inbox.open(state, "block:t", slug);
+		const inbox = Inbox.open(state, "block:t", { tab: slug });
 		const root = join(state, "inbox", "tabs", slug);
 		mkdirSync(join(root, "new"), { recursive: true });
 		for (const m of messages) writeFileSync(join(root, "new", `${(m as { id: string }).id}.json`), JSON.stringify(m));
@@ -171,4 +171,35 @@ describe("rexompTab inbox", () => {
 		inbox.recover(() => "");
 		expect(files(root, "new")).toEqual(["01T.json"]);
 	});
+});
+
+describe("owners", () => {
+	const of = (role: string, env: Record<string, string> = {}) => owners({ REXOMP_ROLE: role, REX_BLOCK: "b1", ...env });
+	const told = { REXOMP_SUBAGENTS: "1" };
+
+	test("without subagents, only masters and tabs have an inbox", () => {
+		expect(of("master")).toEqual([{}]);
+		expect(of("rexomp_tab", { REXOMP_SLUG: "w1" })).toEqual([{ tab: "w1" }]);
+		expect(of("ask")).toEqual([]);
+	});
+
+	test("an agent told of subagents gets their answers where nobody else reads", () => {
+		expect(of("master", told)).toEqual([{}, { agent: "b1" }]);
+		expect(of("rexomp_tab", { ...told, REXOMP_SLUG: "w1" })).toEqual([{ tab: "w1" }]);
+		for (const role of ["ask", "trigger", "setup", "dashboard"]) expect(of(role, told)).toEqual([{ agent: "b1" }]);
+	});
+
+	test("a subagent reads its own only", () => {
+		expect(of("sub", { ...told, REXOMP_SUB: "s1", REXOMP_SLUG: "w1" })).toEqual([{ sub: "s1" }]);
+	});
+});
+
+test("a block's inbox and a subagent's are apart, and each knows its announcements", () => {
+	const state = mkdtempSync(join(tmpdir(), "rexomp-state-"));
+	const agent = Inbox.open(state, "b1", { agent: "b1" });
+	const sub = Inbox.open(state, "b2", { sub: "s1" });
+	expect(agent.dir("new")).toBe(join(state, "inbox", "agents", "b1", "new"));
+	expect(sub.dir("held")).toBe(join(state, "inbox", "subs", "s1", "held", "b2"));
+	expect([{}, { agent: "b1" }, { sub: "s1" }].map(owner => agent.is(owner))).toEqual([false, true, false]);
+	expect(Inbox.open(state, "b1").is({})).toBe(true);
 });

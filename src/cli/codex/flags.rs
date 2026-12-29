@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use rexomp_store::paths::{Project, StateDir};
+use rexomp_store::paths::StateDir;
+
+use crate::cli::sandbox::{SubRights, real};
 
 const PROFILE: &str = "rexomp";
 /// The event, its deadline in seconds and what is special about its hook.
@@ -95,6 +97,12 @@ pub(super) enum Access {
     Workspace(Vec<PathBuf>),
     /// These paths only: the main checkout stays read-only.
     ReadOnly(Vec<PathBuf>),
+    /// A limited subagent: `write` only, and `read` stays read-only even under the temp folder.
+    /// Its hooks and its inbox run outside the sandbox, so it needs nothing of the state dir.
+    Sub {
+        read: PathBuf,
+        write: Vec<PathBuf>,
+    },
     Full,
 }
 
@@ -105,7 +113,7 @@ impl Access {
             return Access::Full;
         }
         let state = real(dir.path());
-        let git = Self::worktree_git(cwd);
+        let git = SubRights::worktree_git(cwd);
         match (role, git) {
             ("rexomp_tab", git) => Access::Workspace(
                 std::iter::once(state)
@@ -119,20 +127,26 @@ impl Access {
         }
     }
 
-    /// What git writes to commit, push, fetch, stash and rebase in a linked worktree; `None` in a
-    /// main checkout. Never the repository's `hooks` nor `config`: git runs programs they name.
-    fn worktree_git(cwd: &Path) -> Option<Vec<PathBuf>> {
-        let own = Project::git_dir(cwd)?;
-        let common = std::fs::read_to_string(own.join("commondir")).ok()?;
-        let common = real(&own.join(common.trim()));
-        Some(
-            std::iter::once(real(&own))
-                .chain(
-                    ["objects", "refs", "logs", "packed-refs", "packed-refs.lock"]
-                        .map(|name| common.join(name)),
-                )
-                .collect(),
-        )
+    /// A subagent with its caller's rights is what a rexompTab is; a limited one is held even with
+    /// `danger-full-access`.
+    pub(super) fn of_sub(
+        rights: &SubRights,
+        cwd: &Path,
+        dir: &StateDir,
+        config: &Path,
+        full: bool,
+    ) -> Access {
+        let write = match rights {
+            SubRights::Caller => return Access::new("rexomp_tab", cwd, dir, config, full),
+            SubRights::Folder { folder, git, .. } => {
+                std::iter::once(real(folder)).chain(git.clone()).collect()
+            }
+            SubRights::ReadOnly => Vec::new(),
+        };
+        Access::Sub {
+            read: real(cwd),
+            write,
+        }
     }
 
     fn flags(&self) -> Vec<String> {
@@ -147,24 +161,27 @@ impl Access {
                 )]));
                 flags
             }
-            Access::ReadOnly(roots) => {
-                let roots: String = roots
-                    .iter()
-                    .map(|root| format!(",{}=\"write\"", quoted_path(root)))
-                    .collect();
-                configs([
-                    format!(
-                        "permissions={{{PROFILE}={{extends=\":read-only\",filesystem={{\":tmpdir\"=\"write\",\":slash_tmp\"=\"write\"{roots}}},network={{enabled=true,dangerously_allow_all_unix_sockets=true}}}}}}"
-                    ),
-                    format!("default_permissions={}", quoted(PROFILE)),
-                ])
-            }
+            Access::ReadOnly(roots) => Self::profile(roots.iter().map(|root| (root, "write"))),
+            Access::Sub { read, write } => Self::profile(
+                // A key given twice is an error.
+                std::iter::once((read, "read"))
+                    .filter(|(read, _)| !write.contains(read))
+                    .chain(write.iter().map(|root| (root, "write"))),
+            ),
         }
     }
-}
 
-fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+    fn profile<'a>(paths: impl Iterator<Item = (&'a PathBuf, &'a str)>) -> Vec<String> {
+        let paths: String = paths
+            .map(|(path, access)| format!(",{}=\"{access}\"", quoted_path(path)))
+            .collect();
+        configs([
+            format!(
+                "permissions={{{PROFILE}={{extends=\":read-only\",filesystem={{\":tmpdir\"=\"write\",\":slash_tmp\"=\"write\"{paths}}},network={{enabled=true,dangerously_allow_all_unix_sockets=true}}}}}}"
+            ),
+            format!("default_permissions={}", quoted(PROFILE)),
+        ])
+    }
 }
 
 pub(super) struct Tui<'a> {
@@ -216,7 +233,7 @@ mod tests {
     use rexomp_store::paths::StateDir;
     use toml_edit::DocumentMut;
 
-    use super::{Access, HOOK_COUNT, Trusted, Tui, base, quoted};
+    use super::{Access, HOOK_COUNT, SubRights, Trusted, Tui, base, quoted};
 
     fn parsed(flags: &[String]) -> DocumentMut {
         let text: String = flags
@@ -342,6 +359,42 @@ mod tests {
         }
         assert_eq!(
             Access::new("master", &repo.main, &repo.dir, &repo.config, true),
+            Access::Full
+        );
+    }
+
+    #[test]
+    fn a_limited_sub_is_held_even_with_full_access_and_never_gets_the_state_dir() {
+        let repo = repo();
+        let filesystem = |rights: &SubRights| {
+            let flags =
+                Access::of_sub(rights, &repo.worktree, &repo.dir, &repo.config, true).flags();
+            assert!(!flags.contains(&"-s".to_owned()));
+            let table = parsed(&flags)["permissions"]["rexomp"]["filesystem"]
+                .as_inline_table()
+                .unwrap()
+                .clone();
+            assert!(!table.contains_key(repo.dir.path().to_str().unwrap()));
+            table[repo.worktree.to_str().unwrap()]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(filesystem(&SubRights::ReadOnly), "read");
+        let write = SubRights::Folder {
+            folder: repo.worktree.clone(),
+            git: SubRights::worktree_git(&repo.worktree).unwrap(),
+            caller_sandboxed: true,
+        };
+        assert_eq!(filesystem(&write), "write");
+        assert_eq!(
+            Access::of_sub(
+                &SubRights::Caller,
+                &repo.worktree,
+                &repo.dir,
+                &repo.config,
+                true
+            ),
             Access::Full
         );
     }

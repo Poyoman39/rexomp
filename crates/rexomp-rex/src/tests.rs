@@ -169,6 +169,61 @@ fn reads_the_session_view_and_drives_new_split_and_resize_through_the_api() {
 }
 
 #[test]
+fn a_detached_block_takes_the_place_of_a_stand_in_to_become_a_tab() {
+    let hidden = r#"{"session_id": "session:s1", "block": {"block_id": "block:n1",
+        "label": "coder", "placement": "detached"}}"#;
+    let window = r#"{"block_ids": ["block:cat"], "revision": 9, "window_id": "window:n"}"#;
+    let (cli, runner) = rex(vec![
+        ok(r#"{"block_id": "block:n1", "revision": 1}"#),
+        ok(hidden),
+        ok(window),
+        failed("conflict"),
+        ok(""),
+    ]);
+    let block = cli
+        .block_new_detached(
+            "session:s1",
+            &PathBuf::from("/wt/x"),
+            &["rexomp".to_owned(), "_sub".to_owned()],
+            &[("A".to_owned(), "1".to_owned())],
+            "coder",
+        )
+        .unwrap();
+    assert_eq!(block, "block:n1");
+    // Even when the move fails, the stand-in goes.
+    assert!(cli.block_to_tab(&block).is_err());
+    let seen = runner.seen.lock().unwrap();
+    assert_eq!(
+        seen[0],
+        "rex --timeout 3000ms api call -s session:s1 session.new_block \
+         {\"flavor\":\"com.superlogical.terminal.shell\",\"label\":\"coder\",\"options\":\
+         {\"command\":[\"rexomp\",\"_sub\"],\"cwd\":\"/wt/x\",\"env\":{\"A\":\"1\"}},\
+         \"session_id\":\"session:s1\"}"
+    );
+    assert_eq!(
+        seen[3],
+        "rex --timeout 3000ms api call -s session:s1 session.move_block \
+         {\"anchor_block_id\":\"block:cat\",\"block_id\":\"block:n1\",\
+         \"direction\":\"horizontal\",\"session_id\":\"session:s1\",\"side\":\"after\"}"
+    );
+    assert_eq!(
+        seen[4],
+        "rex --timeout 3000ms block close block:cat -s block:cat"
+    );
+}
+
+#[test]
+fn only_a_block_rex_does_not_find_is_gone() {
+    let (cli, _) = rex(vec![
+        failed(r#"Error: block target "block:b" not found: session scope: no open block"#),
+        failed("Error: connection refused"),
+        ok(PLACE),
+    ]);
+    let gone: Vec<bool> = (0..3).map(|_| cli.block_gone("block:b")).collect();
+    assert_eq!(gone, [true, false, false]);
+}
+
+#[test]
 fn retries_once_while_rex_replaces_itself() {
     let (cli, runner) = rex(vec![failed("rex: cannot execute binary"), ok("")]);
     cli.block_close("block:b2").unwrap();

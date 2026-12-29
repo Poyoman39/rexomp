@@ -207,6 +207,11 @@ impl StateDir {
         self.path.join("inbox").join("new")
     }
 
+    /// A sub's `task.md` and `answer.md`.
+    pub fn sub(&self, id: &str) -> PathBuf {
+        self.path.join("subs").join(id)
+    }
+
     pub fn triggers(&self) -> PathBuf {
         self.path.join("triggers")
     }

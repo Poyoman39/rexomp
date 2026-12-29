@@ -31,12 +31,16 @@ impl AgentChoice {
         role: &str,
         flag: Option<&str>,
     ) -> Result<AgentChoice, Failure> {
-        let choice = Self::decide(config, role, flag, |kind| kind.agent().installed())?;
-        match choice
+        Self::decide(config, role, flag, |kind| kind.agent().installed())?.if_installed()
+    }
+
+    /// Refuses a named agent that is not installed.
+    pub fn if_installed(self) -> Result<AgentChoice, Failure> {
+        match self
             .missing(|kind| AgentCommand::test_command().is_some() || kind.agent().installed())
         {
             Some(refusal) => Err(Failure::new(1, refusal)),
-            None => Ok(choice),
+            None => Ok(self),
         }
     }
 

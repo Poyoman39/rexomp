@@ -5,6 +5,8 @@
 
 /// The agent each role runs.
 pub mod agent;
+/// The last thing an agent said, from its transcript.
+pub mod answer;
 /// Core lifecycle seen from a client: running check, autostart, stop.
 pub mod core;
 pub mod editor;

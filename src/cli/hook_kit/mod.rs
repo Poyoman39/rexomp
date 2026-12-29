@@ -10,16 +10,17 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rexomp_agent::subagents::NATIVE_REFUSAL_ENV;
 use rexomp_client::core::CoreProcess;
 use rexomp_exec::Detached;
 use rexomp_proto::rpc::{AgentReport, Message, method};
-use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use serde_json::Value;
 
 use self::diff::DiffCheck;
 use self::files::SessionFiles;
 use super::agent_bridge::guard::{GuardAgent, GuardScope};
+use super::mailbox::{Mailbox, Pane, Reader};
 use super::shared::Shared;
 
 const SEND: Duration = Duration::from_millis(50);
@@ -58,13 +59,20 @@ pub struct HookScope {
     pub home: Option<PathBuf>,
     pub respawn_note: Option<String>,
     pub notices: Option<String>,
+    /// Whose inboxes this pane delivers.
+    pub reader: Reader,
+    /// What a call of the harness's own subagent tool is answered, when it is off.
+    pub native_refusal: Option<String>,
 }
 
 impl HookScope {
     pub fn from_env() -> Option<HookScope> {
         let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+        let role = var("REXOMP_ROLE")?;
         Some(HookScope {
-            role: var("REXOMP_ROLE")?,
+            reader: Reader::from_env(&role)?,
+            native_refusal: var(NATIVE_REFUSAL_ENV),
+            role,
             dir: StateDir::new(var("REXOMP_STATE")?),
             block: var("REX_BLOCK")?,
             bin: CoreProcess::binary().ok()?,
@@ -78,12 +86,21 @@ impl HookScope {
         })
     }
 
-    pub fn inbox(&self) -> Option<InboxTarget> {
-        match (self.role.as_str(), &self.slug) {
-            ("master", _) => Some(InboxTarget::Masters),
-            ("rexomp_tab", Some(slug)) => Some(InboxTarget::Tab(slug.clone())),
-            _ => None,
+    /// `None` for an agent without an inbox.
+    pub fn mailbox(&self) -> Option<Mailbox> {
+        Pane {
+            dir: self.dir.clone(),
+            reader: self.reader.clone(),
         }
+        .mailbox()
+    }
+
+    /// Refuses `tool` when it is one of `native`, the harness's own subagent tools, and they are
+    /// off.
+    pub fn native_refusal(&self, tool: &str, native: &[&str]) -> Option<String> {
+        self.native_refusal
+            .clone()
+            .filter(|_| native.contains(&tool))
     }
 
     pub fn guard(&self, cwd: &Path, agent: GuardAgent) -> GuardScope {
@@ -142,21 +159,14 @@ impl HookScope {
     }
 
     pub fn held_pings(&self) -> Vec<String> {
-        let Some(target) = self.inbox() else {
-            return Vec::new();
-        };
-        let memory = self.dir.memory();
-        let tab = matches!(target, InboxTarget::Tab(_));
-        Inbox::held_in(&self.dir, &target, &self.block)
+        self.mailbox()
+            .map(|mailbox| mailbox.held())
             .unwrap_or_default()
-            .iter()
-            .map(|message| message.ping_text(&memory, tab))
-            .collect()
     }
 
     pub fn release_held(&self) {
-        if let Some(target) = self.inbox() {
-            let _ = Inbox::release_held_in(&self.dir, &target, &self.block);
+        if let Some(mailbox) = self.mailbox() {
+            let _ = mailbox.release_held();
         }
     }
 

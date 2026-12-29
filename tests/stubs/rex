@@ -1,10 +1,21 @@
 #!/bin/sh
 echo "rex $*" >> "$CALLS"
 case "$3 $4" in
-"block inspect") echo '{"session_id":"s","block":{"block_id":"b","window_id":"w"}}' ;;
+"block inspect")
+	[ "$5" = "$GONE" ] && exit 1
+	echo '{"session_id":"s","block":{"block_id":"b","window_id":"w"}}'
+	;;
+"session inspect") echo '{"session_id":"s"}' ;;
 "window new") echo '{"window_id":"w2","block_ids":["b2"]}' ;;
 esac
 case "$3" in
 new) echo '{"session_id":"s2","initial_windows":[{"window_id":"w3"}]}' ;;
 client) echo '{"clients":[]}' ;;
+esac
+case "$7" in
+session.view) echo '{"windows":[{"window_id":"w","layers":[{"blocks":[{"block_id":"b1"},{"block_id":"b9"}]}]}]}' ;;
+session.new_block)
+	sh -c "$ON_BLOCK" || exit 1
+	echo '{"block_id":"b9"}'
+	;;
 esac

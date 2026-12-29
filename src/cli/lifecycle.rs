@@ -640,6 +640,7 @@ fn run_rexomp_tab(
         vars.push(("REXOMP_RESPAWN_NOTE", note));
     }
     Err(Launch::exec(
+        session,
         ctx,
         argv,
         Path::new(&rexomp_tab.worktree),
@@ -716,6 +717,8 @@ mod tests {
             prompt: Path::new("/prompt.md"),
             model: None,
             effort: None,
+            unattended: false,
+            native_subagents: true,
             start,
         })
         .split_off(5)

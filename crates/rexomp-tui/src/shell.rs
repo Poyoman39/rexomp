@@ -67,6 +67,15 @@ pub trait Host: Send + Sync + 'static {
     /// Called once: `refetch` gets each plugin source to fetch again now (`data/invalidate`).
     fn watch(&self, refetch: Box<dyn Fn(String) + Send + Sync>);
     fn get_newer_install(&self) -> Option<String>;
+    /// The PNG of each card icon, by name; asked once, on a background thread, for a view that
+    /// has cards on a terminal that shows images.
+    fn tiles(&self) -> HashMap<String, Vec<u8>> {
+        HashMap::new()
+    }
+    /// Asked on each clock tick: whether the view ends by itself now.
+    fn is_over(&self) -> bool {
+        false
+    }
 }
 
 pub struct ShellConfig {
@@ -107,6 +116,7 @@ enum Msg {
     Definition(Result<Definition, (String, Option<String>)>),
     Refetch(String),
     Toast(String),
+    Tiles(HashMap<String, Vec<u8>>),
 }
 
 struct Schedule {
@@ -216,6 +226,12 @@ pub fn run(config: ShellConfig, host: Arc<dyn Host>) -> io::Result<()> {
     dash.images = dash.look.images.then(Images::detect).flatten();
 
     let (tx, rx) = mpsc::channel();
+    if dash.wants_tiles() {
+        let (host, tx) = (Arc::clone(&host), tx.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Tiles(host.tiles()));
+        });
+    }
     let refetch = Mutex::new(tx.clone());
     host.watch(Box::new(move |id| {
         if let Ok(tx) = refetch.lock() {
@@ -343,6 +359,9 @@ impl Loop {
                     if Instant::now() >= next_tick {
                         next_tick = Instant::now() + Duration::from_secs(1);
                         dirty |= self.tick();
+                        if self.host.is_over() {
+                            return Ok(());
+                        }
                     }
                     continue;
                 }
@@ -367,6 +386,10 @@ impl Loop {
                 }
                 Msg::Toast(text) => {
                     self.dash.toast = Some((text, now_ms() + TOAST_MS));
+                    dirty = true;
+                }
+                Msg::Tiles(tiles) => {
+                    self.dash.set_tiles(tiles);
                     dirty = true;
                 }
                 Msg::Look(look, warning) => dirty |= self.apply_look(look, warning),

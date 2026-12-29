@@ -12,12 +12,16 @@ import {
 	formatDiffWarning,
 	formatHeldNotice,
 	formatLine,
+	buildInboxDir,
+	isSameOwner,
 	listChangedFiles,
+	listOwners,
 	parseCommand,
 	parsePings,
 	parsePluginCommands,
 	parseRepoStatus,
 	toRecord,
+	type Owner,
 	type Ping,
 	type PluginCommand,
 	type RepoState,
@@ -32,11 +36,16 @@ interface Scope {
 	block: string;
 	bin: string;
 	slug?: string;
-	tab?: string;
+	/** A subagent's own id. */
+	sub?: string;
+	/** Whose inboxes this session delivers. */
+	owners: readonly Owner[];
 	/** The main checkout, for the roles that must not change it. */
 	watchedRoot?: string;
-	newDir: string;
-	heldDir: string;
+	newDirs: readonly string[];
+	heldDirs: readonly string[];
+	/** The answer to a call of Claude Code's own subagent tool, when it is off. */
+	nativeRefusal?: string;
 	pid?: number;
 	pluginRoot: string;
 	onOpen?: string;
@@ -86,8 +95,10 @@ async function readScope($: Dollar): Promise<Scope | undefined> {
 	const block = (await $.env.get("REX_BLOCK")) ?? "";
 	if (!role || !state || !block) return undefined;
 	const slug = await $.env.get("REXOMP_SLUG");
-	const tab = role === "rexomp_tab" && slug ? slug : undefined;
-	const inbox = tab ? `${state}/inbox/tabs/${tab}` : `${state}/inbox`;
+	const sub = await $.env.get("REXOMP_SUB");
+	const isCaller = Boolean(await $.env.get("REXOMP_SUBAGENTS"));
+	const owners = listOwners({ role, block, slug, sub, isCaller });
+	const inboxes = owners.map(owner => buildInboxDir(state, owner));
 	const hookEnv = await $.process.hookEnv().catch(() => undefined);
 	const pid = Number(hookEnv?.CLAUDE_PID);
 	return {
@@ -96,10 +107,12 @@ async function readScope($: Dollar): Promise<Scope | undefined> {
 		block,
 		bin: (await $.env.get("REXOMP_BIN")) || "rexomp",
 		slug,
-		tab,
+		sub,
+		owners,
 		watchedRoot: READ_ONLY_ROLES.includes(role) ? await $.env.get("REXOMP_ROOT_PATH") : undefined,
-		newDir: `${inbox}/new`,
-		heldDir: `${inbox}/held/${block}`,
+		newDirs: inboxes.map(inbox => `${inbox}/new`),
+		heldDirs: inboxes.map(inbox => `${inbox}/held/${block}`),
+		nativeRefusal: await $.env.get("REXOMP_NATIVE_REFUSAL"),
 		pid: Number.isInteger(pid) ? pid : undefined,
 		pluginRoot: hookEnv?.CLAUDE_PLUGIN_ROOT || $.plugin.root,
 		onOpen: await $.env.get("REXOMP_INBOX_ON_OPEN"),
@@ -137,8 +150,8 @@ async function handleLine($: Dollar, s: Scope, text: string) {
 	if (!message || typeof message !== "object") return;
 	const method = "method" in message ? message.method : undefined;
 	const params = "params" in message ? message.params : undefined;
-	const tab = params && typeof params === "object" && "tab" in params ? params.tab : undefined;
-	if (method === "inbox.available" && tab === s.tab) scheduleDelivery($, s);
+	const named: Owner = toRecord(params);
+	if (method === "inbox.available" && s.owners.some(owner => isSameOwner(owner, named))) scheduleDelivery($, s);
 	else if (method === "memory.changed") await reinjectIndex($, s);
 }
 
@@ -211,7 +224,8 @@ function report($: Dollar, s: Scope, fields: Record<string, unknown>, fallback =
 async function subscribe($: Dollar, s: Scope) {
 	const token = await openLink($, s);
 	if (!token) return;
-	const params = s.tab ? { topics: ["inbox"], tab: s.tab } : { topics: ["inbox", "memory"], master: s.block };
+	const role = s.role === "master" ? { topics: ["inbox", "memory"], master: s.block } : { topics: ["inbox"] };
+	const params = Object.assign(role, ...s.owners);
 	send($, token, formatLine("subscribe", params, 2));
 }
 
@@ -250,11 +264,12 @@ async function submitPings($: Dollar, s: Scope, pings: readonly Ping[]) {
 }
 
 async function handOver($: Dollar, s: Scope) {
-	if (!(await $.fs.exists(`${s.heldDir}/.deliver`))) return;
+	const asked = await Promise.all(s.heldDirs.map(dir => $.fs.exists(`${dir}/.deliver`)));
+	if (!asked.includes(true)) return;
 	const requested = await runInbox($, s, ["requested"]);
 	if (requested.exitCode !== 0) return;
-	const entries = await $.fs.list(s.heldDir).catch(() => []);
-	if (!entries.some(entry => entry.name.endsWith(".json"))) return;
+	const entries = await Promise.all(s.heldDirs.map(dir => $.fs.list(dir).catch(() => [])));
+	if (!entries.flat().some(entry => entry.name.endsWith(".json"))) return;
 	await $.prompt.submit({ text: HAND_OVER, asUser: true }).catch(() => undefined);
 }
 
@@ -278,7 +293,7 @@ async function holdPings($: Dollar, s: Scope) {
 	}
 	if (held.length === 0) return;
 	await runInbox($, s, ["hold", ...held]);
-	$.ui.log(formatHeldNotice(held.length, s.tab !== undefined));
+	$.ui.log(formatHeldNotice(held.length, s.role !== "master"));
 }
 
 async function reinjectIndex($: Dollar, s: Scope) {
@@ -319,7 +334,11 @@ async function startSession($: Dollar, s: Scope) {
 		respawnNoted = true;
 		await appendNote($, s.respawnNote);
 	}
-	if (s.tab) await startInbox($, s, transcriptPath);
+	if (s.role === "sub" && transcriptPath) {
+		const session = transcriptPath.split("/").at(-1)?.replace(/\.jsonl$/, "");
+		await report($, s, { transcript: transcriptPath, session, sub: s.sub }, true);
+	}
+	if (s.role !== "master" && s.owners.length > 0) await startInbox($, s, transcriptPath);
 }
 
 function readCommand($: Dollar, name: string) {
@@ -418,6 +437,11 @@ function scheduleDiffCheck($: Dollar, s: Scope) {
 }
 
 export function register(on: On) {
+	on("tool.call", { tool: ["Agent", "Task"] }, async ($, e, next) => {
+		const s = await loadScope($);
+		return s?.nativeRefusal ? { deny: s.nativeRefusal } : next(e);
+	});
+
 	on("tool.call", { tool: ["Bash", "Write", "Edit", "NotebookEdit"] }, async ($, e, next) => {
 		const s = await loadScope($);
 		const args = s && buildGuardArgs(e.tool, e);
@@ -434,8 +458,9 @@ export function register(on: On) {
 		if (e.agentId === undefined) {
 			void report($, s, { activity: e.tool === "Bash" && e.description ? e.description : e.tool });
 		}
+		// No pane opens beside a subagent's hidden one.
 		const service =
-			e.tool === "Bash" && e.run_in_background === true ? buildServiceCommand(s.bin, e.command, e.description) : undefined;
+			s.role !== "sub" && e.tool === "Bash" && e.run_in_background === true ? buildServiceCommand(s.bin, e.command, e.description) : undefined;
 		if (e.tool === "Bash" && service) services.set(e.tool_use_id, e.command);
 		const result = await next(e.tool === "Bash" && service ? { ...e, command: service } : e).finally(() =>
 			services.delete(e.tool_use_id),
@@ -471,14 +496,17 @@ export function register(on: On) {
 	on("classic.SessionStart", async ($, e, next) => {
 		const started = await next(e);
 		const s = await loadScope($);
-		if (!s || (s.role !== "master" && !s.tab)) return started;
-		await $.process.run(["mkdir", "-p", s.newDir, s.heldDir]).catch(() => undefined);
-		return { ...(started ?? {}), watchPaths: [...(started?.watchPaths ?? []), s.newDir, s.heldDir] };
+		if (!s || s.owners.length === 0) return started;
+		const dirs = [...s.newDirs, ...s.heldDirs];
+		await $.process.run(["mkdir", "-p", ...dirs]).catch(() => undefined);
+		return { ...(started ?? {}), watchPaths: [...(started?.watchPaths ?? []), ...dirs] };
 	});
 
 	on("classic.FileChanged", async ($, e, next) => {
 		const s = await loadScope($);
-		const inbox = s && (e.file_path.startsWith(`${s.newDir}/`) || e.file_path === `${s.heldDir}/.deliver`);
+		const inbox =
+			s?.newDirs.some(dir => e.file_path.startsWith(`${dir}/`)) ||
+			s?.heldDirs.some(dir => e.file_path === `${dir}/.deliver`);
 		if (s && inbox && e.event !== "unlink") scheduleDelivery($, s);
 		return next(e);
 	});

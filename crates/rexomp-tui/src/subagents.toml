@@ -1,0 +1,54 @@
+
+# The panel beside an agent that lists its subagents (ui.subagent_view). An agent's own ones
+# (kind == 'native') can only be viewed.
+[views.subagents]
+small = true
+
+# While the cards of all fit; one-line rows otherwise.
+[views.subagents.card]
+icon = "agent"
+title = [{ text = "{name}", style = { by = "state", map = { asking = "bold yellow" }, default = "bold" } }]
+mark = [{ text = "{shown| ▸}", style = "bold" }]
+right = [{ text = "{symbol} {state}{asks| you}", style = { by = "state", map = { working = "green", asking = "bold yellow", done = "blue", failed = "red" }, default = "dim" } }]
+details = ["model", "effort", "tokens", "cost", "since"]
+
+[views.subagents.card.symbols]
+omp = { text = "π", style = "bold #ff3db8" }
+claude = { text = "✻", style = "bold #d97757" }
+codex = { text = "⬡", style = "bold white" }
+agy = { text = "Λ", style = "bold #4285f4" }
+
+[[views.subagents.layouts]]
+when = "true"
+root = { col = ["subagents"] }
+
+[panels.subagents]
+title = [
+  { text = "{meta.running} running" },
+  { text = "{meta.blocked| · {meta.blocked} asking you}", style = "bold yellow" },
+]
+widget = "table"
+frame = "rule"
+source = "builtin:agent.subagents"
+height = { min = 2, fill = true }
+header_row = true
+row_action = { action = "run", command = ["rexomp", "{via}", "show", "{id}"] }
+# A panel too narrow for all of them drops the last ones first; their keys still work.
+buttons = [
+  { id = "show", key = "Enter", label = "Show", kind = "review", action = "run", command = ["rexomp", "sub", "show", "{id}"], when = "kind == 'sub' && shown != true", row = true },
+  { id = "hide", key = "h", label = "Hide", kind = "close", action = "run", command = ["rexomp", "sub", "hide", "{id}"], when = "kind == 'sub' && shown == true", row = true },
+  { id = "view", key = "Enter", label = "View", kind = "review", action = "run", command = ["rexomp", "pane", "show", "{id}"], when = "kind == 'native' && shown != true", row = true },
+  { id = "close", key = "h", label = "Close", kind = "close", action = "run", command = ["rexomp", "pane", "hide", "{id}"], when = "kind == 'native' && shown == true", row = true },
+  { id = "open", key = "t", label = "Tab", kind = "tab", action = "run", command = ["rexomp", "sub", "open", "{id}"], when = "kind == 'sub'", row = true },
+  { id = "stop", key = "x", label = "Stop", kind = "remove", action = "run", command = ["rexomp", "sub", "stop", "{id}"], when = "kind == 'sub' && running == true", confirm = "Stop {name}?", row = true },
+]
+columns = [
+  { field = "symbol", label = "", parts = [{ text = " {symbol}" }], style = { by = "state", map = { working = "green", asking = "bold yellow", done = "blue", failed = "red" }, default = "dim" } },
+  { field = "name", parts = [{ text = "{shown|▸}{name}" }], style = { by = "state", map = { asking = "bold yellow" }, default = "bold" }, flex = 1, max = "content", protect = 10, min = 6 },
+  { field = "state", style = { by = "state", map = { working = "green", asking = "bold yellow", failed = "red" }, default = "dim" }, min = 5 },
+  { field = "model", format = "model", style = "dim", drop = 4 },
+  { field = "effort", style = "dim", min = 6, drop = 1 },
+  { field = "tokens", align = "right", min = 6, drop = 3 },
+  { field = "cost", align = "right", min = 4, drop = 2 },
+  { field = "since", label = "time", parts = [{ text = "{running|{since|ago}|{seconds|age}}" }], align = "right", min = 4 },
+]

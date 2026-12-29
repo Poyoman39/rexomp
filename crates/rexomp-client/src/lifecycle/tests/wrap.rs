@@ -1,3 +1,6 @@
+use rexomp_domain::ops::Op;
+use rexomp_domain::state::SubStatus;
+
 use super::*;
 
 #[test]
@@ -89,6 +92,31 @@ fn wrap_refusals_change_nothing_and_send_no_ping() {
     };
     assert_eq!(
         WrapCommand::run(&ctx, &args, &mut Lines::default()).unwrap(),
+        WrapOutcome::Wrapped
+    );
+}
+
+#[test]
+fn a_wrap_waits_for_the_tab_s_running_subs() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "w").unwrap();
+    put_summary(&scratch.shell(), "w", SUMMARY);
+    commit_and_push(&scratch, "w");
+    // Started from the block the tab had before a respawn.
+    scratch.start_sub("s1", "block:before", Some("w"));
+    let refused = wrap(&scratch, "w", WrapResult::Success).unwrap_err();
+    assert_eq!(refused.code, 2);
+    assert!(refused.message.contains("coder (s1)"), "{refused}");
+    scratch
+        .shell()
+        .queue(Op::SubStatusSet {
+            id: "s1".to_owned(),
+            status: SubStatus::Stopped,
+            answer: None,
+        })
+        .unwrap();
+    assert_eq!(
+        wrap(&scratch, "w", WrapResult::Success).unwrap(),
         WrapOutcome::Wrapped
     );
 }

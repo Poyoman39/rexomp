@@ -136,8 +136,21 @@ impl Sim {
         ratio: f64,
     ) -> Result<String, String> {
         let block = self.id("block");
+        self.place(&block, anchor, dir, side, ratio)?;
+        Ok(block)
+    }
+
+    /// Puts the existing `block` in a new split beside `anchor`, as `session.move_block` does.
+    pub fn place(
+        &mut self,
+        block: &str,
+        anchor: &str,
+        dir: Dir,
+        side: Place,
+        ratio: f64,
+    ) -> Result<(), String> {
         let split = self.id("split");
-        let new = Self::leaf(block.clone());
+        let new = Self::leaf(block.to_owned());
         let tree = self.tree.take().ok_or("empty window")?;
         let (tree, done) = Self::replace(tree, &|node| {
             let hit = match node {
@@ -164,7 +177,7 @@ impl Sim {
         }
         self.revision += 1;
         self.relayout();
-        Ok(block)
+        Ok(())
     }
 
     /// Sets the ratio of the lowest split of direction `dir` with `before` before and `after`

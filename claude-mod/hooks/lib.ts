@@ -23,6 +23,23 @@ export interface PluginCommand {
 	template: string;
 }
 
+/** Whose inbox, as `inbox.available` names it; none for the masters'. */
+export interface Owner {
+	tab?: string;
+	agent?: string;
+	sub?: string;
+}
+
+/** What decides which inboxes an agent delivers. */
+export interface Reader {
+	role: string;
+	block: string;
+	slug?: string;
+	sub?: string;
+	/** It was told of subagents when it started. */
+	isCaller: boolean;
+}
+
 /** Each changed path of a checkout with its git status, size and mtime. */
 export type RepoState = ReadonlyMap<string, string>;
 
@@ -46,6 +63,25 @@ export function parsePings(stdout: string): Ping[] {
 export function formatHeldNotice(count: number, tab: boolean): string {
 	const tail = tab ? "" : ` (i in the dashboard hands ${count === 1 ? "it" : "them"} over now)`;
 	return `rexomp: ${count} pending message${count === 1 ? "" : "s"} held for your next message${tail}`;
+}
+
+/** The masters' inbox is shared, so a master told of subagents gets their answers in its block's own, like
+ * the agents that have no other. A subagent never reads its caller's. */
+export function listOwners({ role, block, slug, sub, isCaller }: Reader): Owner[] {
+	const own = isCaller ? [{ agent: block }] : [];
+	if (role === "sub") return sub ? [{ sub }] : [];
+	if (role === "master") return [{}, ...own];
+	if (role === "rexomp_tab" && slug) return [{ tab: slug }];
+	return own;
+}
+
+export function buildInboxDir(state: string, { tab, agent, sub }: Owner): string {
+	const name = tab ? `/tabs/${tab}` : agent ? `/agents/${agent}` : sub ? `/subs/${sub}` : "";
+	return `${state}/inbox${name}`;
+}
+
+export function isSameOwner(a: Owner, b: Owner): boolean {
+	return a.tab === b.tab && a.agent === b.agent && a.sub === b.sub;
 }
 
 export function parseCommand(markdown: string): CommandTemplate {

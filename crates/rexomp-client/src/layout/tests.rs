@@ -80,6 +80,66 @@ fn agents_stack_in_a_narrow_column_between_the_anchor_and_the_services() {
     assert_eq!(state.panes.len(), 5);
 }
 
+fn detached(ctx: &Ctx<'_>) -> String {
+    ctx.rex
+        .block_new_detached(SESSION, "/".as_ref(), &[], &[], "sub")
+        .unwrap()
+}
+
+#[test]
+fn showing_a_sub_swaps_the_shown_one_and_hiding_it_leaves_the_panel() {
+    let scratch = Scratch::new();
+    let ctx = scratch.master();
+    let panel = open(&ctx, PaneKind::Panel, "Subagents", None);
+    let alone = rect(&scratch, &panel.block);
+    assert_eq!(
+        open(&ctx, PaneKind::Panel, "Subagents", None).how,
+        How::Running
+    );
+    let (one, two) = (detached(&ctx), detached(&ctx));
+    let shown = || -> Vec<String> {
+        let state = ctx.state().unwrap();
+        let subs = state.panes.into_iter().filter(|p| p.kind == PaneKind::Sub);
+        subs.map(|p| p.block).collect()
+    };
+
+    LayoutExec::show(&ctx, &one, MASTER).unwrap();
+    let (top, below) = (rect(&scratch, &panel.block), rect(&scratch, &one));
+    assert_eq!((top.x, top.w), (alone.x, alone.w));
+    assert!((top.h - 0.5).abs() < 1e-9 && (below.y - 0.5).abs() < 1e-9);
+    LayoutExec::show(&ctx, &two, MASTER).unwrap();
+    assert_eq!(rect(&scratch, &panel.block), top);
+    assert_eq!(rect(&scratch, &two), below);
+    assert_eq!(shown(), [two.as_str()]);
+    assert!(!scratch.rex.view().alive(&one) && scratch.rex.alive(&one));
+
+    // A closed block takes no place.
+    assert!(LayoutExec::show(&ctx, "block:gone", MASTER).is_err());
+    assert_eq!(shown(), [two.as_str()]);
+
+    LayoutExec::hide(&ctx, &two, MASTER).unwrap();
+    LayoutExec::hide(&ctx, &two, MASTER).unwrap();
+    assert_eq!(rect(&scratch, &panel.block), alone);
+    assert!(shown().is_empty() && scratch.rex.alive(&two));
+}
+
+#[test]
+fn a_shown_sub_moves_to_its_own_tab_once_and_back() {
+    let scratch = Scratch::new();
+    let ctx = scratch.master();
+    let panel = open(&ctx, PaneKind::Panel, "Subagents", None);
+    let alone = rect(&scratch, &panel.block);
+    let sub = detached(&ctx);
+    LayoutExec::show(&ctx, &sub, MASTER).unwrap();
+    LayoutExec::open_tab(&ctx, &sub, MASTER).unwrap();
+    assert_eq!(rect(&scratch, &panel.block), alone);
+    let windows = scratch.rex.view().windows.len();
+    LayoutExec::open_tab(&ctx, &sub, MASTER).unwrap();
+    assert_eq!(scratch.rex.view().windows.len(), windows);
+    LayoutExec::show(&ctx, &sub, MASTER).unwrap();
+    assert!((rect(&scratch, &sub).h - 0.5).abs() < 1e-9);
+}
+
 #[test]
 fn an_unshown_tab_counts_as_unknown_so_agents_open_in_the_column() {
     let scratch = Scratch::new();

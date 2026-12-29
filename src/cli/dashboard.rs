@@ -11,7 +11,9 @@ mod host;
 mod pr;
 mod prompt;
 mod sources;
+mod subagents;
 mod tabs;
+mod tiles;
 mod transcript;
 mod watch;
 
@@ -26,6 +28,7 @@ use rexomp_tui::def;
 
 use apply::get_template;
 pub(super) use apply::{apply_templates, get_installed, get_upgrade_request};
+pub(super) use commands::ensure_panel;
 pub(super) use prompt::agent_context;
 use prompt::{schema, sources};
 
@@ -208,7 +211,7 @@ pub(super) fn run(
         DashboardCommand::Diff => commands::diff(&files, console),
         DashboardCommand::Gap { text } => commands::gap(ctx, &files, text, console),
         DashboardCommand::Schema => {
-            console.out(&schema());
+            console.out(&schema(session));
             Ok(ExitCode::SUCCESS)
         }
         DashboardCommand::Sources => {

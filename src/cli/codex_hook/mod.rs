@@ -12,7 +12,6 @@ use std::process::ExitCode;
 
 use rexomp_agent::AgentKind;
 use rexomp_proto::rpc::AgentReport;
-use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,6 +24,8 @@ use super::hook_kit::viewers::Viewers;
 use super::hook_kit::{Answer, HookScope};
 use super::shared::Shared;
 
+/// Codex's own subagent tool, under the names its hooks give: Codex picks one of two versions.
+const NATIVE_SUBAGENTS: [&str; 2] = ["collaborationspawn_agent", "spawn_agent"];
 /// The role prompt this session was last given, and the one its running Codex was started with.
 const PROMPT: &str = "prompt";
 const NEXT_PROMPT: &str = "prompt.next";
@@ -155,6 +156,9 @@ impl CodexHook {
 
     fn refusal(&self) -> Option<String> {
         let tool = self.event.tool_name.as_str();
+        if let Some(reason) = self.scope.native_refusal(tool, &NATIVE_SUBAGENTS) {
+            return Some(reason);
+        }
         if !matches!(tool, "Bash" | "apply_patch") {
             return None;
         }
@@ -233,8 +237,7 @@ impl CodexHook {
         }
     }
 
-    /// A queued ping is delivered once its turn starts. Codex keeps its queue across a restart, so
-    /// it may be back in `new/` by then.
+    /// A queued ping is delivered once its turn starts. Codex keeps its queue across a restart.
     fn finish_ping(&self) {
         let Some(id) = self
             .event
@@ -245,16 +248,8 @@ impl CodexHook {
         else {
             return;
         };
-        let Some(target) = self.scope.inbox() else {
-            return;
-        };
-        let (dir, block) = (&self.scope.dir, &self.scope.block);
-        let listed = |ids: Vec<String>| ids.iter().any(|known| known == id);
-        if Inbox::pending_in(dir, &target).is_ok_and(listed) {
-            let _ = Inbox::claim_in(dir, &target, block, id);
-        }
-        if Inbox::claimed_by_in(dir, &target, block).is_ok_and(listed) {
-            let _ = Inbox::done_in(dir, &target, block, id);
+        if let Some(mailbox) = self.scope.mailbox() {
+            mailbox.finish(id);
         }
     }
 

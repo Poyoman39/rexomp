@@ -34,6 +34,11 @@ enum Command {
     Project(cli::project::Args),
     Plugin(cli::plugin::Args),
     Trigger(cli::trigger::Args),
+    Sub(cli::sub::Args),
+    #[command(name = "_sub", hide = true)]
+    SubRun {
+        id: String,
+    },
     #[command(about = "Review this repo's .rexomp/ scripts and let them run")]
     Trust,
     #[command(flatten)]
@@ -80,6 +85,10 @@ fn main() -> ExitCode {
         }
         Err(error) => error.exit(),
     };
+    if let Some(reason) = cli::sandbox::command_refusal() {
+        eprintln!("rexomp: {reason}");
+        return ExitCode::FAILURE;
+    }
     let Some(command) = cli.command else {
         return cli::lifecycle::launch(&cli.master);
     };
@@ -102,6 +111,8 @@ fn main() -> ExitCode {
         Command::Project(args) => cli::project::run(args),
         Command::Plugin(args) => cli::plugin::run(args),
         Command::Trigger(args) => cli::trigger::run(args),
+        Command::Sub(args) => cli::sub::run(args),
+        Command::SubRun { id } => cli::sub::launch(&id),
         Command::Trust => cli::trust::run(),
         Command::Lifecycle(command) => {
             cli::codex::relay::forward().unwrap_or_else(|| cli::lifecycle::run(command))

@@ -195,7 +195,7 @@ pub struct CoreStatus {
     pub subscribers: usize,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Subscribe {
     pub topics: Vec<String>,
     /// Set by a master's extension, so `inbox.available` reaches the preferred master first.
@@ -204,6 +204,12 @@ pub struct Subscribe {
     /// Set by a rexompTab's extension (its slug), so `inbox.available` for its own inbox reaches it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,
+    /// The block of an agent that may start subs and is no rexompTab, for its own inbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// A sub's id, for its own inbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -212,12 +218,16 @@ pub struct StateChanged {
     pub rev: u64,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+/// The inbox of the rexompTab, agent (by block) or sub that is set; the masters' when none is.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct InboxAvailable {
     pub count: usize,
-    /// The rexompTab whose inbox has the messages; `None` for the masters' inbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -255,6 +265,12 @@ pub struct AgentReport {
     pub todo: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
+    /// A sub's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    /// The harness's own session id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 #[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rexomp_exec::Process;
-use rexomp_store::inbox::{Inbox, marker};
+use rexomp_store::inbox::marker;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGKILL, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
 
@@ -136,10 +136,7 @@ impl<Q: Queue + 'static> Delivery<Q> {
         self.recover();
         if hold {
             while let Some((_, id)) = self.mailbox.claim() {
-                let Mailbox {
-                    dir, target, block, ..
-                } = &self.mailbox;
-                if Inbox::hold_in(dir, target, block, &id).is_err() {
+                if self.mailbox.hold(&id).is_err() {
                     self.mailbox.release(&id);
                     return;
                 }
@@ -150,15 +147,14 @@ impl<Q: Queue + 'static> Delivery<Q> {
     /// Watches the queue's folders, and the pings [`Self::open`] held for the dashboard's "deliver
     /// now": nothing is held later. A watch that fails leaves the sweep.
     fn watch(&self, events: Sender<Event>) -> Option<RecommendedWatcher> {
-        let Mailbox {
-            dir, target, block, ..
-        } = &self.mailbox;
-        let held = Inbox::held_dir(dir, target, block)
-            .ok()
-            .filter(|_| self.holds())
-            .and_then(|held| held.canonicalize().ok());
+        let held: Vec<PathBuf> = self
+            .mailbox
+            .held_dirs()
+            .iter()
+            .filter_map(|held| held.canonicalize().ok())
+            .collect();
         let folders = self.queue.folders();
-        if held.is_none() && folders.is_empty() {
+        if held.is_empty() && folders.is_empty() {
             return None;
         }
         let asked = held.clone();
@@ -166,8 +162,7 @@ impl<Q: Queue + 'static> Delivery<Q> {
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let news = event.is_ok_and(|event| {
                     event.paths.iter().any(|path| {
-                        Q::is_news(path)
-                            || asked.as_ref().is_some_and(|held| path.starts_with(held))
+                        Q::is_news(path) || asked.iter().any(|held| path.starts_with(held))
                     })
                 });
                 if news {
@@ -194,10 +189,7 @@ impl<Q: Queue + 'static> Delivery<Q> {
 
     /// Queues every waiting ping. One the agent refuses goes back, and the next sweep tries again.
     fn deliver(&self) -> Result<(), String> {
-        let Mailbox {
-            dir, target, block, ..
-        } = &self.mailbox;
-        let _ = Inbox::settle_in(dir, target, block, &self.transcript);
+        self.mailbox.settle(&self.transcript);
         if !self.queue.is_ready() {
             return Ok(());
         }
@@ -219,50 +211,33 @@ impl<Q: Queue + 'static> Delivery<Q> {
 
     /// Sends again what an interrupted turn left in the queue, which starts a turn.
     fn requeue(&self) -> Result<(), String> {
-        let Mailbox {
-            dir, target, block, ..
-        } = &self.mailbox;
         let texts = self.queue.withdraw()?;
-        let claimed = Inbox::claimed_by_in(dir, target, block).unwrap_or_default();
-        claimed
+        self.mailbox
+            .claimed()
             .iter()
             .filter(|id| texts.iter().any(|text| text.starts_with(&marker(id))))
             .for_each(|id| self.mailbox.release(id));
-        if texts.iter().any(|text| text == HAND_OVER) && self.holds() {
+        if texts.iter().any(|text| text == HAND_OVER) && self.mailbox.holds() {
             self.queue.send(HAND_OVER)?;
         }
         Ok(())
     }
 
     fn hand_over(&self) -> Result<(), String> {
-        let Mailbox {
-            dir, target, block, ..
-        } = &self.mailbox;
-        if !Inbox::is_delivery_requested(dir, target, block) {
+        if !self.mailbox.is_delivery_requested() {
             return Ok(());
         }
-        if self.holds() {
+        if self.mailbox.holds() {
             self.queue.send(HAND_OVER)?;
         }
-        let _ = Inbox::take_delivery_request(dir, target, block);
+        let _ = self.mailbox.take_delivery_request();
         Ok(())
-    }
-
-    fn holds(&self) -> bool {
-        let Mailbox {
-            dir, target, block, ..
-        } = &self.mailbox;
-        Inbox::has_held(dir, target, block)
     }
 
     /// Once the agent has exited: what no turn took waits again, for this session or another
     /// master.
     fn close(&self) -> Result<(), String> {
-        let Mailbox {
-            dir, target, block, ..
-        } = &self.mailbox;
-        let claimed = Inbox::claimed_by_in(dir, target, block).is_ok_and(|ids| !ids.is_empty());
-        let withdrawn = if claimed || self.holds() {
+        let withdrawn = if !self.mailbox.claimed().is_empty() || self.mailbox.holds() {
             self.queue.withdraw().map(drop)
         } else {
             Ok(())
@@ -272,10 +247,7 @@ impl<Q: Queue + 'static> Delivery<Q> {
     }
 
     fn recover(&self) {
-        let Mailbox {
-            dir, target, block, ..
-        } = &self.mailbox;
-        let _ = Inbox::recover_in(dir, target, block, Some(&self.transcript));
+        let _ = self.mailbox.recover(&self.transcript);
     }
 }
 
@@ -292,7 +264,7 @@ mod tests {
     use rexomp_store::paths::StateDir;
 
     use super::{Delivery, HAND_OVER, Queue};
-    use crate::cli::mailbox::Pane;
+    use crate::cli::mailbox::{Pane, Reader};
 
     #[derive(Default)]
     struct FakeQueue {
@@ -350,9 +322,12 @@ mod tests {
             fs::write(&transcript, "").unwrap();
             let pane = Pane {
                 dir: dir.clone(),
-                block: "b".to_owned(),
-                role: "master".to_owned(),
-                slug: None,
+                reader: Reader {
+                    role: "master".to_owned(),
+                    block: "b".to_owned(),
+                    is_caller: true,
+                    ..Reader::default()
+                },
             };
             let fixture = Fixture {
                 delivery: Delivery {

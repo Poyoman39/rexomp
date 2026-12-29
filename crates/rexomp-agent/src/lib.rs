@@ -2,10 +2,12 @@
 
 pub mod agent;
 pub mod agy;
+pub mod answer;
 pub mod claude;
 pub mod codex;
 pub mod omp;
 pub mod prompt;
+pub mod subagents;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -104,6 +106,10 @@ pub struct Launch<'a> {
     pub prompt: &'a Path,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// No approval prompts, for an agent nobody watches: rexomp's own guards limit it.
+    pub unattended: bool,
+    /// Whether the harness's own subagents stay on.
+    pub native_subagents: bool,
     pub start: Start<'a>,
 }
 

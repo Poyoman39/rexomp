@@ -6,6 +6,7 @@ pub const TYPES: [&str; 7] = ["Feat", "Fix", "Chore", "Refactor", "Docs", "Test"
 pub const ROLE_MASTER: &str = "master";
 pub const ROLE_REXOMP_TAB: &str = "rexomp_tab";
 pub const ROLE_CORE: &str = "core";
+pub const ROLE_SUB: &str = "sub";
 
 pub struct Naming;
 

@@ -298,4 +298,5 @@ mod arrangements;
 mod invariants;
 mod placement;
 mod reuse;
+mod showing;
 mod widths;

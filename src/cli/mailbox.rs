@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use rexomp_agent::subagents::{CALLER_ENV, SUB_ENV};
 use rexomp_client::rpc::CoreLink;
 use rexomp_core::session::Session;
 use rexomp_proto::rpc::{
-    AgentReport, ClientHello, MasterRegister, Subscribe, method, notification, topic,
+    AgentReport, ClientHello, InboxAvailable, MasterRegister, Subscribe, method, notification,
+    topic,
 };
+use rexomp_store::error::StoreError;
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use serde::Serialize;
@@ -20,24 +23,59 @@ use super::shared::Shared;
 
 pub(super) const SWEEP: Duration = Duration::from_secs(15);
 
+/// Whose inboxes an agent delivers.
+#[derive(Clone, Default)]
+pub(super) struct Reader {
+    pub(super) role: String,
+    pub(super) block: String,
+    pub(super) slug: Option<String>,
+    pub(super) sub: Option<String>,
+    /// It was told of subagents when it started.
+    pub(super) is_caller: bool,
+}
+
+impl Reader {
+    /// `None` outside a Rex block.
+    pub(super) fn from_env(role: &str) -> Option<Reader> {
+        let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
+        Some(Reader {
+            role: role.to_owned(),
+            block: var("REX_BLOCK")?,
+            slug: var("REXOMP_SLUG"),
+            sub: var(SUB_ENV),
+            is_caller: var(CALLER_ENV).is_some(),
+        })
+    }
+
+    /// The masters' inbox is shared, so a master gets its subagents' answers in its block's own,
+    /// like the agents that have no other. A subagent never reads its caller's.
+    pub(super) fn inboxes(&self) -> Vec<InboxTarget> {
+        let own = || {
+            self.is_caller
+                .then(|| InboxTarget::Agent(self.block.clone()))
+        };
+        match (self.role.as_str(), &self.slug, &self.sub) {
+            ("sub", _, sub) => sub.clone().map(InboxTarget::Sub).into_iter().collect(),
+            ("master", ..) => std::iter::once(InboxTarget::Masters).chain(own()).collect(),
+            ("rexomp_tab", Some(slug), _) => vec![InboxTarget::Tab(slug.clone())],
+            _ => own().into_iter().collect(),
+        }
+    }
+}
+
 /// The agent pane this process runs in.
 #[derive(Clone)]
 pub(super) struct Pane {
     pub(super) dir: StateDir,
-    pub(super) block: String,
-    pub(super) role: String,
-    pub(super) slug: Option<String>,
+    pub(super) reader: Reader,
 }
 
 impl Pane {
     /// `None` outside a Rex block or without a state dir: nothing to report to or deliver from.
     pub(super) fn from_env(role: &str) -> Option<Pane> {
-        let var = |key: &str| std::env::var(key).ok().filter(|value| !value.is_empty());
         Some(Pane {
             dir: Shared::state_dir().ok()?,
-            block: var("REX_BLOCK")?,
-            role: role.to_owned(),
-            slug: var("REXOMP_SLUG"),
+            reader: Reader::from_env(role)?,
         })
     }
 
@@ -46,30 +84,36 @@ impl Pane {
             kind: "ext".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             pid: std::process::id(),
-            role: Some(self.role.clone()),
-            block: Some(self.block.clone()),
+            role: Some(self.reader.role.clone()),
+            block: Some(self.reader.block.clone()),
         }
     }
 
     pub(super) fn report(&self) -> AgentReport {
         AgentReport {
-            block: self.block.clone(),
-            role: Some(self.role.clone()),
-            slug: self.slug.clone(),
+            block: self.reader.block.clone(),
+            role: Some(self.reader.role.clone()),
+            slug: self.reader.slug.clone(),
             ..AgentReport::default()
         }
     }
 
     /// The session file, as an extension reports it: to the core, or recorded when it is down.
-    pub(super) fn register(&self, session: &Session, transcript: &Path, log: impl Fn(&str)) {
+    pub(super) fn register(
+        &self,
+        session: &Session,
+        id: &str,
+        transcript: &Path,
+        log: impl Fn(&str),
+    ) {
         let file = Some(transcript.display().to_string());
-        let recorded = match self.role.as_str() {
+        let recorded = match self.reader.role.as_str() {
             "master" => self.record(
                 session,
                 method::MASTER_REGISTER,
                 &MasterRegister {
-                    id: self.block.clone(),
-                    block: self.block.clone(),
+                    id: self.reader.block.clone(),
+                    block: self.reader.block.clone(),
                     pid: std::process::id(),
                     session_file: file,
                 },
@@ -79,6 +123,16 @@ impl Pane {
                 method::AGENT_REPORT,
                 &AgentReport {
                     transcript: file,
+                    ..self.report()
+                },
+            ),
+            "sub" => self.record(
+                session,
+                method::AGENT_REPORT,
+                &AgentReport {
+                    transcript: file,
+                    session: Some(id.to_owned()),
+                    sub: self.reader.sub.clone(),
                     ..self.report()
                 },
             ),
@@ -124,18 +178,13 @@ impl Pane {
             .is_some_and(|mut link| link.notify(method, params))
     }
 
-    /// The inbox this pane delivers: a master the masters', a rexompTab its own, others none.
+    /// The inboxes this pane delivers, `None` for an agent without one.
     pub(super) fn mailbox(&self) -> Option<Mailbox> {
-        let target = match (self.role.as_str(), &self.slug) {
-            ("master", _) => InboxTarget::Masters,
-            ("rexomp_tab", Some(slug)) => InboxTarget::Tab(slug.clone()),
-            _ => return None,
-        };
-        Some(Mailbox {
-            memory: self.dir.memory(),
+        let targets = self.reader.inboxes();
+        (!targets.is_empty()).then(|| Mailbox {
             dir: self.dir.clone(),
-            target,
-            block: self.block.clone(),
+            targets,
+            block: self.reader.block.clone(),
         })
     }
 }
@@ -147,48 +196,181 @@ pub(super) fn log(dir: &StateDir, name: &str, text: &str) {
     }
 }
 
+/// An agent's inboxes, delivered as one. An id is in one of them only, and the others do nothing
+/// for it.
 pub(super) struct Mailbox {
     pub(super) dir: StateDir,
-    pub(super) target: InboxTarget,
+    pub(super) targets: Vec<InboxTarget>,
     pub(super) block: String,
-    memory: PathBuf,
 }
 
 impl Mailbox {
-    /// The oldest waiting ping this block wins: its text and its id.
+    /// The oldest waiting ping this block wins, inbox after inbox: its text and its id.
     pub(super) fn claim(&self) -> Option<(String, String)> {
-        let tab = matches!(self.target, InboxTarget::Tab(_));
-        Inbox::pending_in(&self.dir, &self.target)
-            .ok()?
-            .into_iter()
-            .find_map(
-                |id| match Inbox::claim_in(&self.dir, &self.target, &self.block, &id) {
-                    Ok(Some(message)) => Some((message.ping_text(&self.memory, tab), id)),
-                    Ok(None) => None,
-                    Err(_) => {
-                        self.release(&id);
-                        None
-                    }
-                },
-            )
+        let memory = self.dir.memory();
+        self.targets.iter().find_map(|target| {
+            let tab = matches!(target, InboxTarget::Tab(_));
+            Inbox::pending_in(&self.dir, target)
+                .ok()?
+                .into_iter()
+                .find_map(
+                    |id| match Inbox::claim_in(&self.dir, target, &self.block, &id) {
+                        Ok(Some(message)) => Some((message.ping_text(&memory, tab), id)),
+                        Ok(None) => None,
+                        Err(_) => {
+                            let _ = Inbox::release_in(&self.dir, target, &self.block, &id);
+                            None
+                        }
+                    },
+                )
+        })
+    }
+
+    /// Runs `step` on each inbox, all of them even when one fails.
+    fn each(
+        &self,
+        step: impl Fn(&InboxTarget) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let mut all = Ok(());
+        for target in &self.targets {
+            all = all.and(step(target));
+        }
+        all
+    }
+
+    fn has_claimed(&self, target: &InboxTarget, id: &str) -> bool {
+        Inbox::claimed_by_in(&self.dir, target, &self.block)
+            .is_ok_and(|ids| ids.iter().any(|claimed| claimed == id))
+    }
+
+    /// Runs `step` on the inbox where this block claimed `id`.
+    fn on_claimed(
+        &self,
+        id: &str,
+        step: impl Fn(&StateDir, &InboxTarget, &str, &str) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        self.targets
+            .iter()
+            .find(|target| self.has_claimed(target, id))
+            .map_or(Ok(()), |target| step(&self.dir, target, &self.block, id))
+    }
+
+    pub(super) fn done(&self, id: &str) -> Result<(), StoreError> {
+        self.on_claimed(id, Inbox::done_in)
+    }
+
+    pub(super) fn hold(&self, id: &str) -> Result<(), StoreError> {
+        self.on_claimed(id, Inbox::hold_in)
     }
 
     pub(super) fn release(&self, id: &str) {
-        let _ = Inbox::release_in(&self.dir, &self.target, &self.block, id);
+        let _ = self.on_claimed(id, Inbox::release_in);
+    }
+
+    /// The turn of ping `id` started. It may be back in `new/` by then.
+    pub(super) fn finish(&self, id: &str) {
+        for target in &self.targets {
+            let waits = Inbox::pending_in(&self.dir, target)
+                .is_ok_and(|ids| ids.iter().any(|pending| pending == id));
+            if waits {
+                let _ = Inbox::claim_in(&self.dir, target, &self.block, id);
+            }
+        }
+        let _ = self.done(id);
+    }
+
+    pub(super) fn claimed(&self) -> Vec<String> {
+        self.targets
+            .iter()
+            .filter_map(|target| Inbox::claimed_by_in(&self.dir, target, &self.block).ok())
+            .flatten()
+            .collect()
+    }
+
+    pub(super) fn settle(&self, transcript: &Path) {
+        let _ = self
+            .each(|target| Inbox::settle_in(&self.dir, target, &self.block, transcript).map(drop));
+    }
+
+    pub(super) fn recover(&self, transcript: &Path) -> Result<(), StoreError> {
+        self.each(|target| {
+            Inbox::recover_in(&self.dir, target, &self.block, Some(transcript)).map(drop)
+        })
+    }
+
+    pub(super) fn holds(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| Inbox::has_held(&self.dir, target, &self.block))
+    }
+
+    /// The texts of the held pings.
+    pub(super) fn held(&self) -> Vec<String> {
+        let memory = self.dir.memory();
+        self.targets
+            .iter()
+            .flat_map(|target| {
+                let tab = matches!(target, InboxTarget::Tab(_));
+                Inbox::held_in(&self.dir, target, &self.block)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |message| (message, tab))
+            })
+            .map(|(message, tab)| message.ping_text(&memory, tab))
+            .collect()
+    }
+
+    /// The held pings are in a turn; returns how many.
+    pub(super) fn release_held(&self) -> Result<usize, StoreError> {
+        self.targets
+            .iter()
+            .map(|target| Inbox::release_held_in(&self.dir, target, &self.block))
+            .sum()
+    }
+
+    /// The folders that hold pings now.
+    pub(super) fn held_dirs(&self) -> Vec<PathBuf> {
+        self.targets
+            .iter()
+            .filter(|target| Inbox::has_held(&self.dir, target, &self.block))
+            .filter_map(|target| Inbox::held_dir(&self.dir, target, &self.block).ok())
+            .collect()
+    }
+
+    pub(super) fn is_delivery_requested(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| Inbox::is_delivery_requested(&self.dir, target, &self.block))
+    }
+
+    /// Whether the user asked to hand the held pings over; the request is used up.
+    pub(super) fn take_delivery_request(&self) -> Result<bool, StoreError> {
+        self.targets.iter().try_fold(false, |asked, target| {
+            Inbox::take_delivery_request(&self.dir, target, &self.block).map(|one| asked | one)
+        })
+    }
+
+    fn subscribe(&self) -> Subscribe {
+        let mut subscribe = Subscribe {
+            topics: vec![topic::INBOX.to_owned()],
+            ..Subscribe::default()
+        };
+        for target in &self.targets {
+            match target {
+                InboxTarget::Masters => subscribe.master = Some(self.block.clone()),
+                InboxTarget::Tab(slug) => subscribe.tab = Some(slug.clone()),
+                InboxTarget::Agent(block) => subscribe.agent = Some(block.clone()),
+                InboxTarget::Sub(id) => subscribe.sub = Some(id.clone()),
+            }
+        }
+        subscribe
     }
 
     /// Calls `wake` when the core announces a message for this inbox and at every sweep, on a
     /// thread, until it returns false. With the core down only the sweep remains.
     pub(super) fn listen(&self, hello: ClientHello, wake: impl Fn() -> bool + Send + 'static) {
         let dir = self.dir.clone();
-        let subscribe = Subscribe {
-            topics: vec![topic::INBOX.to_owned()],
-            master: matches!(self.target, InboxTarget::Masters).then(|| self.block.clone()),
-            tab: match &self.target {
-                InboxTarget::Tab(slug) => Some(slug.clone()),
-                InboxTarget::Masters => None,
-            },
-        };
+        let subscribe = self.subscribe();
         thread::spawn(move || {
             loop {
                 let link = CoreLink::connect(&dir, hello.clone()).and_then(|mut link| {
@@ -198,7 +380,7 @@ impl Mailbox {
                 match link {
                     Some(link) => {
                         // The core may announce a message before it answers, which `call` skips.
-                        if !wake() || !Self::wait_for_pings(link, subscribe.tab.as_deref(), &wake) {
+                        if !wake() || !Self::wait_for_pings(link, &subscribe, &wake) {
                             return;
                         }
                     }
@@ -211,18 +393,29 @@ impl Mailbox {
         });
     }
 
+    /// One that names no inbox is about the masters'.
+    fn is_for(available: &InboxAvailable, subscribed: &Subscribe) -> bool {
+        match (&available.tab, &available.agent, &available.sub) {
+            (None, None, None) => subscribed.master.is_some(),
+            (tab, agent, sub) => {
+                (tab.is_some() && *tab == subscribed.tab)
+                    || (agent.is_some() && *agent == subscribed.agent)
+                    || (sub.is_some() && *sub == subscribed.sub)
+            }
+        }
+    }
+
     /// False once nobody listens to the wake-ups any more, true when the core is gone.
-    fn wait_for_pings(mut link: CoreLink, tab: Option<&str>, wake: &impl Fn() -> bool) -> bool {
+    fn wait_for_pings(
+        mut link: CoreLink,
+        subscribed: &Subscribe,
+        wake: &impl Fn() -> bool,
+    ) -> bool {
         loop {
             let due = match link.next(SWEEP) {
                 Ok(Some(message)) => {
                     message.method.as_deref() == Some(notification::INBOX_AVAILABLE)
-                        && message
-                            .params
-                            .as_ref()
-                            .and_then(|params| params.get("tab"))
-                            .and_then(serde_json::Value::as_str)
-                            == tab
+                        && Self::is_for(&message.params().unwrap_or_default(), subscribed)
                 }
                 Ok(None) => true,
                 Err(_) => return true,
@@ -241,10 +434,51 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use rexomp_proto::rpc::{HelloResult, Message, Subscribe, Version, method, notification};
+    use rexomp_proto::rpc::{
+        HelloResult, InboxAvailable, Message, Subscribe, Version, method, notification,
+    };
     use rexomp_store::paths::StateDir;
 
-    use super::Pane;
+    use super::{InboxTarget, Pane, Reader};
+
+    fn reader(role: &str, slug: Option<&str>, is_caller: bool) -> Reader {
+        Reader {
+            role: role.to_owned(),
+            block: "b".to_owned(),
+            slug: slug.map(str::to_owned),
+            sub: (role == "sub").then(|| "s1".to_owned()),
+            is_caller,
+        }
+    }
+
+    #[test]
+    fn only_an_agent_told_of_subagents_reads_its_blocks_inbox_and_a_sub_only_its_own() {
+        let agent = || InboxTarget::Agent("b".to_owned());
+        let tab = || InboxTarget::Tab("w".to_owned());
+        assert_eq!(
+            reader("master", None, false).inboxes(),
+            [InboxTarget::Masters]
+        );
+        assert_eq!(
+            reader("master", None, true).inboxes(),
+            [InboxTarget::Masters, agent()]
+        );
+        for is_caller in [false, true] {
+            assert_eq!(
+                reader("rexomp_tab", Some("w"), is_caller).inboxes(),
+                [tab()]
+            );
+            assert_eq!(
+                reader("sub", Some("w"), is_caller).inboxes(),
+                [InboxTarget::Sub("s1".to_owned())],
+                "never its caller's"
+            );
+        }
+        for role in ["ask", "trigger", "setup", "dashboard"] {
+            assert_eq!(reader(role, None, false).inboxes(), []);
+            assert_eq!(reader(role, None, true).inboxes(), [agent()]);
+        }
+    }
 
     #[test]
     fn the_core_wakes_the_reader_of_an_inbox() {
@@ -254,9 +488,7 @@ mod tests {
         let listener = UnixListener::bind(dir.socket()).unwrap();
         let pane = Pane {
             dir,
-            block: "b".to_owned(),
-            role: "master".to_owned(),
-            slug: None,
+            reader: reader("master", None, true),
         };
         let (wake, woken) = mpsc::channel();
         pane.mailbox()
@@ -278,6 +510,7 @@ mod tests {
         assert_eq!(request.method.as_deref(), Some(method::SUBSCRIBE));
         let subscribe: Subscribe = request.params().unwrap();
         assert_eq!(subscribe.master.as_deref(), Some("b"));
+        assert_eq!(subscribe.agent.as_deref(), Some("b"));
         let answer = Message::reply(request.id.unwrap(), ());
         core.write_all(answer.line().as_bytes()).unwrap();
         let wakes = || woken.recv_timeout(Duration::from_secs(10)).is_ok();
@@ -285,5 +518,13 @@ mod tests {
         let ping = Message::notification(notification::INBOX_AVAILABLE, ());
         core.write_all(ping.line().as_bytes()).unwrap();
         assert!(wakes());
+        let answer = InboxAvailable {
+            count: 1,
+            agent: Some("b".to_owned()),
+            ..InboxAvailable::default()
+        };
+        let ping = Message::notification(notification::INBOX_AVAILABLE, answer);
+        core.write_all(ping.line().as_bytes()).unwrap();
+        assert!(wakes(), "a subagent's answer");
     }
 }

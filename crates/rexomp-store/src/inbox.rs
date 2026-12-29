@@ -1,4 +1,5 @@
-//! The inboxes (§6.4): the masters' `inbox/` and one per rexompTab at `inbox/tabs/<slug>/`. Each
+//! The inboxes (§6.4): the masters' `inbox/`, one per rexompTab at `inbox/tabs/<slug>/`, one per
+//! sub at `inbox/subs/<id>/`, and one per other caller of a sub at `inbox/agents/<block>/`. Each
 //! holds `new/<id>.json` messages, delivered exactly once by atomic rename: `new/X` →
 //! `claimed/<block>/X` → `done/X`, or back to `new/` on failure. An extension may park a message
 //! in `held/<block>/` until its next turn.
@@ -24,15 +25,17 @@ pub fn marker(id: &str) -> String {
     format!("REXOMP-PING {id}")
 }
 
-/// Whose inbox: the masters' one, or one rexompTab's.
+/// Whose inbox: the masters' one, one rexompTab's, one sub's, or one agent's by its block, for
+/// what its subs answer when it is no rexompTab.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum InboxTarget {
     Masters,
     Tab(String),
+    Sub(String),
+    Agent(String),
 }
 
 impl InboxTarget {
-    /// `inbox/` for the masters, `inbox/tabs/<slug>/` for a rexompTab.
     pub fn root(&self, dir: &StateDir) -> Result<PathBuf> {
         let inbox = dir.path().join("inbox");
         match self {
@@ -41,6 +44,13 @@ impl InboxTarget {
                 Ok(inbox.join(Inbox::TABS).join(slug))
             }
             InboxTarget::Tab(slug) => Err(StoreError::Slug(slug.clone())),
+            InboxTarget::Sub(id) if Naming::slug_valid(id) => Ok(inbox.join(Inbox::SUBS).join(id)),
+            InboxTarget::Agent(block) if Inbox::block_valid(block) => {
+                Ok(inbox.join(Inbox::AGENTS).join(block))
+            }
+            InboxTarget::Sub(name) | InboxTarget::Agent(name) => {
+                Err(StoreError::InboxName(name.clone()))
+            }
         }
     }
 }
@@ -55,6 +65,12 @@ pub struct Recovered {
 
 impl Inbox {
     const TABS: &'static str = "tabs";
+    const SUBS: &'static str = "subs";
+    const AGENTS: &'static str = "agents";
+
+    fn block_valid(block: &str) -> bool {
+        !block.is_empty() && !block.starts_with('.') && !block.contains('/')
+    }
 
     fn file(id: &str) -> String {
         format!("{id}.json")
@@ -63,6 +79,32 @@ impl Inbox {
     /// `inbox/tabs/`, which holds the rexompTabs' inboxes.
     pub fn tabs_root(dir: &StateDir) -> PathBuf {
         dir.path().join("inbox").join(Self::TABS)
+    }
+
+    pub fn subs_root(dir: &StateDir) -> PathBuf {
+        dir.path().join("inbox").join(Self::SUBS)
+    }
+
+    pub fn agents_root(dir: &StateDir) -> PathBuf {
+        dir.path().join("inbox").join(Self::AGENTS)
+    }
+
+    /// Whether a message still has to reach its agent.
+    pub fn in_flight(dir: &StateDir, target: &InboxTarget) -> Result<bool> {
+        let claimed = target.root(dir)?.join("claimed");
+        Ok(!Self::pending_in(dir, target)?.is_empty()
+            || Self::names(&claimed)?
+                .iter()
+                .any(|owner| Self::ids(&claimed.join(owner)).is_ok_and(|ids| !ids.is_empty())))
+    }
+
+    /// Deletes a sub's or an agent's inbox: its reader is gone for good.
+    pub fn remove(dir: &StateDir, target: &InboxTarget) -> Result<()> {
+        let root = target.root(dir)?;
+        match fs::remove_dir_all(&root) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other.at(&root),
+        }
     }
 
     /// Slugs of the rexompTabs that have an inbox.

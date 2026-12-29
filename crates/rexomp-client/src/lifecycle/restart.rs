@@ -22,6 +22,8 @@ pub struct RestartCommand;
 pub struct Targets {
     masters: Vec<Master>,
     tabs: Vec<RexompTab>,
+    /// Their running subs, which closing them would stop.
+    subs: usize,
 }
 
 pub struct Closed {
@@ -73,7 +75,7 @@ impl RestartCommand {
             })
             .collect();
         masters.sort_by_key(|master| Reverse(master.last_active_at));
-        let tabs = state
+        let tabs: Vec<RexompTab> = state
             .rexomp_tabs
             .iter()
             .filter(|tab| tab.status == RexompTabStatus::Active)
@@ -91,7 +93,21 @@ impl RestartCommand {
                 })
             })
             .collect();
-        Ok(Targets { masters, tabs })
+        let subs = Self::blocks(&masters, &tabs)
+            .map(|block| state.running_subs(block).count())
+            .sum();
+        Ok(Targets {
+            masters,
+            tabs,
+            subs,
+        })
+    }
+
+    fn blocks<'a>(masters: &'a [Master], tabs: &'a [RexompTab]) -> impl Iterator<Item = &'a str> {
+        masters
+            .iter()
+            .map(|master| master.block.as_str())
+            .chain(tabs.iter().filter_map(|tab| tab.block.as_deref()))
     }
 
     /// An agent rexomp no longer runs is left open: closed, it could not come back.
@@ -99,16 +115,13 @@ impl RestartCommand {
         AgentKind::recorded(agent).is_ok()
     }
 
-    fn count_busy(ctx: &Ctx<'_>, targets: &Targets) -> u64 {
+    /// An agent waiting for its sub looks idle: the sub counts instead.
+    pub(super) fn count_busy(ctx: &Ctx<'_>, targets: &Targets) -> u64 {
         let agents = Core::agent_status(ctx.dir).unwrap_or_default();
-        let busy = targets
-            .masters
-            .iter()
-            .map(|master| master.block.as_str())
-            .chain(targets.tabs.iter().filter_map(|tab| tab.block.as_deref()))
+        let working = Self::blocks(&targets.masters, &targets.tabs)
             .filter(|block| agents.get_state(block) == "working")
             .count();
-        u64::try_from(busy).unwrap_or(u64::MAX)
+        u64::try_from(working + targets.subs).unwrap_or(u64::MAX)
     }
 
     pub fn wait(ctx: &Ctx<'_>, console: &mut dyn Console) -> Result<(), Failure> {

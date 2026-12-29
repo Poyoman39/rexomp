@@ -8,11 +8,11 @@ use std::process::ExitCode;
 use std::thread;
 
 use clap::Subcommand;
-use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use serde::Serialize;
 
 use self::guard::{GuardAgent, GuardScope};
+use super::mailbox::{Pane, Reader};
 use super::shared::Shared;
 
 #[derive(Subcommand)]
@@ -87,38 +87,32 @@ impl AgentBridge {
             Ok(dir) => dir,
             Err(error) => return Shared::fail(error),
         };
-        let Some(block) = Self::env("REX_BLOCK") else {
+        let role = Self::env("REXOMP_ROLE").unwrap_or_default();
+        let Some(reader) = Reader::from_env(&role) else {
             return Shared::fail("REX_BLOCK is not set");
         };
-        let target = match (
-            Self::env("REXOMP_ROLE").as_deref(),
-            Self::env("REXOMP_SLUG"),
-        ) {
-            (Some("rexomp_tab"), Some(slug)) => InboxTarget::Tab(slug),
-            _ => InboxTarget::Masters,
+        let Some(mailbox) = (Pane { dir, reader }).mailbox() else {
+            return Shared::fail(format!("the role `{role}` has no inbox"));
         };
         let done = match step {
-            InboxStep::Claim => Self::claim(&dir, &target, &block).and_then(|pings| {
-                serde_json::to_string(&pings)
-                    .map(|json| println!("{json}"))
-                    .map_err(|error| error.to_string())
-            }),
-            InboxStep::Done { ids } => ids.iter().try_for_each(|id| {
-                Inbox::done_in(&dir, &target, &block, id).map_err(|error| error.to_string())
-            }),
-            InboxStep::Hold { ids } => ids.iter().try_for_each(|id| {
-                Inbox::hold_in(&dir, &target, &block, id).map_err(|error| error.to_string())
-            }),
-            InboxStep::Release => Inbox::release_held_in(&dir, &target, &block)
-                .map(|count| println!("{count}"))
-                .map_err(|error| error.to_string()),
-            InboxStep::Recover { transcript } => {
-                Inbox::recover_in(&dir, &target, &block, Some(&transcript))
-                    .map(|_| ())
-                    .map_err(|error| error.to_string())
+            InboxStep::Claim => {
+                let pings: Vec<Ping> = std::iter::from_fn(|| mailbox.claim())
+                    .map(|(text, id)| Ping { id, text })
+                    .collect();
+                return match serde_json::to_string(&pings) {
+                    Ok(json) => {
+                        println!("{json}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => Shared::fail(error),
+                };
             }
+            InboxStep::Done { ids } => ids.iter().try_for_each(|id| mailbox.done(id)),
+            InboxStep::Hold { ids } => ids.iter().try_for_each(|id| mailbox.hold(id)),
+            InboxStep::Release => mailbox.release_held().map(|count| println!("{count}")),
+            InboxStep::Recover { transcript } => mailbox.recover(&transcript),
             InboxStep::Requested => {
-                return match Inbox::take_delivery_request(&dir, &target, &block) {
+                return match mailbox.take_delivery_request() {
                     Ok(true) => ExitCode::SUCCESS,
                     Ok(false) => ExitCode::FAILURE,
                     Err(error) => Shared::fail(error),
@@ -129,26 +123,6 @@ impl AgentBridge {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => Shared::fail(error),
         }
-    }
-
-    fn claim(dir: &StateDir, target: &InboxTarget, block: &str) -> Result<Vec<Ping>, String> {
-        let memory = dir.memory();
-        let tab = matches!(target, InboxTarget::Tab(_));
-        Ok(Inbox::pending_in(dir, target)
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter_map(|id| match Inbox::claim_in(dir, target, block, &id) {
-                Ok(Some(message)) => Some(Ping {
-                    text: message.ping_text(&memory, tab),
-                    id,
-                }),
-                Ok(None) => None,
-                Err(_) => {
-                    let _ = Inbox::release_in(dir, target, block, &id);
-                    None
-                }
-            })
-            .collect())
     }
 
     fn guard(tool: &str, command: Option<&str>, agent: GuardAgent, paths: &[String]) -> ExitCode {

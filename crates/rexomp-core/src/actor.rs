@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -29,11 +29,12 @@ use rexomp_store::clock::Millis;
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use rexomp_store::status::SpawnStamp;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::plugins::{Hosting, MakePlugins};
 use crate::scheduler::{Scheduler, TriggerSetup};
 use crate::server::{Hub, Server, SocketFile};
+use crate::subs::{Now, Subs};
 
 /// Backstop for a missed fs event (P5).
 const SWEEP: Duration = Duration::from_secs(15);
@@ -112,10 +113,28 @@ pub(crate) enum Event {
     InboxChanged,
     TriggersChanged,
     Rex(RexEvent),
-    /// The sweep's look at Rex: every live block of the project's sessions, `None` when a
-    /// session could not be listed.
-    Swept(Option<BTreeSet<String>>),
+    /// The sweep's look at Rex.
+    Swept(Swept),
     Stop,
+}
+
+#[derive(Default)]
+pub(crate) struct Swept {
+    /// Blocks of rexompTabs and panes that were known before Rex listed its own, and not in that list.
+    closed: BTreeSet<String>,
+    /// Blocks of subs and of their callers that Rex does not have any more.
+    gone: Vec<String>,
+    /// All the records of a sub's block, for what its follower may have missed.
+    records: Vec<(String, Vec<Value>)>,
+}
+
+/// What the sweep asks Rex about subs.
+#[derive(Default)]
+struct SubSweep {
+    /// Their blocks and their callers'.
+    blocks: BTreeSet<String>,
+    /// The ones to read the records of.
+    unread: Vec<String>,
 }
 
 pub struct Core;
@@ -131,6 +150,8 @@ struct Follower {
     child: Child,
     started: Instant,
     backoff: Duration,
+    /// The records of its subs were read since it streams.
+    read: bool,
 }
 
 impl Core {
@@ -157,7 +178,7 @@ impl Core {
         let scheduler =
             triggers.map(|setup| Scheduler::new(setup, dir.clone(), Arc::clone(&hosting)));
         let watcher = Self::watch(dir, &events, scheduler.as_ref().map(Scheduler::root));
-        let rex: Arc<dyn Rex + Send + Sync> = Arc::new(RexCli::new(RexCli::DEADLINE));
+        let rex = Arc::new(RexCli::new(RexCli::DEADLINE));
         let server = Arc::new(Server {
             dir: dir.clone(),
             hub: Arc::clone(&hub),
@@ -208,6 +229,9 @@ impl Core {
             scheduler,
             sweeping: None,
             stagger: None,
+            subs: Subs::default(),
+            watcher,
+            watching_subs: false,
         };
         let exit = looped.serve(&inbox);
         signal_handle.close();
@@ -215,7 +239,7 @@ impl Core {
             let _ = follower.child.kill();
             let _ = follower.child.wait();
         }
-        drop(watcher);
+        drop(looped);
         hosting.shutdown();
         tracing::info!(?exit, "core exiting");
         Ok(exit)
@@ -238,6 +262,11 @@ impl Core {
         // FSEvents reports resolved paths (`/private/var/…`), so compare against the resolved dir.
         let inbox_path = fs::canonicalize(&inbox).unwrap_or_else(|_| inbox.clone());
         let tabs_path = fs::canonicalize(&tabs).unwrap_or_else(|_| tabs.clone());
+        // Watched from the first sub on (`Loop::watch_subs`).
+        let beside_tabs =
+            |root: PathBuf| tabs_path.with_file_name(root.file_name().unwrap_or_default());
+        let subs_path = beside_tabs(Inbox::subs_root(dir));
+        let agents_path = beside_tabs(Inbox::agents_root(dir));
         let triggers_path =
             triggers.map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -246,7 +275,8 @@ impl Core {
                     .as_ref()
                     .is_ok_and(|event| event.paths.iter().any(|path| path.starts_with(root)))
             };
-            let _ = sender.send(if into(&inbox_path) || into(&tabs_path) {
+            let inboxes = [&inbox_path, &tabs_path, &subs_path, &agents_path];
+            let _ = sender.send(if inboxes.into_iter().any(|root| into(root)) {
                 Event::InboxChanged
             } else if triggers_path.as_deref().is_some_and(into) {
                 Event::TriggersChanged
@@ -272,17 +302,23 @@ impl Core {
         }
     }
 
-    /// Claimed and held messages in the rexompTabs' inboxes whose block Rex no longer has
-    /// (`live`), searched in that tab's transcript (slug → transcript).
+    /// Claimed and held messages in the rexompTabs' and subs' inboxes whose block Rex no longer has
+    /// (`live`), searched in the transcript of that tab (slug → transcript) or sub.
     fn recover_tabs(
         dir: &StateDir,
         live: &BTreeSet<String>,
         transcripts: &BTreeMap<String, Option<String>>,
+        subs: &[(InboxTarget, Option<String>)],
         events: &Sender<Event>,
     ) {
-        for slug in Inbox::tabs(dir).unwrap_or_default() {
-            let transcript = transcripts.get(&slug).cloned().flatten();
-            let target = InboxTarget::Tab(slug);
+        let tabs = Inbox::tabs(dir)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|slug| {
+                let transcript = transcripts.get(&slug).cloned().flatten();
+                (InboxTarget::Tab(slug), transcript)
+            });
+        for (target, transcript) in tabs.chain(subs.iter().cloned()) {
             for owner in Inbox::owners_in(dir, &target).unwrap_or_default() {
                 if live.contains(&owner) {
                     continue;
@@ -290,7 +326,7 @@ impl Core {
                 let transcript = transcript.as_deref().map(Path::new);
                 match Inbox::recover_in(dir, &target, &owner, transcript) {
                     Ok(recovered) if recovered.done + recovered.requeued > 0 => {
-                        tracing::info!(?target, block = %owner, done = recovered.done, requeued = recovered.requeued, "recovered a tab's claims");
+                        tracing::info!(?target, block = %owner, done = recovered.done, requeued = recovered.requeued, "recovered an agent's claims");
                         let _ = events.send(Event::InboxChanged);
                     }
                     Ok(_) => {}
@@ -300,6 +336,19 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// `None` when that is unknown: no session to list, or one that could not be.
+    fn live_blocks(rex: &dyn Rex, sessions: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+        if sessions.is_empty() {
+            return None;
+        }
+        sessions
+            .iter()
+            .try_fold(BTreeSet::new(), |mut live, session| {
+                live.extend(rex.block_ls(session).ok()?.into_iter().map(|b| b.block_id));
+                Some(live)
+            })
     }
 
     /// Claims of the `dead` masters (id → transcript).
@@ -325,13 +374,16 @@ struct Loop<'a> {
     clock: &'a dyn Clock,
     hub: &'a Arc<Hub>,
     server: &'a Arc<Server>,
-    rex: Arc<dyn Rex + Send + Sync>,
+    rex: Arc<RexCli>,
     events: &'a Sender<Event>,
     followers: BTreeMap<String, Follower>,
     scheduler: Option<Scheduler>,
     /// The sweep's thread, while it recovers claims and lists Rex blocks.
     sweeping: Option<JoinHandle<()>>,
     stagger: Option<Stagger>,
+    subs: Subs,
+    watcher: Option<notify::RecommendedWatcher>,
+    watching_subs: bool,
 }
 
 impl Loop<'_> {
@@ -351,6 +403,7 @@ impl Loop<'_> {
         let mut triggers_dirty = false;
         let empty = State::default();
         loop {
+            let mut current = false;
             match Self::drain(self.dir, self.clock, &mut applier) {
                 Ok(drained) => {
                     backoff = Duration::ZERO;
@@ -369,7 +422,8 @@ impl Loop<'_> {
                     sessions_dirty |= drained
                         .docs
                         .iter()
-                        .any(|doc| matches!(doc, Doc::RexompTabs | Doc::Masters));
+                        .any(|doc| matches!(doc, Doc::RexompTabs | Doc::Masters | Doc::Subs));
+                    current = drained.blocked.is_none();
                     if drained.changed > 0
                         && let Some(applier) = &applier
                     {
@@ -396,9 +450,13 @@ impl Loop<'_> {
                 }
             }
             let state = applier.as_ref().map_or(&empty, Applier::state);
+            // Its ops are applied before the next step: without that, it would repeat them.
+            if current {
+                inbox_dirty |= self.step_subs(state);
+            }
             if sessions_dirty {
                 sessions_dirty = false;
-                self.follow(&Self::sessions(state));
+                self.follow(state);
             }
             if inbox_dirty {
                 inbox_dirty = false;
@@ -440,9 +498,16 @@ impl Loop<'_> {
                 backoff
             };
             let wait = next_poll.map_or(wait, |next| wait.min(next.max(Duration::from_millis(10))));
-            let wait = self.stagger.as_ref().map_or(wait, |stagger| {
-                wait.min(stagger.at.saturating_duration_since(Instant::now()))
-            });
+            let step_due = self
+                .subs
+                .due()
+                .filter(|_| current && !state.subs.is_empty());
+            let wait = [self.stagger.as_ref().map(|s| s.at), step_due]
+                .into_iter()
+                .flatten()
+                .fold(wait, |wait, at| {
+                    wait.min(at.saturating_duration_since(Instant::now()))
+                });
             let first = match inbox.recv_timeout(wait) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -451,11 +516,11 @@ impl Loop<'_> {
             for event in std::iter::once(first).chain(inbox.try_iter()) {
                 match event {
                     Event::Stop => return Exit::Stopped,
-                    Event::Changed | Event::Kick | Event::Swept(None) => {}
+                    Event::Changed | Event::Kick => {}
                     Event::InboxChanged => inbox_dirty = true,
                     Event::TriggersChanged => triggers_dirty = true,
                     Event::Rex(event) => self.on_rex(event, state),
-                    Event::Swept(Some(live)) => self.closed(state, |block| !live.contains(block)),
+                    Event::Swept(swept) => self.on_swept(swept, state),
                 }
             }
         }
@@ -515,9 +580,9 @@ impl Loop<'_> {
     }
 
     /// `inbox.available` to the preferred master now, to the others after the stagger, and to
-    /// each rexompTab with messages waiting in its own inbox.
+    /// each agent with messages waiting in its own inbox.
     fn notify_inbox(&mut self, state: &State) {
-        self.notify_tabs();
+        self.notify_own(state);
         let count = Inbox::pending(self.dir).map_or(0, |ids| ids.len());
         if count == 0 {
             return;
@@ -529,7 +594,10 @@ impl Loop<'_> {
         self.hub.send_to_master(
             first,
             notification::INBOX_AVAILABLE,
-            json!(InboxAvailable { count, tab: None }),
+            json!(InboxAvailable {
+                count,
+                ..InboxAvailable::default()
+            }),
         );
         if rest.is_empty() {
             return;
@@ -544,18 +612,74 @@ impl Loop<'_> {
         });
     }
 
-    /// A rexompTab's inbox has one reader, its own agent: no preference, no stagger.
-    fn notify_tabs(&self) {
-        for slug in Inbox::tabs(self.dir).unwrap_or_default() {
-            let target = InboxTarget::Tab(slug.clone());
+    /// A rexompTab's inbox, a sub's and its caller's have one reader each: no preference, no
+    /// stagger.
+    fn notify_own(&self, state: &State) {
+        let tabs = Inbox::tabs(self.dir).unwrap_or_default();
+        let subs = Subs::open(state).map(|sub| InboxTarget::Sub(sub.id.clone()));
+        let callers: BTreeSet<&str> = state
+            .subs
+            .values()
+            .map(|sub| &sub.caller)
+            .filter(|caller| matches!(Subs::inbox(caller), InboxTarget::Agent(_)))
+            .map(|caller| caller.block.as_str())
+            .collect();
+        let callers = callers
+            .into_iter()
+            .map(|block| InboxTarget::Agent(block.to_owned()));
+        for target in tabs
+            .into_iter()
+            .map(InboxTarget::Tab)
+            .chain(subs)
+            .chain(callers)
+        {
             let count = Inbox::pending_in(self.dir, &target).map_or(0, |ids| ids.len());
             if count > 0 {
-                let params = json!(InboxAvailable {
-                    count,
-                    tab: Some(slug.clone()),
-                });
-                self.hub
-                    .send_to_tab(&slug, notification::INBOX_AVAILABLE, params);
+                self.hub.announce(&target, count);
+            }
+        }
+    }
+
+    /// Takes the next step of the subs' lives; whether it changed anything. Costs nothing to who
+    /// has no sub.
+    fn step_subs(&mut self, state: &State) -> bool {
+        if state.subs.is_empty() {
+            return false;
+        }
+        self.watch_subs();
+        let now = Now {
+            at: Instant::now(),
+            millis: self.clock.millis(),
+        };
+        let step = self.subs.step(self.dir, state, self.hub, &now);
+        if !step.close.is_empty() {
+            let rex = Arc::clone(&self.rex);
+            thread::spawn(move || {
+                for block in step.close {
+                    if let Err(error) = rex.block_close(&block) {
+                        tracing::warn!("closing the subagent in {block}: {error}");
+                    }
+                }
+            });
+        }
+        let changed = !step.ops.is_empty();
+        for op in step.ops {
+            self.server.queue(op);
+        }
+        changed
+    }
+
+    fn watch_subs(&mut self) {
+        if std::mem::replace(&mut self.watching_subs, true) {
+            return;
+        }
+        let Some(watcher) = &mut self.watcher else {
+            return;
+        };
+        for root in [Inbox::subs_root(self.dir), Inbox::agents_root(self.dir)] {
+            let _ = fs::create_dir_all(&root);
+            if let Err(error) = watcher.watch(&root, RecursiveMode::Recursive) {
+                tracing::warn!("no watch of {}: {error}", root.display());
             }
         }
     }
@@ -569,7 +693,10 @@ impl Loop<'_> {
         if count == 0 {
             return;
         }
-        let params = json!(InboxAvailable { count, tab: None });
+        let params = json!(InboxAvailable {
+            count,
+            ..InboxAvailable::default()
+        });
         for master in &stagger.masters {
             self.hub
                 .send_to_master(master, notification::INBOX_AVAILABLE, params.clone());
@@ -577,10 +704,10 @@ impl Loop<'_> {
     }
 
     /// Rex followers here; claims of dead masters (§6.4 step 5) and panes Rex no longer has on a
-    /// thread, which reports the live blocks back as [`Event::Swept`].
+    /// thread, which reports what is closed as [`Event::Swept`].
     fn sweep(&mut self, state: &State) {
         let sessions = Self::sessions(state);
-        self.follow(&sessions);
+        self.follow(state);
         if self
             .sweeping
             .as_ref()
@@ -599,24 +726,74 @@ impl Loop<'_> {
             .iter()
             .map(|tab| (tab.slug.clone(), tab.session_file.clone()))
             .collect();
+        let subs: Vec<(InboxTarget, Option<String>)> = Subs::open(state)
+            .map(|sub| (InboxTarget::Sub(sub.id.clone()), sub.transcript.clone()))
+            .collect();
+        let asked = self.sub_sweep(state);
+        let mut known = Self::known_blocks(state);
         let (dir, rex, events) = (self.dir.clone(), Arc::clone(&self.rex), self.events.clone());
         self.sweeping = Some(thread::spawn(move || {
             Core::recover(&dir, &dead, &events);
-            if sessions.is_empty() {
-                Core::recover_tabs(&dir, &BTreeSet::new(), &transcripts, &events);
+            if sessions.is_empty() && asked.blocks.is_empty() {
+                Core::recover_tabs(&dir, &BTreeSet::new(), &transcripts, &subs, &events);
                 return;
             }
-            let live = sessions
-                .iter()
-                .try_fold(BTreeSet::new(), |mut live, session| {
-                    live.extend(rex.block_ls(session).ok()?.into_iter().map(|b| b.block_id));
-                    Some(live)
-                });
+            let live = Core::live_blocks(rex.as_ref(), &sessions);
+            let gone: Vec<String> = asked
+                .blocks
+                .into_iter()
+                .filter(|block| !live.as_ref().is_some_and(|live| live.contains(block)))
+                .filter(|block| rex.block_gone(block))
+                .collect();
+            let records = asked
+                .unread
+                .into_iter()
+                .filter_map(|block| Some((rex.program_status(&block).ok()?, block)))
+                .map(|(records, block)| (block, records))
+                .collect();
             if let Some(live) = &live {
-                Core::recover_tabs(&dir, live, &transcripts, &events);
+                Core::recover_tabs(&dir, live, &transcripts, &subs, &events);
             }
-            let _ = events.send(Event::Swept(live));
+            match &live {
+                Some(live) => known.retain(|block| !live.contains(block)),
+                None => known.clear(),
+            }
+            let _ = events.send(Event::Swept(Swept {
+                closed: known,
+                gone,
+                records,
+            }));
         }));
+    }
+
+    /// A follower only streams what changes: the records of its subs' blocks are read when it
+    /// starts, and once more at the next sweep for what changed while it was connecting.
+    fn sub_sweep(&mut self, state: &State) -> SubSweep {
+        let mut asked = SubSweep::default();
+        for sub in state.subs.values() {
+            let open = sub.status.is_running() || sub.block.is_some();
+            let inbox = Subs::inbox(&sub.caller);
+            let has_inbox = || {
+                matches!(inbox, InboxTarget::Agent(_))
+                    && inbox.root(self.dir).is_ok_and(|root| root.exists())
+            };
+            if open || has_inbox() {
+                asked.blocks.insert(sub.caller.block.clone());
+            }
+            asked.blocks.extend(sub.block.clone());
+            if let Some(block) = sub.block.as_ref().filter(|_| sub.status.is_running())
+                && self
+                    .followers
+                    .get(&sub.rex_session)
+                    .is_none_or(|follower| !follower.read)
+            {
+                asked.unread.push(block.clone());
+            }
+        }
+        for follower in self.followers.values_mut() {
+            follower.read |= follower.started.elapsed() >= SWEEP / 2;
+        }
+        asked
     }
 
     /// Forgets what nobody reads any more: old wrapped rexompTabs, delivered messages, and the
@@ -637,6 +814,23 @@ impl Loop<'_> {
         }) {
             self.server.queue(Op::RexompTabsPruned { wrapped_before });
         }
+        for sub in state
+            .subs
+            .values()
+            .filter(|sub| sub.block.is_none() && sub.ended_at.is_some_and(|at| at < wrapped_before))
+        {
+            self.server.queue(Op::SubRemoved { id: sub.id.clone() });
+            let inbox = InboxTarget::Sub(sub.id.clone());
+            let files = fs::remove_dir_all(self.dir.sub(&sub.id));
+            if let Err(error) = Inbox::remove(self.dir, &inbox) {
+                tracing::warn!("pruning the inbox of subagent {}: {error}", sub.id);
+            }
+            if let Err(error) = files
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                tracing::warn!("pruning the files of subagent {}: {error}", sub.id);
+            }
+        }
         match Inbox::prune_done(self.dir, cutoff) {
             Ok(0) => {}
             Ok(pruned) => tracing::info!(pruned, "pruned delivered inbox messages"),
@@ -650,7 +844,7 @@ impl Loop<'_> {
         }
     }
 
-    /// Rex sessions the project uses: active rexompTabs' and live masters'.
+    /// Rex sessions the project uses: active rexompTabs', live masters' and open subs'.
     fn sessions(state: &State) -> BTreeSet<String> {
         let rexomp_tabs = state
             .rexomp_tabs
@@ -664,12 +858,14 @@ impl Loop<'_> {
             .map(|m| m.rex_session.clone());
         rexomp_tabs
             .chain(masters)
+            .chain(Subs::open(state).map(|sub| sub.rex_session.clone()))
             .filter(|s| !s.is_empty())
             .collect()
     }
 
     /// Keeps one `rex events` per session, restarting a stream that ended with a backoff.
-    fn follow(&mut self, sessions: &BTreeSet<String>) {
+    fn follow(&mut self, state: &State) {
+        let sessions = Self::sessions(state);
         self.followers.retain(|session, follower| {
             let keep = sessions.contains(session);
             if !keep {
@@ -678,7 +874,7 @@ impl Loop<'_> {
             }
             keep
         });
-        for session in sessions {
+        for session in &sessions {
             let backoff = match self.followers.get_mut(session) {
                 Some(follower) => match follower.child.try_wait() {
                     Ok(None) => continue,
@@ -704,6 +900,7 @@ impl Loop<'_> {
                             child,
                             started: Instant::now(),
                             backoff,
+                            read: false,
                         },
                     );
                 }
@@ -712,15 +909,38 @@ impl Loop<'_> {
         }
     }
 
-    fn on_rex(&self, event: RexEvent, state: &State) {
+    fn on_rex(&mut self, event: RexEvent, state: &State) {
         match event {
             RexEvent::BlockClosed { block, .. } => {
                 self.hub.forget_block(&block);
                 self.closed(state, |b| *b == block);
+                if !state.subs.is_empty() {
+                    self.subs.closed([block]);
+                }
             }
-            RexEvent::ProgramStatus { block, status, .. } => self.hub.set_status(&block, status),
+            RexEvent::ProgramStatus {
+                block, id, status, ..
+            } => self.hub.set_status(&block, id, status),
+            RexEvent::ProgramStatusRemoved { block, ids, .. } => {
+                self.hub.remove_status(&block, &ids);
+            }
             RexEvent::WindowClosed { .. } => {}
         }
+    }
+
+    fn on_swept(&mut self, swept: Swept, state: &State) {
+        self.closed(state, |block| swept.closed.contains(block));
+        self.subs.closed(swept.gone);
+        for (block, records) in swept.records {
+            self.hub.set_records(&block, records);
+        }
+    }
+
+    /// What a sweep may find closed: a block opened after it asked Rex is not in Rex's answer.
+    fn known_blocks(state: &State) -> BTreeSet<String> {
+        let tabs = state.rexomp_tabs.iter().filter_map(|tab| tab.block.clone());
+        let panes = state.panes.iter().map(|pane| pane.block.clone());
+        tabs.chain(panes).collect()
     }
 
     /// Records the closure of every block `gone` says is gone: rexompTabs' Rex tabs and pane rows.
@@ -746,9 +966,10 @@ impl Loop<'_> {
         }
     }
 
-    /// No live master and nobody listening.
+    /// No live master, nobody listening and no sub to follow.
     fn idle(&self, state: &State) -> bool {
         self.hub.subscribers() == 0
+            && !state.subs.values().any(|sub| sub.status.is_running())
             && !state
                 .masters
                 .iter()
@@ -758,10 +979,189 @@ impl Loop<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    use rexomp_domain::ops::Op;
+    use rexomp_domain::state::{Pane, PaneKind, PaneState, State, Sub, SubCaller, SubStatus};
+    use rexomp_exec::{Cmd, ExecError, Output, Runner};
+    use rexomp_rex::RexCli;
+    use rexomp_store::clock::SystemClock;
+    use rexomp_store::inbox::Inbox;
+    use rexomp_store::intents::{IntentFile, Intents};
     use rexomp_store::paths::StateDir;
     use rexomp_store::status::CoreStatus;
 
-    use super::Leader;
+    use super::{Core, Event, Leader, Loop, Swept};
+    use crate::plugins::Hosting;
+    use crate::server::{Hub, Server};
+    use crate::subs::Subs;
+
+    struct NoRex;
+
+    impl Runner for NoRex {
+        fn run(&self, cmd: &Cmd) -> Result<Output, ExecError> {
+            panic!("{cmd}");
+        }
+    }
+
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        dir: StateDir,
+        hub: Arc<Hub>,
+        server: Arc<Server>,
+        events: mpsc::Sender<Event>,
+        _received: mpsc::Receiver<Event>,
+    }
+
+    impl Fixture {
+        fn new() -> Fixture {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = StateDir::new(tmp.path().join("s"));
+            dir.create().unwrap();
+            let (events, received) = mpsc::channel();
+            let hub = Arc::new(Hub::default());
+            let server = Arc::new(Server {
+                dir: dir.clone(),
+                hub: Arc::clone(&hub),
+                events: events.clone(),
+                locate: Box::new(|_| None),
+                plugins: Hosting::new(Arc::clone(&hub), dir.clone(), None),
+            });
+            Fixture {
+                _tmp: tmp,
+                dir,
+                hub,
+                server,
+                events,
+                _received: received,
+            }
+        }
+
+        fn looped(&self) -> Loop<'_> {
+            let rex = RexCli::with_runner(Arc::new(NoRex), Duration::ZERO, Duration::ZERO);
+            Loop {
+                dir: &self.dir,
+                clock: &SystemClock,
+                hub: &self.hub,
+                server: &self.server,
+                rex: Arc::new(rex),
+                events: &self.events,
+                followers: BTreeMap::new(),
+                scheduler: None,
+                sweeping: None,
+                stagger: None,
+                subs: Subs::default(),
+                watcher: Core::watch(&self.dir, &self.events, None),
+                watching_subs: false,
+            }
+        }
+    }
+
+    fn pane(id: &str) -> Pane {
+        Pane {
+            pane_id: id.to_owned(),
+            block: format!("block:{id}"),
+            anchor: "block:master".to_owned(),
+            col: None,
+            kind: PaneKind::Service,
+            label: id.to_owned(),
+            key: None,
+            rows: None,
+            state: PaneState::Running,
+            done_at: None,
+            host_pid: None,
+            runner_pid: None,
+            child_pgid: None,
+            owner_pid: None,
+            created_at: 1,
+        }
+    }
+
+    fn sub() -> Sub {
+        Sub {
+            id: "a".to_owned(),
+            name: "coder".to_owned(),
+            caller: SubCaller {
+                block: "block:master".to_owned(),
+                role: "master".to_owned(),
+                slug: None,
+            },
+            agent: "omp".to_owned(),
+            model: None,
+            effort: None,
+            write: true,
+            cwd: "/r".to_owned(),
+            rex_session: "session:s".to_owned(),
+            block: Some("block:a".to_owned()),
+            status: SubStatus::Starting,
+            session: None,
+            transcript: None,
+            started_at: 1,
+            resumed_at: None,
+            ended_at: None,
+            answer: None,
+        }
+    }
+
+    #[test]
+    fn a_sweep_without_a_master_or_tab_lists_the_sub_s_session_and_never_takes_no_list_for_empty() {
+        let mut state = State::default();
+        let rex = RexCli::with_runner(Arc::new(NoRex), Duration::ZERO, Duration::ZERO);
+        assert_eq!(Core::live_blocks(&rex, &Loop::sessions(&state)), None);
+        state.subs.insert("a".to_owned(), sub());
+        assert!(Loop::sessions(&state).contains("session:s"));
+    }
+
+    #[test]
+    fn a_pane_opened_while_the_sweep_asks_rex_keeps_its_row() {
+        let core = Fixture::new();
+        let mut looped = core.looped();
+        let mut state = State::default();
+        state.panes.push(pane("closed"));
+        // Rex's list is empty; the second pane opens before the answer is handled.
+        let swept = Swept {
+            closed: Loop::known_blocks(&state),
+            ..Swept::default()
+        };
+        state.panes.push(pane("new"));
+        looped.on_swept(swept, &state);
+        let queued: Vec<Op> = Intents::list(&core.dir)
+            .unwrap()
+            .iter()
+            .filter_map(|file| match Intents::read(file).unwrap()? {
+                IntentFile::Intent(intent) => Some(intent.op),
+                _ => None,
+            })
+            .collect();
+        let pane_id = "closed".to_owned();
+        assert_eq!(queued, [Op::PaneClosed { pane_id }]);
+    }
+
+    #[test]
+    fn without_a_sub_the_core_adds_no_folder_no_watch_no_intent_and_no_rex_call() {
+        let core = Fixture::new();
+        let dir = core.dir.clone();
+        let mut looped = core.looped();
+        let roots = [Inbox::subs_root(&dir), Inbox::agents_root(&dir)];
+        let mut state = State::default();
+        assert!(!looped.step_subs(&state));
+        assert!(looped.sub_sweep(&state).blocks.is_empty());
+        looped.follow(&state);
+        looped.housekeep(&state);
+        assert!(looped.followers.is_empty() && !looped.watching_subs);
+        assert!(roots.iter().all(|root| !root.exists()));
+        assert!(Intents::list(&dir).unwrap().is_empty());
+
+        let sub = sub();
+        state.subs.insert(sub.id.clone(), sub);
+        looped.step_subs(&state);
+        assert!(looped.watching_subs && roots.iter().all(|root| root.is_dir()));
+        let asked = looped.sub_sweep(&state);
+        assert_eq!(asked.unread, ["block:a"]);
+        assert_eq!(asked.blocks.len(), 2);
+    }
 
     #[test]
     fn only_one_leader_at_a_time_and_the_lock_names_it() {

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use toml::{Table, Value};
 
-use super::{CommandSource, DEFAULT, DefError, Definition, Definitions, LayerText, Panel, View};
+use super::{CommandSource, DefError, Definition, Definitions, EMBEDDED, LayerText, Panel, View};
 
 type ErrorAt<'a> = dyn FnMut(&str, &str, Option<&str>, String) + 'a;
 
@@ -14,7 +14,7 @@ impl Definitions {
     pub fn layers(files: &[PathBuf]) -> Result<Vec<LayerText>, Vec<DefError>> {
         let mut layers = vec![LayerText {
             file: None,
-            text: DEFAULT.to_owned(),
+            text: EMBEDDED.to_owned(),
         }];
         let mut errors = Vec::new();
         for file in files {

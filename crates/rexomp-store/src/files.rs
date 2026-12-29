@@ -145,6 +145,9 @@ impl StateFiles {
             Doc::Memory => {
                 fields.insert("done".to_owned(), serde_json::to_value(&state.done)?);
             }
+            Doc::Subs => {
+                fields.insert("subs".to_owned(), serde_json::to_value(&state.subs)?);
+            }
         }
         let mut bytes = serde_json::to_vec_pretty(&Value::Object(fields))?;
         bytes.push(b'\n');
@@ -172,7 +175,13 @@ impl StateFiles {
             }
             Doc::Masters => state.masters = Self::list(take("masters"))?,
             Doc::RexompTabs => state.rexomp_tabs = Self::list(take("rexomp_tabs"))?,
-            Doc::Panes => state.panes = Self::list(take("panes"))?,
+            // A row of a newer version's kind is no pane of this one.
+            Doc::Panes => {
+                state.panes = Self::list::<Value>(take("panes"))?
+                    .into_iter()
+                    .filter_map(|row| serde_json::from_value(row).ok())
+                    .collect();
+            }
             Doc::DebugNotes => {
                 let notes = take("notes");
                 if !notes.is_null() {
@@ -183,6 +192,12 @@ impl StateFiles {
                 let done = take("done");
                 if !done.is_null() {
                     state.done = serde_json::from_value(done)?;
+                }
+            }
+            Doc::Subs => {
+                let subs = take("subs");
+                if !subs.is_null() {
+                    state.subs = serde_json::from_value(subs)?;
                 }
             }
         }
@@ -227,7 +242,7 @@ mod tests {
         }
         let loaded = StateFiles::load(&dir, false).unwrap();
         assert_eq!(loaded.state, state);
-        assert_eq!(loaded.seqs, [7; 6]);
+        assert_eq!(loaded.seqs, [7; Doc::ALL.len()]);
         assert!(loaded.newer.is_empty());
     }
 
@@ -254,6 +269,23 @@ mod tests {
         assert_eq!(upgraded["schema"], 2);
         let backup = path.with_extension("json.v1.bak");
         assert_eq!(fs::read_to_string(backup).unwrap(), v1);
+    }
+
+    #[test]
+    fn a_pane_of_an_unknown_kind_is_left_out_not_fatal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("s"));
+        dir.create().unwrap();
+        let pane = |id: &str, kind: &str| {
+            json!({"pane_id": id, "block": id, "anchor": "a", "kind": kind, "label": "",
+                "state": "running", "created_at": 1})
+        };
+        let panes =
+            json!({"schema": 2, "seq": 1, "panes": [pane("p1", "hologram"), pane("p2", "agent")]});
+        fs::write(dir.doc(Doc::Panes), panes.to_string()).unwrap();
+        let state = StateFiles::load(&dir, true).unwrap().state;
+        let ids: Vec<&str> = state.panes.iter().map(|p| p.pane_id.as_str()).collect();
+        assert_eq!(ids, ["p2"]);
     }
 
     #[test]

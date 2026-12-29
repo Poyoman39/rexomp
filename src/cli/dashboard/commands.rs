@@ -8,6 +8,7 @@ use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::message::MessageCommand;
 use rexomp_client::lifecycle::{Console, Failure};
 use rexomp_client::pane::PaneSpec;
+use rexomp_config::SubagentView;
 use rexomp_config::history::Versioned;
 use rexomp_core::session::Session;
 use rexomp_domain::inbox::MessageKind;
@@ -29,6 +30,7 @@ use super::apply::{
 };
 use super::host::DashHost;
 use super::prompt::sample;
+use super::subagents;
 use crate::cli::master::{Launch, MasterCli};
 use crate::cli::shared::Shared;
 
@@ -42,20 +44,24 @@ pub(super) fn run_band(
     staging: bool,
 ) -> Result<ExitCode, Failure> {
     let host = Arc::new(DashHost::new(session, ctx, &view, slug.clone()));
-    host.refresh_fragments();
-    let cache = session
-        .dir
-        .path()
-        .join("cache")
-        .join("sources")
-        .join(slug.as_deref().unwrap_or(&view));
+    let is_panel = view == subagents::VIEW;
+    if !is_panel {
+        host.refresh_fragments();
+    }
+    let cache = session.dir.path().join("cache").join("sources");
+    // One panel per agent: each has its own rows, gone with it.
+    let cache = match host.anchor.as_deref().filter(|_| is_panel) {
+        Some(anchor) => cache.join(format!("{view}-{}", anchor.replace([':', '/'], "_"))),
+        None => cache.join(slug.as_deref().unwrap_or(&view)),
+    };
     let ui = &session.config;
-    let idle = if ui.screensaver_enabled() {
+    // The screensaver would cover a subagent asking the user.
+    let idle = if ui.screensaver_enabled() && !is_panel {
         ui.screensaver_idle_minutes()
     } else {
         0
     };
-    shell::run(
+    let ended = shell::run(
         ShellConfig {
             view,
             panels,
@@ -71,14 +77,40 @@ pub(super) fn run_band(
                 session.config_home.join("rexomp"),
                 session.dir.path().join("cache").join("plugins"),
             ],
-            cache,
+            cache: cache.clone(),
             idle_minutes: idle,
-            tab: build_tab_link(session, ctx),
+            tab: (!is_panel).then(|| build_tab_link(session, ctx)).flatten(),
         },
         host,
-    )
-    .map_err(|e| Failure::new(1, e.to_string()))?;
+    );
+    if is_panel {
+        let _ = fs::remove_dir_all(&cache);
+    }
+    ended.map_err(|e| Failure::new(1, e.to_string()))?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Opens the panel of subagents beside `anchor` unless it is there, when `ui.subagent_view`
+/// asks for one.
+pub(crate) fn ensure_panel(
+    session: &Session,
+    ctx: &rexomp_client::lifecycle::Ctx<'_>,
+    anchor: &str,
+) -> Result<(), Failure> {
+    if session.config.subagent_view() == SubagentView::Panes {
+        return Ok(());
+    }
+    let args = ["--view", subagents::VIEW].map(str::to_owned);
+    let spec = PaneSpec {
+        anchor: anchor.to_owned(),
+        kind: PaneKind::Panel,
+        label: "Subagents".to_owned(),
+        key: None,
+        rows: None,
+        argv: Launch::dashboard_argv(ctx, anchor, &args),
+        cwd: ctx.root.clone(),
+    };
+    LayoutExec::open(ctx, &spec).map(drop)
 }
 
 pub(super) fn render(
