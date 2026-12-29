@@ -245,7 +245,7 @@ Rexomp exports these variables. The extension and commands read them; eclips equ
 
 Rules (Spec lesson 3):
 
-- The pane env is the Rex login env plus `PATH` plus the `REXOMP_*` variables only.
+- The pane env is the Rex login env plus `PATH`, `HOME`, the XDG dirs and the `REXOMP_*` variables only. The config overrides `REXOMP_<SECTION>__<KEY>` of the process that opens the pane are among them, but for those §12.3 keeps out.
 - Env is never written to disk.
 - The state dir is `0700`.
 
@@ -1122,6 +1122,16 @@ tests/                    dependency_rules.rs
 5. project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/config.toml`, `<project>` being the display name (§12.4);
 6. env `REXOMP_<SECTION>__<KEY>`.
 
+**Overrides in new panes** (1.63.1): every pane rexomp opens (master, rexompTab, sub, ask, dashboard, respawn) gets the overrides of the process that opens it, unchanged, so a tab and its children follow the same settings. `Sources::passed_on` picks them: a known key with a valid value, except, since an agent sets variables in its own shell and a pane's command is visible in the process list and in files:
+
+- `agents.codex.sandbox`: an agent could start another one outside the sandbox;
+- `editor.command` and `worktree.tasks`: programs the dashboard runs, outside any sandbox;
+- `plugins`: free-form, so it may hold a secret, and it names the plugins that run;
+- a key whose name `config show` redacts;
+- `subagents`, never read from the environment.
+
+An override that sets a whole table is kept out when it holds one of these keys. A new pane reads them from the files. Nothing is recorded: a respawn or a restart takes the overrides of whoever runs it. An external plugin's environment stays filtered (§16.6).
+
 **Repo dir `<root>/.rexomp/`** mirrors the user's project dir `$XDG_CONFIG_HOME/rexomp/projects/<project>/`: `config.toml`, `init.sh`, `init-cleanup.sh`, `deploy.sh`, committed like code. The user's files override it: a user script, when present, replaces the repo one. A `projects` key in the repo file is ignored with a warning. rexomp 0.x's `<root>/.rexomp.toml` is ignored by rexomp. This reverses the earlier "no config in the repo" decision.
 
 **`[subagents]`** (§14.10) comes from the user's own files only, layers 3 to 5. In the repo file it is ignored with a warning, since a cloned repo would send the user's code to a provider and spend their money; so are `REXOMP_SUBAGENTS__*` variables. The definitions merge field by field like any table, and what one lacks is reported once every layer is merged. A definition with a wrong value or an unknown field is off, and read-only, so a mistyped `write` never gives write access.
@@ -1765,7 +1775,11 @@ An agent of any kind can hand work to a **sub**: another real, interactive agent
 - **Answer**: the last assistant message of its transcript, written to `subs/<id>/answer.md`. No step depends on the model reporting. The ping carries its first 600 characters: `REXOMP-PING <id> sub from your subagent <name> (<sub id>): <start of the answer> (<path>). N still running.`
 - **Blocked**: when the agent waits for the user or stops on an error, one ping with what it says. Nobody answers for the user, who can do it in its pane.
 - **Failed, stopped**: a block that closes before the answer, or a stop, is one ping too. A sub that still has no block 60 s after its start has failed: its start died.
-- **After its end** a sub stays open for a follow-up. A caller keeps at most 5 blocks open, finished subs included: beyond that, the oldest finished ones are closed.
+- **After its end** a sub stays open 5 minutes for a follow-up, then its block closes: each one left open holds about 300 MB. Its record stays `done`, nobody is pinged, and `rexomp sub send` reopens it from its session. The time counts from `ended_at`, so it holds across a restart of the core.
+  - It stays open while it is shown or in its own tab, while its agent or one of its jobs works or waits for the user (who typed in its pane), and while a message for it is waiting. The 5 minutes count again from the last time it was on the screen or at work.
+  - A shown sub is in `panes.json`; one in its own tab is not. So Rex is asked once when the time is over, for its window and its records, off the core's loop. While it has a window, the list of blocks that each sweep reads anyway keeps it open.
+  - A caller keeps at most 5 blocks open, finished subs included: beyond that, the oldest finished ones close at once.
+  - The core gives the block up in the state first, and closes it in Rex only once that is applied. A message that comes first wins: the reducer then ignores the close. One that comes after finds the sub closed and reopens it.
 - **Its caller closes**: its subs are stopped and their blocks closed, whether the core sees the block close or finds it gone at a sweep, the first one after its start included. Only a rexompTab is told, in its own inbox, since it can be respawned.
 - A ping's id is made from what caused it, so a step repeated after a crash posts nothing twice. The core does not exit while a sub runs.
 

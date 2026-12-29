@@ -13,6 +13,8 @@ Layers, later wins (architecture §12.3):
 5. `~/.config/rexomp/projects/<project>/config.toml`;
 6. `REXOMP_<SECTION>__<KEY>` environment variables.
 
+A variable also applies to every pane opened from there: with `REXOMP_SPAWN__WORKTREE=false rexomp`, the master's rexompTabs and their children all work in the main checkout. Some keys do not reach new panes, which read them from your files: `agents.codex.sandbox`, `editor.command` and `worktree.tasks`, so that an agent cannot use a variable to get out of its limits; `plugins.*` and any key that looks like a secret, since a pane's command is visible to other programs. Variables are not recorded: `rexomp respawn` and `rexomp restart` use those of the shell that runs them. For a lasting setting, use the project's config: `rexomp config set <key> <value> --project`.
+
 Project scripts (`init.sh`, `init-cleanup.sh`, `deploy.sh`) live in `~/.config/rexomp/projects/<project>/`, or in the repo's `.rexomp/`, which mirrors that dir. A user script, when present, wins over the repo one. `rexomp config` and `rexomp project script` write only your files, never `.rexomp/`.
 
 ## Trusting repo scripts
