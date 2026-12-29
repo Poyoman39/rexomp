@@ -115,7 +115,7 @@ pub enum Launched {
 
 /// Held by the running background update for its whole run: one at a time.
 pub struct UpdateLock {
-    _file: fs::File,
+    file: fs::File,
 }
 
 impl UpdateLock {
@@ -128,7 +128,7 @@ impl UpdateLock {
             .write(true)
             .open(files.lock_path())?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(UpdateLock { _file: file })),
+            Ok(()) => Ok(Some(UpdateLock { file })),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(error)) => Err(error),
         }
@@ -137,6 +137,13 @@ impl UpdateLock {
     /// A background update is running now.
     pub fn held(files: &UpdateFiles) -> bool {
         matches!(Self::acquire(files), Ok(None))
+    }
+}
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        // Closing is not enough: a child forked by another thread holds a copy until it execs.
+        let _ = self.file.unlock();
     }
 }
 
@@ -259,6 +266,15 @@ mod tests {
         );
         assert_eq!(started, 1);
         assert_eq!(updater.network, 0);
+    }
+
+    #[test]
+    fn a_dropped_lock_is_free_while_a_copy_of_its_descriptor_is_open() {
+        let (_dir, files) = files();
+        let running = UpdateLock::acquire(&files).unwrap().unwrap();
+        let _inherited = running.file.try_clone().unwrap();
+        drop(running);
+        assert!(!UpdateLock::held(&files));
     }
 
     #[test]
