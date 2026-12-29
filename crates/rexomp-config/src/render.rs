@@ -113,7 +113,7 @@ fn section(
     }
 }
 
-fn is_secret(key: &str) -> bool {
+pub(crate) fn is_secret(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     SECRET_HINTS.iter().any(|hint| key.contains(hint))
 }

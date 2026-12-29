@@ -91,7 +91,7 @@ pub struct Env {
     /// The binary new panes run (`REXOMP_BIN` or this executable).
     pub bin: PathBuf,
     /// Variables new panes get on top of Rex's login env (§4.3): `PATH`, XDG dirs, `REXOMP_STATE`,
-    /// `REXOMP_TEST_AGENT_CMD`. Never secrets.
+    /// `REXOMP_TEST_AGENT_CMD`, and the config overrides of the environment. Never secrets.
     pub forward: Vec<(String, String)>,
     /// `$XDG_CONFIG_HOME/rexomp`, home of the project scripts.
     pub config_dir: PathBuf,

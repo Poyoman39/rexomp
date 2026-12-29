@@ -11,6 +11,7 @@ use std::time::Duration;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
+use crate::render;
 use crate::schema::{self, Check, Diagnostic, Severity};
 use crate::subagents::Subagents;
 use crate::tree::{self, Layer, Node, Tree, Value};
@@ -75,6 +76,20 @@ impl Sources {
         })
     }
 
+    /// The environment overrides a new pane gets too, unchanged: those that hold a valid value of a
+    /// known key, but for [`withheld`] ones.
+    pub fn passed_on(&self) -> Vec<(String, String)> {
+        sorted(&self.env)
+            .into_iter()
+            .filter(|(var, raw)| {
+                let mut diagnostics = Vec::new();
+                env_layer(var, raw, &mut diagnostics)
+                    .is_some_and(|tree| diagnostics.is_empty() && !withheld(&tree, &mut Vec::new()))
+            })
+            .map(|(var, raw)| (var.to_owned(), raw.to_owned()))
+            .collect()
+    }
+
     pub fn global_file(&self) -> PathBuf {
         self.config_home.join("rexomp").join("config.toml")
     }
@@ -105,6 +120,31 @@ impl Sources {
 }
 
 const ENV_PREFIX: &str = "REXOMP_";
+
+/// Keys, with all they hold, that a new pane reads from the files only. An agent sets variables in
+/// its shell: passed on, these would let it widen what runs outside its own limits.
+const FILES_ONLY: &[&[&str]] = &[
+    // What the commands of a new Codex may write.
+    &["agents", "codex", "sandbox"],
+    // Programs the dashboard runs, outside any sandbox.
+    &["editor", "command"],
+    &["worktree", "tasks"],
+    // Free-form, so it may hold a secret; it also names the plugins that run.
+    &["plugins"],
+];
+
+/// Whether `tree`, found at `path`, holds a [`FILES_ONLY`] key, or one that looks secret: a pane's
+/// command shows in the process list and is written to files. An override may be a whole table.
+pub(crate) fn withheld<'t>(tree: &'t Tree, path: &mut Vec<&'t str>) -> bool {
+    tree.iter().any(|(key, node)| {
+        path.push(key);
+        let found = render::is_secret(key)
+            || FILES_ONLY.contains(&path.as_slice())
+            || matches!(&node.value, Value::Table(table) if withheld(table, path));
+        path.pop();
+        found
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayerState {

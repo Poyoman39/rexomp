@@ -35,6 +35,8 @@ pub struct Session {
     pub gh: GhCli,
     rex: RexCli,
     client: ClientInfo,
+    /// The environment's config overrides that new panes get.
+    overrides: Vec<(String, String)>,
 }
 
 pub struct Spawn<'a> {
@@ -91,6 +93,7 @@ impl Session {
             }),
             gh: GhCli::new(timeouts.gh),
             rex: RexCli::new(timeouts.rex),
+            overrides: sources.passed_on(),
             home: sources.home.clone(),
             config_home: sources.config_home,
             project: project.name,
@@ -139,6 +142,7 @@ impl Session {
         ]
         .into_iter()
         .filter_map(|key| var(key).map(|value| (key.to_owned(), value)))
+        .chain(self.overrides.iter().cloned())
         .collect();
         Ok(Ctx {
             dir: &self.dir,

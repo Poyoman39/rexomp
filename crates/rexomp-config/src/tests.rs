@@ -961,6 +961,71 @@ fn env_values_follow_the_schema_types() {
 }
 
 #[test]
+fn a_new_pane_gets_the_accepted_overrides_unchanged() {
+    let passed = |env: &[(&str, &str)]| -> Vec<(String, String)> { sources(env).passed_on() };
+    let owned = |env: &[(&str, &str)]| -> Vec<(String, String)> {
+        env.iter()
+            .map(|(var, raw)| ((*var).to_owned(), (*raw).to_owned()))
+            .collect()
+    };
+    let accepted = [
+        ("REXOMP_AGENTS__CODEX__EFFORT", "{ master = \"high\" }"),
+        ("REXOMP_AGENT__CHILD_TAB", "claude"),
+        ("REXOMP_EDITOR__NAME", ""),
+        ("REXOMP_SPAWN__WORKTREE", "false"),
+        ("REXOMP_TIMEOUTS__GH_MS", "9_000"),
+        ("REXOMP_USER__NAME", "a \"b\" 'c' = $d\nREXOMP_X__Y=e"),
+        ("REXOMP_spawn__branch_template", "x/{slug}"),
+    ];
+    assert_eq!(passed(&accepted), owned(&accepted));
+    for refused in [
+        // Not settings, or not accepted.
+        ("REXOMP_STATE", "/s"),
+        ("REXOMP_USER__AGE", "3"),
+        ("REXOMP_SPAWN__WORKTREE", "no"),
+        ("REXOMP_TIMEOUTS__GH_MS", "0"),
+        ("REXOMP_AGENT__KIND", "command"),
+        ("REXOMP_AGENTS__CODEX", "{ nope = 1 }"),
+        // Read from the files only.
+        ("REXOMP_AGENTS__CODEX__SANDBOX", "danger-full-access"),
+        ("REXOMP_agents__Codex__sandbox", "danger-full-access"),
+        (
+            "REXOMP_AGENTS__CODEX",
+            "{ sandbox = \"danger-full-access\" }",
+        ),
+        ("REXOMP_EDITOR__COMMAND", "vim"),
+        ("REXOMP_WORKTREE__TASKS__ZED_TASKS", "/tasks.json"),
+        (
+            "REXOMP_WORKTREE__TASKS__LIST",
+            "[{ label = \"l\", command = \"c\" }]",
+        ),
+        ("REXOMP_WORKTREE__TASKS", "{ pinned = [\"l\"] }"),
+        ("REXOMP_PLUGINS__ENABLED", "[\"usage\"]"),
+        ("REXOMP_SUBAGENTS__USE", "off"),
+    ] {
+        assert!(passed(&[refused]).is_empty(), "{refused:?}");
+    }
+}
+
+#[test]
+fn a_key_that_looks_secret_stays_out_of_a_new_pane() {
+    let holds = |key: &str| {
+        let node = Node {
+            value: Value::Boolean(true),
+            origin: Origin {
+                layer: Layer::Defaults,
+                at: None,
+            },
+        };
+        let tree = Tree::from([(key.to_owned(), node)]);
+        crate::load::withheld(&tree, &mut Vec::new())
+    };
+    assert!(holds("api_key"));
+    assert!(holds("Token"));
+    assert!(!holds("name"));
+}
+
+#[test]
 fn without_a_project_only_the_global_file_and_env_apply() {
     let files =
         MemFiles::default().with(GLOBAL, "[projects.\"/code/app\"]\nuser.name = \"table\"\n");
