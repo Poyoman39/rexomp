@@ -545,6 +545,35 @@ fn a_closed_sub_reopens_on_its_own_harness_and_session_for_who_asks() {
 }
 
 #[test]
+fn a_message_reopens_a_sub_that_the_core_closes_while_it_is_sent() {
+    let project = Project::new();
+    let id = project.start(TAB);
+    let subs = project.path("state/subs.json");
+    let closed = project.path("closed.json");
+    project.settle(&id, json!({"status": "done", "ended_at": 5, "block": null}));
+    fs::rename(&subs, &closed).unwrap();
+    let mut open: Value = serde_json::from_str(&fs::read_to_string(&closed).unwrap()).unwrap();
+    open["subs"][&id]["block"] = json!("b9");
+    fs::write(&subs, open.to_string()).unwrap();
+
+    // Closed once the command saw it open.
+    let close = format!("cp '{}' '{}'", closed.display(), subs.display());
+    let line = project.ok(
+        &["sub", "send", &id, "more"],
+        TAB,
+        &[("ON_INSPECT", &close)],
+    );
+    assert!(line.starts_with("reopened"), "{line}");
+    assert!(project.calls().contains("session.new_block"));
+    let sub = project.sub(&id);
+    assert_eq!(
+        (&sub["status"], &sub["block"]),
+        (&json!("starting"), &json!("b9"))
+    );
+    assert_eq!(project.inbox(&id).len(), 1);
+}
+
+#[test]
 fn a_sub_whose_folder_is_gone_is_not_reopened() {
     let project = Project::new();
     let id = project.start(TAB);

@@ -4,13 +4,13 @@ use rexomp_domain::calendar::Utc;
 use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::ops::{ClientInfo, ClientKind, Intent, Op, Reducer};
-use rexomp_domain::state::{State, Sub, SubCaller, SubStatus};
+use rexomp_domain::state::{Pane, PaneKind, PaneState, State, Sub, SubCaller, SubStatus};
 use rexomp_memory::Kit;
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use serde_json::json;
 
-use super::{Now, SETTLE, Subs};
+use super::{KEEP, Now, SETTLE, Subs};
 use crate::server::Hub;
 
 const MASTER: &str = "block:master";
@@ -27,6 +27,10 @@ struct World {
     /// Milliseconds since `T0`.
     now: u64,
     closed: Vec<String>,
+    /// What Rex answers when it is asked, and how often it was.
+    hidden: bool,
+    looks: usize,
+    asked: Vec<String>,
 }
 
 impl World {
@@ -43,6 +47,9 @@ impl World {
             start: Instant::now(),
             now: 0,
             closed: Vec::new(),
+            hidden: true,
+            looks: 0,
+            asked: Vec::new(),
         }
     }
 
@@ -69,6 +76,8 @@ impl World {
         };
         let step = self.subs.step(&self.dir, &self.state, &self.hub, &now);
         self.closed.extend(step.close);
+        self.looks += step.look.len();
+        self.asked = step.look;
         step.ops
     }
 
@@ -76,8 +85,12 @@ impl World {
     fn step(&mut self) {
         for _ in 0..5 {
             let ops = self.step_once();
-            if ops.is_empty() {
+            let asked = std::mem::take(&mut self.asked);
+            if ops.is_empty() && asked.is_empty() {
                 return;
+            }
+            for block in asked {
+                self.subs.looked(block, Some(self.hidden), T0 + self.now);
             }
             for op in ops {
                 self.apply(ClientKind::Core, op);
@@ -360,6 +373,7 @@ fn a_closed_caller_stops_its_subs_and_loses_its_inbox() {
         .closed([MASTER.to_owned(), "block:w1".to_owned()]);
     world.settle();
 
+    world.closed.sort();
     assert_eq!(world.closed, ["block:a", "block:finished", "block:tab"]);
     assert_eq!(world.status("a"), SubStatus::Stopped);
     assert_eq!(world.status("finished"), SubStatus::Done);
@@ -385,5 +399,166 @@ fn a_start_beyond_five_open_subs_closes_the_oldest_finished_one() {
     world.step();
     assert_eq!(world.closed, ["block:c"]);
     assert_eq!(world.state.subs["c"].block, None);
+    assert_eq!(world.master_pings().len(), 2);
+}
+
+/// A sub that finished; the end of its [`KEEP`], in the world's time.
+fn finished() -> (World, u64) {
+    let mut world = World::new();
+    world.start("a", MASTER, None);
+    world.finishes("a", "Done.");
+    let end = world.state.subs["a"].ended_at.unwrap() - T0 + KEEP;
+    (world, end)
+}
+
+fn step_at(world: &mut World, now: u64) {
+    world.now = now;
+    world.step();
+}
+
+#[test]
+fn a_finished_sub_closes_five_minutes_after_its_end_and_keeps_its_record() {
+    let (mut world, end) = finished();
+    step_at(&mut world, end - 1);
+    assert_eq!((world.looks, world.closed.len()), (0, 0));
+    let due = world.subs.due().unwrap();
+    assert_eq!(due, world.start + Duration::from_millis(end));
+    step_at(&mut world, end);
+    assert_eq!(world.closed, ["block:a"]);
+    let sub = &world.state.subs["a"];
+    assert_eq!((sub.status, &sub.block), (SubStatus::Done, &None));
+    assert_eq!(world.master_pings().len(), 1);
+    assert_eq!(world.subs.due(), None);
+}
+
+#[test]
+fn a_new_core_closes_a_sub_past_its_time_only_once_rex_answered() {
+    let (mut world, end) = finished();
+    world.now = end + 1;
+    world.subs = Subs::default();
+    world.hub = Hub::default();
+    for _ in 0..3 {
+        assert!(world.step_once().is_empty());
+        assert_eq!(world.subs.due(), None);
+    }
+    assert_eq!(world.looks, 1, "asked once");
+    world
+        .subs
+        .looked("block:a".to_owned(), Some(true), T0 + world.now);
+    world.step();
+    assert_eq!(world.closed, ["block:a"]);
+}
+
+#[test]
+fn a_sub_in_its_own_tab_stays_until_five_minutes_after_it_is_hidden() {
+    let (mut world, end) = finished();
+    world.hidden = false;
+    step_at(&mut world, end);
+    assert!(world.closed.is_empty());
+    // Each sweep sees it in its tab: Rex is not asked again.
+    let hidden_at = end + 2 * KEEP;
+    for at in (end..=hidden_at).step_by(15_000) {
+        world.subs.seen(["block:a".to_owned()], T0 + at);
+        step_at(&mut world, at);
+    }
+    assert_eq!(world.looks, 1);
+    world.hidden = true;
+    step_at(&mut world, hidden_at + KEEP - 1);
+    assert!(world.closed.is_empty());
+    step_at(&mut world, hidden_at + KEEP);
+    assert_eq!(world.closed, ["block:a"]);
+}
+
+#[test]
+fn a_sub_shown_beside_its_caller_stays_until_five_minutes_after_it_is_hidden() {
+    let (mut world, end) = finished();
+    world.state.panes.push(Pane {
+        pane_id: "p".to_owned(),
+        block: "block:a".to_owned(),
+        anchor: MASTER.to_owned(),
+        col: None,
+        kind: PaneKind::Sub,
+        label: String::new(),
+        key: None,
+        rows: None,
+        state: PaneState::Running,
+        done_at: None,
+        host_pid: None,
+        runner_pid: None,
+        child_pgid: None,
+        owner_pid: None,
+        created_at: 1,
+    });
+    step_at(&mut world, end + 1);
+    world.state.panes.clear();
+    step_at(&mut world, end + KEEP);
+    assert_eq!((world.looks, world.closed.len()), (0, 0));
+    step_at(&mut world, end + 1 + KEEP);
+    assert_eq!(world.closed, ["block:a"]);
+}
+
+#[test]
+fn a_sub_the_user_works_with_in_its_pane_stays() {
+    for (job, state) in [("", "working"), ("", "blocked"), ("jobs/x", "working")] {
+        let (mut world, end) = finished();
+        world.now = end - 10;
+        world.reports("a", job, state);
+        step_at(&mut world, end + 1);
+        assert!(world.closed.is_empty(), "{job} {state}");
+        world.reports("a", job, "done");
+        let over = world.now;
+        step_at(&mut world, over + KEEP);
+        assert_eq!(world.closed, ["block:a"], "{job} {state}");
+        assert_eq!(world.master_pings().len(), 1);
+    }
+}
+
+#[test]
+fn a_sub_with_a_message_on_its_way_stays() {
+    let (mut world, end) = finished();
+    let inbox = InboxTarget::Sub("a".to_owned());
+    let message = InboxMessage {
+        id: "01".to_owned(),
+        kind: MessageKind::Tell,
+        from: InboxMessage::CALLER.to_owned(),
+        text: "more".to_owned(),
+        reference: None,
+    };
+    Inbox::post_to(&world.dir, &inbox, &message).unwrap();
+    step_at(&mut world, end + KEEP);
+    assert!(world.closed.is_empty() && world.looks == 0);
+}
+
+#[test]
+fn a_follow_up_counts_from_its_own_end() {
+    let (mut world, end) = finished();
+    world.now = end - 60_000;
+    world.set("a", SubStatus::Working);
+    world.finishes("a", "More.");
+    let second = world.state.subs["a"].ended_at.unwrap() - T0 + KEEP;
+    step_at(&mut world, second - 1);
+    assert!(world.closed.is_empty());
+    step_at(&mut world, second);
+    assert_eq!(world.closed, ["block:a"]);
+}
+
+#[test]
+fn a_message_that_comes_first_keeps_the_block_open() {
+    let (mut world, end) = finished();
+    world.now = end;
+    world.step_once();
+    world
+        .subs
+        .looked("block:a".to_owned(), Some(true), T0 + world.now);
+    let ops = world.step_once();
+    assert_eq!(ops.len(), 1);
+    world.set("a", SubStatus::Working);
+    for op in ops {
+        world.apply(ClientKind::Core, op);
+    }
+    world.step();
+    assert!(world.closed.is_empty());
+    assert_eq!(world.state.subs["a"].block.as_deref(), Some("block:a"));
+    world.finishes("a", "More.");
     assert_eq!(world.master_pings().len(), 2);
 }

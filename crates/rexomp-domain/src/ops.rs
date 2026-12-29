@@ -607,6 +607,11 @@ impl Reducer {
                     .subs
                     .get_mut(id)
                     .ok_or_else(|| Rejection::new(format!("no subagent {id}")))?;
+                // The core gives up the block of a finished sub; a message woke this one first.
+                let woken = block.is_none() && sub.status.is_running();
+                if woken && intent.client.kind == ClientKind::Core {
+                    return Ok(Effect::Unchanged);
+                }
                 Ok(Self::set(&mut sub.block, block.clone()))
             }
             Op::SubTranscript {
@@ -680,6 +685,9 @@ impl Reducer {
             // saw before that end came too late.
             if status != SubStatus::Working || intent.client.kind == ClientKind::Core {
                 return Ok(Effect::Unchanged);
+            }
+            if current.block.is_none() {
+                return Err(Rejection::new(format!("subagent {id} is closed")));
             }
             Self::sub_room(state, &current.caller.block)?;
         }

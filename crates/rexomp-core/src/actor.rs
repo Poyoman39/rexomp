@@ -115,6 +115,8 @@ pub(crate) enum Event {
     Rex(RexEvent),
     /// The sweep's look at Rex.
     Swept(Swept),
+    /// Rex's look at a finished sub's block.
+    Looked(Looked),
     Stop,
 }
 
@@ -124,8 +126,16 @@ pub(crate) struct Swept {
     closed: BTreeSet<String>,
     /// Blocks of subs and of their callers that Rex does not have any more.
     gone: Vec<String>,
+    /// Those of them that are in a window.
+    shown: Vec<String>,
     /// All the records of a sub's block, for what its follower may have missed.
     records: Vec<(String, Vec<Value>)>,
+}
+
+pub(crate) struct Looked {
+    block: String,
+    /// Whether no window shows it, and its records; `None` when Rex did not say.
+    seen: Option<(bool, Vec<Value>)>,
 }
 
 /// What the sweep asks Rex about subs.
@@ -306,7 +316,7 @@ impl Core {
     /// (`live`), searched in the transcript of that tab (slug → transcript) or sub.
     fn recover_tabs(
         dir: &StateDir,
-        live: &BTreeSet<String>,
+        live: &BTreeMap<String, String>,
         transcripts: &BTreeMap<String, Option<String>>,
         subs: &[(InboxTarget, Option<String>)],
         events: &Sender<Event>,
@@ -320,7 +330,7 @@ impl Core {
             });
         for (target, transcript) in tabs.chain(subs.iter().cloned()) {
             for owner in Inbox::owners_in(dir, &target).unwrap_or_default() {
-                if live.contains(&owner) {
+                if live.contains_key(&owner) {
                     continue;
                 }
                 let transcript = transcript.as_deref().map(Path::new);
@@ -338,15 +348,17 @@ impl Core {
         }
     }
 
-    /// `None` when that is unknown: no session to list, or one that could not be.
-    fn live_blocks(rex: &dyn Rex, sessions: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+    /// Each block with its window, empty for a detached one. `None` when that is unknown: no
+    /// session to list, or one that could not be.
+    fn live_blocks(rex: &dyn Rex, sessions: &BTreeSet<String>) -> Option<BTreeMap<String, String>> {
         if sessions.is_empty() {
             return None;
         }
         sessions
             .iter()
-            .try_fold(BTreeSet::new(), |mut live, session| {
-                live.extend(rex.block_ls(session).ok()?.into_iter().map(|b| b.block_id));
+            .try_fold(BTreeMap::new(), |mut live, session| {
+                let blocks = rex.block_ls(session).ok()?;
+                live.extend(blocks.into_iter().map(|b| (b.block_id, b.window_id)));
                 Some(live)
             })
     }
@@ -521,6 +533,7 @@ impl Loop<'_> {
                     Event::TriggersChanged => triggers_dirty = true,
                     Event::Rex(event) => self.on_rex(event, state),
                     Event::Swept(swept) => self.on_swept(swept, state),
+                    Event::Looked(looked) => self.on_looked(looked),
                 }
             }
         }
@@ -662,6 +675,18 @@ impl Loop<'_> {
                 }
             });
         }
+        if !step.look.is_empty() {
+            let (rex, events) = (Arc::clone(&self.rex), self.events.clone());
+            thread::spawn(move || {
+                for block in step.look {
+                    let seen = rex.block_inspect(&block).ok().and_then(|place| {
+                        let is_hidden = place.block.window_id.is_empty();
+                        Some((is_hidden, rex.program_status(&block).ok()?))
+                    });
+                    let _ = events.send(Event::Looked(Looked { block, seen }));
+                }
+            });
+        }
         let changed = !step.ops.is_empty();
         for op in step.ops {
             self.server.queue(op);
@@ -735,14 +760,20 @@ impl Loop<'_> {
         self.sweeping = Some(thread::spawn(move || {
             Core::recover(&dir, &dead, &events);
             if sessions.is_empty() && asked.blocks.is_empty() {
-                Core::recover_tabs(&dir, &BTreeSet::new(), &transcripts, &subs, &events);
+                Core::recover_tabs(&dir, &BTreeMap::new(), &transcripts, &subs, &events);
                 return;
             }
             let live = Core::live_blocks(rex.as_ref(), &sessions);
+            let is_shown = |block: &&String| {
+                live.as_ref()
+                    .and_then(|live| live.get(*block))
+                    .is_some_and(|window| !window.is_empty())
+            };
+            let shown = asked.blocks.iter().filter(is_shown).cloned().collect();
             let gone: Vec<String> = asked
                 .blocks
                 .into_iter()
-                .filter(|block| !live.as_ref().is_some_and(|live| live.contains(block)))
+                .filter(|block| !live.as_ref().is_some_and(|live| live.contains_key(block)))
                 .filter(|block| rex.block_gone(block))
                 .collect();
             let records = asked
@@ -755,12 +786,13 @@ impl Loop<'_> {
                 Core::recover_tabs(&dir, live, &transcripts, &subs, &events);
             }
             match &live {
-                Some(live) => known.retain(|block| !live.contains(block)),
+                Some(live) => known.retain(|block| !live.contains_key(block)),
                 None => known.clear(),
             }
             let _ = events.send(Event::Swept(Swept {
                 closed: known,
                 gone,
+                shown,
                 records,
             }));
         }));
@@ -931,9 +963,18 @@ impl Loop<'_> {
     fn on_swept(&mut self, swept: Swept, state: &State) {
         self.closed(state, |block| swept.closed.contains(block));
         self.subs.closed(swept.gone);
+        self.subs.seen(swept.shown, self.clock.millis());
         for (block, records) in swept.records {
             self.hub.set_records(&block, records);
         }
+    }
+
+    fn on_looked(&mut self, Looked { block, seen }: Looked) {
+        let is_hidden = seen.map(|(is_hidden, records)| {
+            self.hub.set_records(&block, records);
+            is_hidden
+        });
+        self.subs.looked(block, is_hidden, self.clock.millis());
     }
 
     /// What a sweep may find closed: a block opened after it asked Rex is not in Rex's answer.

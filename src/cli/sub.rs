@@ -502,42 +502,56 @@ impl SubCli {
                 &text,
             )
         };
-        let how = if sub.status.is_running() {
-            post()?;
-            // It may have ended just before it could get the message.
-            if Self::find(&Self::state(ctx)?, id).is_ok_and(|sub| !sub.status.is_running()) {
-                Self::resume(ctx, sub)?;
+        let wake = |state: &State| {
+            let sub = Self::find(state, id)?;
+            if sub.status.is_running() {
+                return Ok(None);
             }
-            "sent to"
-        } else if Self::open_block(ctx, sub).is_some() {
-            Self::resume(ctx, sub)?;
-            post()?;
-            Self::show_panel(session, ctx, sub);
-            "sent to"
-        } else {
-            let reopened = Self::reopen(session, ctx, &state, sub)?;
-            post()?;
-            Self::show_panel(session, ctx, &reopened);
-            "reopened"
+            Self::wake(session, ctx, state, sub).map(Some)
         };
+        let mut how = wake(&state)?;
+        post()?;
+        // It may have ended, and even closed, just before it could get the message.
+        how = wake(&Self::state(ctx)?)?.or(how);
         Shared::nudge_core(ctx.dir);
         console.out(&format!(
-            "{how} {}: a ping brings its next answer",
+            "{} {}: a ping brings its next answer",
+            how.unwrap_or("sent to"),
             Self::label(sub)
         ));
         Ok(())
     }
 
-    /// Puts a finished subagent, still in its block, back to work.
-    fn resume(ctx: &Ctx<'_>, sub: &Sub) -> Result<(), Failure> {
+    /// Puts a finished subagent back to work, in its block or, once closed, in a new one.
+    fn wake(
+        session: &Session,
+        ctx: &Ctx<'_>,
+        state: &State,
+        sub: &Sub,
+    ) -> Result<&'static str, Failure> {
+        if Self::open_block(ctx, sub).is_some() && Self::resume(ctx, sub)? {
+            Self::show_panel(session, ctx, sub);
+            return Ok("sent to");
+        }
+        let reopened = Self::reopen(session, ctx, state, sub)?;
+        Self::show_panel(session, ctx, &reopened);
+        Ok("reopened")
+    }
+
+    /// False when the core closed its block meanwhile.
+    fn resume(ctx: &Ctx<'_>, sub: &Sub) -> Result<bool, Failure> {
         ctx.queue(Op::SubStatusSet {
             id: sub.id.clone(),
             status: SubStatus::Working,
             answer: None,
         })?;
         let state = Self::state(ctx)?;
-        if Self::find(&state, &sub.id)?.status.is_running() {
-            return Ok(());
+        let now = Self::find(&state, &sub.id)?;
+        if now.status.is_running() {
+            return Ok(true);
+        }
+        if now.block.is_none() {
+            return Ok(false);
         }
         Err(Self::full(state.running_subs(&sub.caller.block).count()))
     }

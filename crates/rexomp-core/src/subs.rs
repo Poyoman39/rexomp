@@ -13,7 +13,7 @@ use rexomp_domain::ids::OpId;
 use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
-use rexomp_domain::state::{State, Sub, SubCaller, SubStatus};
+use rexomp_domain::state::{PaneKind, State, Sub, SubCaller, SubStatus};
 use rexomp_exec::atomic::Atomic;
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
@@ -26,6 +26,8 @@ use crate::server::{Hub, Records};
 const SETTLE: Duration = Duration::from_secs(1);
 /// A sub without a block for this long will never get one: its start died.
 const START: u64 = 60_000;
+/// How long a finished sub waits for a follow-up in memory, about 300 MB, before its block closes.
+const KEEP: u64 = 5 * 60_000;
 /// Characters of the answer a ping carries; the file has all of it.
 const PING_CHARS: usize = 600;
 
@@ -34,6 +36,8 @@ pub(crate) struct Step {
     pub(crate) ops: Vec<Op>,
     /// Blocks to close.
     pub(crate) close: Vec<String>,
+    /// Blocks to look at in Rex, answered once each through [`Subs::looked`].
+    pub(crate) look: Vec<String>,
 }
 
 pub(crate) struct Now {
@@ -53,16 +57,47 @@ pub(crate) struct Subs {
     settling: BTreeMap<String, Settling>,
     /// Blocks Rex closed.
     gone: BTreeSet<String>,
+    /// When the block of a finished sub was last seen on the screen or at work (Unix ms).
+    in_use: BTreeMap<String, u64>,
+    /// Blocks past their time: whether Rex said that they are hidden, or was only asked.
+    looks: BTreeMap<String, bool>,
+    /// Blocks given up by the last step, closed once the state agrees: a message may have put
+    /// their sub back to work first.
+    closing: Vec<(String, String)>,
+    next_close: Option<Instant>,
 }
 
 impl Subs {
+    pub(crate) fn seen(&mut self, blocks: impl IntoIterator<Item = String>, millis: u64) {
+        self.in_use
+            .extend(blocks.into_iter().map(|block| (block, millis)));
+    }
+
+    /// Rex's answer to [`Step::look`], `None` when it gave none.
+    pub(crate) fn looked(&mut self, block: String, hidden: Option<bool>, millis: u64) {
+        // Forgotten when it was used since the question.
+        let Some(look) = self.looks.get_mut(&block) else {
+            return;
+        };
+        if hidden == Some(true) {
+            *look = true;
+        } else {
+            self.looks.remove(&block);
+            self.seen([block], millis);
+        }
+    }
+
     pub(crate) fn closed(&mut self, blocks: impl IntoIterator<Item = String>) {
         self.gone.extend(blocks);
     }
 
     /// When the next step is due if nothing happens before.
     pub(crate) fn due(&self) -> Option<Instant> {
-        self.settling.values().map(|s| s.since + SETTLE).min()
+        self.settling
+            .values()
+            .map(|s| s.since + SETTLE)
+            .chain(self.next_close)
+            .min()
     }
 
     /// Its caller's own inbox: the masters' one is shared, and another could take the answer.
@@ -88,7 +123,17 @@ impl Subs {
             state,
             step: Step::default(),
             ended: BTreeSet::new(),
+            closing: Vec::new(),
         };
+        turn.step.close = std::mem::take(&mut self.closing)
+            .into_iter()
+            .filter(|(id, block)| {
+                let sub = state.subs.get(id);
+                sub.and_then(|sub| sub.block.as_ref()) != Some(block)
+            })
+            .map(|(_, block)| block)
+            .collect();
+        self.next_close = None;
         for sub in Self::open(state) {
             if self.gone.contains(&sub.caller.block) {
                 self.settling.remove(&sub.id);
@@ -97,10 +142,21 @@ impl Subs {
                 self.running(&mut turn, sub, hub, now);
             } else if let Some(block) = &sub.block {
                 self.settling.remove(&sub.id);
-                turn.finished(sub, block, self.gone.contains(block));
+                let gone = self.gone.contains(block);
+                turn.finished(sub, block, gone);
+                if sub.status == SubStatus::Done && !gone {
+                    self.outstay(&mut turn, sub, block, hub, now);
+                }
             }
         }
         turn.make_room();
+        self.closing = std::mem::take(&mut turn.closing);
+        let open: BTreeSet<&String> = Self::open(state)
+            .filter(|sub| !sub.status.is_running())
+            .filter_map(|sub| sub.block.as_ref())
+            .collect();
+        self.in_use.retain(|block, _| open.contains(block));
+        self.looks.retain(|block, _| open.contains(block));
         self.forget_callers(dir, state);
         self.settling.retain(|id, _| {
             state
@@ -112,6 +168,32 @@ impl Subs {
             self.gone.clear();
         }
         turn.step
+    }
+
+    /// Closes a finished sub that nobody uses, [`KEEP`] after its end or its last use. The state
+    /// does not know a sub in its own tab, nor a new core what its agent does: Rex is asked first.
+    fn outstay(&mut self, turn: &mut Turn<'_>, sub: &Sub, block: &str, hub: &Hub, now: &Now) {
+        if turn.is_used(sub, block, &hub.records(block)) {
+            self.looks.remove(block);
+            self.seen([block.to_owned()], now.millis);
+            return;
+        }
+        let used = self.in_use.get(block).copied().unwrap_or(0);
+        let close_at = sub.ended_at.unwrap_or(0).max(used) + KEEP;
+        if now.millis < close_at {
+            self.looks.remove(block);
+            let at = now.at + Duration::from_millis(close_at - now.millis);
+            self.next_close = Some(self.next_close.map_or(at, |next| next.min(at)));
+            return;
+        }
+        match self.looks.get(block) {
+            Some(true) => turn.close(sub, block, false),
+            Some(false) => {}
+            None => {
+                self.looks.insert(block.to_owned(), false);
+                turn.step.look.push(block.to_owned());
+            }
+        }
     }
 
     fn running<'a>(&mut self, turn: &mut Turn<'a>, sub: &'a Sub, hub: &Hub, now: &Now) {
@@ -191,9 +273,28 @@ struct Turn<'a> {
     step: Step,
     /// Subs this step ends, which the state still shows running.
     ended: BTreeSet<&'a str>,
+    /// Sub ids and the blocks they give up.
+    closing: Vec<(String, String)>,
 }
 
 impl<'a> Turn<'a> {
+    fn is_used(&self, sub: &Sub, block: &str, records: &Records) -> bool {
+        let is_shown = self
+            .state
+            .panes
+            .iter()
+            .any(|pane| pane.kind == PaneKind::Sub && pane.block == block);
+        let state = records
+            .own
+            .as_ref()
+            .and_then(|own| own["state"].as_str())
+            .unwrap_or_default();
+        is_shown
+            || records.job_working
+            || matches!(state, "working" | "blocked" | "question")
+            || Inbox::in_flight(self.dir, &InboxTarget::Sub(sub.id.clone())).unwrap_or(true)
+    }
+
     fn is_end(&self, sub: &Sub, records: &Records, done_at: u64) -> bool {
         done_at >= sub.turn_started_at()
             && !records.job_working
@@ -313,21 +414,27 @@ impl<'a> Turn<'a> {
     fn close(&mut self, sub: &Sub, block: &str, gone: bool) {
         self.block_closed(sub);
         if !gone {
-            self.step.close.push(block.to_owned());
+            self.closing.push((sub.id.clone(), block.to_owned()));
         }
     }
 
-    /// Its caller closed. Only a rexompTab can come back and read about it.
+    /// Its caller closed. Only a rexompTab can come back and read about it: once, when its block is
+    /// given up, or at once without one.
     fn orphaned(&mut self, sub: &'a Sub, gone: &BTreeSet<String>) {
-        if let Some(block) = &sub.block {
-            self.close(sub, block, gone.contains(block));
-        }
-        if sub.status.is_running() {
+        let is_running = sub.status.is_running();
+        if is_running {
             self.set(sub, SubStatus::Stopped, None);
-            if matches!(Subs::inbox(&sub.caller), InboxTarget::Tab(_)) {
-                let text = "was stopped: the tab that started it closed.";
-                self.ping(sub, sub.turn_started_at(), text);
-            }
+        }
+        let is_told = match &sub.block {
+            Some(_) => sub.status == SubStatus::Stopped,
+            None => is_running,
+        };
+        if is_told && matches!(Subs::inbox(&sub.caller), InboxTarget::Tab(_)) {
+            let text = "was stopped: the tab that started it closed.";
+            self.ping(sub, sub.ended_at.unwrap_or(sub.turn_started_at()), text);
+        }
+        if let Some(block) = sub.block.as_ref().filter(|_| !is_running) {
+            self.close(sub, block, gone.contains(block));
         }
     }
 

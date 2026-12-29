@@ -412,6 +412,11 @@ fn a_caller_has_at_most_five_running_subs_also_when_starts_race() {
     let mut reduce = |n, op| Reducer::reduce(&mut state, &intent(n, op), &KIT);
     assert!(reduce(7, sub("other", "another caller", 7)).is_ok());
 
+    let open = Op::SubBlockSet {
+        id: "s1".to_owned(),
+        block: Some("b1".to_owned()),
+    };
+    assert!(reduce(7, open).is_ok());
     // An end makes room; a message to that finished one then counts like a start.
     assert!(reduce(8, sub_status("s1", SubStatus::Done)).is_ok());
     assert!(reduce(9, sub("s6", "caller", 9)).is_ok());
@@ -421,6 +426,40 @@ fn a_caller_has_at_most_five_running_subs_also_when_starts_race() {
     assert!(reduce(12, sub_status("s1", SubStatus::Working)).is_ok());
     let resumed = &state.subs["s1"];
     assert_eq!((resumed.turn_started_at(), resumed.ended_at), (12, None));
+}
+
+#[test]
+fn a_message_racing_the_close_of_a_finished_sub_wins_or_is_refused() {
+    let block = |n, block: Option<&str>| {
+        let op = Op::SubBlockSet {
+            id: "s1".to_owned(),
+            block: block.map(str::to_owned),
+        };
+        let mut set = intent(n, op);
+        set.client.kind = ClientKind::Core;
+        set
+    };
+    let wake = |n| intent(n, sub_status("s1", SubStatus::Working));
+    let mut done = State::default();
+    let ops = [
+        intent(1, sub("s1", "caller", 1)),
+        block(2, Some("b1")),
+        intent(3, sub_status("s1", SubStatus::Done)),
+    ];
+    Reducer::fold(&mut done, &ops, &KIT);
+
+    let mut state = done.clone();
+    Reducer::fold(&mut state, &[wake(4), block(5, None)], &KIT);
+    let woken = &state.subs["s1"];
+    assert_eq!(
+        (woken.status, woken.block.as_deref()),
+        (SubStatus::Working, Some("b1"))
+    );
+
+    let mut state = done;
+    Reducer::fold(&mut state, &[block(4, None)], &KIT);
+    assert!(Reducer::reduce(&mut state, &wake(5), &KIT).is_err());
+    assert_eq!(state.subs["s1"].status, SubStatus::Done);
 }
 
 #[test]

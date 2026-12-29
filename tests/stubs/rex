@@ -3,6 +3,7 @@ echo "rex $*" >> "$CALLS"
 case "$3 $4" in
 "block inspect")
 	[ "$5" = "$GONE" ] && exit 1
+	sh -c "$ON_INSPECT"
 	echo '{"session_id":"s","block":{"block_id":"b","window_id":"w"}}'
 	;;
 "session inspect") echo '{"session_id":"s"}' ;;
