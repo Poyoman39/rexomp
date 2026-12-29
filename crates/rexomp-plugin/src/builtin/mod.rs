@@ -37,7 +37,7 @@ pub fn create(
         "issues" => Arc::new(issues::Issues::new(manifest, ctx, config)),
         "personas" => Arc::new(personas::Personas::new(manifest, &ctx.config)),
         "scripts" => Arc::new(scripts::Scripts::new(manifest, ctx.clone(), services)),
-        "usage" => Arc::new(usage::Usage::new(manifest, config)),
+        "usage" => Arc::new(usage::Usage::new(manifest, ctx, config)),
         "zed" => Arc::new(zed::Zed::new(manifest, ctx.clone())),
         _ => return None,
     })

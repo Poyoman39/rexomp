@@ -1,8 +1,11 @@
 //! Which agent a role runs (§14.9): `--agent`, else `agent.<role>`, else `agent.kind`, else the
 //! first of omp and claude installed. One that was named is never replaced by another.
 
+use std::cell::LazyCell;
+
 use rexomp_agent::AgentKind;
 use rexomp_agent::agent::AgentCommand;
+use rexomp_agent::prompt::Role;
 use rexomp_config::Config;
 
 use crate::lifecycle::Failure;
@@ -32,6 +35,35 @@ impl AgentChoice {
         flag: Option<&str>,
     ) -> Result<AgentChoice, Failure> {
         Self::decide(config, role, flag, |kind| kind.agent().installed())?.if_installed()
+    }
+
+    /// The names of the agents `config` uses, installed or not: every role's, and those of the
+    /// subagents agents may call.
+    pub fn used(config: &Config) -> Vec<&'static str> {
+        Self::used_with(config, |kind| kind.agent().installed())
+    }
+
+    fn used_with(config: &Config, installed: impl Fn(AgentKind) -> bool) -> Vec<&'static str> {
+        let automatic = LazyCell::new(|| AgentKind::automatic(&installed));
+        let roles =
+            Role::CONFIGURED
+                .into_iter()
+                .filter_map(|role| match config.agent(role.name()) {
+                    Some(setting) => AgentKind::parse(&setting.name).ok(),
+                    None => Some(*automatic),
+                });
+        let subagents = config.subagents();
+        let mut used: Vec<&str> = roles
+            .chain(
+                subagents
+                    .enabled()
+                    .filter_map(|(_, def)| AgentKind::parse(&def.agent).ok()),
+            )
+            .map(AgentKind::name)
+            .collect();
+        used.sort_unstable();
+        used.dedup();
+        used
     }
 
     /// Refuses a named agent that is not installed.
@@ -167,6 +199,24 @@ mod tests {
             decide(&config, "ask", Some("codex")),
             (AgentKind::Codex, AgentSource::Flag)
         );
+    }
+
+    #[test]
+    fn the_used_agents_are_the_roles_and_the_subagents_that_can_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let used = |global: &str| {
+            AgentChoice::used_with(&load(tmp.path(), global, ""), |kind| kind == AgentKind::Omp)
+        };
+        assert_eq!(used(""), ["omp"]);
+        let subagents = "[agent]\nask = \"agy\"\ntrigger = \"nope\"\n\
+            [subagents.a]\ndescription = \"a\"\nagent = \"codex\"\n\
+            [subagents.b]\ndescription = \"b\"\nagent = \"claude\"\nenabled = false\n";
+        assert_eq!(used(subagents), ["agy", "codex", "omp"]);
+        assert_eq!(
+            used(&format!("{subagents}[subagents]\nuse = \"off\"\n")),
+            ["agy", "omp"]
+        );
+        assert_eq!(used("agent.kind = \"claude\"\n"), ["claude"]);
     }
 
     #[test]

@@ -715,6 +715,7 @@ impl Scratch {
                 state: base.join("state"),
                 config: base.join("config"),
                 worktrees: None,
+                agents: Vec::new(),
             },
             services: Arc::new(NoServices),
             clock: Arc::new(rexomp_store::clock::SystemClock),

@@ -192,6 +192,7 @@ mod tests {
             state: tmp.join("state"),
             config: tmp.join("config"),
             worktrees: None,
+            agents: Vec::new(),
         }
     }
 

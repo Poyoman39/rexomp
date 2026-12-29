@@ -703,8 +703,29 @@ impl Dashboard {
     }
 
     /// A card's lines, each exactly `card_w`: `✓`/`⚠`/`✗` and the provider, the account when
-    /// given, then per limit its label and a `█` bar with the used % and the time to reset.
+    /// given, then per limit its label and a `█` bar with the used % and the time to reset. Dim,
+    /// without a figure, when its `status` is `unavailable`.
     fn meter_card(rows: &[&Record], card_w: usize, now: u64) -> Vec<Line> {
+        let provider = rows
+            .iter()
+            .find_map(|row| Self::meter_text(row, "provider"))
+            .unwrap_or_default();
+        if rows
+            .iter()
+            .all(|row| Self::meter_text(row, "status") == Some("unavailable"))
+        {
+            return [
+                format!("– {}", text::clean(provider)),
+                "  unavailable".to_owned(),
+            ]
+            .into_iter()
+            .map(|text| {
+                let mut line = Line::new();
+                line.push(text, Theme::dim());
+                line.fit(card_w, false, Style::default())
+            })
+            .collect();
+        }
         let bold = Style::default().add_modifier(Modifier::BOLD);
         let limits: Vec<(f64, String)> = rows
             .iter()
@@ -740,10 +761,6 @@ impl Dashboard {
             1 => ("⚠", "yellow"),
             _ => ("✗", "red"),
         };
-        let provider = rows
-            .iter()
-            .find_map(|row| Self::meter_text(row, "provider"))
-            .unwrap_or_default();
         let mut header = Line::new();
         header
             .push(icon, Theme::get(color))

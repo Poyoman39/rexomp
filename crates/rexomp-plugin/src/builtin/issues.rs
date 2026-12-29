@@ -444,6 +444,7 @@ mod tests {
             state: PathBuf::from("/state"),
             config: PathBuf::from("/config"),
             worktrees: None,
+            agents: Vec::new(),
         };
         Issues::new(Manifest::parse(MANIFEST).unwrap(), &ctx, &config)
     }

@@ -1,37 +1,54 @@
-//! Built-in `usage`: `omp usage --json` as provider meters; `claude` keeps eclips' meters (Spec §7.3).
+//! Built-in `usage`: provider meters from `omp usage --json` and from the CLIs of the agents in
+//! use; `claude` keeps eclips' meters (Spec §7.3).
 
 use std::collections::HashMap;
+use std::thread;
 use std::time::Duration;
 
 use rexomp_exec::{Cmd, Runner, System};
 use serde_json::{Value, json};
 
-use crate::api::{Plugin, PluginError, method};
+use crate::api::{Context, Plugin, PluginError, method};
 use crate::manifest::Manifest;
+
+mod direct;
+
+use direct::{Answer, Cli};
 
 pub const MANIFEST: &str = r#"
 name = "usage"
 version = "1"
 api = 1
-description = "Provider usage meters from omp usage"
+description = "Provider usage meters from omp and the agents in use"
 contributes = ["data"]
 "#;
 
 /// Used unless `plugins.usage.timeout_ms` is set.
-const OMP_TIMEOUT: Duration = Duration::from_secs(20);
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct Usage {
     manifest: Manifest,
     deadline: Duration,
+    /// The CLIs asked besides omp.
+    direct: Vec<Cli>,
+}
+
+enum Card<'a> {
+    Report(&'a Value),
+    Unavailable(Cli),
 }
 
 impl Usage {
-    pub fn new(manifest: Manifest, config: &Value) -> Usage {
+    pub fn new(manifest: Manifest, ctx: &Context, config: &Value) -> Usage {
         Usage {
             manifest,
+            direct: Cli::ALL
+                .into_iter()
+                .filter(|cli| ctx.agents.contains(&cli.agent()))
+                .collect(),
             deadline: config["timeout_ms"]
                 .as_u64()
-                .map_or(OMP_TIMEOUT, Duration::from_millis),
+                .map_or(TIMEOUT, Duration::from_millis),
         }
     }
 
@@ -51,26 +68,92 @@ impl Usage {
     }
 
     fn all(&self, runner: &dyn Runner) -> Result<Value, String> {
-        self.omp_usage(runner, &["usage", "--json"])
-            .map(|value| Self::all_meters(&value))
+        let (omp, direct) = thread::scope(|scope| {
+            let asked: Vec<_> = self
+                .direct
+                .iter()
+                .map(|cli| (*cli, scope.spawn(|| cli.ask(runner, self.deadline))))
+                .collect();
+            let omp = self.omp_usage(runner, &["usage", "--json"]);
+            let direct: Vec<(Cli, Answer)> = asked
+                .into_iter()
+                .map(|(cli, answer)| (cli, answer.join().unwrap_or(Answer::Unavailable)))
+                .collect();
+            (omp, direct)
+        });
+        let (value, failure) = match omp {
+            Ok(value) => (value, None),
+            Err(error) => (Value::Null, Some(error)),
+        };
+        let cards = Self::cards(&direct, &value);
+        match failure {
+            Some(error) if cards.is_empty() => Err(error),
+            _ => Ok(Self::draw(&cards)),
+        }
     }
 
-    pub fn all_meters(value: &Value) -> Value {
-        let reports: Vec<&Value> = value["reports"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|r| r["limits"].as_array().is_some_and(|l| !l.is_empty()))
-            .collect();
+    /// The cards of the CLIs asked directly, each followed by omp's other accounts of the same
+    /// provider, then omp's other providers.
+    fn cards<'a>(direct: &'a [(Cli, Answer)], omp: &'a Value) -> Vec<Card<'a>> {
+        let reports: &[Value] = omp["reports"].as_array().map_or(&[], Vec::as_slice);
+        let mut cards = Vec::new();
+        for (cli, answer) in direct {
+            let theirs = || reports.iter().filter(|r| r["provider"] == cli.provider());
+            let kept = |report: &Value| match answer {
+                Answer::Report(direct) => !same_account(direct, report, theirs().count()),
+                Answer::NoQuota | Answer::Unavailable => true,
+            };
+            let before = cards.len();
+            if let Answer::Report(report) = answer {
+                cards.push(Card::Report(report));
+            }
+            cards.extend(
+                theirs()
+                    .filter(|r| has_limits(r) && kept(r))
+                    .map(Card::Report),
+            );
+            if cards.len() == before && *answer == Answer::Unavailable {
+                cards.push(Card::Unavailable(*cli));
+            }
+        }
+        let is_direct = |r: &Value| {
+            direct
+                .iter()
+                .any(|(cli, _)| r["provider"] == cli.provider())
+        };
+        cards.extend(
+            reports
+                .iter()
+                .filter(|r| has_limits(r) && !is_direct(r))
+                .map(Card::Report),
+        );
+        cards
+    }
+
+    fn draw(cards: &[Card<'_>]) -> Value {
         let mut counts: HashMap<&str, usize> = HashMap::new();
-        for report in &reports {
+        for card in cards {
+            let Card::Report(report) = card else {
+                continue;
+            };
             *counts
                 .entry(report["provider"].as_str().unwrap_or_default())
                 .or_default() += 1;
         }
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let mut items = Vec::new();
-        for report in reports {
+        for card in cards {
+            let report = match card {
+                Card::Report(report) => report,
+                Card::Unavailable(cli) => {
+                    items.push(json!({
+                        "card": format!("{}#0", cli.provider()),
+                        "provider": provider_name(cli.provider()),
+                        "status": "unavailable",
+                    }));
+                    continue;
+                }
+            };
             let id = report["provider"].as_str().unwrap_or_default();
             let idx = seen.entry(id).or_default();
             let card = format!("{id}#{idx}");
@@ -154,6 +237,24 @@ impl Usage {
     }
 }
 
+fn has_limits(report: &Value) -> bool {
+    report["limits"].as_array().is_some_and(|l| !l.is_empty())
+}
+
+/// Without both emails, the same account only when omp knows a single one of that provider.
+fn same_account(direct: &Value, omp: &Value, omp_reports: usize) -> bool {
+    let email = |report: &Value| {
+        report["metadata"]["email"]
+            .as_str()
+            .filter(|email| !email.is_empty())
+            .map(str::to_lowercase)
+    };
+    match (email(direct), email(omp)) {
+        (Some(direct), Some(omp)) => direct == omp,
+        _ => omp_reports == 1,
+    }
+}
+
 /// Seconds or milliseconds, depending on the omp version.
 fn resets_at_ms(value: &Value) -> Option<u64> {
     value.as_f64().map(|t| {
@@ -191,22 +292,24 @@ fn provider_name(id: &str) -> String {
         "kimi" => "Kimi",
         "zai" => "Z.ai",
         "clinepass" | "cline-pass" => "Cline Pass",
-        _ => {
-            return id
-                .split(['-', '_'])
-                .filter(|w| !w.is_empty())
-                .map(|w| {
-                    let mut chars = w.chars();
-                    chars
-                        .next()
-                        .map(|c| c.to_uppercase().chain(chars).collect::<String>())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-        }
+        _ => return capitalized(id),
     };
     known.to_owned()
+}
+
+/// `max_20x` as `Max 20x`.
+fn capitalized(id: &str) -> String {
+    id.split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Plugin for Usage {
@@ -232,122 +335,4 @@ impl Plugin for Usage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn omp_usage_becomes_eclips_meters() {
-        let value = json!({ "reports": [{
-            "metadata": { "email": "jonas@x", "subscriptionPlan": "max" },
-            "resetCredits": { "availableCount": 2 },
-            "limits": [
-                { "label": "Claude 5 Hour", "amount": { "usedFraction": 0.25 }, "window": { "resetsAt": 1_700_000_000 } },
-                { "label": "Claude 7 Day (Opus)", "amount": { "usedFraction": 0.5 }, "window": {} },
-            ] }] });
-        let data = Usage::meters(&value);
-        assert_eq!(data["meta"]["account"], "jo… · max · 2 resets available");
-        assert_eq!(
-            data["items"][0],
-            json!({ "label": "Session 5h", "pct": 25.0, "resets_at": 1_700_000_000_000_u64 })
-        );
-        assert_eq!(data["items"][1]["label"], "Week Opus");
-    }
-
-    fn limit(label: &str, used: f64, status: &str, resets_at: Value) -> Value {
-        json!({ "label": label, "status": status, "amount": { "usedFraction": used }, "window": { "resetsAt": resets_at } })
-    }
-
-    #[test]
-    fn single_account_providers_become_cards_without_account() {
-        let value = json!({ "reports": [
-            { "provider": "anthropic", "metadata": { "email": "jonas@x", "subscriptionPlan": "max" },
-              "limits": [limit("Claude 7 Day", 0.06, "ok", json!(1_798_110_000_000_u64)), limit("Claude 7 Day (Fable)", 0.04, "ok", json!(null))] },
-            { "provider": "openai-codex", "metadata": { "email": "jonas@x", "planType": "pro" },
-              "limits": [limit("7 days", 0.05, "ok", json!(1_798_412_457_u64))] },
-            { "provider": "google-ai-ultra", "metadata": {}, "limits": [limit("Monthly allowance", 0.008, "ok", json!(null))] },
-            { "provider": "some_new-provider", "metadata": {}, "limits": [limit("Daily", 0.5, "ok", json!(null))] },
-        ] });
-        let items = Usage::all_meters(&value)["items"]
-            .as_array()
-            .unwrap()
-            .clone();
-        assert_eq!(
-            items[0],
-            json!({ "card": "anthropic#0", "provider": "Anthropic", "status": "ok", "label": "Claude 7 Day", "pct": 6.0, "resets_at": 1_798_110_000_000_u64 })
-        );
-        assert_eq!(items[1]["card"], "anthropic#0");
-        assert_eq!(items[1]["label"], "Claude 7 Day (Fable)");
-        assert_eq!(items[1]["resets_at"], Value::Null);
-        assert_eq!(items[2]["provider"], "OpenAI Codex");
-        assert_eq!(items[2]["resets_at"], 1_798_412_457_000_u64);
-        assert_eq!(items[3]["provider"], "Google AI Ultra");
-        assert_eq!(items[4]["provider"], "Some New Provider");
-        assert!(items.iter().all(|i| i.get("account").is_none()));
-    }
-
-    #[test]
-    fn multiple_accounts_split_into_cards_with_redacted_account() {
-        let value = json!({ "reports": [
-            { "provider": "anthropic", "metadata": { "email": "jonas@x", "subscriptionPlan": "max" }, "limits": [limit("Claude 7 Day", 0.1, "ok", json!(null))] },
-            { "provider": "ollama", "metadata": {}, "limits": [] },
-            { "provider": "openai-codex", "metadata": {}, "limits": [limit("7 days", 0.1, "ok", json!(null))] },
-            { "provider": "anthropic", "metadata": { "email": "bob@y", "planType": "pro" }, "limits": [limit("Claude 7 Day", 0.2, "ok", json!(null))] },
-            { "provider": "anthropic", "metadata": {}, "limits": [limit("Claude 7 Day", 0.3, "ok", json!(null))] },
-        ] });
-        let items = Usage::all_meters(&value)["items"]
-            .as_array()
-            .unwrap()
-            .clone();
-        assert_eq!(items.len(), 4);
-        assert_eq!(items[0]["card"], "anthropic#0");
-        assert_eq!(items[0]["account"], "jo… · max");
-        assert_eq!(items[1]["card"], "openai-codex#0");
-        assert!(items[1].get("account").is_none());
-        assert_eq!(items[2]["card"], "anthropic#1");
-        assert_eq!(items[2]["account"], "bo… · pro");
-        assert_eq!(items[3]["card"], "anthropic#2");
-        assert!(items[3].get("account").is_none());
-    }
-
-    #[test]
-    fn status_follows_limit_status_pct_and_limit_reached() {
-        let value = json!({ "reports": [
-            { "provider": "a", "metadata": {}, "limits": [
-                limit("ok", 0.79, "ok", json!(null)),
-                limit("warn pct", 0.8, "ok", json!(null)),
-                limit("warn status", 0.1, "warning", json!(null)),
-                limit("error pct", 1.5, "ok", json!(null)),
-                limit("error status", 0.1, "exhausted", json!(null)),
-            ] },
-            { "provider": "b", "metadata": { "limitReached": true }, "limits": [limit("reached", 0.1, "ok", json!(null))] },
-        ] });
-        let items = Usage::all_meters(&value)["items"]
-            .as_array()
-            .unwrap()
-            .clone();
-        let statuses: Vec<&str> = items
-            .iter()
-            .map(|i| i["status"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            statuses,
-            ["ok", "warning", "warning", "error", "error", "error"]
-        );
-        assert_eq!(items[3]["pct"], 100.0);
-    }
-
-    #[test]
-    fn data_list_offers_all_and_claude() {
-        let usage = Usage::new(Manifest::parse(MANIFEST).unwrap(), &Value::Null);
-        let list = usage
-            .call(method::DATA_LIST, json!({}), Duration::ZERO)
-            .unwrap();
-        let ids: Vec<&str> = list["sources"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, ["all", "claude"]);
-    }
-}
+mod tests;

@@ -67,6 +67,7 @@ fn setup(
             state: base.join("state"),
             config: base.join("config"),
             worktrees: None,
+            agents: Vec::new(),
         },
         services,
         clock: Arc::new(SystemClock),

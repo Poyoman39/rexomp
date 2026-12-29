@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use rexomp_client::agent::AgentChoice;
 use rexomp_client::plugins::{ClientPlugins, LocalServices, Where};
 use rexomp_client::rpc::{Core, CoreLink};
 use rexomp_client::updates;
@@ -95,7 +96,7 @@ pub(super) struct DashHost {
     pub(super) branches: Memo<PathBuf, String, Arc<Branch>>,
     /// `rexomp_tabs.worktrees`' diffstat against the worktree and commits behind the base.
     pub(super) stats: Memo<PathBuf, String, Arc<(String, u64)>>,
-    /// The enabled plugins, rebuilt when `plugins.enabled` changes.
+    /// The enabled plugins, rebuilt when `plugins.enabled` or the agents in use change.
     plugins: std::sync::Mutex<DashPlugins>,
     /// The shell's refetch, once it watches: plugin sources to fetch again now.
     refetch: Refetch,
@@ -119,6 +120,7 @@ type StatusTag = ([Option<SystemTime>; 2], u64);
 
 struct DashPlugins {
     enabled: Vec<String>,
+    agents: Vec<&'static str>,
     plugins: Arc<Plugins>,
 }
 
@@ -187,6 +189,7 @@ impl DashHost {
             stats: Memo::new(Duration::from_secs(60)),
             plugins: std::sync::Mutex::new(DashPlugins {
                 enabled: session.config.plugins_enabled(),
+                agents: AgentChoice::used(&session.config),
                 plugins: Arc::clone(&session.plugins),
             }),
             refetch: Arc::default(),
@@ -619,10 +622,11 @@ impl Host for DashHost {
                 .unwrap_or_default();
         };
         let enabled = config.plugins_enabled();
+        let agents = AgentChoice::used(&config);
         if let Ok(mut current) = self.plugins.lock()
-            && current.enabled != enabled
+            && (current.enabled != enabled || current.agents != agents)
         {
-            // `plugin enable|disable`: the plugins this band runs follow the config.
+            // The plugins this band runs follow the config.
             let (plugins, services) = ClientPlugins::open(
                 &Where {
                     dir: &self.dir,
@@ -638,6 +642,7 @@ impl Host for DashHost {
                 &mut *current,
                 DashPlugins {
                     enabled: enabled.clone(),
+                    agents,
                     plugins,
                 },
             );

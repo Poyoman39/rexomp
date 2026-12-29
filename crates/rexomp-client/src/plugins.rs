@@ -23,6 +23,7 @@ use rexomp_store::inbox::Inbox;
 use rexomp_store::paths::StateDir;
 use serde_json::Value;
 
+use crate::agent::AgentChoice;
 use crate::lifecycle::hash_bytes;
 use crate::memory::MemoryClient;
 
@@ -51,6 +52,7 @@ impl ClientPlugins {
             state: at.dir.path().to_owned(),
             config: at.config_dir.to_owned(),
             worktrees: None,
+            agents: AgentChoice::used(at.config),
         }
     }
 

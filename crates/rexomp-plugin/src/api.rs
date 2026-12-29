@@ -88,6 +88,8 @@ pub struct Context {
     pub config: PathBuf,
     /// Where the project's worktrees go, when known.
     pub worktrees: Option<PathBuf>,
+    /// The agents the config uses, by name: of a role, or of a subagent agents may call.
+    pub agents: Vec<&'static str>,
 }
 
 impl Context {

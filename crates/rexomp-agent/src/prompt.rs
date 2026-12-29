@@ -20,6 +20,16 @@ pub enum Role {
 }
 
 impl Role {
+    /// The roles with an `agent.<role>` key.
+    pub const CONFIGURED: [Role; 6] = [
+        Role::Master,
+        Role::RexompTab,
+        Role::Ask,
+        Role::Setup,
+        Role::Dashboard,
+        Role::Trigger,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Role::Master => "master",
@@ -368,15 +378,6 @@ mod tests {
         assert!(!master.contains("worktree + rexompTab"));
     }
 
-    const ROLES: [Role; 6] = [
-        Role::Master,
-        Role::RexompTab,
-        Role::Ask,
-        Role::Setup,
-        Role::Dashboard,
-        Role::Trigger,
-    ];
-
     #[test]
     fn omp_prompts_keep_their_omp_wording() {
         let tmp = tempfile::tempdir().unwrap();
@@ -439,7 +440,7 @@ mod tests {
     fn claude_prompts_use_claude_wording() {
         let tmp = tempfile::tempdir().unwrap();
         let words = Claude.words(Role::Master, Path::new("/pkg"));
-        ROLES.into_iter().for_each(|role| {
+        Role::CONFIGURED.into_iter().for_each(|role| {
             let text = Prompt::render(role, Claude.prompt(role), &VARS, &words, tmp.path());
             assert!(!text.contains("{{"), "{role:?}");
             ["agent://", "skill://", "~/.omp", "omp session", "`ask`"]
@@ -487,7 +488,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let agents: [&dyn Agent; 2] = [&Omp, &Claude];
         agents.into_iter().for_each(|agent| {
-            ROLES.into_iter().for_each(|role| {
+            Role::CONFIGURED.into_iter().for_each(|role| {
                 let words = agent.words(role, Path::new("/pkg"));
                 let template = agent.prompt(role);
                 assert_eq!(
@@ -529,7 +530,7 @@ mod tests {
             ..VARS
         };
         AGENTS.into_iter().for_each(|agent| {
-            ROLES.into_iter().for_each(|role| {
+            Role::CONFIGURED.into_iter().for_each(|role| {
                 let words = agent.words(role, Path::new("/pkg"));
                 let render =
                     |vars| Prompt::render(role, agent.prompt(role), vars, &words, tmp.path());
@@ -623,7 +624,7 @@ mod tests {
     #[test]
     fn agy_prompts_explain_pings_commands_todo_daemons_and_the_sandbox() {
         let tmp = tempfile::tempdir().unwrap();
-        ROLES.into_iter().for_each(|role| {
+        Role::CONFIGURED.into_iter().for_each(|role| {
             let words = Agy.words(role, Path::new("/pkg"));
             let text = Prompt::render(role, Agy.prompt(role), &VARS, &words, tmp.path());
             assert!(!text.contains("{{"), "{role:?}");
@@ -672,7 +673,7 @@ mod tests {
                 let template = format!("{}{}", agent.prompt(role), words.notes);
                 Prompt::fill(&template, &VARS, &words)
             };
-            ROLES.into_iter().for_each(|role| {
+            Role::CONFIGURED.into_iter().for_each(|role| {
                 let text = fill(role, role);
                 assert_eq!(text, fill(Role::Master, role), "{role:?}");
                 ["agy", "Antigravity", "IsDaemon", "update_steps"]
@@ -686,7 +687,7 @@ mod tests {
     fn codex_prompts_name_bare_commands_and_the_pane_and_push_rules() {
         let tmp = tempfile::tempdir().unwrap();
         let words = Codex.words(Role::Master, Path::new("/pkg"));
-        ROLES.into_iter().for_each(|role| {
+        Role::CONFIGURED.into_iter().for_each(|role| {
             let text = Prompt::render(role, Codex.prompt(role), &VARS, &words, tmp.path());
             assert!(!text.contains("{{"), "{role:?}");
             [

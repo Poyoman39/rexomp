@@ -195,6 +195,17 @@ fn usage_cards_flag_the_worst_limit_and_count_down_to_the_reset() {
 }
 
 #[test]
+fn an_unavailable_usage_card_shows_no_figure() {
+    assert_eq!(
+        meter_lines(
+            json!([{"provider": "Antigravity", "status": "unavailable"}]),
+            25
+        ),
+        [" – Antigravity", "   unavailable"]
+    );
+}
+
+#[test]
 fn meters_without_a_provider_keep_the_flat_claude_lines() {
     assert_eq!(
         meter_lines(json!([{"label": "Week all", "pct": 87}]), 60),
