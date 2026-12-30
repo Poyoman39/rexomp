@@ -23,7 +23,7 @@ fn row(kind: &str, id: &str, state: &str, more: Value) -> Value {
         _ => "■",
     };
     let mut row = json!({
-        "agent": "omp", "symbol": symbol, "asks": state == "asking", "kind": kind, "via": if kind == "sub" { "sub" } else { "pane" }, "id": id, "name": id,
+        "agent": "omp", "symbol": symbol, "asks": state == "asking", "kind": kind, "via": if kind == "sub" { "sub" } else { "pane" }, "id": id, "name": id, "title": id,
         "state": state, "model": "-", "effort": "-", "tokens": "-", "cost": "-",
         "shown": false, "running": running, "since": NOW - 95_000,
         "seconds": if running { Value::Null } else { json!(754) },
@@ -199,7 +199,7 @@ fn a_narrow_panel_keeps_the_names_states_and_times() {
     assert!(line.contains("▲") && line.contains("asking") && line.contains("1m"));
     assert!(text.contains("Explore"));
     // The model outlasts the tokens.
-    let text = render(&mut dash, 42, 14);
+    let text = render(&mut dash, 48, 14);
     assert!(text.contains("model") && !text.contains("tokens"), "{text}");
 }
 
@@ -334,6 +334,88 @@ fn the_closed_ones_come_after_a_rule_between_the_cards() {
     );
 }
 
+/// Two that work and three closed ones, of two definitions.
+fn titled() -> Dashboard {
+    let sub = |id: &str, state: &str, name: &str, title: &str, model: &str| {
+        let more = json!({"name": name, "definition": name, "title": title, "model": model,
+            "effort": "medium", "tokens": "48.2k", "cost": "$0.31"});
+        row("sub", id, state, more)
+    };
+    panel(
+        json!([
+            sub("a", "working", "task", "Fix parser tests", "opus-5-6"),
+            sub(
+                "b",
+                "working",
+                "task",
+                "Document the sub commands",
+                "opus-5-6"
+            ),
+            sub(
+                "c",
+                "done",
+                "scout",
+                "Find who reads the inbox",
+                "gemini-helium-low-preview"
+            ),
+            sub(
+                "d",
+                "done",
+                "scout",
+                "List the callers of post_to",
+                "sonnet-5"
+            ),
+            sub("e", "failed", "scout", "Trace the ping format", "sonnet-5"),
+        ]),
+        0,
+    )
+}
+
+#[test]
+fn a_card_starts_with_its_title_and_drops_the_definition_last() {
+    let details = |width: u16| {
+        let text = render(&mut titled(), width, 20);
+        [3, 11].map(|y| lines(&text)[y].trim_start().to_owned())
+    };
+    let text = render(&mut titled(), 60, 20);
+    assert_eq!(
+        lines(&text)[5],
+        "  π    Document the sub commands                  ● working"
+    );
+    assert_eq!(
+        details(60),
+        [
+            "task · opus-5-6 · medium · 48.2k · $0.31 · 1m",
+            "scout · gemini-helium-low-preview · 48.2k · 12m",
+        ]
+    );
+    assert_eq!(details(28), ["task · opus-5-6 · 1m", "scout · 12m"]);
+}
+
+#[test]
+fn a_row_has_its_definition_in_a_column_that_goes_first() {
+    let text = render(&mut titled(), 100, 8);
+    let labels = lines(&text)[1];
+    assert!(labels.contains("title") && labels.contains("name"));
+    let line = find_row(&text, "Fix parser tests").1;
+    assert!(line.contains(" task ") && line.contains(" medium "));
+    let text = render(&mut titled(), 70, 8);
+    let line = find_row(&text, "Fix parser tests").1;
+    assert!(
+        !line.contains("task") && line.contains("opus-5-6"),
+        "{line}"
+    );
+    let text = render(&mut titled(), 34, 8);
+    assert!(
+        text.contains("Fix parser tests") && !text.contains("opus"),
+        "{text}"
+    );
+    let mut dash = titled();
+    render(&mut dash, 60, 20);
+    dash.key("x");
+    assert_eq!(dash.confirm.unwrap().question, "Stop Fix parser tests?");
+}
+
 #[test]
 fn the_rule_shows_only_while_one_is_closed_and_under_the_title_when_all_are() {
     let mut dash = panel(json!([row("sub", "one", "working", json!({}))]), 0);
@@ -431,7 +513,7 @@ fn cards_share_their_columns_whatever_the_name_the_state_and_the_icon() {
             .iter()
             .enumerate()
             .map(|(n, state)| {
-                let more = json!({"name": "name-".repeat(1 + n * 3), "shown": n % 2 == 0,
+                let more = json!({"title": "name-".repeat(1 + n * 3), "shown": n % 2 == 0,
                     "model": "m", "agent": if n == 1 { "" } else { "omp" }, "group": "open"});
                 row("sub", &n.to_string(), state, more)
             })
@@ -478,7 +560,7 @@ fn a_low_panel_drops_the_empty_lines_then_the_cards() {
         let text = render(&mut dash, 60, room + 2);
         let y = |name: &str| find_row(&text, name).0;
         let (footer, _) = dash.get_bar_buttons().next().unwrap();
-        let is_card = !text.contains("effort");
+        let is_card = !text.contains("title");
         let below = footer.y - y("Read the docs") - 2;
         is_card.then(|| (y("reviewer") - 1, y("coder") - y("reviewer") - 2, below))
     };
@@ -489,7 +571,7 @@ fn a_low_panel_drops_the_empty_lines_then_the_cards() {
     assert_eq!(find(24), Some((0, 0, 7)));
     assert_eq!(find(17), Some((0, 0, 0)));
     let mut dash = every_state();
-    assert!(render(&mut dash, 60, 16 + 2).contains("effort"));
+    assert!(render(&mut dash, 60, 16 + 2).contains("title"));
 }
 
 #[test]

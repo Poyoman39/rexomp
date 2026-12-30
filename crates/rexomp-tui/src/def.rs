@@ -218,6 +218,9 @@ pub struct Card {
     pub right: Vec<Segment>,
     /// Fields of the table's columns, shown and dropped as those are.
     pub details: Vec<String>,
+    /// The one of `details` dropped after the others, whatever its column's `drop`.
+    #[serde(default)]
+    pub keep: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

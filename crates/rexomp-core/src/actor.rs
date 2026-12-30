@@ -1126,6 +1126,7 @@ mod tests {
         Sub {
             id: "a".to_owned(),
             name: "coder".to_owned(),
+            title: None,
             caller: SubCaller {
                 block: "block:master".to_owned(),
                 role: "master".to_owned(),

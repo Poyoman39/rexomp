@@ -128,7 +128,9 @@ impl Inbox {
             return Ok(false);
         }
         let new = root.join("new");
-        fs::create_dir_all(&new).at(&new)?;
+        for folder in [&new, &dir.tmp()] {
+            fs::create_dir_all(folder).at(folder)?;
+        }
         let path = new.join(&name);
         let bytes = serde_json::to_vec_pretty(message).at(&path)?;
         match Atomic::create_new(&dir.tmp(), &path, &bytes) {
@@ -584,6 +586,14 @@ mod tests {
         let dir = StateDir::new(tmp.path().join("s"));
         dir.create().unwrap();
         (tmp, dir)
+    }
+
+    #[test]
+    fn the_first_message_of_a_state_dir_makes_the_folders_it_needs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("s"));
+        assert!(Inbox::post(&dir, &message("01")).unwrap());
+        assert_eq!(Inbox::pending(&dir).unwrap(), ["01"]);
     }
 
     #[test]

@@ -299,7 +299,11 @@ impl SubStatus {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Sub {
     pub id: String,
+    /// Its definition's.
     pub name: String,
+    /// What this one does, on one line; `None` in a record older than titles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub caller: SubCaller,
     pub agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -333,6 +337,16 @@ pub struct Sub {
 impl Sub {
     /// Running subs one caller may have.
     pub const MAX_RUNNING: usize = 5;
+
+    /// How messages name it: `task "Fix parser tests" (k3x)`.
+    pub fn label(&self) -> String {
+        let title = self
+            .title
+            .as_ref()
+            .map(|title| format!(" \"{}\"", title.replace('"', "'")))
+            .unwrap_or_default();
+        format!("{}{title} ({})", self.name, self.id)
+    }
 
     /// When the work it does, or did last, started.
     pub fn turn_started_at(&self) -> u64 {

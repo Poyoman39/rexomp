@@ -588,7 +588,7 @@ mod tests {
             (Rule::Only, format!("{MUST}{REPLACE}")),
             (Rule::Ask, ask),
         ] {
-            let start = "- Start one with `rexomp sub <name> \"<task>\"`, or";
+            let start = "- Start one with `rexomp sub <name> --title \"<title>\" \"<task>\"`, or";
             let text = section(&subagents(rule, false));
             assert!(
                 text.starts_with(&format!("{INTRO}{ENTRIES}\n{rules}{start}")),
@@ -653,7 +653,7 @@ mod tests {
         let refusal = |names: &[&str]| explicit(Rule::Only, names).native_refusal("rexomp");
         assert_eq!(
             refusal(&[]).unwrap(),
-            "rexomp: your own subagents are off here. Hand this work to one of these with `rexomp sub <name> \"<task>\"`: `coder` (Writes code), `reader` (Reads code). Then end your turn: a ping brings the answer."
+            "rexomp: your own subagents are off here. Hand this work to one of these with `rexomp sub <name> --title \"<title>\" \"<task>\"`: `coder` (Writes code), `reader` (Reads code). Then end your turn: a ping brings the answer."
         );
         assert!(
             refusal(&["reader"])

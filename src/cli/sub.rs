@@ -2,6 +2,7 @@
 //! that block runs. The core follows its work and pings its caller; nothing here waits, but `wait`.
 
 mod caller;
+mod title;
 
 use std::fs;
 use std::io::{self, IsTerminal};
@@ -25,8 +26,10 @@ use rexomp_domain::state::{State, Sub, SubStatus};
 use rexomp_proto::rpc::{ClientHello, topic};
 use rexomp_store::inbox::InboxTarget;
 use rexomp_store::overlay::Overlay;
+use rexomp_tui::text;
 
 use self::caller::Caller;
+use self::title::Title;
 use super::attachments::Attachments;
 use super::lifecycle::Terminal;
 use super::mailbox::{self, SWEEP};
@@ -46,7 +49,7 @@ const RECONNECT: Duration = Duration::from_secs(1);
 /// comes back as a ping.
 #[derive(clap::Args)]
 #[command(
-    override_usage = "rexomp sub <NAME> \"<TASK>\"   (or the task on stdin)\n       rexomp sub <COMMAND>"
+    override_usage = "rexomp sub <NAME> [--title \"<TITLE>\"] \"<TASK>\"   (or the task on stdin)\n       rexomp sub <COMMAND>"
 )]
 pub struct Args {
     #[command(subcommand)]
@@ -132,7 +135,8 @@ impl SubCli {
         let name = words.next().unwrap_or_default();
         let subagents = session.config.subagents();
         let def = Self::definition(&subagents, &name, caller.settings_role())?;
-        let task = Attachments::hand_over(ctx.dir, Self::text(words.collect())?)?;
+        let (title, words) = Title::take(words.collect())?;
+        let task = Attachments::hand_over(ctx.dir, Self::text(words)?)?;
         let kind = AgentKind::parse(&def.agent)
             .map_err(|error| Failure::new(1, format!("`subagents.{name}.agent`: {error}")))?;
         Self::check_installed(kind, format!("subagents.{name}.agent"))?;
@@ -141,6 +145,7 @@ impl SubCli {
         let sub = Sub {
             id: Self::new_id(ctx, &state)?,
             name,
+            title: Some(Title::of(title.as_deref(), &task)),
             caller: caller.record(),
             agent: kind.name().to_owned(),
             model: def.model.clone(),
@@ -171,7 +176,7 @@ impl SubCli {
             let file = ctx.dir.sub(&sub.id).join("answer.md");
             format!("its answer will be in {}", file.display())
         };
-        console.out(&format!("started {}: {answer}", Self::label(&sub)));
+        console.out(&format!("started {}: {answer}", sub.label()));
         Ok(())
     }
 
@@ -378,12 +383,13 @@ impl SubCli {
         if !Self::is_recorded(ctx, sub)? {
             return Err(refused());
         }
+        let title = sub.title.clone().unwrap_or_else(|| sub.label());
         let block = ctx.rex.block_new_detached(
             &sub.rex_session,
             Path::new(&sub.cwd),
             &ctx.pane_argv(&[], &["_sub", &sub.id]),
             &[],
-            &format!("Subagent: {}", Self::label(sub)),
+            &format!("Subagent: {title}"),
         )?;
         let kept = ctx
             .queue(Op::SubBlockSet {
@@ -518,7 +524,7 @@ impl SubCli {
         console.out(&format!(
             "{} {}: a ping brings its next answer",
             how.unwrap_or("sent to"),
-            Self::label(sub)
+            sub.label()
         ));
         Ok(())
     }
@@ -572,7 +578,7 @@ impl SubCli {
                 1,
                 format!(
                     "{} cannot be reopened: its folder {} is gone",
-                    Self::label(before),
+                    before.label(),
                     before.cwd
                 ),
             ));
@@ -623,7 +629,7 @@ impl SubCli {
                 1,
                 format!(
                     "{} is closed: `rexomp sub send {id} \"…\"` reopens it",
-                    Self::label(sub)
+                    sub.label()
                 ),
             )
         })?;
@@ -654,7 +660,7 @@ impl SubCli {
             "already closed:"
         };
         Shared::nudge_core(ctx.dir);
-        console.out(&format!("{what} {}", Self::label(sub)));
+        console.out(&format!("{what} {}", sub.label()));
         Ok(())
     }
 
@@ -679,9 +685,12 @@ impl SubCli {
             console.out("no subagents");
             return Ok(());
         }
-        let text = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
-        let rows: Vec<[String; 7]> = std::iter::once(
-            ["ID", "NAME", "STATUS", "AGENT", "MODEL", "EFFORT", "TIME"].map(str::to_owned),
+        let known = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".to_owned());
+        let rows: Vec<[String; 8]> = std::iter::once(
+            [
+                "ID", "NAME", "STATUS", "AGENT", "MODEL", "EFFORT", "TIME", "TITLE",
+            ]
+            .map(str::to_owned),
         )
         .chain(subs.into_iter().map(|sub| {
             let end = sub.ended_at.unwrap_or_else(|| ctx.now());
@@ -690,16 +699,17 @@ impl SubCli {
                 sub.name.clone(),
                 format!("{:?}", sub.status).to_lowercase(),
                 sub.agent.clone(),
-                text(&sub.model),
-                text(&sub.effort),
+                known(&sub.model),
+                known(&sub.effort),
                 Shared::age(end.saturating_sub(sub.turn_started_at())),
+                known(&sub.title),
             ]
         }))
         .collect();
-        let widths: Vec<usize> = (0..7)
+        let widths: Vec<usize> = (0..8)
             .map(|column| {
                 rows.iter()
-                    .map(|row| row[column].chars().count())
+                    .map(|row| text::width(&row[column]))
                     .max()
                     .unwrap_or(0)
             })
@@ -708,7 +718,7 @@ impl SubCli {
             let line: String = row
                 .iter()
                 .zip(&widths)
-                .map(|(cell, width)| format!("{cell:<width$}  "))
+                .map(|(cell, width)| format!("{}  ", text::fit(cell, *width, false)))
                 .collect();
             console.out(line.trim_end());
         }
@@ -748,11 +758,10 @@ impl SubCli {
             return Err(Failure::new(
                 1,
                 format!(
-                    "{} ended without an answer: {:?}",
-                    Self::label(sub),
-                    sub.status
-                )
-                .to_lowercase(),
+                    "{} ended without an answer: {}",
+                    sub.label(),
+                    format!("{:?}", sub.status).to_lowercase()
+                ),
             ));
         }
         if let Some(answer) = &sub.answer {
@@ -773,9 +782,5 @@ impl SubCli {
             .subs
             .get(id)
             .ok_or_else(|| Failure::new(1, format!("no subagent {id}: `rexomp sub ls` lists them")))
-    }
-
-    fn label(sub: &Sub) -> String {
-        format!("{} ({})", sub.name, sub.id)
     }
 }

@@ -285,7 +285,12 @@ impl Dashboard {
             .details
             .iter()
             .filter_map(|field| panel.columns.iter().position(|c| c.field == *field))
-            .map(|at| (panel.columns[at].drop, cells[at].plain()))
+            .map(|at| {
+                let column = &panel.columns[at];
+                let is_kept = card.keep.as_ref() == Some(&column.field);
+                let drop = if is_kept { Some(u16::MAX) } else { column.drop };
+                (drop, cells[at].plain())
+            })
             .filter(|(_, text)| !matches!(text.as_str(), "" | "-"))
             .collect();
         let join = |details: &[(Option<u16>, String)]| {

@@ -7,10 +7,11 @@ small = true
 # While the cards of all fit; one-line rows otherwise.
 [views.subagents.card]
 icon = "agent"
-title = [{ text = "{name}", style = { by = "state", map = { asking = "bold yellow" }, default = "bold" } }]
+title = [{ text = "{title}", style = { by = "state", map = { asking = "bold yellow" }, default = "bold" } }]
 mark = [{ text = "{shown| ▸}", style = "bold" }]
 right = [{ text = "{symbol} {state}{asks| you}", style = { by = "state", map = { working = "green", asking = "bold yellow", done = "blue", failed = "red" }, default = "dim" } }]
-details = ["model", "effort", "tokens", "cost", "since"]
+details = ["definition", "model", "effort", "tokens", "cost", "since"]
+keep = "definition"
 
 [views.subagents.card.symbols]
 omp = { text = "π", style = "bold #ff3db8" }
@@ -47,11 +48,12 @@ buttons = [
   { id = "view", key = "Enter", label = "View", kind = "review", action = "run", command = ["rexomp", "pane", "show", "{id}"], when = "kind == 'native' && shown != true", row = true },
   { id = "close", key = "h", label = "Close", kind = "close", action = "run", command = ["rexomp", "pane", "hide", "{id}"], when = "kind == 'native' && shown == true", row = true },
   { id = "open", key = "t", label = "Tab", kind = "tab", action = "run", command = ["rexomp", "sub", "open", "{id}"], when = "kind == 'sub' && group == 'open'", row = true },
-  { id = "stop", key = "x", label = "Stop", kind = "remove", action = "run", command = ["rexomp", "sub", "stop", "{id}"], when = "kind == 'sub' && running == true", confirm = "Stop {name}?", row = true },
+  { id = "stop", key = "x", label = "Stop", kind = "remove", action = "run", command = ["rexomp", "sub", "stop", "{id}"], when = "kind == 'sub' && running == true", confirm = "Stop {title}?", row = true },
 ]
 columns = [
   { field = "symbol", label = "", parts = [{ text = " {symbol}" }], style = { by = "state", map = { working = "green", asking = "bold yellow", done = "blue", failed = "red" }, default = "dim" } },
-  { field = "name", parts = [{ text = "{shown|▸}{name}" }], style = { by = "state", map = { asking = "bold yellow" }, default = "bold" }, flex = 1, max = "content", protect = 10, min = 6 },
+  { field = "title", parts = [{ text = "{shown|▸}{title}" }], style = { by = "state", map = { asking = "bold yellow" }, default = "bold" }, flex = 1, max = "content", protect = 16, min = 6 },
+  { field = "definition", label = "name", style = "dim", drop = 0 },
   { field = "state", style = { by = "state", map = { working = "green", asking = "bold yellow", failed = "red" }, default = "dim" }, min = 5 },
   { field = "model", format = "model", style = "dim", drop = 4 },
   { field = "effort", style = "dim", min = 6, drop = 1 },

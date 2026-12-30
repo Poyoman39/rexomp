@@ -522,7 +522,7 @@ impl<'a> Turn<'a> {
         let message = InboxMessage {
             id: OpId::next(at, Self::hash(&sub.id), None).to_string(),
             kind: MessageKind::Sub,
-            from: format!("{} ({})", sub.name, sub.id),
+            from: sub.label(),
             text: format!("{text}{end} {running} still running."),
             reference: None,
         };

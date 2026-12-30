@@ -204,6 +204,8 @@ impl DashHost {
         row["via"] = json!("sub");
         row["id"] = json!(sub.id);
         row["name"] = json!(sub.name);
+        row["title"] = json!(sub.title.as_ref().unwrap_or(&sub.name));
+        row["definition"] = json!(sub.title.as_ref().map(|_| &sub.name));
         row["symbol"] = json!(symbol);
         row["state"] = json!(state);
         row["asks"] = json!(sub.status == SubStatus::Blocked);
@@ -225,6 +227,7 @@ impl DashHost {
             WORKING
         };
         row["name"] = json!(native.name);
+        row["title"] = json!(native.name);
         row["symbol"] = json!(symbol);
         row["state"] = json!(state);
         row["asks"] = json!(false);

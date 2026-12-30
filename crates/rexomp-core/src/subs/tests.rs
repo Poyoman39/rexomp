@@ -111,6 +111,7 @@ impl World {
         let sub = Sub {
             id: id.to_owned(),
             name: "coder".to_owned(),
+            title: Some("Fix it".to_owned()),
             caller: SubCaller {
                 block: caller.to_owned(),
                 role: slug.map_or("master", |_| "rexomp_tab").to_owned(),
@@ -197,6 +198,11 @@ impl World {
     fn pings(&self, target: &InboxTarget) -> Vec<String> {
         let mut pings: Vec<InboxMessage> = Inbox::newest_in(&self.dir, target).unwrap().collect();
         pings.reverse();
+        assert!(
+            pings
+                .iter()
+                .all(|ping| ping.from.starts_with("coder \"Fix it\" ("))
+        );
         pings.into_iter().map(|ping| ping.text).collect()
     }
 

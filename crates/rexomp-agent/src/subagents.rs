@@ -111,7 +111,7 @@ impl Subagents<'_> {
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "rexomp: your own subagents are off here. Hand this work to one of these with `{bin} sub <name> \"<task>\"`: {list}. Then end your turn: a ping brings the answer."
+                "rexomp: your own subagents are off here. Hand this work to one of these with `{bin} sub <name> --title \"<title>\" \"<task>\"`: {list}. Then end your turn: a ping brings the answer."
             )
         })
     }
