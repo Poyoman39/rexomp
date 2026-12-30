@@ -169,6 +169,26 @@ fn a_master_resumes_the_session_of_its_pane_not_the_latest() {
 }
 
 #[test]
+fn temporary_triggers_end_with_a_new_master_but_not_with_a_restored_one() {
+    for (command, kept) in [("_restore", true), ("master", false)] {
+        let project = Project::new();
+        let masters = [project.master("b", "mine", 1)];
+        project.write(
+            "masters.json",
+            &json!({"schema": 2, "seq": 1, "masters": masters}),
+        );
+        let temp = project.path("config/rexomp/triggers/projects/demo/temp");
+        fs::create_dir_all(&temp).unwrap();
+        let trigger = "source = \"builtin:github.pr_status\"\n";
+        fs::write(temp.join("ci.toml"), trigger).unwrap();
+        let (calls, errors, code) = project.run(&[command]);
+        assert_eq!(code, 0, "{errors}");
+        assert_eq!(Project::agents(&calls).len(), 1, "{calls}");
+        assert_eq!(temp.join("ci.toml").exists(), kept, "{command}");
+    }
+}
+
+#[test]
 fn the_pane_of_a_wrapped_moved_or_unknown_tab_starts_no_agent_and_stays() {
     for (block, status) in [("b", "wrapped"), ("b", "wrapping"), ("moved", "active")] {
         let project = Project::new();

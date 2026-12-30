@@ -723,13 +723,16 @@ impl MasterCli {
         LayoutExec::close_left(ctx, &block, |pane| {
             is_restored || ctx.is_left_shell(&pane.block)
         })?;
-        match super::trigger::TriggerCli::files(session).clear_temp() {
-            Ok(ids) => ids
-                .iter()
-                .filter_map(|id| TriggerRecord::remove(ctx.dir, id).err())
-                .for_each(|error| eprintln!("rexomp: warning: {error}")),
-            Err(error) => {
-                eprintln!("rexomp: warning: temporary triggers not cleared: {error}")
+        // They last as long as the master's session, which a restart of Rex does not end.
+        if !is_restored {
+            match super::trigger::TriggerCli::files(session).clear_temp() {
+                Ok(ids) => ids
+                    .iter()
+                    .filter_map(|id| TriggerRecord::remove(ctx.dir, id).err())
+                    .for_each(|error| eprintln!("rexomp: warning: {error}")),
+                Err(error) => {
+                    eprintln!("rexomp: warning: temporary triggers not cleared: {error}")
+                }
             }
         }
         let _ = super::shared::Shared::nudge_core(ctx.dir);

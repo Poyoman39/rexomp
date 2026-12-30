@@ -35,6 +35,7 @@ When the Rex server restarts, for example because Rex updated itself, your tabs 
 - The agents wait for you, even one that was working. `rexomp_tab.respawn_note = "message"` makes the rexompTabs continue by themselves.
 - Running [subagents](#subagents) end, and the agent that started them is told, which can start a turn; it can reopen them.
 - Services (dev servers, watchers) are closed: ask the agent to start them again.
+- Temporary triggers stay: only a master you start or resume yourself clears them.
 - A variable you set by hand before `rexomp` is gone, `REXOMP_<SECTION>__<KEY>` included: only those that your shell's startup files set come back.
 - An agent opened by a rexomp older than this feature is covered once it is reopened: `rexomp restart`.
 

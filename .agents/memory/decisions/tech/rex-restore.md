@@ -6,6 +6,7 @@ Decided (2026-12-30, `docs/architecture.md` §9.1): Rex relaunches each master, 
 - **No rexomp setting**, global or per project: Rex's trust rule is the only switch. Rex needs it anyway, and a second one would leave two places to look at when nothing comes back.
 - **Ask, dashboard and trigger agents** come back on their conversation, and the setup agent (`/rx-config`) with them, since it opens the same way. Closing them was the alternative, but nothing opens them again: a trigger's event is already marked as seen.
 - **The automatic dashboard upgrade** is the exception: its tab closes and the restored master opens it again, because it must finish without the user.
+- **Temporary triggers** stay: a restored master is the same session, not a new one.
 - **Running subagents** end and their caller is told; it can reopen them with their conversation.
 - **An agent interrupted in its work** waits for the user, as after a respawn: restoring every tab must not start every agent at once. `rexomp_tab.respawn_note = "message"` changes that for rexompTabs.
 
