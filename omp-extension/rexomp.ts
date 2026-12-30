@@ -79,7 +79,7 @@ interface Api {
 const env = process.env;
 const ROLE = env.REXOMP_ROLE ?? "";
 /** Like the masters, these are reopened on their session after a restart of Rex. */
-const REOPENED = ["rexomp_tab", "setup", "dashboard", "trigger"];
+const REOPENED = ["rexomp_tab", "ask", "setup", "dashboard", "trigger"];
 const STATE = env.REXOMP_STATE ?? "";
 const BLOCK = env.REX_BLOCK ?? "";
 const BIN = env.REXOMP_BIN || "rexomp";

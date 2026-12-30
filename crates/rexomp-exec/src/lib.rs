@@ -237,7 +237,7 @@ impl Detached {
 
     /// Starts `program` in its own session with stdin closed and stdout and stderr appended to
     /// `log` (emptied first past `LOG_MAX`), and returns its pid without waiting for it. It is
-    /// forked twice, so init adopts it: a caller that then execs (the master becomes omp) would
+    /// forked twice, so init adopts it: a caller that then only waits for its agent would
     /// never reap it, and a zombie still answers `kill -0`.
     pub fn spawn<I, S>(
         program: &Path,

@@ -2,7 +2,6 @@
 //! every agent runs omp with the launch package (`-e`), its rendered role prompt and its model role.
 
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -395,19 +394,6 @@ impl Launch {
         let code = Attached::run(&mut command, started)
             .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
         Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
-    }
-
-    /// Becomes the agent (omp, or the test hook) with the role's environment; returns only on error.
-    pub(super) fn exec(
-        ctx: &Ctx<'_>,
-        agent: Vec<String>,
-        cwd: &Path,
-        role: Role,
-        vars: &[(&str, String)],
-    ) -> Failure {
-        let (program, mut command) = Self::command(ctx, agent, cwd, role, vars);
-        let error = command.exec();
-        Failure::new(1, format!("cannot run {program}: {error}"))
     }
 
     fn command(

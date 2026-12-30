@@ -134,7 +134,7 @@ impl RestoreCli {
             Trust::Missing => {}
         }
         println!(
-            "After its server restarts, Rex reopens your masters, your rexompTabs and rexomp's other agents (but the ask ones) on their conversations if this line is in {path}:\n\n  {line}\n\nIt lets Rex run these two rexomp commands by itself, and nothing else.\n"
+            "After its server restarts, Rex reopens your masters, your rexompTabs and rexomp's other agents on their conversations if this line is in {path}:\n\n  {line}\n\nIt lets Rex run these two rexomp commands by itself, and nothing else.\n"
         );
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(

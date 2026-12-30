@@ -1,5 +1,5 @@
-//! `_run-agent`: the ask, setup, dashboard and trigger agents. All but the ask ones are recorded
-//! while they run, and come back after a restart of the Rex server (§9.1).
+//! `_run-agent`: the ask, setup, dashboard and trigger agents. They are recorded while they run,
+//! and come back after a restart of the Rex server (§9.1).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -72,7 +72,7 @@ impl SideAgentCli {
             session_file: None,
             process: Claim::process(std::process::id()),
         };
-        let is_kept = role != Role::Ask && !request.is_transient && !block.is_empty();
+        let is_kept = !request.is_transient && !block.is_empty();
         if is_kept {
             Self::forget_closed(session, ctx);
             Self::record(ctx, &agent)?;
@@ -198,12 +198,11 @@ impl SideAgentCli {
             vars.push((Self::CLOSE_ON_APPLY, "1".to_owned()));
         }
         vars.extend(agent.trigger.clone().map(|id| ("REXOMP_TRIGGER", id)));
-        let cwd = Path::new(&agent.cwd);
+        // `rexomp report` names the ask by its request id, so the master can read the request.
         if role == Role::Ask {
-            // `rexomp report` names the ask by its request id, so the master can read the request.
             vars.push(("REXOMP_ASK", agent.id.clone()));
-            return Err(Launch::exec(ctx, argv, cwd, role, &vars));
         }
+        let cwd = Path::new(&agent.cwd);
         let code = Launch::run(ctx, argv, cwd, role, &vars, |pid| {
             if is_kept {
                 // Its own pid from here on: it could outlive this process. And its row, which

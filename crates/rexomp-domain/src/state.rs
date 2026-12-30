@@ -364,8 +364,8 @@ impl Sub {
     }
 }
 
-/// A dashboard, trigger or setup agent, recorded while it runs so that it comes back after a
-/// restart of Rex.
+/// An ask, dashboard, trigger or setup agent, recorded while it runs so that it comes back after
+/// a restart of Rex.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct SideAgent {
     /// Its request: `asks/<id>.md`.

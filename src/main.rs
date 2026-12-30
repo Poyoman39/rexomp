@@ -98,12 +98,9 @@ impl Cli {
             Some(
                 Command::SubRun { .. }
                 | Command::RestorePane
+                | Command::Lifecycle(RunAgent { .. })
                 | Command::Panes(cli::panes::PaneCommand::Host { .. }),
             ) => Some(ResumeToken::PANE),
-            // The other agents it runs are in a pane with a host, but an ask one.
-            Some(Command::Lifecycle(RunAgent { role, .. })) if role == "dashboard" => {
-                Some(ResumeToken::PANE)
-            }
             _ => None,
         }
     }

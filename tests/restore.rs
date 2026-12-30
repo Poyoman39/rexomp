@@ -248,41 +248,43 @@ fn stopped_by_rex(project: &Project, role: &str) -> String {
 }
 
 #[test]
-fn a_dashboard_agent_comes_back_on_its_session_until_it_is_quit() {
-    let project = Project::new();
-    let request = project.path("request.md").display().to_string();
-    fs::write(&request, "Make it smaller").unwrap();
-    let start = ["_run-agent", "dashboard", &request, "--model", "m1"];
-    let (calls, errors, _) = project.run_with(&start, &stopped_by_rex(&project, "dashboard"));
-    assert!(calls.contains("Make it smaller"), "{calls} {errors}");
-    let (calls, errors, code) = project.run(&["_restore-pane"]);
-    assert_eq!(code, 0, "{errors}");
-    let agents = Project::agents(&calls);
-    let mine = project.path("mine").display().to_string();
-    assert_eq!(agents.len(), 1, "{calls}");
-    assert!(agents[0].ends_with(&format!("--resume {mine}")) && agents[0].contains("--model m1"));
-    assert!(agents[0].contains("prompts/dashboard.md"), "{calls}");
-    assert!(calls.contains("block close b"), "{calls}");
-    let (calls, _, _) = project.run(&["_restore-pane"]);
-    assert!(Project::agents(&calls).is_empty(), "{calls}");
+fn an_ask_or_dashboard_agent_comes_back_on_its_session_until_it_is_quit() {
+    for role in ["ask", "dashboard"] {
+        let project = Project::new();
+        let request = project.path("request.md").display().to_string();
+        fs::write(&request, "Make it smaller").unwrap();
+        let tell = "echo \"ask=$REXOMP_ASK\" >> \"$CALLS\"";
+        let start = ["_run-agent", role, &request, "--model", "m1"];
+        let (calls, errors, _) = project.run_with(&start, &stopped_by_rex(&project, role));
+        assert!(calls.contains("Make it smaller"), "{calls} {errors}");
+        let (calls, errors, code) = project.run_with(&["_restore-pane"], tell);
+        assert_eq!(code, 0, "{errors}");
+        let agents = Project::agents(&calls);
+        let mine = project.path("mine").display().to_string();
+        assert_eq!(agents.len(), 1, "{calls}");
+        assert!(
+            agents[0].ends_with(&format!("--resume {mine}")) && agents[0].contains("--model m1")
+        );
+        assert!(agents[0].contains(&format!("prompts/{role}.md")), "{calls}");
+        // The master finds the request of an ask that reports to it by this id.
+        assert_eq!(calls.contains("ask=request"), role == "ask", "{calls}");
+        assert!(calls.contains("block close b"), "{calls}");
+        let (calls, _, _) = project.run(&["_restore-pane"]);
+        assert!(Project::agents(&calls).is_empty(), "{calls}");
+    }
 }
 
 #[test]
-fn an_ask_agent_and_the_one_a_new_master_opens_again_do_not_come_back() {
-    for (role, flag) in [("ask", None), ("dashboard", Some("--transient"))] {
-        let project = Project::new();
-        let request = project.path("request.md").display().to_string();
-        fs::write(&request, "Upgrade").unwrap();
-        let start: Vec<&str> = ["_run-agent", role, &request]
-            .into_iter()
-            .chain(flag)
-            .collect();
-        let (calls, _, _) = project.run_with(&start, &stopped_by_rex(&project, role));
-        assert_eq!(Project::agents(&calls).len(), 1, "{calls}");
-        let (calls, _, _) = project.run(&["_restore-pane"]);
-        assert!(Project::agents(&calls).is_empty(), "{role}: {calls}");
-        assert!(calls.contains("block close b"), "{role}: {calls}");
-    }
+fn the_agent_a_new_master_opens_again_does_not_come_back() {
+    let project = Project::new();
+    let request = project.path("request.md").display().to_string();
+    fs::write(&request, "Upgrade").unwrap();
+    let start = ["_run-agent", "dashboard", &request, "--transient"];
+    let (calls, _, _) = project.run_with(&start, &stopped_by_rex(&project, "dashboard"));
+    assert_eq!(Project::agents(&calls).len(), 1, "{calls}");
+    let (calls, _, _) = project.run(&["_restore-pane"]);
+    assert!(Project::agents(&calls).is_empty(), "{calls}");
+    assert!(calls.contains("block close b"), "{calls}");
 }
 
 #[test]

@@ -320,7 +320,7 @@ async function startInbox($: Dollar, s: Scope, transcript: string) {
 }
 
 /** Like the masters, these are reopened on their session after a restart of Rex. */
-const REOPENED = ["rexomp_tab", "setup", "dashboard", "trigger"];
+const REOPENED = ["rexomp_tab", "ask", "setup", "dashboard", "trigger"];
 
 async function startSession($: Dollar, s: Scope) {
 	const { transcriptPath } = await $.session.info();

@@ -156,7 +156,7 @@ pub enum LifecycleCommand {
     },
     /// Start a master resuming the session this pane had, else the latest one no other master has
     /// open (a new Rex session outside Rex), with the agent, model and effort it was started with.
-    /// In the pane of a dashboard, trigger or setup agent that Rex stopped, that agent instead.
+    /// In the pane of an ask, dashboard, trigger or setup agent that Rex stopped, that agent instead.
     Resume {
         /// Another model of that agent, from now on.
         #[arg(long)]
