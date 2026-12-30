@@ -1,17 +1,22 @@
 //! `respawn <slug>…` (§9, E-W7): reopen a rexompTab's tab in its worktree, resuming its session.
 
-use std::path::Path;
-
 use rexomp_agent::AgentKind;
 use rexomp_domain::naming::Naming;
 use rexomp_domain::ops::Op;
-use rexomp_domain::state::RexompTabStatus;
+use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
 
 use super::claim::Claim;
+use super::master::MasterCommand;
 use super::spawn::SpawnCommand;
 use super::{Console, Ctx, Failure};
 use crate::agent::ModelFlags;
-use crate::layout::LayoutExec;
+
+/// The pane a tab had.
+struct OldPane<'a> {
+    block: &'a str,
+    /// Rex still has it, as a shell.
+    is_left: bool,
+}
 
 pub struct RespawnCommand;
 
@@ -25,25 +30,56 @@ impl RespawnCommand {
         console: &mut dyn Console,
     ) -> Result<bool, Failure> {
         let mut all = true;
+        let mut left = Vec::new();
         for slug in slugs {
-            if let Err(error) = Self::one(ctx, slug, flags, console) {
+            if let Err(error) = Self::one(ctx, slug, flags, &mut left, console) {
                 console.warn(&format!("rexomp: respawn {slug}: {error}"));
                 all = false;
             }
         }
+        // It may run in one of them, and ends with it.
+        left.sort_by_key(|block| Some(block) == ctx.env.rex_block.as_ref());
+        for block in &left {
+            let _ = ctx.rex.block_close(block);
+        }
         Ok(all)
+    }
+
+    /// `None` when there is none to care for: it never had one, or a master started there since.
+    /// Refuses when its agent, or anything else but a shell at its prompt, runs there.
+    fn old_pane<'a>(
+        ctx: &Ctx<'_>,
+        state: &State,
+        tab: &'a RexompTab,
+    ) -> Result<Option<OldPane<'a>>, Failure> {
+        let Some(block) = tab.block.as_deref() else {
+            return Ok(None);
+        };
+        let agent_runs = tab.agent_process.as_ref().is_some_and(Claim::runs);
+        if !agent_runs && MasterCommand::agent_in(state, block).is_some_and(|m| Claim::runs(&m)) {
+            return Ok(None);
+        }
+        let is_left = ctx.rex.block_inspect(block).is_ok();
+        // Typed in that very shell, this command is what runs there; an agent's has a role.
+        let is_own = ctx.env.role.is_none() && ctx.env.rex_block.as_deref() == Some(block);
+        if is_left && (agent_runs || !is_own && !ctx.is_left_shell(block)) {
+            return Err(Failure::new(1, format!("its pane {block} is still open")));
+        }
+        Ok(Some(OldPane { block, is_left }))
     }
 
     fn one(
         ctx: &Ctx<'_>,
         slug: &str,
         flags: ModelFlags<'_>,
+        left: &mut Vec<String>,
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         if !Naming::slug_valid(slug) {
             return Err(Failure::new(1, "invalid slug"));
         }
-        let shown = ctx.rexomp_tab(&ctx.state()?, slug)?;
+        let before = ctx.state()?;
+        let shown = ctx.rexomp_tab(&before, slug)?;
         if shown.status != RexompTabStatus::Active {
             return Err(Failure::new(1, "not active"));
         }
@@ -56,27 +92,13 @@ impl RespawnCommand {
             )
         })?;
         flags.check(kind, None)?;
-        // Once its agent ended, an open pane is the shell that a restart of Rex left in its place.
-        if let Some(block) = shown.block.as_deref()
-            && shown.agent_process.as_ref().is_none_or(Claim::runs)
-            && ctx.rex.block_inspect(block).is_ok()
-        {
-            return Err(Failure::new(1, format!("its pane {block} is still open")));
-        }
+        let old = Self::old_pane(ctx, &before, &shown)?;
         let (claim, state) = Claim::once_ended(ctx, |state| Claim::agent_of(state, slug))?;
         let mut rexomp_tab = ctx.rexomp_tab(&state, slug)?;
         if rexomp_tab.block != shown.block || rexomp_tab.status != shown.status {
             return Err(Failure::new(1, "it changed meanwhile: try again"));
         }
-        if !rexomp_tab.in_place && !Path::new(&rexomp_tab.worktree).is_dir() {
-            return Err(Failure::new(
-                1,
-                format!(
-                    "its worktree {} is gone; finish it from the main checkout with `rexomp wrap --slug {slug} --result cancelled`",
-                    rexomp_tab.worktree
-                ),
-            ));
-        }
+        Claim::check_worktree(&rexomp_tab)?;
         let session = match ctx.env.rex_block.as_deref() {
             Some(block) => ctx.session_of(block)?,
             None => rexomp_tab
@@ -92,15 +114,15 @@ impl RespawnCommand {
         }
         SpawnCommand::open_tab(ctx, &claim, &rexomp_tab, &session, true)?;
         drop(claim);
-        let old = rexomp_tab.block.as_deref().unwrap_or_default();
-        if ctx.rex.block_inspect(old).is_ok() {
-            LayoutExec::close_left(ctx, old, |_| true)?;
-            let _ = ctx.rex.block_close(old);
-        }
-        for pane in state.panes.iter().filter(|pane| pane.anchor == old) {
-            ctx.queue(Op::PaneClosed {
-                pane_id: pane.pane_id.clone(),
-            })?;
+        if let Some(OldPane { block, is_left }) = old {
+            let beside = state.panes.iter().filter(|pane| pane.anchor == block);
+            for pane in beside {
+                left.extend(is_left.then(|| pane.block.clone()));
+                ctx.queue(Op::PaneClosed {
+                    pane_id: pane.pane_id.clone(),
+                })?;
+            }
+            left.extend(is_left.then(|| block.to_owned()));
         }
         let place = if rexomp_tab.in_place {
             "the main checkout"

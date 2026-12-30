@@ -153,8 +153,8 @@ pub enum LifecycleCommand {
         #[arg(long, hide = true, value_parser = agent_defaults)]
         defaults: Option<AgentDefaults>,
     },
-    /// Start a master resuming the latest master session (a new Rex session outside Rex), with the
-    /// agent, model and effort it was started with.
+    /// Start a master resuming the session this pane had, else the latest one no other master has
+    /// open (a new Rex session outside Rex), with the agent, model and effort it was started with.
     Resume {
         /// Another model of that agent, from now on.
         #[arg(long)]

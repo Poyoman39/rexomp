@@ -1,7 +1,6 @@
 use rexomp_agent::AgentKind;
 use rexomp_domain::state::{AgentDefaults, Master};
 use rexomp_store::apply::Applier;
-use rexomp_store::clock::{Millis, SystemClock};
 
 use super::super::fakes::Lines;
 use super::super::fakes::{CLOCK, MASTER, Scratch};
@@ -19,6 +18,7 @@ fn master(id: &str, pid: u32, active: u64, file: Option<&str>) -> Master {
         rex_session: "session:s".to_owned(),
         window: format!("window:{id}"),
         pid: Some(pid),
+        pid_started: None,
         session_file: file.map(str::to_owned),
         agent: None,
         model: None,
@@ -46,30 +46,29 @@ fn resumes_the_latest_master_session_no_live_process_holds() {
         std::fs::write(&path, "{}").unwrap();
         path.display().to_string()
     };
-    let (old, held, gone) = (
+    let (oldest, old, held, gone) = (
+        file("oldest.jsonl"),
         file("old.jsonl"),
         file("held.jsonl"),
         s.base.join("gone.jsonl").display().to_string(),
     );
     let me = std::process::id();
-    let now = SystemClock.millis();
     let state = rexomp_domain::state::State {
         masters: vec![
+            master("m0", DEAD, 5, Some(&oldest)),
             master("m1", DEAD, 10, Some(&old)),
-            master("m2", me, now, Some(&held)),
-            master("m3", DEAD, now + 90, Some(&gone)),
+            master("m2", me, 50, Some(&held)),
+            master("m3", DEAD, 90, Some(&gone)),
         ],
         ..Default::default()
     };
-    assert_eq!(
-        MasterCommand::resume_from(&state, "block:new").and_then(|m| m.session_file.as_deref()),
-        Some(old.as_str())
-    );
-    // The pane that held a session resumes it even though its pid is alive (it is us).
-    assert_eq!(
-        MasterCommand::resume_from(&state, "m2").and_then(|m| m.session_file.as_deref()),
-        Some(held.as_str())
-    );
+    let resumed = |block| {
+        MasterCommand::resume_from(&state, block).and_then(|master| master.session_file.clone())
+    };
+    assert_eq!(resumed("block:new"), Some(old.clone()));
+    // A pane goes back to its own, unless its agent still runs, suspended for example.
+    assert_eq!(resumed("m0"), Some(oldest));
+    assert_eq!(resumed("m2"), Some(old));
 }
 
 #[test]
@@ -78,17 +77,20 @@ fn a_session_resumed_in_another_pane_is_held_for_every_pane_that_had_it() {
     let file = s.base.join("t.jsonl");
     std::fs::write(&file, "{}").unwrap();
     let file = file.display().to_string();
-    let now = SystemClock.millis();
     let state = |holder: u32| rexomp_domain::state::State {
         masters: vec![
-            master("old", DEAD, now, Some(&file)),
-            master("new", holder, now, Some(&file)),
+            master("old", DEAD, 1, Some(&file)),
+            master("new", holder, 2, Some(&file)),
         ],
         ..Default::default()
     };
     let resumed = |state, block| MasterCommand::resume_from(state, block).is_some();
     let (held, free) = (state(std::process::id()), state(DEAD));
-    assert!(!resumed(&held, "old") && !resumed(&held, "third") && resumed(&held, "new"));
+    assert!(
+        ["old", "third", "new"]
+            .iter()
+            .all(|block| !resumed(&held, block))
+    );
     assert!(resumed(&free, "old") && resumed(&free, "third"));
     // What a pane that Rex restores waits for.
     let pids = |state, block| -> Vec<u32> {
@@ -97,6 +99,23 @@ fn a_session_resumed_in_another_pane_is_held_for_every_pane_that_had_it() {
     };
     assert_eq!(pids(&held, "old"), [DEAD, std::process::id()]);
     assert!(pids(&held, "third").is_empty());
+}
+
+#[test]
+fn a_pid_that_another_process_got_since_holds_nothing() {
+    let s = Scratch::new();
+    let file = s.base.join("t.jsonl");
+    std::fs::write(&file, "{}").unwrap();
+    let state = |started| rexomp_domain::state::State {
+        masters: vec![Master {
+            pid_started: started,
+            ..master("m", std::process::id(), 1, file.to_str())
+        }],
+        ..Default::default()
+    };
+    let started = rexomp_exec::Process::started(std::process::id());
+    assert!(MasterCommand::resume_from(&state(started), "other").is_none());
+    assert!(MasterCommand::resume_from(&state(Some(1)), "other").is_some());
 }
 
 #[test]
@@ -112,10 +131,12 @@ fn registering_queues_the_master_with_its_rex_place() {
     )
     .unwrap();
     assert_eq!(registered.pid, Some(std::process::id()));
+    MasterCommand::record_agent(&ctx, &registered, DEAD).unwrap();
     let mut applier = Applier::open(&s.dir, &CLOCK, &Kit).unwrap();
     applier.drain().unwrap();
     let state = applier.state();
     assert_eq!(state.masters.len(), 1);
+    assert_eq!(state.masters[0].pid, Some(DEAD));
     assert_eq!(state.masters[0].session_file.as_deref(), Some("/t.jsonl"));
     assert!(!state.masters[0].rex_session.is_empty());
     assert_eq!(state.masters[0].agent.as_deref(), Some("claude"));

@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -60,12 +61,15 @@ impl ResumeToken {
 }
 
 /// What the user's Rex config says of rexomp's trust rule.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Trust {
     On,
     Missing,
-    /// Turned off, left out for a mistake, or another rule under the same name.
+    /// Another rule under the same name, or one left out for a mistake: where it is.
     Other(String),
+    /// The file stops with an error before its end: Rex then trusts nothing, whatever it lists.
+    Broken,
     /// This Rex knows no trust rules.
     Unsupported,
 }
@@ -91,6 +95,11 @@ impl RexConfig {
         })
     }
 
+    /// Whether `rex config reload --json` read the file again.
+    pub(crate) fn is_reloaded(report: &str) -> bool {
+        serde_json::from_str::<Value>(report).is_ok_and(|report| report["generation"].is_u64())
+    }
+
     fn trust(config: &Value) -> Trust {
         let named = |list: &str| {
             config[list]
@@ -99,6 +108,9 @@ impl RexConfig {
         };
         if config.get("resume_rules").is_none() {
             return Trust::Unsupported;
+        }
+        if config["settings_incomplete"] == true {
+            return Trust::Broken;
         }
         let command = json!([
             ResumeToken::PROGRAM,
@@ -165,6 +177,21 @@ mod tests {
                 .unwrap()
                 .trust,
             Trust::Unsupported
+        );
+    }
+
+    #[test]
+    fn a_rule_in_a_file_that_stops_before_its_end_is_not_trusted() {
+        // What Rex 1.0.1 answers when a later line raises an error.
+        let config = json!({
+            "path": "/c/init.lua", "settings_incomplete": true, "resume_rules_omitted": [],
+            "diagnostics": [{"severity": "error", "source": "init.lua:2", "message": "boom"}],
+            "resume_rules": [{"name": "rexomp", "source": "init.lua:1",
+                "rule": {"command": ["rexomp", ["_restore", "_restore-pane"]]}}],
+        });
+        assert_eq!(
+            RexConfig::parse(&config.to_string()).unwrap().trust,
+            Trust::Broken
         );
     }
 }

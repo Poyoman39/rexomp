@@ -13,6 +13,7 @@ case "$3 $4" in
 	echo '{"session_id":"s","block":{"block_id":"b","window_id":"w"}}'
 	;;
 "session inspect") echo '{"session_id":"s"}' ;;
+"block call") [ "$9" = process ] && echo "{\"foreground\":{\"name\":\"${FOREGROUND:-rexomp}\"}}" ;;
 "window new") echo '{"window_id":"w2","block_ids":["b2"]}' ;;
 esac
 case "$3" in

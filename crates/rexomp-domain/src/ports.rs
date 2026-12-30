@@ -317,6 +317,8 @@ pub trait Rex {
     fn block_zoom(&self, block: &str) -> PortResult<()>;
     fn block_send(&self, block: &str, text: &str, submit: Option<&str>) -> PortResult<()>;
     fn block_size(&self, block: &str) -> PortResult<BlockSize>;
+    /// The name of the program that has the terminal of `block`, such as `zsh` at its prompt.
+    fn block_foreground(&self, block: &str) -> PortResult<String>;
     fn apps(&self) -> PortResult<Vec<AppClient>>;
     /// Show `window` of `session` in the app `client` (`do session.select`).
     fn select(&self, client: &str, session: &str, window: &str) -> PortResult<()>;

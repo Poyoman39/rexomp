@@ -116,6 +116,7 @@ fn script() -> Vec<Intent> {
                 rex_session: "r".to_owned(),
                 window: "w".to_owned(),
                 pid: Some(1),
+                pid_started: None,
                 session_file: None,
                 agent: None,
                 model: None,

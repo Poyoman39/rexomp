@@ -1,14 +1,14 @@
 //! One agent per conversation: whoever starts one holds the project's claim from the moment it
 //! finds no other until its own process, or its pane, is recorded.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::path::Path;
 use std::time::Duration;
 
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::BlockPlace;
 use rexomp_domain::state::{AgentProcess, RexompTab, RexompTabStatus, State};
 use rexomp_exec::Process;
-use rexomp_store::paths::StateDir;
 
 use super::{Ctx, Failure};
 
@@ -28,10 +28,15 @@ impl Claim {
     const STEP: Duration = Duration::from_millis(100);
     /// An agent whose pane just closed gets 10 s to end.
     const TRIES: usize = 100;
+    const RETRY: Duration = Duration::from_millis(20);
+    /// As long for a holder, which only makes a few Rex calls: a suspended one never lets go.
+    const RETRIES: usize = 500;
 
-    pub fn take(dir: &StateDir) -> Result<Claim, Failure> {
-        let path = dir.path().join("locks").join("agents.lock");
-        path.parent()
+    pub fn take(ctx: &Ctx<'_>) -> Result<Claim, Failure> {
+        let path = ctx.dir.path().join("locks").join("agents.lock");
+        let failed = |error| Failure::new(1, format!("{}: {error}", path.display()));
+        let lock = path
+            .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| {
                 OpenOptions::new()
@@ -40,8 +45,21 @@ impl Claim {
                     .write(true)
                     .open(&path)
             })
-            .and_then(|lock| lock.lock().map(|()| Claim { lock }))
-            .map_err(|error| Failure::new(1, format!("{}: {error}", path.display())))
+            .map_err(failed)?;
+        for _ in 0..Self::RETRIES {
+            match lock.try_lock() {
+                Ok(()) => return Ok(Claim { lock }),
+                Err(TryLockError::WouldBlock) => (ctx.pause)(Self::RETRY),
+                Err(TryLockError::Error(error)) => return Err(failed(error)),
+            }
+        }
+        Err(Failure::new(
+            1,
+            format!(
+                "another rexomp command is starting an agent and does not finish: end it, then try again (it holds {})",
+                path.display()
+            ),
+        ))
     }
 
     /// The claim and the state under it, once none of the `agents` it names runs any more.
@@ -51,7 +69,7 @@ impl Claim {
     ) -> Result<(Claim, State), Failure> {
         let mut tries = 0;
         loop {
-            let claim = Self::take(ctx.dir)?;
+            let claim = Self::take(ctx)?;
             let state = ctx.state()?;
             let Some(agent) = agents(&state).into_iter().find(Self::runs) else {
                 return Ok((claim, state));
@@ -72,7 +90,7 @@ impl Claim {
     }
 
     pub fn runs(agent: &AgentProcess) -> bool {
-        Process::is_same(agent.pid, agent.seen_at)
+        Process::runs(agent.pid, agent.started)
     }
 
     pub fn agent_of(state: &State, slug: &str) -> Vec<AgentProcess> {
@@ -93,6 +111,7 @@ impl Claim {
     ) -> Result<RexompTab, Failure> {
         let (_claim, state) = Self::once_ended(ctx, |state| Self::agent_of(state, slug))?;
         let tab = ctx.rexomp_tab(&state, slug)?;
+        Self::check_worktree(&tab)?;
         if let Some(place) = restored {
             if tab.status != RexompTabStatus::Active
                 || tab.block.as_ref() != Some(&place.block.block_id)
@@ -122,8 +141,22 @@ impl Claim {
             slug: slug.to_owned(),
             process: AgentProcess {
                 pid,
-                seen_at: ctx.now(),
+                started: Process::started(pid),
             },
         })
+    }
+
+    /// Refuses a tab whose agent has no folder left to work in.
+    pub fn check_worktree(tab: &RexompTab) -> Result<(), Failure> {
+        if tab.in_place || Path::new(&tab.worktree).is_dir() {
+            return Ok(());
+        }
+        Err(Failure::new(
+            1,
+            format!(
+                "its worktree {} is gone; finish it from the main checkout with `rexomp wrap --slug {} --result cancelled`",
+                tab.worktree, tab.slug
+            ),
+        ))
     }
 }

@@ -3,6 +3,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -38,17 +39,16 @@ impl RestoreCli {
     fn reopen(session: &Session, ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
         let block = Self::block()?;
         let state = ctx.state()?;
+        // A tab always opens in a new pane: a master in a tab's pane started there since.
+        if MasterCommand::restored(&state, &block).is_some() {
+            return MasterCli::master(session, ctx, Opening::Restore);
+        }
         let tab = state
             .rexomp_tabs
             .iter()
             .filter(|tab| tab.status == RexompTabStatus::Active)
-            .find(|tab| tab.block.as_ref() == Some(&block));
-        let Some(tab) = tab else {
-            MasterCommand::restored(&state, &block).ok_or_else(|| {
-                Failure::new(1, "no master or active rexompTab belongs to this pane")
-            })?;
-            return MasterCli::master(session, ctx, Opening::Restore);
-        };
+            .find(|tab| tab.block.as_ref() == Some(&block))
+            .ok_or_else(|| Failure::new(1, "no master or active rexompTab belongs to this pane"))?;
         let place = ctx.rex.block_inspect(&block)?;
         let flags = ModelFlags {
             model: tab.model.as_deref(),
@@ -84,15 +84,26 @@ impl RestoreCli {
     }
 
     fn add_rule(rex: &RexCli) -> Result<ExitCode, String> {
-        let config = rex.config().map_err(|error| error.to_string())?;
+        let config = rex.config(None).map_err(|error| error.to_string())?;
         let (path, line) = (config.path.display(), RexConfig::TRUST_LINE);
+        let reload = || {
+            rex.config_reload().map_err(|error| {
+                format!("the line is in {path}, but no running Rex has reloaded it: {error}")
+            })
+        };
         match &config.trust {
             Trust::On => {
+                reload()?;
                 println!("rexomp: Rex already restores rexomp's sessions ({path})");
                 return Ok(ExitCode::SUCCESS);
             }
             Trust::Unsupported => {
                 return Err("this Rex cannot restore programs: update it first".to_owned());
+            }
+            Trust::Broken => {
+                return Err(format!(
+                    "{path} stops with an error, so Rex trusts nothing in it: fix it first, `rex config check` says where"
+                ));
             }
             Trust::Other(place) => {
                 return Err(format!(
@@ -121,57 +132,67 @@ impl RestoreCli {
             println!("rexomp: nothing changed");
             return Ok(ExitCode::SUCCESS);
         }
-        let is_on = || rex.config().is_ok_and(|config| config.trust == Trust::On);
-        Self::append(&config.path, is_on)?;
-        println!("rexomp: added to {path}");
-        rex.config_reload().map_err(|error| {
-            format!("Rex did not reload it: run `rex config reload` yourself ({error})")
+        Self::append(&config.path, |draft| {
+            rex.config(Some(draft))
+                .is_ok_and(|config| config.trust == Trust::On)
         })?;
+        println!("rexomp: added to {path}");
+        reload()?;
         println!(
             "rexomp: done. Agents opened by an older rexomp are covered once reopened: `rexomp restart`"
         );
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Appends the rule to the file at `path`, a link staying one, and takes it back unless Rex
-    /// then reads it: the file may have an error, or end with a `return`.
-    fn append(path: &Path, is_on: impl Fn() -> bool) -> Result<(), String> {
+    /// Appends the rule to the file at `path`, once Rex accepts a draft of the result: the file may
+    /// end with a `return`. What the file has is never written again.
+    fn append(path: &Path, accepts: impl Fn(&Path) -> bool) -> Result<(), String> {
         let failed = |error: io::Error| format!("{}: {error}", path.display());
         let before = match fs::read(path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(failed(error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            read => read.map_err(failed)?,
         };
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(failed)?;
         }
-        let gap = match before.as_deref() {
-            None | Some([]) => "",
-            Some([.., b'\n']) => "\n",
-            Some(_) => "\n\n",
+        let gap = match before.as_slice() {
+            [] => "",
+            [.., b'\n'] => "\n",
+            _ => "\n\n",
         };
         let text = format!(
             "{gap}-- Lets Rex reopen rexomp's sessions after its server restarts.\n{}\n",
             RexConfig::TRUST_LINE
         );
-        OpenOptions::new()
+        // Beside the file, which may load others next to it; as private as it may be.
+        let draft = path.with_file_name(format!("rexomp-draft-{}.lua", std::process::id()));
+        let accepted = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&draft)
+            .and_then(|mut file| file.write_all(&[before.as_slice(), text.as_bytes()].concat()))
+            .map(|()| accepts(&draft));
+        let _ = fs::remove_file(&draft);
+        if !accepted.map_err(failed)? {
+            return Err(format!(
+                "Rex does not take the line at the end of {}, so nothing changed: add it yourself where Rex reads it\n  {}",
+                path.display(),
+                RexConfig::TRUST_LINE
+            ));
+        }
+        let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
-            .and_then(|mut file| file.write_all(text.as_bytes()))
             .map_err(failed)?;
-        if is_on() {
-            return Ok(());
-        }
-        match before {
-            Some(bytes) => fs::write(path, bytes),
-            None => fs::remove_file(path),
-        }
-        .map_err(failed)?;
-        Err(format!(
-            "Rex does not take the line at the end of {}, so it is as before: see `rex config check`, then add the line yourself",
-            path.display()
-        ))
+        let length = file.metadata().map_err(failed)?.len();
+        file.write_all(text.as_bytes()).map_err(|error| {
+            // Half a line would keep Rex from reading the rest.
+            let _ = file.set_len(length);
+            failed(error)
+        })
     }
 }
 
@@ -184,7 +205,7 @@ mod tests {
     use super::RestoreCli;
 
     #[test]
-    fn the_rule_is_added_after_what_the_file_has_and_taken_back_when_rex_refuses_it() {
+    fn the_rule_is_added_after_what_the_file_has_only_when_rex_accepts_the_result() {
         let tmp = tempfile::tempdir().unwrap();
         let line = RexConfig::TRUST_LINE;
         for (before, start) in [
@@ -198,11 +219,37 @@ mod tests {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(&path, text).unwrap();
             }
-            assert!(RestoreCli::append(&path, || false).is_err());
+            assert!(RestoreCli::append(&path, |_| false).is_err());
             assert_eq!(fs::read_to_string(&path).ok().as_deref(), before);
-            RestoreCli::append(&path, || true).unwrap();
+            let drafted = std::cell::RefCell::default();
+            let accepts = |draft: &std::path::Path| {
+                assert_eq!(draft.parent(), path.parent());
+                assert_eq!(fs::read_to_string(&path).ok().as_deref(), before);
+                drafted.replace(fs::read_to_string(draft).unwrap());
+                true
+            };
+            RestoreCli::append(&path, accepts).unwrap();
             let text = fs::read_to_string(&path).unwrap();
+            assert_eq!(text, drafted.take());
             assert!(text.starts_with(start) && text.ends_with(&format!("\n{line}\n")));
+            assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn what_the_user_saves_while_rex_checks_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("init.lua");
+        for accepted in [false, true] {
+            fs::write(&path, "x = 1\n").unwrap();
+            let saved = |_: &std::path::Path| {
+                fs::write(&path, "x = 2\n").unwrap();
+                accepted
+            };
+            assert_eq!(RestoreCli::append(&path, saved).is_ok(), accepted);
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.starts_with("x = 2\n"), "{text}");
+            assert_eq!(text.contains(RexConfig::TRUST_LINE), accepted);
         }
     }
 
@@ -212,8 +259,8 @@ mod tests {
         let (real, link) = (tmp.path().join("dotfiles.lua"), tmp.path().join("init.lua"));
         fs::write(&real, "x = 1\n").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(RestoreCli::append(&link, || false).is_err());
-        RestoreCli::append(&link, || true).unwrap();
+        assert!(RestoreCli::append(&link, |_| false).is_err());
+        RestoreCli::append(&link, |_| true).unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert!(
             fs::read_to_string(&real)

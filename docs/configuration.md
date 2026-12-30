@@ -33,15 +33,15 @@ Repo scripts never run until you run `rexomp trust` in a terminal in the project
 When the Rex server restarts, for example because Rex updated itself, your tabs come back but the programs in them do not. Run `rexomp rex-trust` once: it shows the line it adds to Rex's `~/.config/rex/init.lua` and asks before it writes. From then on Rex reopens each master and each active rexompTab in its own pane, on its own conversation, with its dashboard or Work pane. `rexomp doctor` says whether it is on.
 
 - The agents wait for you, even one that was working. `rexomp_tab.respawn_note = "message"` makes the rexompTabs continue by themselves.
-- Running [subagents](#subagents) end, and the agent that started them is told; it can reopen them.
-- Services (dev servers, watchers) are closed: the agent starts them again.
+- Running [subagents](#subagents) end, and the agent that started them is told, which can start a turn; it can reopen them.
+- Services (dev servers, watchers) are closed: ask the agent to start them again.
 - The tabs of ask, dashboard and trigger agents come back as empty shells, with what was on screen above.
-- `REXOMP_<SECTION>__<KEY>` variables are not kept.
+- A variable you set by hand before `rexomp` is gone, `REXOMP_<SECTION>__<KEY>` included: only those that your shell's startup files set come back.
 - An agent opened by a rexomp older than this feature is covered once it is reopened: `rexomp restart`.
 
 That line is the only switch, for all your projects: to turn it off, remove it from `init.lua` and run `rex config reload`.
 
-Without the line, the panes are empty shells: `rexomp resume` in a master's pane, then `rexomp respawn <name>`, bring the conversations back.
+Without the line, the panes are empty shells: `rexomp resume` in each master's pane, then `rexomp respawn <name>…`, bring the conversations back. `respawn` closes the empty shells it replaces, and refuses one where you run something.
 
 ## Updates
 

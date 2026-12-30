@@ -235,6 +235,13 @@ impl Parse {
             .collect())
     }
 
+    pub fn foreground(text: &str) -> Result<String, String> {
+        let raw: serde_json::Value = Self::from(text)?;
+        let name = raw["foreground"]["name"].as_str();
+        name.map(str::to_owned)
+            .ok_or_else(|| "no foreground program".to_owned())
+    }
+
     pub fn size(text: &str) -> Result<BlockSize, String> {
         let raw: RawSize = Self::from(text)?;
         Ok(BlockSize {

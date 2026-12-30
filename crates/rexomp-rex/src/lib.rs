@@ -167,9 +167,9 @@ impl RexCli {
         )
     }
 
-    /// The user's Rex config file and what it says of rexomp's trust rule.
-    pub fn config(&self) -> PortResult<RexConfig> {
-        let cmd = self.cmd(["config", "check", "--json"]);
+    /// What the Rex config file at `path`, or else the user's own, says of rexomp's trust rule.
+    pub fn config(&self, path: Option<&Path>) -> PortResult<RexConfig> {
+        let cmd = self.cmd(["config", "check", "--json"]).args(path);
         // A config with errors exits 1, with the same report.
         let output = self.once(&cmd)?;
         RexConfig::parse(&output.stdout).map_err(|reason| PortError::Parse {
@@ -179,7 +179,17 @@ impl RexCli {
     }
 
     pub fn config_reload(&self) -> PortResult<()> {
-        self.run(&self.cmd(["config", "reload"])).map(drop)
+        let cmd = self.cmd(["config", "reload", "--json"]);
+        let output = self.once(&cmd)?;
+        // An error in the file exits 1 even when the rest of it is loaded: a report says it was read.
+        if output.success() || RexConfig::is_reloaded(&output.stdout) {
+            return Ok(());
+        }
+        Err(PortError::Failed {
+            cmd: cmd.to_string(),
+            code: output.code,
+            stderr: output.stderr.trim().to_owned(),
+        })
     }
 
     pub fn session_new(
@@ -401,6 +411,13 @@ impl Rex for RexCli {
         self.json(
             &self.cmd(["block", "call", "-b", block, "size"]),
             Parse::size,
+        )
+    }
+
+    fn block_foreground(&self, block: &str) -> PortResult<String> {
+        self.json(
+            &self.cmd(["block", "call", "-b", block, "-s", block, "process"]),
+            Parse::foreground,
         )
     }
 

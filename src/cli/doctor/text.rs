@@ -1,3 +1,5 @@
+use rexomp_rex::resume::Trust;
+
 use super::{LOG_LINES, PluginState, Report, Terminal, Tool};
 
 impl Report {
@@ -132,12 +134,25 @@ impl Report {
     }
 
     fn push_rex(&self, line: &mut dyn FnMut(String)) {
-        let restores = match self.rex_trust {
-            Some(true) => "reopens rexomp's agents after its server restarts",
-            Some(false) => {
-                "leaves empty shells after its server restarts: `rexomp rex-trust` lets it reopen the agents"
+        const LEAVES: &str = "leaves empty shells after its server restarts";
+        let restores = match &self.rex_trust {
+            Some(Trust::On) => "reopens rexomp's agents after its server restarts".to_owned(),
+            Some(Trust::Missing) => {
+                format!("{LEAVES}: `rexomp rex-trust` lets it reopen the agents")
             }
-            None => "did not say whether it reopens rexomp's agents after its server restarts",
+            Some(Trust::Other(place)) => {
+                format!(
+                    "may not reopen rexomp's agents after its server restarts: {place} has another `resume.trust.rexomp`, `rexomp rex-trust` says what to put there"
+                )
+            }
+            Some(Trust::Broken) => {
+                format!("{LEAVES}: its config stops with an error, `rex config check` says where")
+            }
+            Some(Trust::Unsupported) => {
+                format!("{LEAVES}: this version cannot restore programs, update it")
+            }
+            None => "did not say whether it reopens rexomp's agents after its server restarts"
+                .to_owned(),
         };
         line("rex".to_owned());
         line(format!("  {restores}"));

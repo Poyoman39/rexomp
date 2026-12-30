@@ -151,6 +151,18 @@ impl Ctx<'_> {
         Ok(self.rex.block_inspect(block)?.session_id)
     }
 
+    /// Whether `block` shows a shell at its prompt, which is what Rex leaves of a program it does
+    /// not restore. Not when the user runs something there, nor when Rex does not say.
+    pub fn is_left_shell(&self, block: &str) -> bool {
+        const SHELLS: [&str; 14] = [
+            "zsh", "bash", "fish", "nu", "sh", "ash", "dash", "ksh", "mksh", "oksh", "pdksh",
+            "yash", "tcsh", "csh",
+        ];
+        self.rex
+            .block_foreground(block)
+            .is_ok_and(|name| SHELLS.contains(&name.as_str()))
+    }
+
     /// `env K=V… <bin> <args…>`: a pane's command, with only the forwarded variables.
     pub fn pane_argv(&self, extra: &[(&str, String)], args: &[&str]) -> Vec<String> {
         let mut argv = vec!["env".to_owned()];

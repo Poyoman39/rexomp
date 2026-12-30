@@ -62,26 +62,47 @@ impl Process {
         result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 
-    /// Whether `pid` still names the process it named at `seen_at` (Unix ms), and not a later one
-    /// that got the same number, as after a reboot.
-    pub fn is_same(pid: u32, seen_at: u64) -> bool {
-        const CLOCK_SLACK: u64 = 5;
-        if !Self::alive(pid) {
-            return false;
-        }
-        let Ok(mut system) = sysinfo::System::new() else {
-            return true;
+    /// When the user's process `pid` started, as the kernel recorded it: with the pid, it tells a
+    /// process from a later one that got the same number. Only good to compare with another one of
+    /// the same system: µs since the epoch on macOS, clock ticks since boot on Linux, which a
+    /// change of the date does not move. `None` when it ended, or is another user's.
+    #[cfg(target_os = "macos")]
+    pub fn started(pid: u32) -> Option<u64> {
+        let pid = libc::c_int::try_from(pid).ok()?;
+        let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: the kernel fills at most `size` bytes of a struct we own, which is plain data.
+        let info = unsafe {
+            let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+            let into = (&raw mut info).cast();
+            let filled = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, into, size);
+            (filled == size).then_some(info)?
         };
-        let pid = sysinfo::Pid::from_u32(pid);
-        system.refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::Some(&[pid]),
-            true,
-            sysinfo::ProcessRefreshKind::nothing(),
-        );
-        system.process(pid).is_some_and(|process| {
-            process.status() != sysinfo::ProcessStatus::Zombie
-                && process.start_time() <= seen_at / 1000 + CLOCK_SLACK
-        })
+        Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn started(pid: u32) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        let dir = PathBuf::from(format!("/proc/{pid}"));
+        // SAFETY: geteuid(2) only returns a number.
+        let is_ours = dir.metadata().ok()?.uid() == unsafe { libc::geteuid() };
+        let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+        Self::ticks(&stat).filter(|_| is_ours)
+    }
+
+    /// `starttime` of a `/proc/<pid>/stat`, `None` for a zombie. The program's name comes before,
+    /// in parentheses, and may hold spaces and parentheses.
+    #[cfg(any(test, not(target_os = "macos")))]
+    fn ticks(stat: &str) -> Option<u64> {
+        let mut fields = stat.rsplit_once(')')?.1.split_ascii_whitespace();
+        fields.next().filter(|state| *state != "Z")?;
+        fields.nth(18)?.parse().ok()
+    }
+
+    /// Whether `pid` still names the process that had it and [`Self::started`] then; by its number
+    /// alone when that was not recorded.
+    pub fn runs(pid: u32, started: Option<u64>) -> bool {
+        Self::started(pid).is_some_and(|now| started.is_none_or(|then| then == now))
     }
 
     /// Whether any process of group `pgid` is alive.
@@ -312,14 +333,27 @@ mod tests {
     }
 
     #[test]
-    fn a_process_is_not_the_one_seen_before_it_started() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
+    fn a_process_is_told_from_another_one_with_its_number() {
         let me = std::process::id();
-        assert!(Process::is_same(me, now));
-        assert!(!Process::is_same(me, now - 24 * 3_600_000));
-        assert!(!Process::is_same(u32::MAX, now));
+        let started = Process::started(me);
+        assert!(started.is_some() && Process::started(me) == started);
+        assert!(Process::runs(me, started) && Process::runs(me, None));
+        assert!(!Process::runs(me, started.map(|at| at + 1)));
+        assert!(!Process::runs(u32::MAX, None));
+        // The first process is the system's: after a reboot, an agent's pid may name one of those.
+        // SAFETY: geteuid(2) only returns a number.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(Process::alive(1) && !Process::runs(1, None));
+        }
+    }
+
+    #[test]
+    fn the_start_is_read_after_a_program_name_with_spaces_and_parentheses() {
+        let stat = |state: &str| {
+            format!("42 (a) (b c) {state} 1 42 42 0 -1 4194560 1 0 0 0 5 6 0 0 20 0 1 0 98765 1 2")
+        };
+        assert_eq!(Process::ticks(&stat("S")), Some(98765));
+        assert_eq!(Process::ticks(&stat("Z")), None);
+        assert_eq!(Process::ticks("42 (a"), None);
     }
 }

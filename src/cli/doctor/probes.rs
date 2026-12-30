@@ -14,7 +14,6 @@ use rexomp_plugin::manifest::Manifest;
 use rexomp_proto::rpc::method;
 use rexomp_pty::tty::Tty;
 use rexomp_rex::RexCli;
-use rexomp_rex::resume::Trust;
 use rexomp_store::paths::{Project, StateDir};
 use serde_json::Value;
 
@@ -51,8 +50,8 @@ impl Doctor {
                 let omp = scope.spawn(|| Self::omp(&System));
                 let rex = scope.spawn(|| Self::rex(&System));
                 let rex_trust = scope.spawn(|| {
-                    let config = RexCli::new(TOOL_DEADLINE).config().ok()?;
-                    Some(config.trust == Trust::On)
+                    let config = RexCli::new(TOOL_DEADLINE).config(None).ok()?;
+                    Some(config.trust)
                 });
                 let dinoculus = scope.spawn(|| Self::dinoculus(&System));
                 let core = scope.spawn(|| dir.as_ref().map(CoreSection::read));

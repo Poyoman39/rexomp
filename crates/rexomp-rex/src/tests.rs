@@ -299,6 +299,36 @@ fn reads_a_block_size_in_cells() {
 }
 
 #[test]
+fn a_config_loaded_with_errors_is_reloaded_and_one_not_read_is_not() {
+    let answer = |stdout: &str, code| Output {
+        code,
+        stdout: stdout.to_owned(),
+        stderr: "Error: the configuration has errors".to_owned(),
+    };
+    let (cli, _) = rex(vec![
+        answer(
+            r#"{"generation": 3, "diagnostics": [{"severity": "error"}]}"#,
+            1,
+        ),
+        answer("", 4),
+    ]);
+    assert_eq!(cli.config_reload(), Ok(()));
+    assert!(matches!(
+        cli.config_reload(),
+        Err(PortError::Failed { code: 4, .. })
+    ));
+}
+
+#[test]
+fn reads_the_program_in_the_foreground_of_a_block() {
+    let process = r#"{"last_exit":null,"child":{"pid":1,"name":"login"},
+        "foreground":{"pid":2,"name":"zsh","argv0":"-zsh"},"home":"/h"}"#;
+    let (cli, _) = rex(vec![ok(process), ok(r#"{"foreground":null}"#)]);
+    assert_eq!(cli.block_foreground("block:b1").unwrap(), "zsh");
+    assert!(cli.block_foreground("block:b1").is_err());
+}
+
+#[test]
 fn unexpected_output_is_a_parse_error() {
     let (cli, _) = rex(vec![ok("not json")]);
     assert!(matches!(

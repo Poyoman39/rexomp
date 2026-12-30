@@ -73,6 +73,7 @@ fn master(id: &str, block: &str, active: u64) -> Master {
         rex_session: "s".to_owned(),
         window: "w".to_owned(),
         pid: None,
+        pid_started: None,
         session_file: None,
         agent: None,
         model: None,
@@ -570,9 +571,11 @@ fn wrap_op() -> impl Strategy<Value = Op> {
         (key(), step).prop_map(|(slug, step)| Op::WrapStepDone { slug, step }),
         (key(), key()).prop_map(|(slug, block)| Op::RexompTabRexTabClosed { slug, block }),
         (key(), key()).prop_map(|(slug, file)| Op::RexompTabTranscript { slug, file }),
-        (key(), 1..3u32, 0..4u64).prop_map(|(slug, pid, seen_at)| Op::RexompTabAgent {
-            slug,
-            process: AgentProcess { pid, seen_at }
+        (key(), 1..3u32, proptest::option::of(0..4u64)).prop_map(|(slug, pid, started)| {
+            Op::RexompTabAgent {
+                slug,
+                process: AgentProcess { pid, started },
+            }
         }),
         (key(), key(), 0..4u64).prop_map(|(slug, url, number)| Op::RexompTabPr {
             slug,

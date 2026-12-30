@@ -5,6 +5,7 @@ use std::path::Path;
 
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::{AgentDefaults, AgentProcess, Master, State};
+use rexomp_exec::Process;
 
 use super::claim::Claim;
 use super::{Ctx, Failure};
@@ -16,14 +17,14 @@ impl MasterCommand {
     /// Hands over the recorded [`AgentDefaults`], as JSON, to a master started anew.
     pub const DEFAULTS: &str = "--defaults";
 
-    /// The master session to resume in `block`: the most recently active master whose file still
-    /// exists and that no live process holds, whichever pane it was resumed in.
+    /// The master session to resume in `block`: the one that pane had, else the most recently
+    /// active, whose file still exists and that no live process holds, whichever pane it is in.
     pub fn resume_from<'a>(state: &'a State, block: &str) -> Option<&'a Master> {
         let mut masters: Vec<&Master> = state.masters.iter().collect();
-        masters.sort_by_key(|m| std::cmp::Reverse(m.last_active_at));
+        masters.sort_by_key(|m| (m.block != block, std::cmp::Reverse(m.last_active_at)));
         let held: Vec<&Option<String>> = masters
             .iter()
-            .filter(|m| m.block != block && Self::process(m).as_ref().is_some_and(Claim::runs))
+            .filter(|m| Self::process(m).as_ref().is_some_and(Claim::runs))
             .map(|m| &m.session_file)
             .collect();
         masters
@@ -34,6 +35,11 @@ impl MasterCommand {
     /// The master Rex brings back in `block`, whether it had a session yet or not.
     pub fn restored<'a>(state: &'a State, block: &str) -> Option<&'a Master> {
         state.masters.iter().find(|m| m.block == block)
+    }
+
+    /// The agent of the master recorded in `block`.
+    pub fn agent_in(state: &State, block: &str) -> Option<AgentProcess> {
+        Self::restored(state, block).and_then(Self::process)
     }
 
     /// The masters recorded in `block` or on its conversation, which may have moved to another pane.
@@ -58,7 +64,18 @@ impl MasterCommand {
     fn process(master: &Master) -> Option<AgentProcess> {
         master.pid.map(|pid| AgentProcess {
             pid,
-            seen_at: master.last_active_at,
+            started: master.pid_started,
+        })
+    }
+
+    /// Records the agent's own process, until the agent does: it could outlive this one.
+    pub fn record_agent(ctx: &Ctx<'_>, master: &Master, pid: u32) -> Result<(), Failure> {
+        ctx.queue(Op::MasterStarted {
+            master: Master {
+                pid: Some(pid),
+                pid_started: Process::started(pid),
+                ..master.clone()
+            },
         })
     }
 
@@ -75,12 +92,14 @@ impl MasterCommand {
             .block_inspect(block)
             .map(|place| (place.session_id, place.block.window_id))?;
         let now = ctx.now();
+        let pid = std::process::id();
         let master = Master {
             id: block.to_owned(),
             block: block.to_owned(),
             rex_session,
             window,
-            pid: Some(std::process::id()),
+            pid: Some(pid),
+            pid_started: Process::started(pid),
             session_file: resume,
             agent: Some(start.kind.name().to_owned()),
             model: start.named.model.clone(),

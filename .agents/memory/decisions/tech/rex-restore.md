@@ -10,6 +10,10 @@ Decided (2026-12-30, `docs/architecture.md` §9.1): Rex relaunches each master a
 
 Why rexomp reports, and not the agent: an agent relaunched alone has neither rexomp's extension nor its environment. Rex trusts a report only from the program that the command starts, so rexomp stays the parent of the agents it wants restored, instead of becoming them by exec. The cost is one idle rexomp process per tab.
 
-Why a lock and a process identity: after a restart, `_restore`, `resume` and `respawn` can reach the same conversation at the same moment, and an old pid can name another process.
+Why a lock and a process identity: after a restart, `_restore`, `resume` and `respawn` can reach the same conversation at the same moment, and an old pid can name another process. The identity is the start time the kernel keeps, not a date rexomp takes: on Linux a corrected clock moves every date computed from it.
+
+Why `respawn` asks Rex what runs in the old pane: a dead agent does not make its pane free, since the user may work in the shell Rex left there.
+
+Why `rex-trust` checks a draft and only appends: it is the user's file, and one bad line keeps Rex from reading any of it.
 
 Why the panes beside an agent are closed and opened again, and not relaunched in place: what they showed (a service, a subagent's transcript) died with the agent, and the dashboard already opens with it. A size the user gave to a dashboard pane is lost.

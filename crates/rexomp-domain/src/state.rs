@@ -130,6 +130,9 @@ pub struct Master {
     pub window: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// When the process `pid` started, as [`AgentProcess::started`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid_started: Option<u64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -235,11 +238,13 @@ pub struct RexompTab {
     pub in_place: bool,
 }
 
-/// A process, and when `pid` was seen to name it (Unix ms): a later one may get the same number.
+/// A process: its pid, and when it started, since a later one may get the same pid. `started` is in
+/// the system's own unit, and missing when the system did not say.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct AgentProcess {
     pub pid: u32,
-    pub seen_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

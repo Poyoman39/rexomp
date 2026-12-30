@@ -25,9 +25,9 @@ use rexomp_config::{SetupProgress, SubagentUse};
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
-use rexomp_domain::state::{AgentDefaults, Master, PaneKind, RexompTabStatus, State};
-use rexomp_exec::System;
+use rexomp_domain::state::{AgentDefaults, Master, RexompTabStatus, State};
 use rexomp_exec::atomic::Atomic;
+use rexomp_exec::{Process, System};
 use rexomp_memory::Kit;
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
@@ -561,11 +561,15 @@ impl MasterCli {
             .rex_block
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
-        let is_restored = matches!(opening, Opening::Restore);
-        let (claim, state) = if is_restored {
-            Claim::once_ended(ctx, |state| MasterCommand::agents_of(state, &block))?
-        } else {
-            (Claim::take(ctx.dir)?, ctx.state()?)
+        let (claim, state) = match opening {
+            Opening::Restore => {
+                Claim::once_ended(ctx, |state| MasterCommand::agents_of(state, &block))?
+            }
+            // The one this pane had may still be ending, or be suspended.
+            Opening::Resume { .. } => Claim::once_ended(ctx, |state| {
+                MasterCommand::agent_in(state, &block).into_iter().collect()
+            })?,
+            Opening::Fresh { .. } => (Claim::take(ctx)?, ctx.state()?),
         };
         let Opened {
             session_file,
@@ -584,15 +588,11 @@ impl MasterCli {
             Some(master) => master,
             None => register(Some(settings.defaults_of(&started)))?,
         };
-        // A master that ended closes its panes: those still here came back as shells when Rex
-        // restarted. A plain shell may have opened the others for this master.
+        // A master that ended closes its panes: those still here ended with Rex. A plain shell may
+        // have opened others, which still run.
+        let is_restored = matches!(opening, Opening::Restore);
         LayoutExec::close_left(ctx, &block, |pane| {
-            is_restored
-                || pane.kind == PaneKind::Panel
-                || pane
-                    .key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with(&format!("band-{block}")))
+            is_restored || ctx.is_left_shell(&pane.block)
         })?;
         match super::trigger::TriggerCli::files(session).clear_temp() {
             Ok(ids) => ids
@@ -683,7 +683,9 @@ impl MasterCli {
             ("REXOMP_INBOX_ON_OPEN", on_open),
             ("REXOMP_NOTICES", notices),
         ]);
-        let code = Launch::run(ctx, argv, &ctx.root, Role::Master, &vars, |_| {})?;
+        let code = Launch::run(ctx, argv, &ctx.root, Role::Master, &vars, |pid| {
+            let _ = MasterCommand::record_agent(ctx, &master, pid);
+        })?;
         if let Ok(state) = ctx.state() {
             for pane in state.panes.iter().filter(|pane| pane.anchor == block) {
                 let _ = ctx.rex.block_close(&pane.block);
@@ -1101,6 +1103,7 @@ impl MasterCli {
                         rex_session,
                         window,
                         pid: Some(register.pid),
+                        pid_started: Process::started(register.pid),
                         session_file: register.session_file,
                         agent: None,
                         model: None,

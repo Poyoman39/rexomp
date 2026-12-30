@@ -122,6 +122,10 @@ pub struct FakeRex {
     pub selected: Mutex<Vec<(String, String, String)>>,
     /// The Rex app's own resize of each new `split` to this ratio, as the real app may do.
     pub app_ratio: Mutex<Option<f64>>,
+    /// Blocks whose foreground program is not rexomp.
+    pub foreground: Mutex<BTreeMap<String, String>>,
+    /// In order.
+    pub closed: Mutex<Vec<String>>,
 }
 
 impl FakeRex {
@@ -407,6 +411,7 @@ impl Rex for FakeRex {
 
     fn block_close(&self, block: &str) -> PortResult<()> {
         if self.blocks.lock().unwrap().remove(block) {
+            self.closed.lock().unwrap().push(block.to_owned());
             let _ = self.in_window(block, |sim| sim.close(block));
             Ok(())
         } else {
@@ -438,6 +443,16 @@ impl Rex for FakeRex {
             columns: (rect.w * f64::from(TAB_COLUMNS)).round() as u16,
             rows: (rect.h * f64::from(TAB_ROWS)).round() as u16,
         })
+    }
+    fn block_foreground(&self, block: &str) -> PortResult<String> {
+        self.up()?;
+        if !self.alive(block) {
+            return Err(Self::missing(block));
+        }
+        let foreground = self.foreground.lock().unwrap();
+        Ok(foreground
+            .get(block)
+            .map_or_else(|| "rexomp".to_owned(), String::clone))
     }
     fn apps(&self) -> PortResult<Vec<AppClient>> {
         self.up()?;

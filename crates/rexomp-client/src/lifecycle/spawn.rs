@@ -299,7 +299,7 @@ impl SpawnCommand {
         })
         .map_err(leftover)?;
 
-        let opened = Claim::take(ctx.dir)
+        let opened = Claim::take(ctx)
             .and_then(|claim| Self::open_tab(ctx, &claim, &rexomp_tab, &session, false));
         let place = match &start {
             None => "in the main checkout".to_owned(),
