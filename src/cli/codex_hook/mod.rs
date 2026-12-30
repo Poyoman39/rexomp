@@ -5,10 +5,10 @@ pub mod command;
 mod patch;
 
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 use rexomp_agent::AgentKind;
 use rexomp_proto::rpc::AgentReport;
@@ -19,8 +19,10 @@ use serde_json::{Value, json};
 use self::command::RxCommand;
 use self::patch::Patch;
 use super::agent_bridge::guard::{GuardAgent, GuardScope};
+use super::codex::rollout::Rollout;
+use super::delivery;
 use super::hook_kit::files::SessionFiles;
-use super::hook_kit::viewers::Viewers;
+use super::hook_kit::viewers::{Viewed, Viewers};
 use super::hook_kit::{Answer, HookScope};
 use super::shared::Shared;
 
@@ -29,6 +31,10 @@ const NATIVE_SUBAGENTS: [&str; 2] = ["collaborationspawn_agent", "spawn_agent"];
 /// The role prompt this session was last given, and the one its running Codex was started with.
 const PROMPT: &str = "prompt";
 const NEXT_PROMPT: &str = "prompt.next";
+/// Dated by the user's last message.
+const TURN: &str = "turn";
+/// The session the runner opened: it has the role prompt of every session of this Codex.
+pub const LAUNCHED_ENV: &str = "REXOMP_CODEX_SESSION";
 
 /// The fields this hook reads; Codex sends more.
 #[derive(Deserialize)]
@@ -59,6 +65,7 @@ struct Event {
 
 pub struct CodexHook {
     scope: HookScope,
+    launched: Option<String>,
     event: Event,
 }
 
@@ -78,7 +85,11 @@ pub fn run() -> ExitCode {
         Ok(event) => event,
         Err(error) => return Shared::fail(format!("unreadable Codex hook event: {error}")),
     };
-    let hook = CodexHook { scope, event };
+    let hook = CodexHook {
+        scope,
+        launched: std::env::var(LAUNCHED_ENV).ok(),
+        event,
+    };
     let answer = hook.answer();
     if let Some(json) = &answer.json
         && let Err(error) = writeln!(io::stdout().lock(), "{json}")
@@ -107,6 +118,30 @@ impl CodexHook {
             if new {
                 let _ = files.write(PROMPT, prompt);
             }
+        }
+    }
+
+    /// When the user last wrote in this session.
+    pub fn last_turn(dir: &StateDir, session_id: &str) -> Option<SystemTime> {
+        let files = SessionFiles::new(dir, AgentKind::Codex, session_id)?;
+        files.path(TURN).metadata().ok()?.modified().ok()
+    }
+
+    /// Tells the runner which session the TUI shows. A review runs as a turn of its session, but in
+    /// a rollout of its own.
+    fn show_session(&self) {
+        let Some(transcript) = &self.event.transcript_path else {
+            return;
+        };
+        let id = self.event.session_id.as_str();
+        let is_main = Rollout::read(Path::new(transcript))
+            .is_some_and(|rollout| rollout.is_main() && rollout.id() == Some(id));
+        if self.event.agent_id.is_none() && is_main {
+            // First: the runner reads it once it follows the session.
+            if let Some(files) = self.files() {
+                let _ = files.write(TURN, "");
+            }
+            self.scope.show_session(id, transcript);
         }
     }
 
@@ -156,8 +191,19 @@ impl CodexHook {
 
     fn refusal(&self) -> Option<String> {
         let tool = self.event.tool_name.as_str();
-        if let Some(reason) = self.scope.native_refusal(tool, &NATIVE_SUBAGENTS) {
+        let caller = self.event.agent_type.as_deref();
+        let agent_type = self.event.tool_input["agent_type"].as_str();
+        if NATIVE_SUBAGENTS.contains(&tool)
+            && let Some(reason) = self.scope.native_refusal(caller, agent_type)
+        {
             return Some(reason);
+        }
+        if tool == "apply_patch"
+            && let Some(name) = caller.filter(|name| self.scope.is_read_only(name))
+        {
+            return Some(format!(
+                "rexomp: the subagent {name} is read-only. Describe the change in your answer instead."
+            ));
         }
         if !matches!(tool, "Bash" | "apply_patch") {
             return None;
@@ -221,6 +267,10 @@ impl CodexHook {
     }
 
     fn prompt_submitted(&self) -> Answer {
+        // Codex may still run a ping in the session the user left.
+        if !delivery::is_ours(self.event.prompt.trim_start()) {
+            self.show_session();
+        }
         self.scope.report(AgentReport {
             state: Some("working".to_owned()),
             ..AgentReport::default()
@@ -255,6 +305,10 @@ impl CodexHook {
 
     fn session_started(&self) -> Option<Value> {
         SessionFiles::prune(&self.scope.dir, AgentKind::Codex);
+        // The session the user left may still compact.
+        if self.event.source.as_deref() != Some("compact") {
+            self.show_session();
+        }
         self.start_diff_check();
         // Codex sends this event again after a compaction or a clear.
         let opened = matches!(self.event.source.as_deref(), Some("startup" | "resume"));
@@ -274,11 +328,15 @@ impl CodexHook {
     }
 
     /// The lines of the role prompt a resumed session never got. A compaction rebuilds the whole
-    /// prompt, so nothing is missing then.
+    /// prompt, so nothing is missing then, nor in a session opened inside this Codex.
     fn prompt_update(&self, opened: bool) -> Option<String> {
         let files = self.files()?;
-        let next = files.read(NEXT_PROMPT)?;
-        let given = files.read(PROMPT).unwrap_or_default();
+        let launched = self.launched.as_deref().unwrap_or(&self.event.session_id);
+        let next =
+            SessionFiles::new(&self.scope.dir, AgentKind::Codex, launched)?.read(NEXT_PROMPT)?;
+        let given = files.read(PROMPT);
+        let opened = opened && (given.is_some() || self.event.source.as_deref() == Some("resume"));
+        let given = given.unwrap_or_default();
         if given == next {
             return None;
         }
@@ -328,34 +386,23 @@ impl CodexHook {
         ) else {
             return;
         };
-        let name = Self::subagent_name(Path::new(transcript));
-        let kind = self.event.agent_type.as_deref().unwrap_or(id);
+        let rollout = Rollout::read(Path::new(transcript));
+        let name = rollout.as_ref().and_then(Rollout::subagent_name);
+        let agent_type = self.event.agent_type.as_deref();
         Viewers {
             dir: &self.scope.dir,
             files: &files,
         }
         .start(
             &self.scope.bin,
-            id,
-            transcript,
-            name.as_deref().unwrap_or(kind),
+            &Viewed {
+                id,
+                transcript,
+                name: name.or(agent_type).unwrap_or(id),
+                harness: AgentKind::Codex,
+                agent_type,
+            },
         );
-    }
-
-    /// The task name the parent gave (`/root/<name>`), else the nickname Codex picked.
-    fn subagent_name(transcript: &Path) -> Option<String> {
-        let mut line = String::new();
-        BufReader::new(File::open(transcript).ok()?)
-            .read_line(&mut line)
-            .ok()?;
-        let meta: Value = serde_json::from_str(&line).ok()?;
-        let payload = &meta["payload"];
-        payload["agent_path"]
-            .as_str()
-            .and_then(|path| path.rsplit('/').next())
-            .or_else(|| payload["agent_nickname"].as_str())
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
     }
 
     fn subagent_stopped(&self) {

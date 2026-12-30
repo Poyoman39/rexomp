@@ -204,6 +204,8 @@ impl DashHost {
         row["via"] = json!("sub");
         row["id"] = json!(sub.id);
         row["name"] = json!(sub.name);
+        row["title"] = json!(sub.title.as_ref().unwrap_or(&sub.name));
+        row["definition"] = json!(sub.title.as_ref().map(|_| &sub.name));
         row["symbol"] = json!(symbol);
         row["state"] = json!(state);
         row["asks"] = json!(sub.status == SubStatus::Blocked);
@@ -215,7 +217,16 @@ impl DashHost {
     }
 
     fn native_row(&self, native: &Native, agent: Option<AgentKind>, shown: bool) -> Value {
-        let mut row = self.usage_row(agent, native.transcript.to_str(), None);
+        let agent = native
+            .harness
+            .as_deref()
+            .and_then(|harness| AgentKind::parse(harness).ok())
+            .or(agent);
+        let transcript = native.transcript.to_str();
+        let mut row = self.usage_row(agent, transcript, None);
+        let effort = agent
+            .zip(transcript)
+            .and_then(|(agent, path)| self.transcript_effort(agent, path));
         row["kind"] = json!("native");
         row["via"] = json!("pane");
         row["id"] = json!(native.key);
@@ -225,11 +236,13 @@ impl DashHost {
             WORKING
         };
         row["name"] = json!(native.name);
+        row["title"] = json!(native.name);
+        row["definition"] = json!(native.agent_type);
         row["symbol"] = json!(symbol);
         row["state"] = json!(state);
         row["asks"] = json!(false);
         row["group"] = json!(Listed::native_group(native, shown));
-        row["effort"] = json!(UNKNOWN);
+        row["effort"] = json!(effort.as_deref().unwrap_or(UNKNOWN));
         row["shown"] = json!(shown);
         Self::set_time(&mut row, native.started_at, native.ended_at);
         row
@@ -366,6 +379,8 @@ mod tests {
             key: "k".to_owned(),
             anchor: ANCHOR.to_owned(),
             name: "k".to_owned(),
+            harness: None,
+            agent_type: None,
             transcript: "/t.jsonl".into(),
             started_at: 1,
             ended_at,

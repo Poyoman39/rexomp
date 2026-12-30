@@ -44,6 +44,7 @@ fn spawn_args<'a>(
     SpawnArgs {
         slug,
         brief,
+        hand_over: &Ok,
         branch: None,
         kind: None,
         title: None,

@@ -25,7 +25,8 @@ use rexomp_domain::ports::{BlockPlace, PrState};
 use rexomp_domain::state::{AgentDefaults, RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
 
-use super::master::{Launch, MasterCli, Opening};
+use super::attachments::Attachments;
+use super::master::{Launch, Launched, MasterCli, Opening};
 use super::shared::Shared;
 use super::side_agent::{Request, SideAgentCli};
 
@@ -371,6 +372,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                     &Spawn {
                         slug: &slug,
                         brief: &brief,
+                        hand_over: &|text| Attachments::hand_over(ctx.dir, text),
                         branch: branch.as_deref(),
                         kind: kind.as_deref(),
                         title: title.as_deref(),
@@ -410,12 +412,12 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             })
         }
         LifecycleCommand::Ls => ls(&ctx, console),
-        LifecycleCommand::Report { text } => {
-            MessageCommand::report(&ctx, &text.join(" "), console).map(|()| ExitCode::SUCCESS)
-        }
-        LifecycleCommand::Tell { child, text } => {
-            MessageCommand::tell(&ctx, &child, &text.join(" "), console).map(|()| ExitCode::SUCCESS)
-        }
+        LifecycleCommand::Report { text } => Attachments::report(ctx.dir, text.join(" "), console)
+            .and_then(|text| MessageCommand::report(&ctx, &text, console))
+            .map(|()| ExitCode::SUCCESS),
+        LifecycleCommand::Tell { child, text } => Attachments::hand_over(ctx.dir, text.join(" "))
+            .and_then(|text| MessageCommand::tell(&ctx, &child, &text, console))
+            .map(|()| ExitCode::SUCCESS),
         LifecycleCommand::Review { target, diff } => {
             super::review::open(&ctx, &session.config, target, diff, console)
         }
@@ -694,7 +696,7 @@ pub(super) fn run_rexomp_tab(
         rexomp_tab.defaults.as_ref(),
     )
     .resolve(ctx, &Launch::cwd());
-    let argv = Launch::argv(
+    let Launched { argv, mut vars } = Launch::start(
         session,
         ctx,
         kind,
@@ -711,7 +713,6 @@ pub(super) fn run_rexomp_tab(
     }
     // A tab delivers its own inbox (§7.7) like a master: same `inbox.on_open`.
     let on_open = session.config.inbox_on_open();
-    let mut vars = Launch::caller_vars(session, ctx, Role::RexompTab, child);
     vars.extend([
         ("REXOMP_SLUG", slug.to_owned()),
         ("REXOMP_INBOX_ON_OPEN", on_open),
@@ -808,6 +809,7 @@ mod tests {
             effort: None,
             unattended: false,
             native_subagents: true,
+            natives: None,
             start,
         })
         .split_off(5)

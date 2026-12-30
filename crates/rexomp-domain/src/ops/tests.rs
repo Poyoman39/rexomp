@@ -368,6 +368,7 @@ fn sub(id: &str, caller: &str, at: u64) -> Op {
         sub: Box::new(Sub {
             id: id.to_owned(),
             name: "coder".to_owned(),
+            title: None,
             caller: SubCaller {
                 block: caller.to_owned(),
                 role: "master".to_owned(),

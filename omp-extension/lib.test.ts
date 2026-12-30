@@ -9,7 +9,10 @@ import {
 	dimRows,
 	guard,
 	insideRoot,
+	judgeSpawn,
+	judgeTask,
 	launchEnv,
+	parseNatives,
 	pingText,
 	pluginCommands,
 	quote,
@@ -257,5 +260,35 @@ describe("end-of-turn diff", () => {
 		);
 		expect(changedFiles(base, now)).toEqual(["a.ts", "b.ts"]);
 		expect(changedFiles(base, statusSnapshot(" M a.ts\0", file => stamps[file]))).toEqual(["dir/", "gone.ts", "new.ts"]);
+	});
+});
+
+describe("native subagents", () => {
+	const natives = parseNatives('{"task":{"write":true,"model":"a/b"},"reader":{"write":false}}');
+
+	test("a call keeps no model or effort of its own for a type that has its own", () => {
+		const other = { agent: "scout", effort: "hi", task: "x" };
+		expect(judgeTask({ context: "c", tasks: [{ agent: "reader", effort: "lo", task: "y" }, other] }, natives, undefined)).toEqual({
+			input: { context: "c", tasks: [{ agent: "reader", task: "y" }, other] },
+		});
+		expect(judgeTask({ model: "x/y", task: "z" }, natives, undefined)).toEqual({ input: { task: "z" } });
+		expect(judgeTask({ agent: "reader", task: "z" }, natives, undefined)).toBeUndefined();
+		expect(judgeTask(other, natives, undefined)).toBeUndefined();
+	});
+
+	test("when omp's own ones are off, a call may start rexomp's types only", () => {
+		const off = { block: true, reason: "off" };
+		expect(judgeTask({ tasks: [{ agent: "reader" }, { agent: "scout" }] }, natives, "off")).toEqual(off);
+		expect(judgeTask({ tasks: [{ agent: "reader" }, {}] }, natives, "off")).toBeUndefined();
+		expect(judgeTask({}, parseNatives(undefined), "off")).toEqual(off);
+	});
+
+	test("a spawn is refused when it is off, or when omp does not find its model", () => {
+		const known = (model: string) => (model === "a/b:high" ? {} : undefined);
+		expect(judgeSpawn("scout", [], natives, "off", known)).toBe("off");
+		expect(judgeSpawn("scout", ["no/no"], natives, undefined, known)).toBeUndefined();
+		expect(judgeSpawn("task", ["a/b:high"], natives, "off", known)).toBeUndefined();
+		expect(judgeSpawn("task", ["a/b"], natives, undefined, known)).toContain("omp has no model a/b, which subagents.task.model names");
+		expect(judgeSpawn("reader", ["no/no"], natives, undefined, known)).toBeUndefined();
 	});
 });

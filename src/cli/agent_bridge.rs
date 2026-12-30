@@ -12,7 +12,7 @@ use rexomp_store::paths::StateDir;
 use serde::Serialize;
 
 use self::guard::{GuardAgent, GuardScope};
-use super::mailbox::{Pane, Reader};
+use super::mailbox::{self, Pane, Reader};
 use super::shared::Shared;
 
 #[derive(Subcommand)]
@@ -54,6 +54,11 @@ pub enum InboxStep {
         transcript: PathBuf,
     },
     Requested,
+    /// Logs pings that were sent and that no turn took.
+    Unread {
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
 }
 
 #[derive(Serialize)]
@@ -111,6 +116,16 @@ impl AgentBridge {
             InboxStep::Hold { ids } => ids.iter().try_for_each(|id| mailbox.hold(id)),
             InboxStep::Release => mailbox.release_held().map(|count| println!("{count}")),
             InboxStep::Recover { transcript } => mailbox.recover(&transcript),
+            InboxStep::Unread { ids } => {
+                for id in ids {
+                    mailbox::log(
+                        &mailbox.dir,
+                        "inbox.log",
+                        &format!("warning: ping {id} was sent but no turn took it"),
+                    );
+                }
+                Ok(())
+            }
             InboxStep::Requested => {
                 return match mailbox.take_delivery_request() {
                     Ok(true) => ExitCode::SUCCESS,

@@ -23,6 +23,8 @@ use rexomp_plugin::manifest::Hook;
 pub struct SpawnArgs<'a> {
     pub slug: &'a str,
     pub brief: &'a Path,
+    /// The brief as the new agent can read it, or why it cannot.
+    pub hand_over: &'a dyn Fn(String) -> Result<String, Failure>,
     pub branch: Option<&'a str>,
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
@@ -163,6 +165,7 @@ impl SpawnCommand {
                 args.brief.display().to_string(),
             )));
         }
+        let brief = (args.hand_over)(brief)?;
         let (worktree, preexisting) = if in_place {
             (ctx.root.clone(), false)
         } else {

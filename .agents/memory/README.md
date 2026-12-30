@@ -82,6 +82,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`no-worktree-mode.md`](decisions/product/no-worktree-mode.md)
   - [`agent-per-role.md`](decisions/product/agent-per-role.md)
   - [`mixed-subagents.md`](decisions/product/mixed-subagents.md)
+  - [`native-subagents.md`](decisions/product/native-subagents.md)
   - [`subagents-use.md`](decisions/product/subagents-use.md)
   - [`subagents-stop-with-caller.md`](decisions/product/subagents-stop-with-caller.md)
   - [`subagents-panel.md`](decisions/product/subagents-panel.md)
@@ -116,6 +117,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`subagents-ping.md`](decisions/tech/subagents-ping.md)
   - [`subagents-rights.md`](decisions/tech/subagents-rights.md)
   - [`rex-restore.md`](decisions/tech/rex-restore.md)
+  - [`runner-follows-conversation.md`](decisions/tech/runner-follows-conversation.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)
   - [`notion-tickets.md`](knowledge/notion-tickets.md)

@@ -1,10 +1,8 @@
 import { expect, test } from "claude-code/testing";
-import { SESSION, stubWorld } from "./harness.ts";
+import { SESSION, stubWorld, typed } from "./harness.ts";
 
 const BUILT_IN = ["rx-ask", "rx-config", "rx-dashboard", "rx-reinit", "rx-respawn", "rx-spawn", "rx-wrap"];
 const command = (name: string) => ({ plugin: "deploy", name, description: "Deploy status", template: "Run the status." });
-const typed = (name: string, args: string) =>
-	({ command: name, args, origin: { kind: "composer" }, presentation: { isFullscreen: false, columns: 80 } }) as const;
 const list = (stdout: string) => (args: readonly string[]) => (args[0] === "plugin" ? { stdout } : undefined);
 
 test("plugin commands join the built-in ones and send their template with the arguments", async ($, on) => {

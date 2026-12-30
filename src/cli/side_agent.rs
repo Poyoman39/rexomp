@@ -17,7 +17,7 @@ use rexomp_domain::ops::Op;
 use rexomp_domain::state::{Pane, SideAgent};
 use rexomp_rex::RexCli;
 
-use super::master::Launch;
+use super::master::{Launch, Launched};
 
 /// What `_run-agent` is asked to start.
 pub(super) struct Request<'a> {
@@ -182,7 +182,8 @@ impl SideAgentCli {
             Role::Dashboard => super::dashboard::agent_context(session),
             _ => String::new(),
         };
-        let argv = Launch::argv(session, ctx, kind, role, false, "", started, &extra, start)?;
+        let Launched { argv, mut vars } =
+            Launch::start(session, ctx, kind, role, false, "", started, &extra, start)?;
         // The setup agent's subagents and services open in the master's grid; an ask or
         // dashboard agent's in its own tab.
         let anchor = match role {
@@ -192,7 +193,6 @@ impl SideAgentCli {
                 .unwrap_or_default(),
             _ => agent.block.clone(),
         };
-        let mut vars = Launch::caller_vars(session, ctx, role, false);
         vars.push(("REXOMP_ANCHOR_BLOCK", anchor));
         if agent.close_on_apply {
             vars.push((Self::CLOSE_ON_APPLY, "1".to_owned()));

@@ -75,7 +75,7 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 Skip this if one agent is enough for you: until you define a subagent, nothing changes.
 
-A subagent is a second agent, of any kind and model, that your agents hand work to. It runs in the background of your Rex session, you can show its pane at any time, and its answer comes back to the agent that asked. For example, rexompTabs on Antigravity that leave the code to omp with an Opus model:
+A subagent is a second agent, of any kind and model, that your agents hand work to. It runs in the background of your Rex session, you can show its pane at any time, and its answer comes back to the agent that asked. If it is of the same kind as that agent (omp, Claude Code or Codex), it becomes one of that agent's own subagents instead. For example, rexompTabs on Antigravity that leave the code to omp with an Opus model:
 
 ```toml
 # ~/.config/rexomp/config.toml

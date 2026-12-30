@@ -81,6 +81,8 @@ pub(super) struct DashHost {
     pub(super) reports: Tails<Option<String>>,
     /// Per transcript: the last assistant model, and the last `model_change`.
     pub(super) models: Tails<(Option<String>, Option<String>)>,
+    /// omp names a subagent's effort at the top of its transcript only.
+    pub(super) efforts: Tails<Option<String>>,
     /// The state without memory, shared by the sources of one fetch round.
     states: Memo<(), Stamps, Arc<State>>,
     /// The state with memory, for the sources that show it.
@@ -177,6 +179,7 @@ impl DashHost {
             todos: Tails::new(u64::MAX),
             reports: Tails::new(u64::MAX),
             models: Tails::new(256 * 1024),
+            efforts: Tails::new(u64::MAX),
             states: Memo::new(Duration::from_secs(1)),
             full_states: Memo::new(Duration::from_secs(1)),
             agents: Memo::new(Duration::from_secs(1)),

@@ -39,6 +39,29 @@ impl DashHost {
         assistant.or(change)
     }
 
+    /// The last effort the transcript names; agy's names none.
+    pub(super) fn transcript_effort(&self, agent: AgentKind, path: &str) -> Option<String> {
+        self.efforts
+            .scan(Path::new(path), |seen, line| {
+                if !line.contains(match agent {
+                    AgentKind::Omp => r#""thinking_level_change""#,
+                    AgentKind::Codex => r#""turn_context""#,
+                    AgentKind::Claude => r#""effort""#,
+                    AgentKind::Agy => return,
+                }) {
+                    return;
+                }
+                Self::transcript_entries(agent, line)
+                    .into_iter()
+                    .for_each(|entry| {
+                        if let TranscriptEntry::Effort(effort) = entry {
+                            *seen = Some(effort);
+                        }
+                    });
+            })
+            .flatten()
+    }
+
     /// The agent's `todo` list (its report, else the transcript's last `todo` result), with its
     /// completed/total count.
     pub(super) fn todo(&self) -> Result<SourceData, String> {

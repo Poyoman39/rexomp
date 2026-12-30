@@ -6,11 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use rexomp_client::rpc::Core;
 use rexomp_exec::{Cmd, Runner, System};
 use serde::Deserialize;
 
 use super::conversation::Conversation;
+use super::shown::Shown;
+use crate::cli::current_session::CurrentSession;
 use crate::cli::delivery::{self, Queue};
 use crate::cli::mailbox::Pane;
 
@@ -20,6 +21,10 @@ const STUCK: Duration = Duration::from_secs(10);
 /// A resumed agy loads its models after its API is up. A message sent before that fails, and so do
 /// all those after it.
 const LOADING: Duration = Duration::from_secs(10);
+
+/// agy writes them soon after its TUI switches to another conversation. Its log, which says which
+/// one, stays open: macOS tells of no write to it.
+const SWITCHES: [&str; 2] = ["last_conversations.json", "agent_view_working_set.json"];
 
 /// Where one agy process listens: `daemon/cli_<port>.json`, without its token.
 #[derive(Deserialize)]
@@ -38,6 +43,8 @@ struct Message {
 pub(super) struct AgyQueue {
     agy: PathBuf,
     conversation: Conversation,
+    /// This launch's agy log.
+    log: PathBuf,
     token: String,
     pane: Option<Pane>,
     /// The pid of this launch's agy, and when it started.
@@ -48,12 +55,14 @@ impl AgyQueue {
     pub(super) fn new(
         agy: PathBuf,
         conversation: Conversation,
+        log: PathBuf,
         token: String,
         pane: Option<Pane>,
     ) -> AgyQueue {
         AgyQueue {
             agy,
             conversation,
+            log,
             token,
             pane,
             child: None,
@@ -107,6 +116,18 @@ impl Queue for AgyQueue {
     fn started(&mut self, pid: u32) {
         // Some file systems date files with a coarser clock.
         self.child = Some((pid, SystemTime::now() - Duration::from_secs(1)));
+    }
+
+    fn shown(&self) -> Option<CurrentSession> {
+        let shown = Conversation {
+            id: Shown::read(&self.log)?,
+            data: self.conversation.data.clone(),
+        };
+        Some(shown.session())
+    }
+
+    fn follow(&mut self, session: &CurrentSession) {
+        self.conversation.id.clone_from(&session.id);
     }
 
     fn is_ready(&self) -> bool {
@@ -170,14 +191,15 @@ impl Queue for AgyQueue {
                 .is_ok_and(|time| time.elapsed().is_ok_and(|age| age > STUCK))
         };
         self.undelivered().iter().any(|(file, ..)| old(file))
-            && self.pane.as_ref().is_some_and(|pane| {
-                Core::agent_status(&pane.dir)
-                    .is_some_and(|status| status.get_state(&pane.reader.block) == "idle")
-            })
+            && self.pane.as_ref().is_some_and(Pane::is_idle)
     }
 
     fn folders(&self) -> Vec<PathBuf> {
-        vec![self.conversation.dir(), self.daemons()]
+        vec![
+            self.conversation.dir(),
+            self.daemons(),
+            self.conversation.data.join("cache"),
+        ]
     }
 
     fn is_news(file: &Path) -> bool {
@@ -185,6 +207,7 @@ impl Queue for AgyQueue {
             .and_then(|name| name.to_str())
             .is_some_and(|name| {
                 name == Conversation::TRANSCRIPT
+                    || SWITCHES.contains(&name)
                     || (name.starts_with("cli_") && name.ends_with(".json"))
             })
     }
@@ -204,7 +227,13 @@ mod tests {
         let conversation = Conversation::new(home.to_owned(), "u".to_owned());
         fs::create_dir_all(conversation.messages().join("undelivered")).unwrap();
         fs::create_dir_all(conversation.data.join("daemon")).unwrap();
-        AgyQueue::new("agy".into(), conversation, "t".to_owned(), None)
+        AgyQueue::new(
+            "agy".into(),
+            conversation,
+            home.join("cli.log"),
+            "t".to_owned(),
+            None,
+        )
     }
 
     #[test]
@@ -266,6 +295,40 @@ mod tests {
         let left = |id: &str| messages.join(format!("{id}.json")).exists();
         assert!(!left("a") && left("b") && left("c") && left("d"));
         assert!(!messages.join("undelivered/a").exists());
+    }
+
+    #[test]
+    fn after_a_switch_nothing_is_ready_before_the_new_conversations_first_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut queue = queue(tmp.path());
+        queue.child = Some((7, SystemTime::now() - LOADING * 2));
+        fs::write(
+            queue.daemons().join("cli_3.json"),
+            r#"{"pid":7,"httpPort":3}"#,
+        )
+        .unwrap();
+        let turn = |queue: &AgyQueue| {
+            let transcript = queue.conversation.transcript();
+            fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            fs::write(&transcript, "").unwrap();
+        };
+        turn(&queue);
+        assert!(queue.is_ready());
+        assert_eq!(queue.shown(), None);
+
+        fs::write(
+            &queue.log,
+            "I1230 09:40:29.265632    2592 conversation_manager.go:2490] Streaming conversation v\n",
+        )
+        .unwrap();
+        let shown = queue.shown().unwrap();
+        assert_eq!(shown.id, "v");
+        queue.follow(&shown);
+        assert_eq!(queue.conversation.transcript(), shown.transcript);
+        assert!(queue.folders().contains(&queue.conversation.dir()));
+        assert!(!queue.is_ready());
+        turn(&queue);
+        assert!(queue.is_ready());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use rexomp_agent::subagents::{CALLER_ENV, SUB_ENV};
-use rexomp_client::rpc::CoreLink;
+use rexomp_client::rpc::{Core, CoreLink};
 use rexomp_core::session::Session;
 use rexomp_proto::rpc::{
     AgentReport, ClientHello, InboxAvailable, MasterRegister, Subscribe, method, notification,
@@ -18,6 +18,7 @@ use rexomp_store::inbox::{Inbox, InboxTarget};
 use rexomp_store::paths::StateDir;
 use serde::Serialize;
 
+use super::current_session::CurrentSession;
 use super::master::MasterCli;
 use super::shared::Shared;
 
@@ -98,7 +99,7 @@ impl Pane {
         }
     }
 
-    /// The session file, as an extension reports it: to the core, or recorded when it is down.
+    /// What an extension reports when its session opens.
     pub(super) fn register(
         &self,
         session: &Session,
@@ -106,7 +107,22 @@ impl Pane {
         transcript: &Path,
         log: impl Fn(&str),
     ) {
-        let file = Some(transcript.display().to_string());
+        let current = CurrentSession {
+            id: id.to_owned(),
+            transcript: transcript.to_owned(),
+        };
+        self.record_session(session, &current, log);
+        self.report_idle();
+    }
+
+    /// The session file: to the core, or recorded when it is down.
+    pub(super) fn record_session(
+        &self,
+        session: &Session,
+        current: &CurrentSession,
+        log: impl Fn(&str),
+    ) {
+        let file = Some(current.transcript.display().to_string());
         let recorded = match self.reader.role.as_str() {
             "master" => self.record(
                 session,
@@ -131,7 +147,7 @@ impl Pane {
                 method::AGENT_REPORT,
                 &AgentReport {
                     transcript: file,
-                    session: Some(id.to_owned()),
+                    session: Some(current.id.clone()),
                     sub: self.reader.sub.clone(),
                     ..self.report()
                 },
@@ -141,7 +157,6 @@ impl Pane {
         if let Err(error) = recorded {
             log(&error);
         }
-        self.report_idle();
     }
 
     fn record(
@@ -164,6 +179,12 @@ impl Pane {
             .map_err(|error| format!("{method}: {error}"))
     }
 
+    /// Whether Rex says so, through the core: false without it.
+    pub(super) fn is_idle(&self) -> bool {
+        Core::agent_status(&self.dir)
+            .is_some_and(|status| status.get_state(&self.reader.block) == "idle")
+    }
+
     pub(super) fn report_idle(&self) {
         let idle = AgentReport {
             state: Some("idle".to_owned()),
@@ -180,12 +201,16 @@ impl Pane {
 
     /// The inboxes this pane delivers, `None` for an agent without one.
     pub(super) fn mailbox(&self) -> Option<Mailbox> {
-        let targets = self.reader.inboxes();
-        (!targets.is_empty()).then(|| Mailbox {
+        Some(self.any_mailbox()).filter(|mailbox| !mailbox.targets.is_empty())
+    }
+
+    /// Without inboxes for an agent that has none.
+    pub(super) fn any_mailbox(&self) -> Mailbox {
+        Mailbox {
             dir: self.dir.clone(),
-            targets,
+            targets: self.reader.inboxes(),
             block: self.reader.block.clone(),
-        })
+        }
     }
 }
 
@@ -367,8 +392,12 @@ impl Mailbox {
     }
 
     /// Calls `wake` when the core announces a message for this inbox and at every sweep, on a
-    /// thread, until it returns false. With the core down only the sweep remains.
+    /// thread, until it returns false. With the core down only the sweep remains. Nothing without
+    /// an inbox.
     pub(super) fn listen(&self, hello: ClientHello, wake: impl Fn() -> bool + Send + 'static) {
+        if self.targets.is_empty() {
+            return;
+        }
         let dir = self.dir.clone();
         let subscribe = self.subscribe();
         thread::spawn(move || {

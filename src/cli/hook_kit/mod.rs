@@ -10,7 +10,8 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rexomp_agent::subagents::NATIVE_REFUSAL_ENV;
+use rexomp_agent::native::NATIVES_ENV;
+use rexomp_agent::subagents::{NATIVE_REFUSAL_ENV, NO_NESTING};
 use rexomp_client::core::CoreProcess;
 use rexomp_exec::Detached;
 use rexomp_proto::rpc::{AgentReport, Message, method};
@@ -20,6 +21,7 @@ use serde_json::Value;
 use self::diff::DiffCheck;
 use self::files::SessionFiles;
 use super::agent_bridge::guard::{GuardAgent, GuardScope};
+use super::current_session::CurrentSession;
 use super::mailbox::{Mailbox, Pane, Reader};
 use super::shared::Shared;
 
@@ -63,6 +65,8 @@ pub struct HookScope {
     pub reader: Reader,
     /// What a call of the harness's own subagent tool is answered, when it is off.
     pub native_refusal: Option<String>,
+    /// The subagent types rexomp gave the harness ([`NATIVES_ENV`]), always allowed.
+    pub natives: Value,
 }
 
 impl HookScope {
@@ -72,6 +76,9 @@ impl HookScope {
         Some(HookScope {
             reader: Reader::from_env(&role)?,
             native_refusal: var(NATIVE_REFUSAL_ENV),
+            natives: var(NATIVES_ENV)
+                .and_then(|types| serde_json::from_str(&types).ok())
+                .unwrap_or_default(),
             role,
             dir: StateDir::new(var("REXOMP_STATE")?),
             block: var("REX_BLOCK")?,
@@ -86,6 +93,15 @@ impl HookScope {
         })
     }
 
+    /// Tells the runner which conversation the TUI shows.
+    pub fn show_session(&self, id: &str, transcript: impl Into<PathBuf>) {
+        let current = CurrentSession {
+            id: id.to_owned(),
+            transcript: transcript.into(),
+        };
+        let _ = current.record(&self.dir, &self.block);
+    }
+
     /// `None` for an agent without an inbox.
     pub fn mailbox(&self) -> Option<Mailbox> {
         Pane {
@@ -95,12 +111,19 @@ impl HookScope {
         .mailbox()
     }
 
-    /// Refuses `tool` when it is one of `native`, the harness's own subagent tools, and they are
-    /// off.
-    pub fn native_refusal(&self, tool: &str, native: &[&str]) -> Option<String> {
-        self.native_refusal
-            .clone()
-            .filter(|_| native.contains(&tool))
+    /// Why the harness's own subagent tool may not start an `agent_type`, called by a subagent of
+    /// type `caller` or by the agent itself.
+    pub fn native_refusal(&self, caller: Option<&str>, agent_type: Option<&str>) -> Option<String> {
+        let is_ours = |name: Option<&str>| name.is_some_and(|name| self.natives[name].is_object());
+        if is_ours(caller) {
+            return Some(NO_NESTING.to_owned());
+        }
+        self.native_refusal.clone().filter(|_| !is_ours(agent_type))
+    }
+
+    /// Whether `agent_type` is a type rexomp gave the harness without the right to write.
+    pub fn is_read_only(&self, agent_type: &str) -> bool {
+        self.natives[agent_type]["write"] == false
     }
 
     pub fn guard(&self, cwd: &Path, agent: GuardAgent) -> GuardScope {

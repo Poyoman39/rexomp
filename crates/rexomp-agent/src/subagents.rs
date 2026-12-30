@@ -8,6 +8,9 @@ pub const CALLER_ENV: &str = "REXOMP_SUBAGENTS";
 /// A subagent's own id.
 pub const SUB_ENV: &str = "REXOMP_SUB";
 
+/// The role prompt of a native subagent, under the user's overrides for `sub`.
+pub const NATIVE_TEMPLATE: &str = include_str!("../../../omp-extension/prompts/native_sub.md");
+
 /// The native refusal inside a subagent.
 pub const NO_NESTING: &str =
     "rexomp: a subagent starts no other subagent. Do the work yourself, then answer.";
@@ -30,6 +33,8 @@ pub struct Entry<'a> {
     pub write: bool,
     /// Never started on the caller's own initiative.
     pub explicit: bool,
+    /// A type of the caller's own subagent tool.
+    pub native: bool,
 }
 
 /// The subagents an agent may start, at least one.
@@ -43,12 +48,13 @@ pub struct Subagents<'a> {
 impl Subagents<'_> {
     /// The section of the caller's prompt, with the prompt's own placeholders.
     pub(crate) fn section(&self) -> String {
-        let (apart, listed): (Vec<_>, Vec<_>) = self
-            .entries
-            .iter()
-            .partition(|entry| entry.explicit && self.has_initiative());
+        let (apart, listed): (Vec<_>, Vec<_>) =
+            self.entries.iter().partition(|entry| self.is_apart(entry));
         let mut rules = match self.rule {
             Rule::Ask => "- Use them only when {{user_name}} asks for one.".to_owned(),
+            Rule::Native if self.is_native_free() => {
+                "- Delegate on your own initiative to the subagents of your own tools, those above included, whenever a piece of the work deserves it.".to_owned()
+            }
             Rule::Native => format!(
                 "- Delegate on your own initiative to the subagents of your own tools, whenever a piece of the work deserves it.\n- Use one of the subagents above {BY_NAME}"
             ),
@@ -58,7 +64,11 @@ impl Subagents<'_> {
             Rule::Prefer | Rule::Only => format!("- Use one of the subagents above {BY_NAME}"),
         };
         if self.refuses_native() {
-            rules.push_str("\n- They replace the subagents of your own tools, which are refused.");
+            rules.push_str(if self.has_native() {
+                "\n- They replace every other subagent of your own tools: those are refused."
+            } else {
+                "\n- They replace the subagents of your own tools, which are refused."
+            });
         }
         if self.read_only {
             rules.push_str("\n- They cannot change a file here, whatever their description says: a change of code or project files still goes the way your other instructions say.");
@@ -69,7 +79,14 @@ impl Subagents<'_> {
                 self.list(&apart, "  ")
             ));
         }
-        include_str!("../../../omp-extension/prompts/subagents.md")
+        let template = if !self.has_native() {
+            include_str!("../../../omp-extension/prompts/subagents.md")
+        } else if self.is_mixed() {
+            include_str!("../../../omp-extension/prompts/subagents_mixed.md")
+        } else {
+            include_str!("../../../omp-extension/prompts/subagents_native.md")
+        };
+        template
             .replace("{{subagent_list}}", &self.list(&listed, ""))
             .replace("{{subagent_rules}}", &rules)
     }
@@ -78,15 +95,46 @@ impl Subagents<'_> {
         entries
             .iter()
             .map(|entry| {
-                let limit = if entry.write && !self.read_only {
-                    ""
-                } else {
-                    " (read-only)"
+                let native = entry.native && self.is_mixed();
+                let limit = match (native, entry.write && !self.read_only) {
+                    (false, true) => "",
+                    (false, false) => " (read-only)",
+                    (true, true) => " (native)",
+                    (true, false) => " (native, read-only)",
                 };
                 format!("{indent}- `{}`{limit}: {}", entry.name, entry.description)
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn has_native(&self) -> bool {
+        self.entries.iter().any(|entry| entry.native)
+    }
+
+    /// Whether some are native and some are not.
+    fn is_mixed(&self) -> bool {
+        self.has_native() && self.has_sub()
+    }
+
+    /// Whether some are started with `rexomp sub`.
+    pub fn has_sub(&self) -> bool {
+        self.entries.iter().any(|entry| !entry.native)
+    }
+
+    /// Whether `native` lets the caller start some of them by itself.
+    fn is_native_free(&self) -> bool {
+        self.rule == Rule::Native
+            && self
+                .entries
+                .iter()
+                .any(|entry| entry.native && !entry.explicit)
+    }
+
+    /// Listed under the by-name rule, below those the caller starts by itself.
+    fn is_apart(&self, entry: &Entry<'_>) -> bool {
+        (entry.explicit && self.has_initiative())
+            || (self.is_native_free() && (entry.explicit || !entry.native))
     }
 
     /// Whether the caller must start some of them by itself.
@@ -100,19 +148,33 @@ impl Subagents<'_> {
         self.rule == Rule::Only && self.has_initiative()
     }
 
-    /// The refusal of the caller's native subagent tool, with `bin` as agents run it.
+    /// The refusal of the caller's native subagents but those listed, with `bin` as agents run it.
     pub fn native_refusal(&self, bin: &str) -> Option<String> {
         self.refuses_native().then(|| {
-            let list = self
-                .entries
-                .iter()
-                .filter(|entry| !entry.explicit)
-                .map(|entry| format!("`{}` ({})", entry.name, entry.description))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "rexomp: your own subagents are off here. Hand this work to one of these with `{bin} sub <name> \"<task>\"`: {list}. Then end your turn: a ping brings the answer."
-            )
+            let list = |native: bool| {
+                self.entries
+                    .iter()
+                    .filter(|entry| !entry.explicit && entry.native == native)
+                    .map(|entry| format!("`{}` ({})", entry.name, entry.description))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let (natives, subs) = (list(true), list(false));
+            let command = format!("`{bin} sub <name> --title \"<title>\" \"<task>\"`");
+            if natives.is_empty() {
+                return format!(
+                    "rexomp: your own subagents are off here. Hand this work to one of these with {command}: {subs}. Then end your turn: a ping brings the answer."
+                );
+            }
+            let mut refusal = format!(
+                "rexomp: this subagent of your own tools is off here. Hand this work to one of these with the same tool: {natives}."
+            );
+            if !subs.is_empty() {
+                refusal.push_str(&format!(
+                    " Or to one of these with {command}: {subs}; then end your turn, a ping brings the answer."
+                ));
+            }
+            refusal
         })
     }
 }

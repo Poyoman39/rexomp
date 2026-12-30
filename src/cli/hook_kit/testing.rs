@@ -47,6 +47,7 @@ impl Fixture {
                 is_caller: false,
             },
             native_refusal: None,
+            natives: Value::Null,
             role: role.to_owned(),
             dir: StateDir::new(self.dir.path()),
             block: BLOCK.to_owned(),

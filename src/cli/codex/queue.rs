@@ -1,11 +1,15 @@
 //! Codex's own queue: a ping leaves it with the turn it starts, whose hook marks it done.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use rexomp_exec::{Cmd, Runner, System};
+use rexomp_store::paths::StateDir;
 
 use super::server::{Queued, Server};
+use super::threads::Threads;
+use crate::cli::codex_hook::CodexHook;
+use crate::cli::current_session::CurrentSession;
 use crate::cli::delivery::{self, Queue};
 
 const QUEUE: Duration = Duration::from_secs(20);
@@ -14,6 +18,9 @@ pub(super) struct CodexQueue {
     pub(super) codex: PathBuf,
     pub(super) cwd: PathBuf,
     pub(super) thread: String,
+    pub(super) dir: StateDir,
+    pub(super) opened: SystemTime,
+    pub(super) threads: Option<Threads>,
 }
 
 impl CodexQueue {
@@ -32,6 +39,33 @@ impl CodexQueue {
 }
 
 impl Queue for CodexQueue {
+    fn started(&mut self, pid: u32) {
+        if let Some(threads) = &mut self.threads {
+            threads.started(pid);
+        }
+    }
+
+    fn follow(&mut self, session: &CurrentSession) {
+        self.thread.clone_from(&session.id);
+    }
+
+    /// Until the user writes in the other conversation, or in this one again.
+    fn is_away(&self) -> bool {
+        self.threads.as_ref().is_some_and(|threads| {
+            let since = CodexHook::last_turn(&self.dir, &self.thread)
+                .map_or(self.opened, |turn| turn.max(self.opened));
+            threads.has_opened_another(&self.thread, since)
+        })
+    }
+
+    fn folders(&self) -> Vec<PathBuf> {
+        self.threads.iter().map(Threads::folder).collect()
+    }
+
+    fn is_news(file: &Path) -> bool {
+        Threads::is_lock(file)
+    }
+
     /// Not through [`Server`]: when Codex's shared server runs, only `codex queue` goes to it.
     fn send(&self, text: &str) -> Result<(), String> {
         let cmd = Cmd::new(&self.codex, QUEUE)

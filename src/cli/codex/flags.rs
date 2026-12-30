@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rexomp_agent::codex::Codex;
 use rexomp_store::paths::StateDir;
 
 use crate::cli::sandbox::{SubRights, real};
@@ -21,23 +22,8 @@ const HOOKS: [(&str, u32, &str); 8] = [
 ];
 pub(super) const HOOK_COUNT: usize = HOOKS.len();
 
-/// A TOML basic string. Not JSON: Codex takes a value its TOML parser refuses (an escaped
-/// surrogate pair, a raw DEL) as literal text, without an error.
 fn quoted(text: &str) -> String {
-    let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            '\n' => quoted.push_str("\\n"),
-            '\t' => quoted.push_str("\\t"),
-            c if c.is_ascii_control() => quoted.push_str(&format!("\\u{:04X}", u32::from(c))),
-            c => quoted.push(c),
-        }
-    }
-    quoted.push('"');
-    quoted
+    Codex::quoted(text)
 }
 
 fn quoted_path(path: &Path) -> String {
@@ -192,6 +178,8 @@ pub(super) struct Tui<'a> {
     pub(super) effort: Option<&'a str>,
     pub(super) thread: &'a str,
     pub(super) message: Option<&'a str>,
+    /// More `key=value` settings: the subagent types.
+    pub(super) settings: &'a [String],
 }
 
 impl Tui<'_> {
@@ -211,7 +199,8 @@ impl Tui<'_> {
         .chain(
             self.effort
                 .map(|effort| format!("model_reasoning_effort={}", quoted(effort))),
-        );
+        )
+        .chain(self.settings.iter().cloned());
         ["resume", "--no-daemon", "-a", "never"]
             .into_iter()
             .map(str::to_owned)
@@ -410,6 +399,7 @@ mod tests {
                 effort: Some("high"),
                 thread: "uuid",
                 message,
+                settings: &["agents.x={description=\"d\"}".to_owned()],
             }
             .argv()
         };
@@ -428,6 +418,7 @@ mod tests {
             Some("You are\n\"it\"")
         );
         assert_eq!(doc["model_reasoning_effort"].as_str(), Some("high"));
+        assert_eq!(doc["agents"]["x"]["description"].as_str(), Some("d"));
         assert_eq!(doc["tui"]["disable_paste_burst"].as_bool(), Some(true));
         let sandbox = &doc["sandbox_workspace_write"];
         assert_eq!(sandbox["network_access"].as_bool(), Some(true));

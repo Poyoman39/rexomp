@@ -216,7 +216,9 @@ fn a_start_records_the_sub_under_its_recorded_caller_and_opens_a_hidden_block() 
     let id = sub["id"].as_str().unwrap();
     assert_eq!(
         line,
-        format!("started coder ({id}): a ping brings its answer, end your turn meanwhile\n")
+        format!(
+            "started coder \"fix it\" ({id}): a ping brings its answer, end your turn meanwhile\n"
+        )
     );
     assert_eq!(
         sub["caller"],
@@ -233,6 +235,7 @@ fn a_start_records_the_sub_under_its_recorded_caller_and_opens_a_hidden_block() 
         .find(|line| line.contains("session.new_block"))
         .unwrap();
     assert!(opened.contains(&format!("\"_sub\",\"{id}\"")), "{opened}");
+    assert!(opened.contains("\"Subagent: fix it\""), "{opened}");
     let task = project.path(&format!("state/subs/{id}/task.md"));
     assert_eq!(fs::read_to_string(task).unwrap(), "fix it");
 }
@@ -241,7 +244,7 @@ fn a_start_records_the_sub_under_its_recorded_caller_and_opens_a_hidden_block() 
 fn a_task_comes_from_stdin_too_and_a_caller_without_pings_is_told_where_the_answer_goes() {
     let project = Project::new();
     let mut child = project
-        .command(&["sub", "coder"], MASTER, &[])
+        .command(&["sub", "coder", "--title", "Fix\n\"both\""], MASTER, &[])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -260,6 +263,8 @@ fn a_task_comes_from_stdin_too_and_a_caller_without_pings_is_told_where_the_answ
         subs[0]["caller"],
         json!({"block": MASTER, "role": "master"})
     );
+    assert_eq!(subs[0]["title"], "Fix \"both\"");
+    assert!(line.starts_with(&format!("started coder \"Fix 'both'\" ({id})")));
     assert_eq!(subs[0]["cwd"], json!(project.path("demo")));
     let folder = project.path(&format!("state/subs/{id}"));
     assert_eq!(fs::read_to_string(folder.join("task.md")).unwrap(), task);
@@ -519,7 +524,7 @@ fn a_closed_sub_reopens_on_its_own_harness_and_session_for_who_asks() {
 
     let line = project.ok(&["sub", "send", &id, "more"], MASTER, &[("GONE", "b9")]);
     assert!(
-        line.starts_with(&format!("reopened coder ({id})")),
+        line.starts_with(&format!("reopened coder \"fix it\" ({id})")),
         "{line}"
     );
     let sub = project.sub(&id);
@@ -591,12 +596,15 @@ fn stop_ends_a_running_sub_and_closes_a_finished_one() {
     let project = Project::new();
     let id = project.start(TAB);
     let stop = |env| project.ok(&["sub", "stop", &id], "panel", env);
-    assert_eq!(stop(&[]), format!("stopped coder ({id})\n"));
+    assert_eq!(stop(&[]), format!("stopped coder \"fix it\" ({id})\n"));
     assert_eq!(project.sub(&id)["status"], "stopped");
-    assert_eq!(stop(&[]), format!("closed coder ({id})\n"));
+    assert_eq!(stop(&[]), format!("closed coder \"fix it\" ({id})\n"));
     assert!(project.calls().contains("block close b9"));
     assert_eq!(project.sub(&id)["block"], Value::Null);
-    assert_eq!(stop(&[]), format!("already closed: coder ({id})\n"));
+    assert_eq!(
+        stop(&[]),
+        format!("already closed: coder \"fix it\" ({id})\n")
+    );
     for verb in ["show", "hide", "open"] {
         let error = project.refused(&["sub", verb, &id], "panel", &[]);
         assert!(error.contains("is closed: `rexomp sub send"), "{error}");
@@ -651,7 +659,8 @@ fn ls_lines_up_what_was_started() {
     let list = project.ok(&["sub", "ls"], "", &[]);
     let row = list.lines().nth(1).unwrap();
     assert!(
-        row.starts_with(&format!("{id}  coder  starting  omp    m1     -")),
+        row.starts_with(&format!("{id}  coder  starting  omp    m1     -"))
+            && row.ends_with("  fix it"),
         "{list}"
     );
 }

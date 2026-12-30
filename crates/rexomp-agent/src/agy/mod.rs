@@ -94,6 +94,7 @@ impl Agent for Agy {
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
             models_help: " The Antigravity CLI's settings for rexomp live in rexomp's config, never in its own (`~/.gemini` is refused): `agents.agy.models.<role>` takes a model id (`agy models` lists them) and `agents.agy.effort.<role>` one of none, low, medium, high, xhigh, max, for the roles master, rexomp_tab, child_tab (a rexompTab spawned by another one; unset, as rexomp_tab), ask, setup, dashboard and trigger; unset, its default applies. Ask before touching anything outside rexomp's config dir.",
+            native_call: "",
             notes: if role == Role::Sub {
                 Cow::Borrowed(PING_NOTE)
             } else {
@@ -112,6 +113,8 @@ impl Agent for Agy {
             },
         }
     }
+
+    // It takes no type: a type's `model` is only a tier (`flash`, `pro`), and it has no effort.
 
     fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry> {
         transcript::entries(line)
@@ -137,6 +140,7 @@ mod tests {
             effort,
             unattended: true,
             native_subagents: true,
+            natives: None,
             start,
         })
     }

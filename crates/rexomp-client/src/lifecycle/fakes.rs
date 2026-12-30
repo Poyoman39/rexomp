@@ -843,6 +843,7 @@ impl Scratch {
         let sub = Box::new(Sub {
             id: id.to_owned(),
             name: "coder".to_owned(),
+            title: None,
             caller,
             agent: "omp".to_owned(),
             model: None,

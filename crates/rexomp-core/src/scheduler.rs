@@ -493,6 +493,7 @@ impl Poller {
                 &Spawn {
                     slug: &slug,
                     brief: &brief,
+                    hand_over: &Ok,
                     branch: None,
                     kind: kind.as_deref(),
                     title: title.as_deref(),

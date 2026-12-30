@@ -15,7 +15,7 @@ pub enum MessageKind {
     Report,
     /// A parent's `rexomp tell` to one of its children, or a caller's `rexomp sub send` to its sub.
     Tell,
-    /// A sub's end or question, to its caller: `from` is `<name> (<id>)`.
+    /// A sub's end or question, to its caller: `from` is its [`label`](crate::state::Sub::label).
     Sub,
 }
 
@@ -144,6 +144,7 @@ mod tests {
     use std::path::Path;
 
     use super::{InboxMessage, MessageKind};
+    use crate::state::Sub;
 
     fn message(
         id: &str,
@@ -266,6 +267,32 @@ mod tests {
                 "REXOMP-PING 01S tell from your caller: and the docs"
             );
         }
+    }
+
+    #[test]
+    fn a_sub_s_ping_quotes_its_title_and_an_old_record_has_none() {
+        let ping = |title: Option<&str>| {
+            let mut record = serde_json::json!({
+                "id": "k3x", "name": "task", "caller": {"block": "b", "role": "master"},
+                "agent": "omp", "write": true, "cwd": "/", "rex_session": "s",
+                "status": "done", "started_at": 1,
+            });
+            if let Some(title) = title {
+                record["title"] = title.into();
+            }
+            let sub: Sub = serde_json::from_value(record.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&sub).unwrap(), record);
+            message("01S", MessageKind::Sub, &sub.label(), "Done.", None)
+                .ping_text(Path::new("/m"), false)
+        };
+        assert_eq!(
+            ping(Some("Fix \"parser\" tests")),
+            "REXOMP-PING 01S sub from your subagent task \"Fix 'parser' tests\" (k3x): Done."
+        );
+        assert_eq!(
+            ping(None),
+            "REXOMP-PING 01S sub from your subagent task (k3x): Done."
+        );
     }
 
     #[test]

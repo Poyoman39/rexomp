@@ -64,6 +64,7 @@ pub(super) struct Tui<'a> {
     pub(super) permissions: Map<String, Value>,
     pub(super) model: Option<&'a str>,
     pub(super) effort: Option<&'a str>,
+    pub(super) log: &'a Path,
     pub(super) conversation: &'a str,
     pub(super) message: Option<&'a str>,
 }
@@ -74,6 +75,7 @@ impl Tui<'_> {
     pub(super) fn argv(self) -> Vec<String> {
         let settings = self.settings().to_string();
         let package = self.package.display().to_string();
+        let log = self.log.display().to_string();
         let token = format!("--csrf_token={}", self.token);
         [
             "--no-server",
@@ -82,6 +84,8 @@ impl Tui<'_> {
             &package,
             "--settings",
             &settings,
+            "--log-file",
+            &log,
             "--dangerously-skip-permissions",
         ]
         .into_iter()
@@ -167,6 +171,7 @@ mod tests {
             permissions: permissions.as_object().cloned().unwrap_or_default(),
             model: message.map(|_| "m"),
             effort: message.map(|_| "low"),
+            log: Path::new("/log"),
             conversation: "u",
             message,
         }
@@ -176,12 +181,14 @@ mod tests {
         (argv, settings)
     }
 
-    const HEAD: [&str; 6] = [
+    const HEAD: [&str; 8] = [
         "--no-server",
         "--csrf_token=t",
         "--add-dir",
         "/pkg",
         "--settings",
+        "--log-file",
+        "/log",
         "--dangerously-skip-permissions",
     ];
 

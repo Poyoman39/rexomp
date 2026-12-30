@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rexomp_agent::AgentKind;
 use rexomp_client::pane::PaneFiles;
 use rexomp_exec::Detached;
 use rexomp_store::paths::StateDir;
@@ -22,6 +23,16 @@ shift 4
 "$bin" pane done "$key"
 rm -f "$opened" "$stopped""#;
 
+/// A subagent as its harness describes it.
+pub struct Viewed<'a> {
+    pub id: &'a str,
+    pub transcript: &'a str,
+    /// What it does.
+    pub name: &'a str,
+    pub harness: AgentKind,
+    pub agent_type: Option<&'a str>,
+}
+
 /// The panes that show a session's subagents.
 pub struct Viewers<'a> {
     pub dir: &'a StateDir,
@@ -33,7 +44,8 @@ impl Viewers<'_> {
         self.files.path(&format!("{id}{kind}"))
     }
 
-    pub fn start(&self, bin: &Path, id: &str, transcript: &str, name: &str) {
+    pub fn start(&self, bin: &Path, viewed: &Viewed<'_>) {
+        let id = viewed.id;
         if !SessionFiles::is_plain(id) || self.mark(id, STARTED).exists() {
             return;
         }
@@ -48,7 +60,7 @@ impl Viewers<'_> {
             .and_then(|()| {
                 Detached::spawn(
                     Path::new("/bin/sh"),
-                    self.open_args(bin, id, transcript, name),
+                    self.open_args(bin, viewed),
                     &[],
                     &cwd,
                     &self.dir.logs().join(self.files.log()),
@@ -59,16 +71,22 @@ impl Viewers<'_> {
         }
     }
 
-    fn open_args(&self, bin: &Path, id: &str, transcript: &str, name: &str) -> Vec<String> {
+    fn open_args(&self, bin: &Path, viewed: &Viewed<'_>) -> Vec<String> {
         let bin = bin.display().to_string();
-        let label = format!("Subagent: {name}");
+        let label = format!("Subagent: {}", viewed.name);
+        let opened = self.mark(viewed.id, OPENED).display().to_string();
+        let stopped = self.mark(viewed.id, STOPPED).display().to_string();
+        let agent_type = viewed
+            .agent_type
+            .into_iter()
+            .flat_map(|agent_type| ["--type", agent_type]);
         [
             "-c",
             OPEN,
             "sh",
-            &self.mark(id, OPENED).display().to_string(),
-            &self.mark(id, STOPPED).display().to_string(),
-            id,
+            &opened,
+            &stopped,
+            viewed.id,
             &bin,
             "pane",
             "open",
@@ -77,16 +95,22 @@ impl Viewers<'_> {
             "--label",
             &label,
             "--key",
-            id,
+            viewed.id,
+            "--harness",
+            viewed.harness.name(),
+        ]
+        .into_iter()
+        .chain(agent_type)
+        .chain([
             "--",
             &bin,
             "view",
-            transcript,
+            viewed.transcript,
             "--done-key",
-            id,
-        ]
+            viewed.id,
+        ])
         .map(str::to_owned)
-        .to_vec()
+        .collect()
     }
 
     pub fn stop(&self, id: &str) {
@@ -122,7 +146,7 @@ mod tests {
     use rexomp_client::pane::PaneFiles;
     use rexomp_store::paths::StateDir;
 
-    use super::{OPENED, STARTED, STOPPED, SessionFiles, Viewers};
+    use super::{OPENED, STARTED, STOPPED, SessionFiles, Viewed, Viewers};
 
     const ID: &str = "01a2bd82-8ddb-7fd1-babe-5b4216f36abf";
 
@@ -161,9 +185,16 @@ mod tests {
         }
 
         fn open(&self) -> String {
-            let args = self
-                .viewers()
-                .open_args(&self.bin, ID, "/r/child.jsonl", "probe");
+            let args = self.viewers().open_args(
+                &self.bin,
+                &Viewed {
+                    id: ID,
+                    transcript: "/r/child.jsonl",
+                    name: "Fix parser",
+                    harness: AgentKind::Codex,
+                    agent_type: Some("probe"),
+                },
+            );
             assert!(
                 Command::new("/bin/sh")
                     .args(args)
@@ -181,7 +212,7 @@ mod tests {
         assert_eq!(
             f.open(),
             format!(
-                "pane open --kind agent --label Subagent: probe --key {ID} -- {} view /r/child.jsonl --done-key {ID}\n",
+                "pane open --kind agent --label Subagent: Fix parser --key {ID} --harness codex --type probe -- {} view /r/child.jsonl --done-key {ID}\n",
                 f.bin.display()
             )
         );

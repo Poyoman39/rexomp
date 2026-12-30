@@ -67,6 +67,11 @@ pub enum PaneAction {
         /// Reclaims the same pane on rerun (a subagent's session id).
         #[arg(long)]
         key: Option<String>,
+        /// The harness a native subagent runs in, and its type there.
+        #[arg(long, hide = true)]
+        harness: Option<String>,
+        #[arg(long = "type", hide = true)]
+        agent_type: Option<String>,
         #[arg(last = true, required = true)]
         cmd: Vec<String>,
     },
@@ -164,6 +169,8 @@ fn to_native(kind: Kind, label: &str, key: Option<&str>, cmd: &[String]) -> Opti
         key: key.to_owned(),
         anchor: String::new(),
         name: label.strip_prefix("Subagent: ").unwrap_or(label).to_owned(),
+        harness: None,
+        agent_type: None,
         transcript: PathBuf::from(transcript),
         started_at: 0,
         ended_at: None,
@@ -239,6 +246,8 @@ pub fn pane(session: &Session, ctx: &Ctx<'_>, action: PaneAction) -> Result<Exit
             kind,
             label,
             key,
+            harness,
+            agent_type,
             cmd,
         } => {
             let anchor = Shared::get_anchor_block(ctx)?;
@@ -247,6 +256,8 @@ pub fn pane(session: &Session, ctx: &Ctx<'_>, action: PaneAction) -> Result<Exit
             {
                 let native = Native {
                     anchor,
+                    harness,
+                    agent_type,
                     started_at: ctx.now(),
                     ..native
                 };

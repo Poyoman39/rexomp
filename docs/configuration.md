@@ -283,6 +283,15 @@ The sandbox prevents accidents. It is not a security boundary: folders other tha
 
 A subagent is another agent, of any kind and model, that your agents hand work to. It is a real session running in the background of your Rex session, in no tab, and its answer comes back to the agent that started it as a ping. Each agent also has subagents of its own, which it runs itself; those are called native below.
 
+When a subagent's `agent` is also the one that calls it, rexomp does not start a second session: it gives your definition to that agent as one of its native subagents, with the same name, description, model, effort and `prompt`. An omp tab with a `task` subagent on omp calls it with its own `task` tool and waits for it its own way. This works on omp, Claude Code and Codex. Antigravity cannot give a subagent a model and an effort of its own, so there it stays a separate session, and so does a definition the agent could not follow exactly:
+
+- an `effort` it does not have, or an omp `@role` that omp does not know;
+- a name it reserves: `main` and `sub` on omp, `fork` on Claude Code, the setting names of `[agents]` on Codex, such as `enabled`;
+- on omp, a name one of your own agent files already has, in `~/.omp/agent/agents/` or the project's `.omp/agents/`;
+- on Claude Code, a `model` while `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set.
+
+A native one replaces the agent's built-in subagent of the same name, such as omp's `task`. While an omp agent has one with an `effort`, a `:level` in its `model` or a `@role`, omp's `task.capEffortAtParent` is off for that agent: it would lower that effort to the caller's.
+
 This is opt-in: until you define a subagent, nothing changes, neither the agents' prompts nor their panes.
 
 A full example: rexompTabs on Antigravity, which hand code to omp with an Opus model and reviews to a read-only Codex.
@@ -321,18 +330,22 @@ A new subagent needs `config add`, which sets its fields together: `config set` 
 |---|---|
 | `description` | Required. What to hand it: your agents choose from this sentence. |
 | `agent` | Required. `omp`, `claude`, `codex` or `agy`. |
-| `model`, `effort` | Default to the agent's own. Give values that agent accepts. |
-| `write` | Default `true`: it may write what its caller may, never more, so a master's subagent only reads the checkout. `false` makes it read-only. On Linux, a read-only subagent is refused on omp, Claude Code and agy; use Codex. |
+| `model`, `effort` | Default to the agent's own; for a native one, to what the agent gives its own subagents, usually its own model and effort. Give values that agent accepts. |
+| `write` | Default `true`: it may write what its caller may, never more, so a master's subagent only reads the checkout. `false` makes it read-only. On Linux, a read-only subagent that is a separate session is refused on omp, Claude Code and agy; use Codex. |
 | `prompt` | Extra instructions for it. |
 | `roles` | Who sees it and may start it: a list of `master`, `rexomp_tab`, `child_tab`, `ask`, `setup`, `dashboard`, `trigger`. Default: every role. There is no fallback here: `rexomp_tab` means the tabs that are not children, `child_tab` the children. An empty list is an error; use `enabled = false`. |
 | `explicit` | Default `false`. `true`: your agents never start it on their own initiative, only when you, or a skill or an instruction they are running, name it. |
 | `enabled` | Default `true`. `false` keeps the definition unused, for example in one project. |
+
+A read-only native subagent has no tool that writes files and is told to change nothing, but nothing else holds its shell commands. A separate session also runs in a sandbox. If that matters more than the native way, start it with `rexomp sub <name>`, which always opens a separate session.
 
 The limits of `write` prevent accidents. They are not a security boundary: a read-only subagent still reads all your files, uses the network and writes temporary folders, and one on Codex can start commands outside its sandbox through Rex if it tries to.
 
 The name uses lowercase letters, digits, `-` and `_`. `use`, `use_by_role`, `send`, `show`, `hide`, `open`, `stop`, `ls`, `wait` and `help` are reserved. A plugin of yours named `sub` is hidden by the `rexomp sub` command.
 
 ### When agents use them
+
+In this section, yours are all your definitions, the ones that became native included, and the native ones are those the agent brings itself.
 
 `subagents.use` says when your agents use them, and `subagents.use_by_role.<role>` says it for one role:
 
@@ -341,7 +354,7 @@ The name uses lowercase letters, digits, `-` and `_`. `use`, `use_by_role`, `sen
 | `prefer` (default) | Hands work to yours whenever a piece of it fits a description. Native ones stay available. | Those with `explicit = true` |
 | `only` | The same, and native ones are refused | Those with `explicit = true` |
 | `ask` | Uses none of yours. Native ones stay available. | All of yours, when you ask for one |
-| `native` | Hands work to its native ones, and to none of yours | All of yours, when you, or a skill or an instruction it is running, name one |
+| `native` | Hands work to its native ones and to those of yours that became native, not to your others | All of yours, when you, or a skill or an instruction it is running, name one |
 | `off` | Uses none of yours, as if none were defined. Native ones stay available. | None: `rexomp sub` refuses |
 
 `only` breaks what relies on native subagents: skills that start them (parallel reviewers, for example), Claude Code skills that fork, and agy's `/swarm`. When every subagent a role sees is `explicit`, `only` refuses no native one, since nothing would replace them.
@@ -421,13 +434,13 @@ rexomp config add subagents.sonic --json '{"description":"Makes small mechanical
 rexomp config add subagents.review-security --json '{"description":"Reviews a diff for security problems, without changing anything","agent":"codex","write":false,"explicit":true}'
 ```
 
-The master sees none of the first three, because their `roles` name only `rexomp_tab`; add `"master"` there if it should hand them work too. On Linux, a read-only subagent has to run on Codex, `scout` included.
+The master sees none of the first three, because their `roles` name only `rexomp_tab`; add `"master"` there if it should hand them work too. On the master, which runs on Codex, `review-security` is a native subagent. On Linux, a read-only subagent has to run on Codex, `scout` included.
 
 ### Panel and files
 
 `ui.subagent_view` chooses how subagents show: `panel` lists yours and the native ones in one panel, `panes` opens a pane for each native subagent, and `auto` (default) is the panel once a subagent is enabled, else the panes.
 
-Each subagent is a card: the icon of its agent, its name and state, then its model, effort, tokens, cost and time. A panel too low for all the cards lists them one per line. The icons come from the glyphs of your Rex.app, on macOS; elsewhere, and with `ui.button_images = false`, a colored symbol replaces them.
+Each subagent is a card: the icon of its agent, its title and state, then its name, model, effort, tokens, cost and time. The title says what this one does: the agent that starts it gives it (`rexomp sub <name> --title "Fix parser tests" "<task>"`), else it is the start of the task. For a native one, it is the name or description its caller gave. A panel too low for all the cards lists them one per line. The icons come from the glyphs of your Rex.app, on macOS; elsewhere, and with `ui.button_images = false`, a colored symbol replaces them.
 
 The panel opens by itself with the first subagent and closes 15 seconds after the last one is done. A finished or failed subagent closes after 15 seconds too, shown or not, unless you moved it to its own tab or work in it; `rexomp sub send <id> "…"` reopens it where it stopped. On the selected one, Enter shows the subagent, `h` hides it, and for yours `t` moves it to its own tab and `x` stops it. `rexomp sub ls` lists yours too.
 

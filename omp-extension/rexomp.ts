@@ -25,7 +25,10 @@ import {
 	commandPrompt,
 	dimRows,
 	guard,
+	judgeSpawn,
+	judgeTask,
 	launchEnv,
+	parseNatives,
 	pluginCommands,
 	sentenceCase,
 	statusSnapshot,
@@ -41,9 +44,27 @@ interface AgentInfo {
 interface Ctx {
 	agent?: AgentInfo;
 	cwd?: string;
-	sessionManager?: { getSessionId?: () => string | undefined; getSessionFile?: () => string | undefined };
+	sessionManager?: {
+		getSessionId?: () => string | undefined;
+		getSessionFile?: () => string | undefined;
+		getBranch?: () => Entry[];
+	};
+	models?: { resolve?: (model: string) => unknown };
 	isIdle?: () => boolean;
+	hasPendingMessages?: () => boolean;
 	setInterval?: (fn: () => void, ms: number) => unknown;
+	setTimeout?: (fn: () => void, ms: number) => unknown;
+}
+
+interface Entry {
+	type: string;
+	content?: unknown;
+	message?: Message;
+}
+
+interface Message {
+	role?: string;
+	content?: unknown;
 }
 
 /** The fields this extension reads from omp's events; omp's own types are not a dependency. */
@@ -51,7 +72,10 @@ interface Event {
 	toolName?: string;
 	input?: Record<string, unknown>;
 	args?: Record<string, unknown>;
+	agent?: string;
+	patterns?: string[];
 	details?: unknown;
+	message?: Message;
 }
 
 type Handler = (event: Event, ctx: Ctx) => unknown;
@@ -87,6 +111,11 @@ const MEMORY = join(STATE, "memory");
 // The live env can lose REX_BLOCK after load; panes and services get it from here.
 const LAUNCH_ENV = launchEnv(env);
 const SWEEP_MS = 15_000;
+/** omp still restores the model and the context for a moment after it reports a change of conversation. */
+const SETTLE_MS = 1000;
+/** A change that another extension or the user cancelled reports nothing. */
+const CHANGE_MAX_MS = 30_000;
+const UNREAD_MS = 120_000;
 const NOTICE = "rexomp-update";
 
 // --- core link ------------------------------------------------------------------------------
@@ -188,6 +217,10 @@ function report(fields: Record<string, unknown>, fallback = false) {
 // --- inboxes (§6.4, §7.7) ---------------------------------------------------------------------
 
 let inboxCtx: Ctx | undefined;
+/** Until when a change of conversation holds back delivery: what is sent meanwhile is lost. */
+let changingUntil = 0;
+let holdAgain = false;
+let idleSince = Date.now();
 let inboxWatcher: FSWatcher | undefined;
 const OWNERS = owners(env);
 const inboxes = OWNERS.map(owner => Inbox.open(STATE, BLOCK, owner));
@@ -205,7 +238,7 @@ function sink(pi: Api): PingSink {
 /** Live pings (§6.4): sent as they arrive; when idle, the first starts a turn. */
 function deliver(pi: Api) {
 	const ctx = inboxCtx;
-	if (!ctx) return;
+	if (!ctx || Date.now() < changingUntil) return;
 	let idle = ctx.isIdle?.() ?? false;
 	for (const inbox of inboxes) if (inbox.deliver(sink(pi), idle) > 0) idle = false;
 	// Not `some`: each inbox's request is used up.
@@ -251,9 +284,59 @@ function subscribe(pi: Api) {
 	send(line("subscribe", params, 2));
 }
 
-function startMaster(pi: Api, ctx: Ctx) {
+/** Records the conversation's transcript, for resume and the dashboard. */
+function recordSession(ctx: Ctx) {
 	const file = ctx.sessionManager?.getSessionFile?.();
-	notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, session_file: file }, true);
+	if (ROLE === "master") notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, session_file: file }, true);
+	else if (REOPENED.includes(ROLE) && file) report({ transcript: file }, true);
+	else if (ROLE === "sub" && file) report({ transcript: file, session: ctx.sessionManager?.getSessionId?.(), sub: env.REXOMP_SUB }, true);
+}
+
+/** The user messages and held pings in the model's context. */
+function contextText(ctx: Ctx): string {
+	const entries = ctx.sessionManager?.getBranch?.() ?? [];
+	return entries
+		.slice(entries.findLastIndex(entry => entry.type === "reset_boundary") + 1)
+		.filter(entry => entry.type === "custom_message" || entry.message?.role === "user")
+		.map(entry => JSON.stringify(entry.message?.content ?? entry.content))
+		.join("\n");
+}
+
+/** `/new`, `/resume`, `/fork`, `/branch`, `/tree` and `/clear` send no `session_start`. */
+function followSession(pi: Api, ctx: Ctx) {
+	recordSession(ctx);
+	if (!inboxCtx) return;
+	inboxCtx = ctx;
+	const queued = ctx.hasPendingMessages?.() ?? false;
+	for (const inbox of inboxes) {
+		const held = inbox.held();
+		inbox.follow(() => contextText(ctx), queued);
+		holdAgain ||= inbox.held() < held;
+	}
+	const until = Date.now() + SETTLE_MS;
+	changingUntil = until;
+	ctx.setTimeout?.(() => {
+		if (changingUntil !== until) return;
+		changingUntil = 0;
+		if (holdAgain && ctx.isIdle?.()) holdPings(pi);
+		holdAgain = false;
+		if (lastIndex) {
+			lastIndex = "";
+			reinjectIndex(pi);
+		}
+		deliver(pi);
+	}, SETTLE_MS);
+}
+
+/** A ping omp took and no turn showed is logged once. */
+function logUnread() {
+	const before = Date.now() - UNREAD_MS;
+	if (!inboxCtx?.isIdle?.() || idleSince > before) return;
+	const ids = inboxes.flatMap(inbox => inbox.unread(before));
+	if (ids.length > 0) detached(["_inbox", "unread", ...ids]);
+}
+
+function startMaster(pi: Api, ctx: Ctx) {
 	startInbox(pi, ctx);
 	// What's new and update warnings (§20.3): drawn dim, never in context, never a turn.
 	const notices = env.REXOMP_NOTICES;
@@ -265,28 +348,30 @@ function startMaster(pi: Api, ctx: Ctx) {
 	}
 }
 
+/** The waiting pings join the context without a turn, with a notice. */
+function holdPings(pi: Api) {
+	const held = inboxes.reduce((count, inbox) => count + inbox.hold(sink(pi)), 0);
+	if (held === 0) return;
+	try {
+		pi.sendMessage(
+			{
+				customType: "rexomp-notice",
+				content: `rexomp: ${held} pending message${held === 1 ? "" : "s"} held for your next message${ROLE !== "master" ? "" : ` (i in the dashboard hands ${held === 1 ? "it" : "them"} over now)`}`,
+				display: true,
+				excludeFromContext: true,
+			},
+			{},
+		);
+	} catch {}
+}
+
 /** The agent's inboxes: recovered, held at open, then delivered live (§6.4, §7.7). */
 function startInbox(pi: Api, ctx: Ctx) {
 	inboxCtx = ctx;
 	const file = ctx.sessionManager?.getSessionFile?.();
 	for (const inbox of inboxes) inbox.recover(full => transcriptText(file, full));
 	// Opening never starts a turn (inbox.on_open = "hold"): what was waiting joins the context.
-	if (env.REXOMP_INBOX_ON_OPEN !== "deliver") {
-		const held = inboxes.reduce((count, inbox) => count + inbox.hold(sink(pi)), 0);
-		if (held > 0) {
-			try {
-				pi.sendMessage(
-					{
-						customType: "rexomp-notice",
-						content: `rexomp: ${held} pending message${held === 1 ? "" : "s"} held for your next message${ROLE !== "master" ? "" : ` (i in the dashboard hands ${held === 1 ? "it" : "them"} over now)`}`,
-						display: true,
-						excludeFromContext: true,
-					},
-					{},
-				);
-			} catch {}
-		}
-	}
+	if (env.REXOMP_INBOX_ON_OPEN !== "deliver") holdPings(pi);
 	subscribe(pi);
 	deliver(pi);
 	if (inboxWatcher) return;
@@ -309,6 +394,7 @@ function startInbox(pi: Api, ctx: Ctx) {
 	// fs.watch can miss events, and the core can restart: sweep and resubscribe now and then.
 	ctx.setInterval?.(() => {
 		deliver(pi);
+		logUnread();
 		if (!socket) subscribe(pi);
 	}, SWEEP_MS);
 }
@@ -464,9 +550,16 @@ export default function rexomp(pi: Api) {
 	const root = env.REXOMP_ROOT_PATH;
 
 	const refusal = env.REXOMP_NATIVE_REFUSAL;
+	const natives = parseNatives(env.REXOMP_NATIVE_SUBAGENTS);
+	if (refusal || natives.size > 0) {
+		pi.on("before_subagent_spawn", (event, ctx) => {
+			const reason = judgeSpawn(event.agent ?? "", event.patterns ?? [], natives, refusal, ctx.models?.resolve?.bind(ctx.models));
+			return reason ? { block: true, reason } : undefined;
+		});
+	}
 	pi.on("tool_call", (event, ctx) => {
-		if (refusal && event.toolName === "task") return { block: true, reason: refusal };
 		const input = event.input ?? {};
+		if (event.toolName === "task") return judgeTask(input, natives, refusal);
 		const reason = guard(event.toolName ?? "", input, {
 			role: ROLE,
 			root,
@@ -493,9 +586,8 @@ export default function rexomp(pi: Api) {
 	let respawnNote = env.REXOMP_RESPAWN_NOTE;
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.agent?.kind !== "main") return;
+		recordSession(ctx);
 		if (ROLE === "master") startMaster(pi, ctx);
-		const file = ctx.sessionManager?.getSessionFile?.();
-		if (REOPENED.includes(ROLE) && file) report({ transcript: file }, true);
 		// A reopened rexompTab resumes silently: the note is context for its next turn.
 		if (ROLE === "rexomp_tab" && respawnNote) {
 			try {
@@ -503,13 +595,29 @@ export default function rexomp(pi: Api) {
 			} catch {}
 			respawnNote = undefined;
 		}
-		if (ROLE === "sub" && file) report({ transcript: file, session: ctx.sessionManager?.getSessionId?.(), sub: env.REXOMP_SUB }, true);
 		if (ROLE !== "master" && inboxes.length) startInbox(pi, ctx);
+	});
+
+	for (const event of ["session_before_switch", "session_before_branch"]) {
+		pi.on(event, (_event, ctx) => {
+			if (ctx.agent?.kind === "main") changingUntil = Date.now() + CHANGE_MAX_MS;
+		});
+	}
+	for (const event of ["session_switch", "session_branch", "session_tree", "session_clear"]) {
+		pi.on(event, (_event, ctx) => {
+			if (ctx.agent?.kind === "main") followSession(pi, ctx);
+		});
+	}
+	pi.on("message_start", (event, ctx) => {
+		if (ctx.agent?.kind !== "main" || event.message?.role !== "user") return;
+		const text = JSON.stringify(event.message.content);
+		if (text.includes("REXOMP-PING ")) for (const inbox of inboxes) inbox.shown(text);
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
 		const agent = ctx.agent;
 		if (agent?.kind === "main") {
+			idleSince = Number.POSITIVE_INFINITY;
 			if (inboxCtx) for (const inbox of inboxes) inbox.release();
 			report({ state: "working" });
 			return;
@@ -518,11 +626,12 @@ export default function rexomp(pi: Api) {
 		const file = ctx.sessionManager?.getSessionFile?.();
 		if (agent?.kind !== "sub" || agent.name === "advisor" || !sessionId || !file || viewers.has(sessionId)) return;
 		viewers.add(sessionId);
-		detached(["pane", "open", "--kind", "agent", "--label", `Subagent: ${sentenceCase(agent.id)}`, "--key", sessionId, "--", BIN, "view", file, "--done-key", sessionId]);
+		detached(["pane", "open", "--kind", "agent", "--label", `Subagent: ${sentenceCase(agent.id)}`, "--key", sessionId, "--harness", "omp", "--type", agent.name, "--", BIN, "view", file, "--done-key", sessionId]);
 	});
 
 	const finish = (_event: unknown, ctx: Ctx) => {
 		if (ctx.agent?.kind === "main") {
+			idleSince = Date.now();
 			report({ state: "idle", activity: "" });
 			return;
 		}

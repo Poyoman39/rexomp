@@ -458,6 +458,13 @@ impl Server {
             .entry(report.block.clone())
             .or_default();
         entry.block.clone_from(&report.block);
+        // Another conversation has its own list, in its transcript.
+        if entry.transcript.is_some()
+            && report.transcript.is_some()
+            && entry.transcript != report.transcript
+        {
+            entry.todo = None;
+        }
         for (slot, value) in [
             (&mut entry.role, report.role),
             (&mut entry.slug, report.slug),
@@ -630,6 +637,39 @@ mod tests {
         client.shutdown(std::net::Shutdown::Write).unwrap();
         serving.join().unwrap();
         assert_eq!(hub.subscribers(), 0);
+    }
+
+    #[test]
+    fn another_transcript_drops_the_reported_todo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = StateDir::new(tmp.path().join("s"));
+        dir.create().unwrap();
+        let (events, _received) = mpsc::channel();
+        let hub = Arc::new(Hub::default());
+        let server = Server {
+            dir: dir.clone(),
+            hub: Arc::clone(&hub),
+            events,
+            locate: Box::new(|_| None),
+            plugins: crate::plugins::Hosting::new(Arc::clone(&hub), dir, None),
+        };
+        for (transcript, todo, kept) in [
+            (None, Some("a"), Some("a")),
+            (Some("/1"), None, Some("a")),
+            (Some("/1"), None, Some("a")),
+            (Some("/2"), None, None),
+            (Some("/3"), Some("b"), Some("b")),
+            (None, None, Some("b")),
+        ] {
+            server.report(rexomp_proto::rpc::AgentReport {
+                block: "b".to_owned(),
+                transcript: transcript.map(str::to_owned),
+                todo: todo.map(|todo| json!(todo)),
+                ..Default::default()
+            });
+            let reported = hub.lock().agents.reports["b"].todo.clone();
+            assert_eq!(reported, kept.map(|todo| json!(todo)), "{transcript:?}");
+        }
     }
 
     #[test]

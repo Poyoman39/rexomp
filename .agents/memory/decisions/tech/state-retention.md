@@ -8,6 +8,7 @@ What it removes:
 - `inbox/done/` messages older than 30 days, by file mtime (the time they were posted), on the same schedule.
 - The user's subagents that ended more than 30 days ago and are closed, with their `subs/<id>/` (task and answer) and their inbox, on the same schedule. The inbox a caller gets its answers in goes when that caller closes.
 - The files of a harness's own subagents that its panel lists (`views/<key>.json`): when that panel closes, or a day after their end when another one does.
+- The files of the subagent types given to a harness (`native/<harness>-<hash>/`), 30 days after the last launch that used them, when others are written.
 - The harness icons of another version of Rex or of their drawing (`$XDG_STATE_HOME/rexomp/icons/`), when new ones are drawn.
 - `intents/rejected/`: only the newest 100 are kept.
 - `terms/<id>/` dirs 7 days after their `exit` file was written, the next time a term is created. A term with no `exit` file is kept.

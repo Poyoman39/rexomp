@@ -12,7 +12,7 @@ use rexomp_domain::inbox::{InboxMessage, MessageKind};
 use rexomp_domain::naming::ROLE_REXOMP_TAB;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortResult, Pr};
-use rexomp_domain::state::{RexompTab, RexompTabStatus, State};
+use rexomp_domain::state::{RexompTab, RexompTabStatus, State, Sub};
 use rexomp_domain::wrap::{Wrap, WrapRefusal, WrapResult, WrapStep};
 use rexomp_exec::Detached;
 use rexomp_memory::format::Summary;
@@ -206,7 +206,7 @@ impl WrapCommand {
         let refuse = |refusal: WrapRefusal| Failure::new(refusal.code, refusal.to_string());
         let subs: Vec<String> = state
             .running_subs_of_tab(&rexomp_tab.slug)
-            .map(|sub| format!("{} ({})", sub.name, sub.id))
+            .map(Sub::label)
             .collect();
         if !subs.is_empty() {
             return Err(refuse(WrapRefusal::new(

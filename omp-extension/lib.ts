@@ -182,9 +182,11 @@ export function forwarded(env: Record<string, string | undefined>): string[] {
 		.sort();
 }
 
+const SHOWN_HERE = ["REXOMP_NOTICES", "REXOMP_NATIVE_REFUSAL", "REXOMP_NATIVE_SUBAGENTS"];
+
 /** The forwarded variables as omp launched this process, minus the texts only this process shows. */
 export function launchEnv(env: Record<string, string | undefined>): Record<string, string> {
-	return Object.fromEntries(forwarded(env).filter(k => k !== "REXOMP_NOTICES" && k !== "REXOMP_NATIVE_REFUSAL").map(k => [k, env[k]!]));
+	return Object.fromEntries(forwarded(env).filter(k => !SHOWN_HERE.includes(k)).map(k => [k, env[k]!]));
 }
 
 /** A named bash call becomes a service pane: `term` runs the command under the pty runner (§14.3). */
@@ -321,4 +323,41 @@ export function dimRows(text: string, width: number): string[] {
 		rows.push(row);
 	}
 	return rows.map(row => `\x1b[2m${row}\x1b[22m`);
+}
+
+/** The subagent types rexomp gave omp at launch, by name. */
+export type Natives = ReadonlyMap<string, { model?: string }>;
+
+export function parseNatives(text: string | undefined): Natives {
+	return new Map(Object.entries(text ? JSON.parse(text) : {}));
+}
+
+/** What to answer a `task` call: `refusal` when it starts a type that is off, and no model or effort of the
+ * call's own for a type that has its own. */
+export function judgeTask(input: Record<string, unknown>, natives: Natives, refusal: string | undefined) {
+	const isOurs = (item: Record<string, unknown>) => natives.has(typeof item.agent === "string" ? item.agent : "task");
+	const items: Record<string, unknown>[] = Array.isArray(input.tasks) ? input.tasks : [input];
+	if (refusal && !items.every(isOurs)) return { block: true, reason: refusal };
+	if (!items.some(item => isOurs(item) && ("model" in item || "effort" in item))) return undefined;
+	const kept = items.map(item => {
+		if (!isOurs(item)) return item;
+		const { model: _model, effort: _effort, ...own } = item;
+		return own;
+	});
+	return { input: Array.isArray(input.tasks) ? { ...input, tasks: kept } : kept[0] };
+}
+
+/** Why a subagent may not start, whatever starts it. omp would run one whose model it does not find on the
+ * caller's. */
+export function judgeSpawn(
+	agent: string,
+	patterns: readonly string[],
+	natives: Natives,
+	refusal: string | undefined,
+	resolve: ((model: string) => unknown) | undefined,
+): string | undefined {
+	const ours = natives.get(agent);
+	if (!ours) return refusal;
+	if (!ours.model || !resolve || patterns.some(resolve)) return undefined;
+	return `rexomp: omp has no model ${ours.model}, which subagents.${agent}.model names, or is not signed in to it. The subagent did not start. Tell the user, and do not start another one in its place.`;
 }

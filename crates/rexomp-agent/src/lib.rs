@@ -5,6 +5,7 @@ pub mod agy;
 pub mod answer;
 pub mod claude;
 pub mod codex;
+pub mod native;
 pub mod omp;
 pub mod prompt;
 pub mod subagents;
@@ -19,6 +20,7 @@ use serde_json::Value;
 use agy::Agy;
 use claude::Claude;
 use codex::Codex;
+use native::{NativeAgent, Natives};
 use omp::Omp;
 use omp::roles::RolesCache;
 use prompt::{AgentWords, Role};
@@ -89,6 +91,11 @@ impl AgentKind {
         }
     }
 
+    /// Whether it has the effort a setting names, if any.
+    pub fn has_effort(self, effort: Option<&str>) -> bool {
+        effort.is_none_or(|effort| self.efforts().contains(&effort))
+    }
+
     pub fn agent(self) -> &'static dyn Agent {
         match self {
             AgentKind::Omp => &Omp,
@@ -119,6 +126,15 @@ pub trait Agent {
     fn model(&self, settings: &ModelSettings<'_>) -> ModelArgs;
     fn prompt(&self, role: Role) -> &'static str;
     fn words(&self, role: Role, package: &Path) -> AgentWords;
+    /// Whether its own subagent tool runs `agent`, called from `cwd`, on the model, the effort and
+    /// the instructions it names. One it does not take is started with `rexomp sub`.
+    fn takes(&self, _agent: &NativeAgent, _cwd: &Path) -> bool {
+        false
+    }
+    /// The files it reads `agents` from, by path; none when its command line holds them.
+    fn native_files(&self, _agents: &[NativeAgent]) -> Vec<(String, String)> {
+        Vec::new()
+    }
     fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry>;
 }
 
@@ -132,6 +148,8 @@ pub struct Launch<'a> {
     pub unattended: bool,
     /// Whether the harness's own subagents stay on.
     pub native_subagents: bool,
+    /// The types its own subagent tool gets.
+    pub natives: Option<&'a Natives>,
     pub start: Start<'a>,
 }
 
@@ -209,6 +227,7 @@ pub enum Start<'a> {
 pub enum TranscriptEntry {
     Model(String),
     ModelChange(String),
+    Effort(String),
     Todo(Value),
     Usage {
         tokens: u64,
@@ -226,7 +245,9 @@ mod tests {
     use rexomp_exec::System;
 
     use super::omp::roles::RolesCache;
-    use super::{AgentKind, ModelArgs, ModelSettings};
+    use serde_json::json;
+
+    use super::{AgentKind, ModelArgs, ModelSettings, TranscriptEntry};
 
     #[test]
     fn codex_and_agy_are_never_picked_automatically() {
@@ -250,6 +271,36 @@ mod tests {
                 .unwrap_err()
                 .contains("removed in rexomp 1.60.0")
         );
+    }
+
+    #[test]
+    fn a_transcript_names_the_effort_that_runs() {
+        let efforts = |kind: AgentKind, line: serde_json::Value| -> Vec<String> {
+            kind.agent()
+                .transcript_entries(&line)
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    TranscriptEntry::Effort(effort) => Some(effort),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (kind, line) in [
+            (
+                AgentKind::Omp,
+                json!({"type": "thinking_level_change", "thinkingLevel": "high", "configured": null}),
+            ),
+            (
+                AgentKind::Claude,
+                json!({"type": "assistant", "effort": "high", "message": {"role": "assistant", "model": "m"}}),
+            ),
+            (
+                AgentKind::Codex,
+                json!({"type": "turn_context", "payload": {"model": "m", "effort": "high"}}),
+            ),
+        ] {
+            assert_eq!(efforts(kind, line), ["high"], "{kind:?}");
+        }
     }
 
     #[test]
