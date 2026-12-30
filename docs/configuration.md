@@ -39,6 +39,8 @@ When the Rex server restarts, for example because Rex updated itself, your tabs 
 - `REXOMP_<SECTION>__<KEY>` variables are not kept.
 - An agent opened by a rexomp older than this feature is covered once it is reopened: `rexomp restart`.
 
+That line is the only switch, for all your projects: to turn it off, remove it from `init.lua` and run `rex config reload`.
+
 Without the line, the panes are empty shells: `rexomp resume` in a master's pane, then `rexomp respawn <name>`, bring the conversations back.
 
 ## Updates

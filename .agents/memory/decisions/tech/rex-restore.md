@@ -3,6 +3,7 @@
 Decided (2026-12-30, `docs/architecture.md` §9.1): Rex relaunches each master and active rexompTab through `rexomp _restore`, with its Program Resume protocol, on the conversation recorded for that pane.
 
 - **The trust rule** goes into the user's `init.lua` through `rexomp rex-trust`, which shows the line and asks first. The user chose this over a command that only prints it, and over documentation alone.
+- **No rexomp setting**, global or per project: Rex's trust rule is the only switch. Rex needs it anyway, and a second one would leave two places to look at when nothing comes back.
 - **Ask, dashboard and trigger agents** are not restored: their tab comes back as a shell. rexomp records nothing about them, and the answer stays readable above the prompt.
 - **Running subagents** end and their caller is told; it can reopen them with their conversation.
 - **An agent interrupted in its work** waits for the user, as after a respawn: restoring every tab must not start every agent at once. `rexomp_tab.respawn_note = "message"` changes that for rexompTabs.
