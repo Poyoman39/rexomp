@@ -12,6 +12,7 @@ use rexomp_domain::state::{Link, Project, RexompTab, RexompTabStatus};
 
 use crate::agent::{ModelFlags, StartSettings};
 
+use super::claim::Claim;
 use super::init::{Init, InitFiles};
 use super::ready::ReadyWorktree;
 use super::{Console, Ctx, Failure, TabFiles, exists, rexomp_tab_json};
@@ -285,6 +286,7 @@ impl SpawnCommand {
                 .collect(),
             session_file: None,
             agent: Some(args.start.kind.name().to_owned()),
+            agent_process: None,
             created_at: ctx.now(),
             wrapped_at: None,
             result: None,
@@ -300,7 +302,8 @@ impl SpawnCommand {
         })
         .map_err(leftover)?;
 
-        let opened = Self::open_tab(ctx, &rexomp_tab, &session, false);
+        let opened = Claim::take(ctx)
+            .and_then(|claim| Self::open_tab(ctx, &claim, &rexomp_tab, &session, false));
         let place = match &start {
             None => "in the main checkout".to_owned(),
             Some(start) => {
@@ -443,9 +446,11 @@ impl SpawnCommand {
         Ok(start)
     }
 
-    /// Opens the rexompTab's tab and records it; returns its block.
+    /// Opens the rexompTab's tab and records it; returns its block. Its agent waits for the claim,
+    /// so it finds the tab recorded.
     pub fn open_tab(
         ctx: &Ctx<'_>,
+        _claim: &Claim,
         rexomp_tab: &RexompTab,
         session: &str,
         respawn: bool,

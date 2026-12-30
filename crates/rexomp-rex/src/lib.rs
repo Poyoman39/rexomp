@@ -1,9 +1,11 @@
 //! Rex port of rexomp (architecture §7.4, §12.1): the domain's [`Rex`] over the `rex` CLI.
 //! Every call passes `--timeout` and has its own 3 s deadline, and is retried once after 200 ms when
-//! Rex is replacing itself (`cannot execute`, Spec lesson 20).
+//! Rex is replacing itself (`cannot execute`, Spec lesson 20). None but [`RexCli::session_new`]
+//! starts a Rex server: one the user stopped would come back with every agent it had.
 
 pub mod events;
 mod parse;
+pub mod resume;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -19,6 +21,7 @@ use rexomp_exec::{Cmd, ExecError, Output, Runner, System};
 use serde_json::json;
 
 use crate::parse::Parse;
+use crate::resume::RexConfig;
 
 pub struct RexCli {
     runner: Arc<dyn Runner>,
@@ -48,6 +51,14 @@ impl RexCli {
     }
 
     fn cmd<I, S>(&self, args: I) -> Cmd
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<std::ffi::OsStr>,
+    {
+        self.starting_cmd(["--autostart=false"]).args(args)
+    }
+
+    fn starting_cmd<I, S>(&self, args: I) -> Cmd
     where
         I: IntoIterator<Item = S>,
         S: AsRef<std::ffi::OsStr>,
@@ -156,6 +167,31 @@ impl RexCli {
         )
     }
 
+    /// What the Rex config file at `path`, or else the user's own, says of rexomp's trust rule.
+    pub fn config(&self, path: Option<&Path>) -> PortResult<RexConfig> {
+        let cmd = self.cmd(["config", "check", "--json"]).args(path);
+        // A config with errors exits 1, with the same report.
+        let output = self.once(&cmd)?;
+        RexConfig::parse(&output.stdout).map_err(|reason| PortError::Parse {
+            cmd: cmd.to_string(),
+            reason: format!("{reason}: {}", output.stderr.trim()),
+        })
+    }
+
+    pub fn config_reload(&self) -> PortResult<()> {
+        let cmd = self.cmd(["config", "reload", "--json"]);
+        let output = self.once(&cmd)?;
+        // An error in the file exits 1 even when the rest of it is loaded: a report says it was read.
+        if output.success() || RexConfig::is_reloaded(&output.stdout) {
+            return Ok(());
+        }
+        Err(PortError::Failed {
+            cmd: cmd.to_string(),
+            code: output.code,
+            stderr: output.stderr.trim().to_owned(),
+        })
+    }
+
     pub fn session_new(
         &self,
         label: &str,
@@ -163,7 +199,7 @@ impl RexCli {
         argv: &[String],
     ) -> PortResult<(String, String)> {
         let cmd = self
-            .cmd(["new", label, "-c"])
+            .starting_cmd(["new", label, "-c"])
             .arg(cwd)
             .args(["--json", "--"])
             .args(argv);
@@ -375,6 +411,13 @@ impl Rex for RexCli {
         self.json(
             &self.cmd(["block", "call", "-b", block, "size"]),
             Parse::size,
+        )
+    }
+
+    fn block_foreground(&self, block: &str) -> PortResult<String> {
+        self.json(
+            &self.cmd(["block", "call", "-b", block, "-s", block, "process"]),
+            Parse::foreground,
         )
     }
 

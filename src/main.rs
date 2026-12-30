@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand, error::ErrorKind};
+use rexomp_rex::resume::ResumeToken;
 
 mod cli;
 
@@ -41,6 +42,14 @@ enum Command {
     },
     #[command(about = "Review this repo's .rexomp/ scripts and let them run")]
     Trust,
+    /// Let Rex reopen your masters and rexompTabs after its server restarts: adds one trust rule
+    /// to Rex's config file, once you agree
+    #[command(name = "rex-trust")]
+    RexTrust,
+    #[command(name = "_restore", hide = true)]
+    Restore,
+    #[command(name = "_restore-pane", hide = true)]
+    RestorePane,
     #[command(flatten)]
     Lifecycle(cli::lifecycle::LifecycleCommand),
     #[command(flatten)]
@@ -75,7 +84,31 @@ enum Command {
     External(Vec<String>),
 }
 
+impl Cli {
+    /// What Rex runs to bring this process's pane back after its server restarted; `None` leaves
+    /// a shell there.
+    fn resume_command(&self) -> Option<&'static str> {
+        use cli::lifecycle::LifecycleCommand::{Master, Resume, Run, RunAgent};
+        match &self.command {
+            None
+            | Some(Command::Restore)
+            | Some(Command::Lifecycle(Master { .. } | Resume { .. } | Run { .. })) => {
+                Some(ResumeToken::AGENT)
+            }
+            Some(
+                Command::SubRun { .. }
+                | Command::RestorePane
+                | Command::Lifecycle(RunAgent { .. })
+                | Command::Panes(cli::panes::PaneCommand::Host { .. }),
+            ) => Some(ResumeToken::PANE),
+            _ => None,
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    // SAFETY: nothing has started a thread yet.
+    let resume = unsafe { ResumeToken::take() };
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) if error.kind() == ErrorKind::DisplayVersion => {
@@ -88,6 +121,9 @@ fn main() -> ExitCode {
     if let Some(reason) = cli::sandbox::command_refusal() {
         eprintln!("rexomp: {reason}");
         return ExitCode::FAILURE;
+    }
+    if let (Some(token), Some(command)) = (resume, cli.resume_command()) {
+        token.report(command);
     }
     let Some(command) = cli.command else {
         return cli::lifecycle::launch(&cli.master);
@@ -114,6 +150,9 @@ fn main() -> ExitCode {
         Command::Sub(args) => cli::sub::run(args),
         Command::SubRun { id } => cli::sub::launch(&id),
         Command::Trust => cli::trust::run(),
+        Command::RexTrust => cli::restore::RestoreCli::trust(),
+        Command::Restore => cli::restore::RestoreCli::agent(),
+        Command::RestorePane => cli::restore::RestoreCli::pane(),
         Command::Lifecycle(command) => {
             cli::codex::relay::forward().unwrap_or_else(|| cli::lifecycle::run(command))
         }

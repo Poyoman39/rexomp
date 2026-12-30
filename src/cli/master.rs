@@ -2,7 +2,6 @@
 //! every agent runs omp with the launch package (`-e`), its rendered role prompt and its model role.
 
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -15,8 +14,10 @@ use rexomp_agent::subagents::{
 };
 use rexomp_agent::{Agent, AgentKind, ModelArgs, Start};
 use rexomp_client::agent::{AgentChoice, ModelFlags, StartSettings};
+use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
+use rexomp_client::lifecycle::claim::Claim;
 use rexomp_client::lifecycle::master::MasterCommand;
 use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_client::setup::{Detect, DetectInput, Detected};
@@ -26,8 +27,8 @@ use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
 use rexomp_domain::state::{AgentDefaults, Master, RexompTabStatus, State};
-use rexomp_exec::System;
 use rexomp_exec::atomic::Atomic;
+use rexomp_exec::{Attached, Process, System};
 use rexomp_memory::Kit;
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
@@ -37,6 +38,7 @@ use super::attachments::Attachments;
 use super::lifecycle::MasterArgs;
 use super::sandbox::SubRights;
 use super::shared::Shared;
+use super::side_agent::SideAgentCli;
 use super::update::UpdateCli;
 use rexomp_core::session::Session;
 
@@ -55,7 +57,7 @@ pub(super) struct SubLaunch<'a> {
     pub(super) rights: &'a SubRights,
 }
 
-/// An agent to become: its command line, and what its hooks and its inbox go by.
+/// An agent to run: its command line, and what its hooks and its inbox go by.
 pub(super) struct Launched {
     pub(super) argv: Vec<String>,
     pub(super) vars: Vec<(&'static str, String)>,
@@ -454,7 +456,7 @@ impl Launch {
             .any(|sub| sub.caller.block == *block))
     }
 
-    /// Where this process runs, and so the agent it becomes looks up its settings.
+    /// Where this process runs, and so where its agent looks up its settings.
     pub(super) fn cwd() -> PathBuf {
         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
     }
@@ -511,17 +513,21 @@ impl Launch {
         ]
     }
 
-    /// Becomes the agent (omp, or the test hook) with the role's environment; returns only on error.
-    pub(super) fn exec(
+    /// Runs the agent (omp, or the test hook) with the role's environment until it ends, and
+    /// returns its exit code. This process stays: Rex restores a pane from the program it started,
+    /// and an agent restored alone would lack its environment. `started` gets the agent's pid.
+    pub(super) fn run(
         ctx: &Ctx<'_>,
         agent: Vec<String>,
         cwd: &Path,
         role: Role,
         vars: &[(&str, String)],
-    ) -> Failure {
+        started: impl FnOnce(u32),
+    ) -> Result<ExitCode, Failure> {
         let (program, mut command) = Self::command(ctx, agent, cwd, role, vars);
-        let error = command.exec();
-        Failure::new(1, format!("cannot run {program}: {error}"))
+        let code = Attached::run(&mut command, started)
+            .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
+        Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
     }
 
     fn command(
@@ -569,6 +575,8 @@ pub(super) enum Opening<'a> {
     Resume {
         flags: ModelFlags<'a>,
     },
+    /// The master this pane had when Rex stopped, on its own conversation.
+    Restore,
 }
 
 impl<'a> Opening<'a> {
@@ -605,13 +613,23 @@ impl MasterCli {
         opening: Opening<'_>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
-        if ctx.env.rex_block.is_some() {
+        if let Some(block) = &ctx.env.rex_block {
+            if let Opening::Resume { flags } = opening {
+                let state = ctx.state()?;
+                // A master in the pane of a side agent started there since.
+                if MasterCommand::restored(&state, block).is_none()
+                    && state.side_agent_in(block).is_some()
+                {
+                    return SideAgentCli::reopen(session, ctx, block, flags);
+                }
+            }
             return Self::master(session, ctx, opening);
         }
         let opened = Self::open(session, &ctx.state()?, opening, "")?;
         let (command, agent, flags) = match opening {
             Opening::Fresh { flags, .. } => ("master", opened.agent_args, flags),
             Opening::Resume { flags } => ("resume", Vec::new(), flags),
+            Opening::Restore => return Err(Failure::new(1, "restore runs in a Rex pane")),
         };
         let args = std::iter::once(command.to_owned())
             .chain(agent)
@@ -672,24 +690,49 @@ impl MasterCli {
             .rex_block
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
-        let state = ctx.state()?;
+        let (claim, state) = match opening {
+            Opening::Restore => {
+                Claim::once_ended(ctx, |state| MasterCommand::agents_of(state, &block))?
+            }
+            // The one this pane had may still be ending, or be suspended.
+            Opening::Resume { .. } => Claim::once_ended(ctx, |state| {
+                MasterCommand::agent_in(state, &block).into_iter().collect()
+            })?,
+            Opening::Fresh { .. } => (Claim::take(ctx)?, ctx.state()?),
+        };
         let Opened {
             session_file,
             start: settings,
             recorded,
             ..
         } = Self::open(session, &state, opening, &block)?;
+        let register = |defaults| {
+            MasterCommand::register(ctx, &block, session_file.clone(), &settings, defaults)
+        };
+        // Nobody else can resume a new conversation: only a recorded one needs the claim.
+        let reopened = recorded.map(register).transpose()?;
+        drop(claim);
         let started = settings.resolve(ctx, &Launch::cwd());
-        let defaults = recorded.unwrap_or_else(|| Some(settings.defaults_of(&started)));
-        let master =
-            MasterCommand::register(ctx, &block, session_file.clone(), &settings, defaults)?;
-        match super::trigger::TriggerCli::files(session).clear_temp() {
-            Ok(ids) => ids
-                .iter()
-                .filter_map(|id| TriggerRecord::remove(ctx.dir, id).err())
-                .for_each(|error| eprintln!("rexomp: warning: {error}")),
-            Err(error) => {
-                eprintln!("rexomp: warning: temporary triggers not cleared: {error}")
+        let master = match reopened {
+            Some(master) => master,
+            None => register(Some(settings.defaults_of(&started)))?,
+        };
+        // A master that ended closes its panes: those still here ended with Rex. A plain shell may
+        // have opened others, which still run.
+        let is_restored = matches!(opening, Opening::Restore);
+        LayoutExec::close_left(ctx, &block, |pane| {
+            is_restored || ctx.is_left_shell(&pane.block)
+        })?;
+        // They last as long as the master's session, which a restart of Rex does not end.
+        if !is_restored {
+            match super::trigger::TriggerCli::files(session).clear_temp() {
+                Ok(ids) => ids
+                    .iter()
+                    .filter_map(|id| TriggerRecord::remove(ctx.dir, id).err())
+                    .for_each(|error| eprintln!("rexomp: warning: {error}")),
+                Err(error) => {
+                    eprintln!("rexomp: warning: temporary triggers not cleared: {error}")
+                }
             }
         }
         let _ = super::shared::Shared::nudge_core(ctx.dir);
@@ -771,17 +814,19 @@ impl MasterCli {
             ("REXOMP_INBOX_ON_OPEN", on_open),
             ("REXOMP_NOTICES", notices),
         ]);
-        let (program, mut command) = Launch::command(ctx, argv, &ctx.root, Role::Master, &vars);
-        let status = rexomp_exec::Attached::status(&mut command)
-            .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
-        if let Ok(state) = ctx.state() {
+        let code = Launch::run(ctx, argv, &ctx.root, Role::Master, &vars, |pid| {
+            let _ = MasterCommand::record_agent(ctx, &master, pid);
+        })?;
+        // Not when Rex stops: what is beside it comes back too.
+        if code != ExitCode::from(Attached::HUNG_UP)
+            && let Ok(state) = ctx.state()
+        {
             for pane in state.panes.iter().filter(|pane| pane.anchor == block) {
                 let _ = ctx.rex.block_close(&pane.block);
             }
         }
         println!("rexomp: run `rexomp resume` to resume this session");
-        let code = rexomp_exec::exit_code(status);
-        Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+        Ok(code)
     }
 
     /// A resumed session keeps the agent, model and effort it was started with, unless a flag
@@ -801,6 +846,11 @@ impl MasterCli {
             } => (None, agent, flags, defaults),
             Opening::Resume { flags } => {
                 (MasterCommand::resume_from(state, block), None, flags, None)
+            }
+            Opening::Restore => {
+                let master = MasterCommand::restored(state, block)
+                    .ok_or_else(|| Failure::new(1, "no master ran in this pane"))?;
+                (Some(master), None, ModelFlags::default(), None)
             }
         };
         let Some(master) = resumed else {
@@ -823,7 +873,7 @@ impl MasterCli {
         })?;
         flags.check(kind, None)?;
         Ok(Opened {
-            session_file: master.session_file.clone(),
+            session_file: MasterCommand::session(master).map(str::to_owned),
             start: StartSettings::recorded(
                 &session.config,
                 kind,
@@ -1014,6 +1064,10 @@ impl MasterCli {
         let agent = Launch::choose(session, role, agent)?.args();
         let file = AgentPane::request(ctx, text)?.display().to_string();
         let mut args = vec!["_run-agent", role.name(), &file];
+        // Every master that starts opens it, for as long as there is something to upgrade.
+        if !focus {
+            args.push("--transient");
+        }
         if let Some(model) = model {
             args.extend(["--model", model]);
         }
@@ -1037,81 +1091,6 @@ impl MasterCli {
             .chain(agent.args())
             .collect();
         AgentPane::open(ctx, block, Role::Setup.name(), label, text, &args)
-    }
-
-    /// An ask, setup, dashboard or trigger agent's process: omp with that role and its guard, on
-    /// the main checkout unless `cwd` names another directory.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn run_agent(
-        session: &Session,
-        ctx: &Ctx<'_>,
-        role: &str,
-        file: &Path,
-        model: Option<&str>,
-        agent: Option<&str>,
-        cwd: Option<&Path>,
-        trigger: Option<&str>,
-    ) -> Result<ExitCode, Failure> {
-        let role = match role {
-            "ask" => Role::Ask,
-            "setup" => Role::Setup,
-            "dashboard" => Role::Dashboard,
-            "trigger" => Role::Trigger,
-            other => return Err(Failure::new(1, format!("unknown agent role {other}"))),
-        };
-        let text = std::fs::read_to_string(file)
-            .map_err(|e| Failure::new(1, format!("{}: {e}", file.display())))?;
-        let text = match (role, text.trim().is_empty()) {
-            (Role::Setup, true) => {
-                "No request: detect what can be set up and propose it.".to_owned()
-            }
-            (Role::Dashboard, true) => {
-                "No request: look at the dashboard and its sources, and propose three useful changes.".to_owned()
-            }
-            _ => text,
-        };
-        let extra = if role == Role::Dashboard {
-            super::dashboard::agent_context(session)
-        } else {
-            String::new()
-        };
-        let flags = ModelFlags {
-            model,
-            effort: None,
-        };
-        let settings = StartSettings::choose(&session.config, role.name(), agent, flags)?;
-        let Launched { argv, mut vars } = Launch::start(
-            session,
-            ctx,
-            settings.kind,
-            role,
-            false,
-            "",
-            &settings.resolve(ctx, &Launch::cwd()),
-            &extra,
-            Start::New {
-                message: Some(text.as_str()),
-            },
-        )?;
-        // The setup agent's subagents and services open in the master's grid; an ask or
-        // dashboard agent's in its own tab.
-        let anchor = match role {
-            Role::Setup => std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default(),
-            _ => ctx.env.rex_block.clone().unwrap_or_default(),
-        };
-        vars.push(("REXOMP_ANCHOR_BLOCK", anchor));
-        // `rexomp report` names the ask by its request id, so the master can read the request.
-        if let (Role::Ask, Some(id)) = (role, file.file_stem()) {
-            vars.push(("REXOMP_ASK", id.to_string_lossy().into_owned()));
-        }
-        vars.extend(trigger.map(|id| ("REXOMP_TRIGGER", id.to_owned())));
-        Err(Launch::exec(
-            ctx,
-            argv,
-            cwd.unwrap_or(&ctx.root),
-            role,
-            &vars,
-        ))
     }
 
     /// `setup detect`: what the setup agent can offer, as JSON or a summary.
@@ -1188,6 +1167,7 @@ impl MasterCli {
                         rex_session,
                         window,
                         pid: Some(register.pid),
+                        pid_started: Process::started(register.pid),
                         session_file: register.session_file,
                         agent: None,
                         model: None,
@@ -1211,6 +1191,12 @@ impl MasterCli {
                     }
                     (None, Some(slug), Some(file)) => {
                         ctx.queue(Op::RexompTabTranscript { slug, file })?;
+                    }
+                    (None, None, Some(file)) => {
+                        ctx.queue(Op::SideAgentTranscript {
+                            block: report.block,
+                            file,
+                        })?;
                     }
                     _ => {}
                 }

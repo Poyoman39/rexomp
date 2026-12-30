@@ -46,6 +46,141 @@ fn respawn_refuses_live_inactive_and_gone_rexomp_tabs_and_reopens_the_others() {
     assert!(lines.warn[1].contains("no rexompTab d"));
 }
 
+/// Records that the agent of `slug` runs, or ran, in `pid`.
+fn record_agent(scratch: &Scratch, slug: &str, pid: u32) {
+    Claim::record(&scratch.master(), slug, pid).unwrap();
+}
+
+/// Has `block` show `program`, as Rex says of its foreground.
+fn show(scratch: &Scratch, block: &str, program: &str) {
+    let mut foreground = scratch.rex.foreground.lock().unwrap();
+    foreground.insert(block.to_owned(), program.to_owned());
+}
+
+const DEAD: u32 = 0x7fff_fff0;
+
+#[test]
+fn a_respawn_replaces_the_shell_rex_left_but_never_a_pane_whose_agent_runs() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "a").unwrap();
+    let old = block_of(&scratch, "a");
+    let ctx = scratch.master();
+    let beside = PaneSpec {
+        anchor: old.clone(),
+        kind: PaneKind::Band,
+        label: "Work".to_owned(),
+        key: None,
+        rows: None,
+        argv: vec!["true".to_owned()],
+        cwd: "/".into(),
+    };
+    let beside = LayoutExec::open(&ctx, &beside).unwrap().block;
+    let respawn = || {
+        let mut lines = Lines::default();
+        let slugs = ["a".to_owned()];
+        let done = RespawnCommand::run(&ctx, &slugs, ModelFlags::default(), &mut lines);
+        (done.unwrap(), lines.warn.concat())
+    };
+    record_agent(&scratch, "a", std::process::id());
+    let (done, warning) = respawn();
+    assert!(!done && warning.contains("still open"), "{warning}");
+    // Its pane closed, but the agent has not ended.
+    scratch.rex.block_close(&old).unwrap();
+    let (done, warning) = respawn();
+    assert!(!done && warning.contains("conversation open"), "{warning}");
+    scratch.rex.blocks.lock().unwrap().insert(old.clone());
+
+    // The agent ended, and the user runs something in the shell left there.
+    record_agent(&scratch, "a", DEAD);
+    show(&scratch, &old, "vim");
+    let (done, warning) = respawn();
+    assert!(!done && warning.contains("still open"), "{warning}");
+    assert!(scratch.rex.alive(&old));
+
+    show(&scratch, &old, "zsh");
+    assert_eq!(respawn(), (true, String::new()));
+    assert_ne!(block_of(&scratch, "a"), old);
+    assert!(!scratch.rex.alive(&old) && !scratch.rex.alive(&beside));
+    // The new pane's agent is not known yet: a second respawn does not take it for a shell.
+    assert!(respawn().1.contains("still open"));
+}
+
+#[test]
+fn a_respawn_from_a_pane_it_replaces_closes_that_one_last() {
+    let scratch = Scratch::new();
+    let slugs = ["a", "b"].map(str::to_owned);
+    // Opened by a rexomp that did not record the agent: the shell is all there is to see, and in
+    // the pane this is typed in, rexomp itself.
+    for slug in &slugs {
+        spawn(&scratch, slug).unwrap();
+    }
+    let old = slugs.each_ref().map(|slug| block_of(&scratch, slug));
+    show(&scratch, &old[1], "zsh");
+    let agent = scratch.rexomp_tab("a", &old[0]);
+    let mut lines = Lines::default();
+    let own = &slugs[..1];
+    assert!(!RespawnCommand::run(&agent, own, ModelFlags::default(), &mut lines).unwrap());
+    let mut ctx = scratch.master();
+    ctx.env.rex_block = Some(old[0].clone());
+    assert!(RespawnCommand::run(&ctx, &slugs, ModelFlags::default(), &mut lines).unwrap());
+    assert_eq!(
+        *scratch.rex.closed.lock().unwrap(),
+        [old[1].as_str(), &old[0]]
+    );
+}
+
+#[test]
+fn a_respawn_leaves_the_master_that_started_in_the_tab_s_pane() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "a").unwrap();
+    let old = block_of(&scratch, "a");
+    record_agent(&scratch, "a", DEAD);
+    let ctx = scratch.master();
+    let omp = started(AgentKind::Omp, ModelFlags::default());
+    MasterCommand::register(&ctx, &old, None, &omp, None).unwrap();
+    let slugs = ["a".to_owned()];
+    let mut lines = Lines::default();
+    assert!(RespawnCommand::run(&ctx, &slugs, ModelFlags::default(), &mut lines).unwrap());
+    assert_ne!(block_of(&scratch, "a"), old);
+    assert!(scratch.rex.alive(&old));
+}
+
+#[test]
+fn a_start_that_never_finishes_refuses_the_others_instead_of_blocking_them() {
+    let scratch = Scratch::new();
+    let ctx = scratch.master();
+    let held = Claim::take(&ctx).unwrap();
+    let refused = Claim::take(&ctx).err().unwrap();
+    assert!(refused.message.contains("does not finish"), "{refused}");
+    drop(held);
+    assert!(Claim::take(&ctx).is_ok());
+}
+
+#[test]
+fn a_restored_tab_is_taken_once_and_only_by_its_own_pane() {
+    let scratch = Scratch::new();
+    spawn(&scratch, "a").unwrap();
+    let ctx = scratch.master();
+    let block = block_of(&scratch, "a");
+    let place = scratch.rex.block_inspect(&block).unwrap();
+    let elsewhere = scratch.rex.block_inspect(MASTER).unwrap();
+    assert!(Claim::tab(&ctx, "a", Some(&elsewhere)).is_err());
+    // Rex said that the pane closed when it stopped.
+    let closed = Op::RexompTabRexTabClosed {
+        slug: "a".to_owned(),
+        block,
+    };
+    ctx.queue(closed).unwrap();
+    Claim::tab(&ctx, "a", Some(&place)).unwrap();
+    let tab = state(&scratch).rexomp_tabs.remove(0);
+    assert!(!tab.tab_closed());
+    assert_eq!(tab.agent_process.unwrap().pid, std::process::id());
+
+    record_agent(&scratch, "a", std::process::id());
+    let taken = Claim::tab(&ctx, "a", Some(&place)).unwrap_err();
+    assert!(taken.message.contains("conversation open"), "{taken}");
+}
+
 fn spawn_with(scratch: &Scratch, slug: &str, agent: AgentKind) {
     let brief = scratch.brief("# Brief\n\nx\n");
     let placement = |slug: &str, _: &str| scratch.worktree(slug);

@@ -2730,10 +2730,12 @@ dependencies = [
 name = "rexomp-rex"
 version = "1.64.0"
 dependencies = [
+ "base64 0.23.1",
  "rexomp-domain",
  "rexomp-exec",
  "serde",
  "serde_json",
+ "sha2",
  "tracing",
 ]
 

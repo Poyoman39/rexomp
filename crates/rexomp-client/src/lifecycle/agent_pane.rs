@@ -38,12 +38,17 @@ impl AgentPane {
 
     pub fn request(ctx: &Ctx<'_>, text: &str) -> Result<PathBuf, Failure> {
         let id = OpId::next(ctx.now(), fastrand::u128(..), None).to_string();
-        let dir = ctx.dir.path().join("asks");
-        std::fs::create_dir_all(&dir).map_err(|e| Failure::new(1, e.to_string()))?;
-        let file = dir.join(format!("{id}.md"));
+        let file = Self::request_file(ctx, &id);
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .map_err(|e| Failure::new(1, e.to_string()))?;
         Atomic::create_new(&ctx.dir.tmp(), &file, text.as_bytes())
             .map_err(|e| Failure::new(1, e.to_string()))?;
         Ok(file)
+    }
+
+    pub fn request_file(ctx: &Ctx<'_>, id: &str) -> PathBuf {
+        ctx.dir.path().join("asks").join(format!("{id}.md"))
     }
 
     pub fn open_pane(

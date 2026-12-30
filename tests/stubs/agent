@@ -1,2 +1,3 @@
 #!/bin/sh
 echo "${0##*/} $*" >> "$CALLS"
+/bin/sh -c "$ON_AGENT"

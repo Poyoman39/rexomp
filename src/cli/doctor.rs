@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rexomp_pty::tty::{RESET_SCREEN, Tty};
+use rexomp_rex::resume::Trust;
 use serde::Serialize;
 
 use super::core::CoreSection;
@@ -39,6 +40,8 @@ pub struct Report {
     /// The last warn and error lines of `core.log`, oldest first.
     pub log: Vec<String>,
     pub config: ConfigSection,
+    /// Whether Rex may reopen rexomp's agents after its server restarts; `None` when it did not say.
+    pub rex_trust: Option<Trust>,
     pub terminal: Terminal,
     pub paths: Paths,
 }

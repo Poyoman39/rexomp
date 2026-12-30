@@ -1,5 +1,5 @@
 //! The ask and dashboard agents (§18.6): each runs in its own Rex tab, apart from the caller's
-//! grid. Nothing is recorded: the tab is the user's to close.
+//! grid. The tab is the user's to close.
 
 use rexomp_domain::ports::Terminal;
 

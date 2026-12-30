@@ -342,13 +342,16 @@ async function logUnread($: Dollar, s: Scope) {
 	await runInbox($, s, ["unread", ...ids]);
 }
 
+/** Like the masters, these are reopened on their session after a restart of Rex. */
+const REOPENED = ["rexomp_tab", "ask", "setup", "dashboard", "trigger"];
+
 /** Records the conversation's transcript, for resume and the dashboard. */
 async function recordSession($: Dollar, s: Scope) {
 	if (s.role === "master") {
 		await notify($, s, "master.register", { id: s.block, block: s.block, pid: s.pid, session_file: transcript || undefined }, true);
 	}
 	if (!transcript) return;
-	if (s.role === "rexomp_tab") await report($, s, { transcript }, true);
+	if (REOPENED.includes(s.role)) await report($, s, { transcript }, true);
 	if (s.role === "sub") {
 		const session = transcript.split("/").at(-1)?.replace(/\.jsonl$/, "");
 		await report($, s, { transcript, session, sub: s.sub }, true);

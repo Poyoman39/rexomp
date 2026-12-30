@@ -79,7 +79,7 @@ impl Project {
         let view = json!({"windows": [{"window_id": "w", "layers": [layer]}]});
         let rex = self.path("bin/rex");
         let script = format!(
-            "#!/bin/sh\ncase \"$3 $7\" in\n*session.view) echo '{view}' ;;\n\
+            "#!/bin/sh\ncase \"$4 $8\" in\n*session.view) echo '{view}' ;;\n\
              split*) echo \"rex $*\" >> \"$CALLS\"; echo '{{\"block_ids\":[\"b8\"]}}' ;;\n\
              *) exec {STUBS}/rex \"$@\" ;;\nesac\n"
         );

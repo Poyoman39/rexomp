@@ -28,6 +28,21 @@ Repo scripts never run until you run `rexomp trust` in a terminal in the project
 - `rexomp config add <key> --json '<object>'` and `config remove <key> --match <field>=<value>|--index <n>` change one entry of a list of tables, such as `worktree.tasks.list`. `config add subagents.<name>` creates a [subagent](#subagents), and `config unset subagents.<name>` removes it.
 - `rexomp project script show|set|rm|history|undo|test <name>`.
 
+## After a Rex restart
+
+When the Rex server restarts, for example because Rex updated itself, your tabs come back but the programs in them do not. Run `rexomp rex-trust` once: it shows the line it adds to Rex's `~/.config/rex/init.lua` and asks before it writes. From then on Rex reopens each master and each active rexompTab in its own pane, on its own conversation, with its dashboard or Work pane, and the agents of `/rx-ask`, `/rx-dashboard`, `/rx-config` and your triggers in theirs. `rexomp doctor` says whether it is on.
+
+- The agents wait for you, even one that was working. `rexomp_tab.respawn_note = "message"` makes the rexompTabs continue by themselves.
+- Running [subagents](#subagents) end, and the agent that started them is told, which can start a turn; it can reopen them.
+- Services (dev servers, watchers) are closed: ask the agent to start them again.
+- Temporary triggers stay: only a master you start or resume yourself clears them.
+- A variable you set by hand before `rexomp` is gone, `REXOMP_<SECTION>__<KEY>` included: only those that your shell's startup files set come back.
+- An agent opened by a rexomp older than this feature is covered once it is reopened: `rexomp restart`.
+
+That line is the only switch, for all your projects: to turn it off, remove it from `init.lua` and run `rex config reload`.
+
+Without the line, the panes are empty shells: `rexomp resume` in each master's pane, then `rexomp respawn <name>…`, bring the conversations back; `rexomp resume` also reopens an ask, dashboard, trigger or config agent in its pane. `respawn` closes the empty shells it replaces, and refuses one where you run something.
+
 ## Updates
 
 Rexomp updates itself in the background at launch. `update.auto = false`, or `REXOMP_NO_UPDATE=1` in the environment, turns that off; see [Updates](updates.md).

@@ -63,6 +63,7 @@ fn report(
         plugins,
         log: Vec::new(),
         config,
+        rex_trust: Some(Trust::On),
         terminal,
         paths: Paths::default(),
     }
@@ -90,6 +91,34 @@ fn healthy() -> Report {
         ConfigSection::default(),
         Terminal::Ok,
     )
+}
+
+#[test]
+fn each_state_of_the_trust_rule_says_what_to_do_about_it() {
+    let says = |trust: Option<Trust>| {
+        let report = Report {
+            rex_trust: trust,
+            ..healthy()
+        };
+        let text = report.text();
+        let line = text.lines().skip_while(|line| *line != "rex").nth(1);
+        line.unwrap().to_owned()
+    };
+    assert!(says(Some(Trust::On)).contains("  reopens"));
+    assert!(says(Some(Trust::Missing)).contains("rexomp rex-trust"));
+    assert!(says(Some(Trust::Other("init.lua:3".to_owned()))).contains("init.lua:3"));
+    assert!(says(None).contains("did not say"));
+    // `rex-trust` would refuse in these.
+    for (trust, advice) in [
+        (Trust::Broken, "rex config check"),
+        (Trust::Unsupported, "update it"),
+    ] {
+        let said = says(Some(trust));
+        assert!(
+            said.contains(advice) && !said.contains("rex-trust"),
+            "{said}"
+        );
+    }
 }
 
 #[test]

@@ -134,7 +134,7 @@ impl Pane {
                     session_file: file,
                 },
             ),
-            "rexomp_tab" => self.record(
+            "rexomp_tab" | "ask" | "setup" | "dashboard" | "trigger" => self.record(
                 session,
                 method::AGENT_REPORT,
                 &AgentReport {

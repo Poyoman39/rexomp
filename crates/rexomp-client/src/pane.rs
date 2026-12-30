@@ -283,9 +283,13 @@ impl Host {
                 None => break,
             }
         }
-        let _ = ctx.queue(Op::PaneClosed {
-            pane_id: pane_id.to_owned(),
-        });
+        // Hung up, the pane is closed or Rex stops, and then it comes back with this block: whoever
+        // reads the layout next sees which. An agent that Rex restores closes what is left there.
+        if !hangup.load(Ordering::Relaxed) {
+            let _ = ctx.queue(Op::PaneClosed {
+                pane_id: pane_id.to_owned(),
+            });
+        }
         Self::equalize_later(ctx, &anchor);
         Ok(())
     }
@@ -348,7 +352,7 @@ impl Host {
     }
 
     /// `_layout equalize <anchor>` 1 s later, detached so it outlives this pane (Spec lesson 15).
-    fn equalize_later(ctx: &Ctx<'_>, anchor: &str) {
+    pub fn equalize_later(ctx: &Ctx<'_>, anchor: &str) {
         let delay = Layout::EQUALIZE_DELAY_MS.to_string();
         let _ = fs::create_dir_all(ctx.dir.logs());
         let _ = Detached::spawn(

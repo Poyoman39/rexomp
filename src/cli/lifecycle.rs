@@ -9,6 +9,8 @@ use clap::Subcommand;
 use rexomp_agent::prompt::Role;
 use rexomp_agent::{AgentKind, Start};
 use rexomp_client::agent::{ModelFlags, StartSettings};
+use rexomp_client::layout::LayoutExec;
+use rexomp_client::lifecycle::claim::Claim;
 use rexomp_client::lifecycle::init::{Init, InitFiles, InitRunner};
 use rexomp_client::lifecycle::ls::{LsCommand, PrCache};
 use rexomp_client::lifecycle::message::MessageCommand;
@@ -19,13 +21,14 @@ use rexomp_client::lifecycle::wrap::{WrapArgs, WrapCommand};
 use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_core::session::{Session, Spawn};
 use rexomp_domain::ops::Op;
-use rexomp_domain::ports::PrState;
+use rexomp_domain::ports::{BlockPlace, PrState};
 use rexomp_domain::state::{AgentDefaults, RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
 
 use super::attachments::Attachments;
 use super::master::{Launch, Launched, MasterCli, Opening};
 use super::shared::Shared;
+use super::side_agent::{Request, SideAgentCli};
 
 // No doc comment: clap would show it as the description of `rexomp` itself.
 #[derive(clap::Args)]
@@ -152,8 +155,9 @@ pub enum LifecycleCommand {
         #[arg(long, hide = true, value_parser = agent_defaults)]
         defaults: Option<AgentDefaults>,
     },
-    /// Start a master resuming the latest master session (a new Rex session outside Rex), with the
-    /// agent, model and effort it was started with.
+    /// Start a master resuming the session this pane had, else the latest one no other master has
+    /// open (a new Rex session outside Rex), with the agent, model and effort it was started with.
+    /// In the pane of an ask, dashboard, trigger or setup agent that Rex stopped, that agent instead.
     Resume {
         /// Another model of that agent, from now on.
         #[arg(long)]
@@ -236,6 +240,9 @@ pub enum LifecycleCommand {
         cwd: Option<PathBuf>,
         #[arg(long)]
         trigger: Option<String>,
+        /// Not recorded: a new master opens another one as long as it is needed.
+        #[arg(long)]
+        transient: bool,
     },
     #[command(name = "_ext", hide = true)]
     Ext { method: String, params: String },
@@ -443,7 +450,11 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                 model: model.as_deref(),
                 effort: effort.as_deref(),
             };
-            run_rexomp_tab(&session, &ctx, &role, &slug, flags, respawn)
+            if role == "rexomp_tab" {
+                run_rexomp_tab(&session, &ctx, &slug, flags, respawn, None)
+            } else {
+                Err(Failure::new(1, format!("unknown role {role}")))
+            }
         }
         LifecycleCommand::InitRun { slug } => init_run(&ctx, &slug),
         LifecycleCommand::ReadyPrepare => session.prepare_ready(&ctx).map(|()| ExitCode::SUCCESS),
@@ -498,15 +509,19 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             agent,
             cwd,
             trigger,
-        } => MasterCli::run_agent(
+            transient,
+        } => SideAgentCli::run(
             &session,
             &ctx,
-            &role,
-            &file,
-            model.as_deref(),
-            agent.as_deref(),
-            cwd.as_deref(),
-            trigger.as_deref(),
+            &Request {
+                role: &role,
+                file: &file,
+                model: model.as_deref(),
+                agent: agent.as_deref(),
+                cwd: cwd.as_deref(),
+                trigger: trigger.as_deref(),
+                is_transient: transient,
+            },
         ),
         LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),
@@ -629,20 +644,21 @@ fn pr_refresh(ctx: &Ctx<'_>) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The rexompTab pane's process: renders the prompt and becomes omp (or the test hook).
-fn run_rexomp_tab(
+/// The rexompTab pane's process: renders the prompt and runs the agent (or the test hook).
+/// `restored`: its pane, when Rex brought it back.
+pub(super) fn run_rexomp_tab(
     session: &Session,
     ctx: &Ctx<'_>,
-    role: &str,
     slug: &str,
     flags: ModelFlags<'_>,
     respawn: bool,
+    restored: Option<&BlockPlace>,
 ) -> Result<ExitCode, Failure> {
-    if role != "rexomp_tab" {
-        return Err(Failure::new(1, format!("unknown role {role}")));
+    let rexomp_tab = Claim::tab(ctx, slug, restored)?;
+    if let Some(place) = restored {
+        LayoutExec::close_left(ctx, &place.block.block_id, |_| true)?;
     }
     let state = ctx.state()?;
-    let rexomp_tab = ctx.rexomp_tab(&state, slug)?;
     let bin = ctx
         .env
         .bin
@@ -710,13 +726,17 @@ fn run_rexomp_tab(
     if let Some(note) = quiet_note {
         vars.push(("REXOMP_RESPAWN_NOTE", note));
     }
-    Err(Launch::exec(
+    Launch::run(
         ctx,
         argv,
         Path::new(&rexomp_tab.worktree),
         Role::RexompTab,
         &vars,
-    ))
+        // Its own pid from here on: it could outlive this process.
+        |pid| {
+            let _ = Claim::record(ctx, slug, pid);
+        },
+    )
 }
 
 const RESPAWN_NOTE: &str =

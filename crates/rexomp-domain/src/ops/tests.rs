@@ -6,8 +6,8 @@ use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
 use crate::memory::MemoryKit;
 use crate::state::{
-    AgentDefaults, Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus,
-    State, Sub, SubCaller, SubStatus, TabPr,
+    AgentDefaults, AgentProcess, Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab,
+    RexompTabStatus, SideAgent, State, Sub, SubCaller, SubStatus, TabPr,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -73,6 +73,7 @@ fn master(id: &str, block: &str, active: u64) -> Master {
         rex_session: "s".to_owned(),
         window: "w".to_owned(),
         pid: None,
+        pid_started: None,
         session_file: None,
         agent: None,
         model: None,
@@ -105,6 +106,7 @@ fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
         links: Vec::new(),
         session_file: None,
         agent: None,
+        agent_process: None,
         created_at: 0,
         wrapped_at: None,
         result: None,
@@ -570,6 +572,12 @@ fn wrap_op() -> impl Strategy<Value = Op> {
         (key(), step).prop_map(|(slug, step)| Op::WrapStepDone { slug, step }),
         (key(), key()).prop_map(|(slug, block)| Op::RexompTabRexTabClosed { slug, block }),
         (key(), key()).prop_map(|(slug, file)| Op::RexompTabTranscript { slug, file }),
+        (key(), 1..3u32, proptest::option::of(0..4u64)).prop_map(|(slug, pid, started)| {
+            Op::RexompTabAgent {
+                slug,
+                process: AgentProcess { pid, started },
+            }
+        }),
         (key(), key(), 0..4u64).prop_map(|(slug, url, number)| Op::RexompTabPr {
             slug,
             pr: TabPr { number, url }
@@ -645,7 +653,72 @@ fn state_op() -> impl Strategy<Value = Op> {
         key().prop_map(|pane_id| Op::PaneClosed { pane_id }),
         (key(), key()).prop_map(|(key, text)| note(&key, &text)),
         key().prop_map(|key| Op::DebugNoteRemoved { key }),
+        side_agent_op(),
     ]
+}
+
+fn side_agent(id: &str, block: &str, session: Option<&str>) -> SideAgent {
+    SideAgent {
+        id: id.to_owned(),
+        role: "trigger".to_owned(),
+        block: block.to_owned(),
+        pane: None,
+        cwd: "/w".to_owned(),
+        trigger: None,
+        close_on_apply: false,
+        agent: "omp".to_owned(),
+        model: None,
+        effort: None,
+        defaults: None,
+        session_file: session.map(str::to_owned),
+        process: AgentProcess {
+            pid: 1,
+            started: None,
+        },
+    }
+}
+
+fn side_agent_op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        (key(), key(), proptest::option::of(key())).prop_map(|(id, block, session)| {
+            Op::SideAgentStarted {
+                agent: Box::new(side_agent(&id, &block, session.as_deref())),
+            }
+        }),
+        (key(), key()).prop_map(|(block, file)| Op::SideAgentTranscript { block, file }),
+        key().prop_map(|id| Op::SideAgentEnded { id }),
+    ]
+}
+
+#[test]
+fn a_side_agent_keeps_its_session_and_pane_until_it_ends() {
+    let mut state = State::default();
+    let mut at = 0;
+    let mut apply = |state: &mut State, op: Op| {
+        at += 1;
+        Reducer::reduce(state, &intent(at, op), &KIT).unwrap()
+    };
+    let started = |agent: SideAgent| Op::SideAgentStarted {
+        agent: Box::new(agent),
+    };
+    let transcript = |block: &str| Op::SideAgentTranscript {
+        block: block.to_owned(),
+        file: "/s".to_owned(),
+    };
+    let placed = SideAgent {
+        pane: Some(pane("p", PaneState::Running)),
+        ..side_agent("a", "b1", None)
+    };
+    apply(&mut state, started(placed));
+    assert_eq!(apply(&mut state, transcript("other")), Effect::Unchanged);
+    apply(&mut state, transcript("b1"));
+    // Its own process is known only after its session may be.
+    apply(&mut state, started(side_agent("a", "b1", None)));
+    let kept = state.side_agent_in("b1").unwrap();
+    assert_eq!(kept.session_file.as_deref(), Some("/s"));
+    assert_eq!(kept.pane.as_ref().unwrap().pane_id, "p");
+    apply(&mut state, Op::SideAgentEnded { id: "a".to_owned() });
+    assert_eq!(state, State::default());
 }
 
 fn intents() -> impl Strategy<Value = Vec<Intent>> {
@@ -666,6 +739,7 @@ fn doc_of(state: &State, doc: Doc) -> String {
         Doc::DebugNotes => format!("{:?}", state.debug_notes),
         Doc::Memory => format!("{:?} {:?}", state.memory, state.done),
         Doc::Subs => format!("{:?}", state.subs),
+        Doc::SideAgents => format!("{:?}", state.side_agents),
     }
 }
 

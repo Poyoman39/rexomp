@@ -16,6 +16,7 @@ use std::time::Duration;
 use rexomp_domain::naming::{ROLE_CORE, ROLE_MASTER, ROLE_REXOMP_TAB};
 use rexomp_domain::ops::{ClientInfo, ClientKind, Op};
 use rexomp_domain::state::Master;
+use rexomp_exec::Process;
 use rexomp_proto::rpc::{
     AgentReport, AgentStatus, CoreStatus, HelloResult, INVALID_PARAMS, InboxAvailable,
     METHOD_NOT_FOUND, MasterRegister, Message, Subscribe, Version, method, notification,
@@ -406,6 +407,7 @@ impl Server {
             rex_session: session.0,
             window: session.1,
             pid: Some(register.pid),
+            pid_started: Process::started(register.pid),
             session_file: register.session_file,
             agent: None,
             model: None,
@@ -426,6 +428,12 @@ impl Server {
         {
             self.queue(Op::RexompTabTranscript {
                 slug: slug.clone(),
+                file: file.clone(),
+            });
+        }
+        if let (None, None, Some(file)) = (&report.slug, &report.sub, &report.transcript) {
+            self.queue(Op::SideAgentTranscript {
+                block: report.block.clone(),
                 file: file.clone(),
             });
         }

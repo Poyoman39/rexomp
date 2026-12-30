@@ -9,8 +9,8 @@ use crate::ids::OpId;
 use crate::memory::{MemoryConflict, MemoryKit};
 use crate::naming::ROLE_SUB;
 use crate::state::{
-    Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, Sub, SubStatus,
-    TabPr, WrapProgress,
+    AgentProcess, Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, SideAgent,
+    State, Sub, SubStatus, TabPr, WrapProgress,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -87,6 +87,11 @@ pub enum Op {
     RexompTabTranscript {
         slug: String,
         file: String,
+    },
+    /// The process its agent runs in, until its pane is another one.
+    RexompTabAgent {
+        slug: String,
+        process: AgentProcess,
     },
     RexompTabPr {
         slug: String,
@@ -183,6 +188,18 @@ pub enum Op {
     SubRemoved {
         id: String,
     },
+    /// Starts it, or starts it again under the same id; a missing session or pane keeps the
+    /// recorded one.
+    SideAgentStarted {
+        agent: Box<SideAgent>,
+    },
+    SideAgentTranscript {
+        block: String,
+        file: String,
+    },
+    SideAgentEnded {
+        id: String,
+    },
 }
 
 impl Op {
@@ -198,6 +215,7 @@ impl Op {
             | Op::RexompTabRenamed { .. }
             | Op::RexompTabRexTabClosed { .. }
             | Op::RexompTabTranscript { .. }
+            | Op::RexompTabAgent { .. }
             | Op::RexompTabPr { .. }
             | Op::WrapStarted { .. }
             | Op::WrapCommitted { .. }
@@ -215,6 +233,9 @@ impl Op {
             | Op::SubTranscript { .. }
             | Op::SubStatusSet { .. }
             | Op::SubRemoved { .. } => Doc::Subs,
+            Op::SideAgentStarted { .. }
+            | Op::SideAgentTranscript { .. }
+            | Op::SideAgentEnded { .. } => Doc::SideAgents,
         }
     }
 
@@ -229,6 +250,7 @@ impl Op {
             Op::RexompTabRenamed { .. } => "RexompTabRenamed",
             Op::RexompTabRexTabClosed { .. } => "RexompTabRexTabClosed",
             Op::RexompTabTranscript { .. } => "RexompTabTranscript",
+            Op::RexompTabAgent { .. } => "RexompTabAgent",
             Op::RexompTabPr { .. } => "RexompTabPr",
             Op::WrapStarted { .. } => "WrapStarted",
             Op::WrapCommitted { .. } => "WrapCommitted",
@@ -249,6 +271,9 @@ impl Op {
             Op::SubTranscript { .. } => "SubTranscript",
             Op::SubStatusSet { .. } => "SubStatusSet",
             Op::SubRemoved { .. } => "SubRemoved",
+            Op::SideAgentStarted { .. } => "SideAgentStarted",
+            Op::SideAgentTranscript { .. } => "SideAgentTranscript",
+            Op::SideAgentEnded { .. } => "SideAgentEnded",
         }
     }
 
@@ -395,6 +420,9 @@ impl Reducer {
                 {
                     return Ok(Effect::Unchanged);
                 }
+                if rexomp_tab.block.as_ref() != Some(block) {
+                    rexomp_tab.agent_process = None;
+                }
                 rexomp_tab.rex_session = Some(rex_session.clone());
                 rexomp_tab.block = Some(block.clone());
                 rexomp_tab.window = Some(window.clone());
@@ -429,6 +457,10 @@ impl Reducer {
             Op::RexompTabTranscript { slug, file } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
                 Ok(Self::set(&mut rexomp_tab.session_file, Some(file.clone())))
+            }
+            Op::RexompTabAgent { slug, process } => {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                Ok(Self::set(&mut rexomp_tab.agent_process, Some(*process)))
             }
             Op::RexompTabPr { slug, pr } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
@@ -637,6 +669,25 @@ impl Reducer {
                 Some(_) => Effect::Changed,
                 None => Effect::Unchanged,
             }),
+            Op::SideAgentStarted { agent } => {
+                let Some(current) = state.side_agents.iter_mut().find(|a| a.id == agent.id) else {
+                    state.side_agents.push(SideAgent::clone(agent));
+                    return Ok(Effect::Changed);
+                };
+                let next = SideAgent {
+                    session_file: agent.session_file.clone().or(current.session_file.clone()),
+                    pane: agent.pane.clone().or(current.pane.clone()),
+                    ..SideAgent::clone(agent)
+                };
+                Ok(Self::set(current, next))
+            }
+            Op::SideAgentTranscript { block, file } => {
+                let agent = state.side_agents.iter_mut().find(|a| &a.block == block);
+                Ok(agent.map_or(Effect::Unchanged, |agent| {
+                    Self::set(&mut agent.session_file, Some(file.clone()))
+                }))
+            }
+            Op::SideAgentEnded { id } => Ok(Self::remove(&mut state.side_agents, |a| &a.id == id)),
         }
     }
 

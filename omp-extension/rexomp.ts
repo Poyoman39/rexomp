@@ -102,6 +102,8 @@ interface Api {
 
 const env = process.env;
 const ROLE = env.REXOMP_ROLE ?? "";
+/** Like the masters, these are reopened on their session after a restart of Rex. */
+const REOPENED = ["rexomp_tab", "ask", "setup", "dashboard", "trigger"];
 const STATE = env.REXOMP_STATE ?? "";
 const BLOCK = env.REX_BLOCK ?? "";
 const BIN = env.REXOMP_BIN || "rexomp";
@@ -286,7 +288,7 @@ function subscribe(pi: Api) {
 function recordSession(ctx: Ctx) {
 	const file = ctx.sessionManager?.getSessionFile?.();
 	if (ROLE === "master") notify("master.register", { id: BLOCK, block: BLOCK, pid: process.pid, session_file: file }, true);
-	else if (ROLE === "rexomp_tab" && file) report({ transcript: file }, true);
+	else if (REOPENED.includes(ROLE) && file) report({ transcript: file }, true);
 	else if (ROLE === "sub" && file) report({ transcript: file, session: ctx.sessionManager?.getSessionId?.(), sub: env.REXOMP_SUB }, true);
 }
 

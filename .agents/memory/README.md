@@ -116,6 +116,7 @@ A lightweight workflow hub written in Rust. It runs inside [Rex](https://www.sup
   - [`subagents-detached-blocks.md`](decisions/tech/subagents-detached-blocks.md)
   - [`subagents-ping.md`](decisions/tech/subagents-ping.md)
   - [`subagents-rights.md`](decisions/tech/subagents-rights.md)
+  - [`rex-restore.md`](decisions/tech/rex-restore.md)
   - [`runner-follows-conversation.md`](decisions/tech/runner-follows-conversation.md)
 - [`knowledge/`](knowledge/): facts about the tools rexomp builds on.
   - [`rex-omp.md`](knowledge/rex-omp.md)

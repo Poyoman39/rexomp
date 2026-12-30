@@ -22,9 +22,15 @@ pub struct State {
     /// Done log (§6.1): ISO week → slug → line.
     pub done: BTreeMap<String, BTreeMap<String, String>>,
     pub subs: BTreeMap<String, Sub>,
+    pub side_agents: Vec<SideAgent>,
 }
 
 impl State {
+    /// The side agent whose pane is `block`.
+    pub fn side_agent_in(&self, block: &str) -> Option<&SideAgent> {
+        self.side_agents.iter().find(|agent| agent.block == block)
+    }
+
     pub fn session_started_at(&self) -> u64 {
         self.masters
             .iter()
@@ -72,10 +78,11 @@ pub enum Doc {
     /// `memory.json` (seq and done log) plus the markdown tree under `memory/`.
     Memory,
     Subs,
+    SideAgents,
 }
 
 impl Doc {
-    pub const ALL: [Doc; 7] = [
+    pub const ALL: [Doc; 8] = [
         Doc::Project,
         Doc::Masters,
         Doc::RexompTabs,
@@ -83,6 +90,7 @@ impl Doc {
         Doc::DebugNotes,
         Doc::Memory,
         Doc::Subs,
+        Doc::SideAgents,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -94,6 +102,7 @@ impl Doc {
             Doc::DebugNotes => "debug-notes.json",
             Doc::Memory => "memory.json",
             Doc::Subs => "subs.json",
+            Doc::SideAgents => "side-agents.json",
         }
     }
 
@@ -130,6 +139,9 @@ pub struct Master {
     pub window: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// When the process `pid` started, as [`AgentProcess::started`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid_started: Option<u64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -209,6 +221,9 @@ pub struct RexompTab {
     pub session_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// `None` before rexomp recorded it, and while its pane starts: not known to have ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_process: Option<AgentProcess>,
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_at: Option<u64>,
@@ -230,6 +245,15 @@ pub struct RexompTab {
     /// Spawned with `spawn.worktree = false`: no worktree, branch or PR; it works in the main checkout.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_place: bool,
+}
+
+/// A process: its pid, and when it started, since a later one may get the same pid. `started` is in
+/// the system's own unit, and missing when the system did not say.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct AgentProcess {
+    pub pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -352,6 +376,36 @@ impl Sub {
     pub fn turn_started_at(&self) -> u64 {
         self.resumed_at.unwrap_or(self.started_at)
     }
+}
+
+/// An ask, dashboard, trigger or setup agent, recorded while it runs so that it comes back after
+/// a restart of Rex.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SideAgent {
+    /// Its request: `asks/<id>.md`.
+    pub id: String,
+    pub role: String,
+    pub block: String,
+    /// Its row when it opened beside another agent; `None` for one in a tab of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<Pane>,
+    pub cwd: String,
+    /// The trigger that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+    /// Its tab closes once it applied its dashboard changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub close_on_apply: bool,
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<AgentDefaults>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_file: Option<String>,
+    pub process: AgentProcess,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

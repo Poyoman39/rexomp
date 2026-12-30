@@ -47,7 +47,7 @@ impl RexEvents {
     /// stream ends when the child exits; the caller restarts it.
     pub fn follow(session: &str, to: Sender<RexEvent>) -> std::io::Result<Child> {
         let mut child = Command::new("rex")
-            .args(["events", "-s", session, "--json"])
+            .args(["--autostart=false", "events", "-s", session, "--json"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
