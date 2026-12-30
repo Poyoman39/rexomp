@@ -31,6 +31,7 @@ use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
 use rexomp_store::triggers::TriggerRecord;
 
+use super::attachments::Attachments;
 use super::lifecycle::MasterArgs;
 use super::sandbox::SubRights;
 use super::shared::Shared;
@@ -770,6 +771,7 @@ impl MasterCli {
                 "usage: rexomp ask [--agent <agent>] [--model <model>] -- <text>   (or the text on stdin)",
             ));
         }
+        let text = Attachments::hand_over(ctx.dir, text)?;
         let label = Self::label("Ask", &text);
         Self::agent_tab(
             session,
@@ -801,6 +803,7 @@ impl MasterCli {
         } else {
             text.join(" ")
         };
+        let text = Attachments::hand_over(ctx.dir, text)?;
         let label = if text.trim().is_empty() {
             "Config".to_owned()
         } else {

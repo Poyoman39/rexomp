@@ -42,6 +42,7 @@ pub struct Session {
 pub struct Spawn<'a> {
     pub slug: &'a str,
     pub brief: &'a Path,
+    pub hand_over: &'a dyn Fn(String) -> Result<String, Failure>,
     pub branch: Option<&'a str>,
     pub kind: Option<&'a str>,
     pub title: Option<&'a str>,
@@ -188,6 +189,7 @@ impl Session {
             &SpawnArgs {
                 slug: spawn.slug,
                 brief: spawn.brief,
+                hand_over: spawn.hand_over,
                 branch: spawn.branch,
                 kind: spawn.kind,
                 title: spawn.title,

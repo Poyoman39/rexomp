@@ -8,6 +8,8 @@ use rexomp_client::memory::{MemoryClient, MemoryError, PutOutcome};
 use rexomp_store::clock::SystemClock;
 use rexomp_store::paths::StateDir;
 
+use super::attachments::Attachments;
+use super::lifecycle::Terminal;
 use super::shared::Shared;
 
 const REFUSED: u8 = 2;
@@ -119,6 +121,10 @@ fn put(dir: &StateDir, path: &str, base: &str) -> Result<ExitCode, MemoryError> 
     stdin
         .read_to_string(&mut content)
         .map_err(|error| MemoryError::Invalid(format!("reading stdin: {error}")))?;
+    // A wrap summary is for the agent above.
+    if path.starts_with("summaries/") {
+        content = Attachments::record(dir, content, &mut Terminal);
+    }
     match MemoryClient::put(dir, &SystemClock, Shared::client(), path, base, &content)? {
         PutOutcome::Unchanged { rev } => {
             println!("rev: {rev}");

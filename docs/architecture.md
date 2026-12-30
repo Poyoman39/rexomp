@@ -614,6 +614,13 @@ A rexompTab spawned by the master can split its work into child rexompTabs, typi
 - The master's ping names the ask and its request: `REXOMP-PING <id> report from ask <ask-id> (its request: <state>/asks/<ask-id>.md): <text>` (`from ask` alone without an id). The master acts on it like a user request.
 - One-way: there is no reply route. An ask has no record in rexomp's state and its extension delivers no inbox, so a `tell` to it would need a new inbox, delivery and cleanup for agents that can close at any time; the result of the hand-off (a spawned rexompTab, the master's answer) is already visible to the user.
 
+**Images in a text for another agent** (`src/cli/attachments.rs`)
+
+- `ask`, `setup`, `dashboard edit`, `spawn --brief`, `sub`, `sub send`, `report`, `tell` and `memory put summaries/…` check the text before anything is created. The agent that gets it has none of the sender's attachments.
+- The refusals below hold where the text starts work. In `report`, a missing image is only a warning on stderr; in `memory put`, a token is too. Agents often name a screenshot they already deleted, and that must not block a report or a wrap.
+- Exit 2, with what to do, for a token whose path the text does not give: omp's `$$IMG<n>$$`, `$$VID<n>$$`, `$$AUD<n>$$` and `$$ATT<n>$$` (also as bash writes them between double quotes, where each `$$` is a process id), `[Image #<n>]` of Claude Code and Codex, and omp's `local://` image paths.
+- An image (png, jpg, jpeg, gif, webp) named by absolute path in `/tmp`, `/var/folders`, `$TMPDIR`, Claude Code's `image-cache` or agy's `brain` is copied to `attachments/<hash>.<ext>` and the text names the copy: macOS clears those folders. One that does not exist is refused with exit 2. An image anywhere else keeps its path.
+
 **Trigger agents report to the master**
 
 - `rexomp report "<text>"` from a trigger agent (`REXOMP_ROLE=trigger`, §16.9) posts to the masters' inbox (`kind: "report"`, `from = "trigger:<id>"` with `<id>` from `REXOMP_TRIGGER`, or `from = "trigger"` without it) and prints `reported to the master`. The trigger prompt uses it for milestones and a final self-contained summary.
@@ -1344,6 +1351,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `sessions/<block>.json` | `{id,transcript}`: the conversation a Codex or agy TUI shows (§6.4) | `_codex`, `_agy`, their hooks | `_codex`, `_agy` |
 | `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
 | `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
+| `attachments/<hash>.<ext>` | an image of a temporary folder that a text handed to another agent names, kept like `asks/` and `drafts/` (§7.7) | the command that hands the text over | the agent that gets it |
 | `asks/<id>.md`, `prompts/<role>.md`, `prompts/rexomp_tab/<slug>.md` | text; a rexompTab's prompt goes at its wrap | ask, launcher | the agent |
 | `cache/` | `pr.json` (branch → PR, or `null` when looked up and none found; pruned after each refresh to the branches of rexompTabs in state), `omp-roles.json` (§7.6), `sources/<view>/`, `plugins/<plugin>.panels.toml`, `dinoculus/<sha>/…` | `pr.json` by `_pr-refresh`; `omp-roles.json` by the launcher | TUIs (first frame), CLI |
 | `assistant/seen/<source>.json` | ≤500 ids per source | core | core |

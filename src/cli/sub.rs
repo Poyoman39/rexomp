@@ -27,6 +27,7 @@ use rexomp_store::inbox::InboxTarget;
 use rexomp_store::overlay::Overlay;
 
 use self::caller::Caller;
+use super::attachments::Attachments;
 use super::lifecycle::Terminal;
 use super::mailbox::{self, SWEEP};
 use super::master::{Launch, SubLaunch};
@@ -131,7 +132,7 @@ impl SubCli {
         let name = words.next().unwrap_or_default();
         let subagents = session.config.subagents();
         let def = Self::definition(&subagents, &name, caller.settings_role())?;
-        let task = Self::text(words.collect())?;
+        let task = Attachments::hand_over(ctx.dir, Self::text(words.collect())?)?;
         let kind = AgentKind::parse(&def.agent)
             .map_err(|error| Failure::new(1, format!("`subagents.{name}.agent`: {error}")))?;
         Self::check_installed(kind, format!("subagents.{name}.agent"))?;
@@ -489,7 +490,7 @@ impl SubCli {
         console: &mut dyn Console,
     ) -> Result<(), Failure> {
         Caller::refuse_sub(ctx)?;
-        let text = Self::text(words)?;
+        let text = Attachments::hand_over(ctx.dir, Self::text(words)?)?;
         let state = Self::state(ctx)?;
         let sub = Self::find(&state, id)?;
         let post = || {

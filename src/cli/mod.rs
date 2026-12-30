@@ -1,6 +1,7 @@
 pub mod agent_bridge;
 pub mod agy;
 pub mod agy_hook;
+mod attachments;
 pub mod codex;
 pub mod codex_hook;
 pub mod config;

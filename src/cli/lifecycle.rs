@@ -23,6 +23,7 @@ use rexomp_domain::ports::PrState;
 use rexomp_domain::state::{AgentDefaults, RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
 
+use super::attachments::Attachments;
 use super::master::{Launch, MasterCli, Opening};
 use super::shared::Shared;
 
@@ -364,6 +365,7 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
                     &Spawn {
                         slug: &slug,
                         brief: &brief,
+                        hand_over: &|text| Attachments::hand_over(ctx.dir, text),
                         branch: branch.as_deref(),
                         kind: kind.as_deref(),
                         title: title.as_deref(),
@@ -403,12 +405,12 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             })
         }
         LifecycleCommand::Ls => ls(&ctx, console),
-        LifecycleCommand::Report { text } => {
-            MessageCommand::report(&ctx, &text.join(" "), console).map(|()| ExitCode::SUCCESS)
-        }
-        LifecycleCommand::Tell { child, text } => {
-            MessageCommand::tell(&ctx, &child, &text.join(" "), console).map(|()| ExitCode::SUCCESS)
-        }
+        LifecycleCommand::Report { text } => Attachments::report(ctx.dir, text.join(" "), console)
+            .and_then(|text| MessageCommand::report(&ctx, &text, console))
+            .map(|()| ExitCode::SUCCESS),
+        LifecycleCommand::Tell { child, text } => Attachments::hand_over(ctx.dir, text.join(" "))
+            .and_then(|text| MessageCommand::tell(&ctx, &child, &text, console))
+            .map(|()| ExitCode::SUCCESS),
         LifecycleCommand::Review { target, diff } => {
             super::review::open(&ctx, &session.config, target, diff, console)
         }

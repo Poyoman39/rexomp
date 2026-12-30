@@ -31,6 +31,7 @@ use super::apply::{
 use super::host::DashHost;
 use super::prompt::sample;
 use super::subagents;
+use crate::cli::attachments::Attachments;
 use crate::cli::master::{Launch, MasterCli};
 use crate::cli::shared::Shared;
 
@@ -365,6 +366,7 @@ pub(super) fn edit(
     } else {
         text.join(" ")
     };
+    let text = Attachments::hand_over(ctx.dir, text)?;
     // From a rexompTab's Rex tab, "the pane" is that rexompTab's Work pane.
     let text = match std::env::var("REXOMP_SLUG") {
         Ok(slug) if std::env::var("REXOMP_ROLE").ok().as_deref() == Some("rexomp_tab") => {
