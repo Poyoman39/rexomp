@@ -24,7 +24,7 @@ use rexomp_domain::state::{AgentDefaults, RexompTabStatus, TabPr};
 use rexomp_domain::wrap::WrapResult;
 
 use super::attachments::Attachments;
-use super::master::{Launch, MasterCli, Opening};
+use super::master::{Launch, Launched, MasterCli, Opening};
 use super::shared::Shared;
 
 // No doc comment: clap would show it as the description of `rexomp` itself.
@@ -680,7 +680,7 @@ fn run_rexomp_tab(
         rexomp_tab.defaults.as_ref(),
     )
     .resolve(ctx, &Launch::cwd());
-    let argv = Launch::argv(
+    let Launched { argv, mut vars } = Launch::start(
         session,
         ctx,
         kind,
@@ -697,7 +697,6 @@ fn run_rexomp_tab(
     }
     // A tab delivers its own inbox (§7.7) like a master: same `inbox.on_open`.
     let on_open = session.config.inbox_on_open();
-    let mut vars = Launch::caller_vars(session, ctx, Role::RexompTab, child);
     vars.extend([
         ("REXOMP_SLUG", slug.to_owned()),
         ("REXOMP_INBOX_ON_OPEN", on_open),
@@ -790,6 +789,7 @@ mod tests {
             effort: None,
             unattended: false,
             native_subagents: true,
+            natives: None,
             start,
         })
         .split_off(5)

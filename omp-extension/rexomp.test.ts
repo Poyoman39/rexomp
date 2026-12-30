@@ -75,6 +75,20 @@ test("a subagent starts none, opens no service pane and reads its own inbox only
 	});
 });
 
+test("the types rexomp gave omp stay on when omp's own ones are off, whatever starts them", async () => {
+	const env = { REXOMP_ROLE: "ask", REXOMP_NATIVE_REFUSAL: "use task", REXOMP_NATIVE_SUBAGENTS: '{"task":{"write":true,"model":"a/b"}}' };
+	const { task, spawns } = await launch(
+		env,
+		`
+		const spawn = (agent, patterns, from = ctx) => handlers.before_subagent_spawn[0]({ agent, patterns }, from)?.reason ?? null;
+		const models = { known: "a/b", resolve(model) { return model === this.known ? {} : undefined; } };
+		out = { spawns: [spawn("scout", []), spawn("task", ["a/b"]), spawn("task", ["a/b"], { ...ctx, models }), spawn("task", ["x"], { ...ctx, models })] };
+	`,
+	);
+	expect(task).toBeNull();
+	expect(spawns).toEqual(["use task", null, null, expect.stringContaining("omp has no model a/b")]);
+});
+
 const NEW = `
 	fire("session_before_switch");
 	file = "/new.jsonl";

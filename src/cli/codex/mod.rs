@@ -54,6 +54,9 @@ pub struct Args {
     resume: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
     message: Option<String>,
+    /// More `key=value` settings for Codex.
+    #[arg(long)]
+    config: Vec<String>,
 }
 
 pub fn run(args: Args) -> ExitCode {
@@ -107,6 +110,7 @@ fn start(args: &Args) -> Result<ExitCode, String> {
             effort: args.effort.as_deref(),
             thread: &opened.id,
             message: args.message.as_deref(),
+            settings: &args.config,
         }
         .argv(),
     );

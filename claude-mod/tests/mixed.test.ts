@@ -23,6 +23,17 @@ for (const [name, env] of [
 	});
 }
 
+test("the types rexomp gave Claude Code stay on, with their own model and effort", async ($, on) => {
+	const REXOMP_NATIVE_SUBAGENTS = JSON.stringify({ coder: { write: true, model: "opus" } });
+	const world = stubWorld(on, { env: { ...ENV, REXOMP_ROLE: "ask", REXOMP_NATIVE_REFUSAL: "use coder", REXOMP_NATIVE_SUBAGENTS } });
+	expect((await $.tool.call(CALL)).deny).toBe("use coder");
+	expect((await $.tool.call({ tool: "Agent", description: "Fix", prompt: "x" })).deny).toBe("use coder");
+	expect((await $.tool.call({ ...CALL, subagent_type: "coder", model: "haiku" })).deny).toBeUndefined();
+	expect(world.calls).toHaveLength(1);
+	expect(world.calls[0]).toMatchObject({ subagent_type: "coder", prompt: "x" });
+	expect(world.calls[0]).not.toHaveProperty("model");
+});
+
 test("a subagent records its session as its own and never as its caller's", async ($, on) => {
 	const world = stubWorld(on, { env: { ...SUB, REXOMP_SLUG: "w1" } });
 	await $.session.start(SESSION);

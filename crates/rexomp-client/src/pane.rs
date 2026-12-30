@@ -42,6 +42,11 @@ pub struct Native {
     pub key: String,
     pub anchor: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    /// The harness's name for this kind of subagent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_type: Option<String>,
     pub transcript: PathBuf,
     pub started_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -458,6 +463,8 @@ mod tests {
             key: key.to_owned(),
             anchor: anchor.to_owned(),
             name: key.to_owned(),
+            harness: None,
+            agent_type: None,
             transcript: "/t.jsonl".into(),
             started_at,
             ended_at: None,

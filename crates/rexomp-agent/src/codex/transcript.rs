@@ -8,6 +8,11 @@ use crate::claude::Claude;
 pub fn entries(line: &Value) -> Vec<TranscriptEntry> {
     let payload = &line["payload"];
     match line["type"].as_str() {
+        Some("turn_context") => payload["effort"]
+            .as_str()
+            .map(|effort| TranscriptEntry::Effort(effort.to_owned()))
+            .into_iter()
+            .collect(),
         Some("token_usage_record") => {
             let model = payload["model"]
                 .as_str()

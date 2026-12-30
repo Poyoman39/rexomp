@@ -46,6 +46,8 @@ interface Scope {
 	heldDirs: readonly string[];
 	/** The answer to a call of Claude Code's own subagent tool, when it is off. */
 	nativeRefusal?: string;
+	/** The subagent types rexomp gave Claude Code at launch: each has its own model and effort. */
+	natives: ReadonlySet<string>;
 	pid?: number;
 	/** `/background` moves the session out of the block to Claude Code's daemon, with the block's environment. */
 	isBackground: boolean;
@@ -121,6 +123,7 @@ async function readScope($: Dollar): Promise<Scope | undefined> {
 		newDirs: inboxes.map(inbox => `${inbox}/new`),
 		heldDirs: inboxes.map(inbox => `${inbox}/held/${block}`),
 		nativeRefusal: await $.env.get("REXOMP_NATIVE_REFUSAL"),
+		natives: new Set(Object.keys(JSON.parse((await $.env.get("REXOMP_NATIVE_SUBAGENTS")) || "{}"))),
 		pid: Number.isInteger(pid) ? pid : undefined,
 		isBackground: (await $.env.get("CLAUDE_CODE_SESSION_KIND")) === "bg",
 		pluginRoot: hookEnv?.CLAUDE_PLUGIN_ROOT || $.plugin.root,
@@ -457,8 +460,9 @@ async function openViewer($: Dollar, s: Scope, agentId: string) {
 	if (!transcriptPath) return;
 	const agent = agents.find(({ id }) => id === agentId);
 	const name = agent?.description || agent?.name || agent?.type || agentId;
+	const type = agent?.type ? ["--type", agent.type] : [];
 	const view = [s.bin, "view", buildSubagentTranscript(transcriptPath, agentId), "--done-key", agentId];
-	await $.process.run([s.bin, "pane", "open", "--kind", "agent", "--label", `Subagent: ${name}`, "--key", agentId, "--", ...view]);
+	await $.process.run([s.bin, "pane", "open", "--kind", "agent", "--label", `Subagent: ${name}`, "--key", agentId, "--harness", "claude", ...type, "--", ...view]);
 }
 
 function startViewer($: Dollar, s: Scope, agentId: string) {
@@ -515,6 +519,10 @@ function scheduleDiffCheck($: Dollar, s: Scope) {
 export function register(on: On) {
 	on("tool.call", { tool: ["Agent", "Task"] }, async ($, e, next) => {
 		const s = await loadScope($);
+		if (s?.natives.has(e.subagent_type ?? "")) {
+			const { model: _model, effort: _effort, ...kept } = e;
+			return next(kept);
+		}
 		return s?.nativeRefusal ? { deny: s.nativeRefusal } : next(e);
 	});
 

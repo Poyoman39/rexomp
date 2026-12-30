@@ -6,8 +6,8 @@ const AGENTS = [
 	{ id: "a2", description: "", type: "general-purpose" },
 ];
 
-const open = (id: string, name: string) => [
-	...["pane", "open", "--kind", "agent", "--label", `Subagent: ${name}`, "--key", id, "--"],
+const open = (id: string, name: string, type = "Explore") => [
+	...["pane", "open", "--kind", "agent", "--label", `Subagent: ${name}`, "--key", id, "--harness", "claude", "--type", type, "--"],
 	...["/bin/rexomp", "view", `/sessions/main/subagents/agent-${id}.jsonl`, "--done-key", id],
 ];
 const done = (id: string) => ["pane", "done", id];
@@ -33,7 +33,7 @@ test("a subagent without a description is named by its type", async ($, on) => {
 	const world = stubWorld(on, { agents: AGENTS });
 	await $.turn.start({ turnId: "t1", text: "", agentId: "a2" });
 	await world.clock.settle();
-	expect(world.panes()).toEqual([open("a2", "general-purpose")]);
+	expect(world.panes()).toEqual([open("a2", "general-purpose", "general-purpose")]);
 });
 
 test("a slow pane open delays neither the turn nor another subagent, and its end waits for it", async ($, on) => {
@@ -52,7 +52,7 @@ test("a slow pane open delays neither the turn nor another subagent, and its end
 	await $.turn.complete(endTurn("t1", "a1"));
 	await $.turn.start({ turnId: "t2", text: "", agentId: "a2" });
 	await world.clock.settle();
-	expect(world.panes()).toEqual([open("a1", "Find auth bugs"), open("a2", "general-purpose")]);
+	expect(world.panes()).toEqual([open("a1", "Find auth bugs"), open("a2", "general-purpose", "general-purpose")]);
 	finishOpen();
 	await world.clock.settle();
 	expect(world.panes().slice(2)).toEqual([done("a1")]);

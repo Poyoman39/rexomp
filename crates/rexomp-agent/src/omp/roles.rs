@@ -65,6 +65,15 @@ impl ModelRoles {
     }
 }
 
+/// Where omp keeps the user's settings and agents.
+pub(super) fn agent_dir() -> PathBuf {
+    std::env::var_os("PI_CODING_AGENT_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".omp/agent")))
+        .unwrap_or_default()
+}
+
 /// The roles omp knew, by the state of the omp settings they were read with.
 pub struct RolesCache {
     pub file: PathBuf,
@@ -83,11 +92,7 @@ impl RolesCache {
     /// size and mtime of the global and project config files.
     pub fn new(file: PathBuf, cwd: &Path, now_ms: u64) -> RolesCache {
         let var = |key: &str| std::env::var(key).unwrap_or_default();
-        let agent = std::env::var_os("PI_CODING_AGENT_DIR")
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".omp/agent")))
-            .unwrap_or_default();
+        let agent = agent_dir();
         let files = [
             agent.join("config.yml"),
             agent.join("config.yaml"),

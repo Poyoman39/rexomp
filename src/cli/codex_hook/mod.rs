@@ -22,7 +22,7 @@ use super::agent_bridge::guard::{GuardAgent, GuardScope};
 use super::codex::rollout::Rollout;
 use super::delivery;
 use super::hook_kit::files::SessionFiles;
-use super::hook_kit::viewers::Viewers;
+use super::hook_kit::viewers::{Viewed, Viewers};
 use super::hook_kit::{Answer, HookScope};
 use super::shared::Shared;
 
@@ -191,8 +191,19 @@ impl CodexHook {
 
     fn refusal(&self) -> Option<String> {
         let tool = self.event.tool_name.as_str();
-        if let Some(reason) = self.scope.native_refusal(tool, &NATIVE_SUBAGENTS) {
+        let caller = self.event.agent_type.as_deref();
+        let agent_type = self.event.tool_input["agent_type"].as_str();
+        if NATIVE_SUBAGENTS.contains(&tool)
+            && let Some(reason) = self.scope.native_refusal(caller, agent_type)
+        {
             return Some(reason);
+        }
+        if tool == "apply_patch"
+            && let Some(name) = caller.filter(|name| self.scope.is_read_only(name))
+        {
+            return Some(format!(
+                "rexomp: the subagent {name} is read-only. Describe the change in your answer instead."
+            ));
         }
         if !matches!(tool, "Bash" | "apply_patch") {
             return None;
@@ -377,12 +388,21 @@ impl CodexHook {
         };
         let rollout = Rollout::read(Path::new(transcript));
         let name = rollout.as_ref().and_then(Rollout::subagent_name);
-        let kind = self.event.agent_type.as_deref().unwrap_or(id);
+        let agent_type = self.event.agent_type.as_deref();
         Viewers {
             dir: &self.scope.dir,
             files: &files,
         }
-        .start(&self.scope.bin, id, transcript, name.unwrap_or(kind));
+        .start(
+            &self.scope.bin,
+            &Viewed {
+                id,
+                transcript,
+                name: name.or(agent_type).unwrap_or(id),
+                harness: AgentKind::Codex,
+                agent_type,
+            },
+        );
     }
 
     fn subagent_stopped(&self) {

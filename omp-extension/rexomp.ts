@@ -25,7 +25,10 @@ import {
 	commandPrompt,
 	dimRows,
 	guard,
+	judgeSpawn,
+	judgeTask,
 	launchEnv,
+	parseNatives,
 	pluginCommands,
 	sentenceCase,
 	statusSnapshot,
@@ -46,6 +49,7 @@ interface Ctx {
 		getSessionFile?: () => string | undefined;
 		getBranch?: () => Entry[];
 	};
+	models?: { resolve?: (model: string) => unknown };
 	isIdle?: () => boolean;
 	hasPendingMessages?: () => boolean;
 	setInterval?: (fn: () => void, ms: number) => unknown;
@@ -68,6 +72,8 @@ interface Event {
 	toolName?: string;
 	input?: Record<string, unknown>;
 	args?: Record<string, unknown>;
+	agent?: string;
+	patterns?: string[];
 	details?: unknown;
 	message?: Message;
 }
@@ -542,9 +548,16 @@ export default function rexomp(pi: Api) {
 	const root = env.REXOMP_ROOT_PATH;
 
 	const refusal = env.REXOMP_NATIVE_REFUSAL;
+	const natives = parseNatives(env.REXOMP_NATIVE_SUBAGENTS);
+	if (refusal || natives.size > 0) {
+		pi.on("before_subagent_spawn", (event, ctx) => {
+			const reason = judgeSpawn(event.agent ?? "", event.patterns ?? [], natives, refusal, ctx.models?.resolve?.bind(ctx.models));
+			return reason ? { block: true, reason } : undefined;
+		});
+	}
 	pi.on("tool_call", (event, ctx) => {
-		if (refusal && event.toolName === "task") return { block: true, reason: refusal };
 		const input = event.input ?? {};
+		if (event.toolName === "task") return judgeTask(input, natives, refusal);
 		const reason = guard(event.toolName ?? "", input, {
 			role: ROLE,
 			root,
@@ -611,7 +624,7 @@ export default function rexomp(pi: Api) {
 		const file = ctx.sessionManager?.getSessionFile?.();
 		if (agent?.kind !== "sub" || agent.name === "advisor" || !sessionId || !file || viewers.has(sessionId)) return;
 		viewers.add(sessionId);
-		detached(["pane", "open", "--kind", "agent", "--label", `Subagent: ${sentenceCase(agent.id)}`, "--key", sessionId, "--", BIN, "view", file, "--done-key", sessionId]);
+		detached(["pane", "open", "--kind", "agent", "--label", `Subagent: ${sentenceCase(agent.id)}`, "--key", sessionId, "--harness", "omp", "--type", agent.name, "--", BIN, "view", file, "--done-key", sessionId]);
 	});
 
 	const finish = (_event: unknown, ctx: Ctx) => {

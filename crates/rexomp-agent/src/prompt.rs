@@ -146,6 +146,8 @@ pub struct AgentWords {
     pub wrap_doc: Cow<'static, str>,
     pub peer_messaging: &'static str,
     pub models_help: &'static str,
+    /// Follows "Start one with …"; empty for an agent that takes no native subagent.
+    pub native_call: &'static str,
     /// Closes the prompt, before the user's appended file; empty for none.
     pub notes: Cow<'static, str>,
 }
@@ -222,6 +224,7 @@ impl Prompt {
             })
             .chain([
                 ("{{models_help}}", words.models_help),
+                ("{{native_call}}", words.native_call),
                 ("{{agent_session}}", words.session),
                 ("{{ask_with}}", words.ask_with),
                 ("{{ask_forms}}", words.ask_forms),
@@ -519,12 +522,14 @@ mod tests {
                     description: "Writes code",
                     write: true,
                     explicit: false,
+                    native: false,
                 },
                 Entry {
                     name: "reader",
                     description: "Reads code",
                     write: false,
                     explicit: false,
+                    native: false,
                 },
             ],
             read_only,
@@ -642,6 +647,88 @@ mod tests {
         assert!(
             !text.contains("MUST") && !text.contains("They replace"),
             "{text}"
+        );
+    }
+
+    /// `subagents` with these entries native.
+    fn native(rule: Rule, names: &[&str]) -> Subagents<'static> {
+        let mut subagents = subagents(rule, false);
+        for entry in &mut subagents.entries {
+            entry.native = names.contains(&entry.name);
+        }
+        subagents
+    }
+
+    const BOTH: [&str; 2] = ["coder", "reader"];
+
+    #[test]
+    fn native_entries_alone_are_called_with_the_harness_s_tool_and_no_command() {
+        for (agent, call) in [
+            (&Omp as &dyn Agent, "Start one with your `task` tool"),
+            (&Claude, "Start one with your `Agent` tool"),
+            (&Codex, "Start one with your `spawn_agent` tool"),
+        ] {
+            let words = agent.words(Role::Ask, Path::new("/pkg"));
+            let text = Prompt::fill(&native(Rule::Prefer, &BOTH).section(), &VARS, &words);
+            assert!(
+                text.contains(&format!("{ENTRIES}\n{MUST}- {call}")),
+                "{text}"
+            );
+            for absent in ["rexomp sub", "PING", "end your turn", "{{", "(native"] {
+                assert!(!text.contains(absent), "{absent}: {text}");
+            }
+        }
+        let limited = Subagents {
+            read_only: true,
+            ..native(Rule::Ask, &BOTH)
+        };
+        let text = section(&limited);
+        assert!(text.contains("- `coder` (read-only): Writes code\n"));
+        assert!(text.contains("- Use them only when Jonas asks for one.\n- They cannot change"));
+    }
+
+    #[test]
+    fn a_mixed_list_marks_the_native_ones_and_keeps_the_pings_to_the_others() {
+        let text = section(&native(Rule::Prefer, &["reader"]));
+        assert!(text.contains(&format!(
+            "- `coder`: Writes code\n- `reader` (native, read-only): Reads code\n\n{MUST}- Start a native one with your `task` tool"
+        )));
+        assert!(text.contains("- Start any other one with `rexomp sub <name> --title"));
+        assert!(text.contains("- After `rexomp sub`, say what you wait for and end your turn"));
+        assert!(text.contains("even where they give the command `rexomp sub <name>` for it"));
+        assert!(!text.contains("{{"));
+    }
+
+    #[test]
+    fn a_native_entry_keeps_the_rule_of_each_use() {
+        let mut some = native(Rule::Only, &BOTH);
+        some.entries[1].explicit = true;
+        let text = section(&some);
+        assert!(text.contains(&format!(
+            "- `coder`: Writes code\n\n{MUST}- They replace every other subagent of your own tools"
+        )));
+        assert!(text.contains("names it. Then use exactly that one"));
+        assert!(text.contains("\n  - `reader` (read-only): Reads code\n- Start one"));
+
+        let text = section(&native(Rule::Native, &["coder"]));
+        assert!(text.contains(
+            "\n- `coder` (native): Writes code\n\n- Delegate on your own initiative to the subagents of your own tools, those above included"
+        ));
+        assert!(text.contains("- Use one of the subagents below only when Jonas"));
+        assert!(text.contains("\n  - `reader` (read-only): Reads code\n"));
+    }
+
+    #[test]
+    fn the_refusal_names_each_subagent_with_the_way_to_call_it() {
+        assert_eq!(
+            native(Rule::Only, &BOTH).native_refusal("rexomp").unwrap(),
+            "rexomp: this subagent of your own tools is off here. Hand this work to one of these with the same tool: `coder` (Writes code), `reader` (Reads code)."
+        );
+        assert_eq!(
+            native(Rule::Only, &["coder"])
+                .native_refusal("rexomp")
+                .unwrap(),
+            "rexomp: this subagent of your own tools is off here. Hand this work to one of these with the same tool: `coder` (Writes code). Or to one of these with `rexomp sub <name> --title \"<title>\" \"<task>\"`: `reader` (Reads code); then end your turn, a ping brings the answer."
         );
     }
 

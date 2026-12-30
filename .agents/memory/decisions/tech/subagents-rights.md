@@ -8,4 +8,6 @@ Decided ([`mixed-subagents.md`](../product/mixed-subagents.md)): a sub never has
 - **Linux**: a read-only sub on omp, Claude Code or agy is refused, with a message that points to Codex. Nothing there would stop its shell from writing, and a "read-only" that is only a sentence in a prompt would be a false promise. The same goes for a sub of a sandboxed Codex tab. The accepted cost: on Linux a master, whose subs are all read-only, can only use Codex ones.
 - **Ways out closed for a limited sub**: `rex`, `rexomp` commands that act outside it, such as `term`, and omp's named bash.
 
+This is about subs. A definition that runs as a native subagent of its caller has no sandbox of its own ([`native-subagents.md`](../product/native-subagents.md)).
+
 Not covered: it prevents accidents and is not a security boundary. A limited sub still reads every file, uses the network, and writes the temp folders and its harness's own folder. Known ways out, still open: a limited Codex sub can reach Rex's socket, where only checks that a script gets past refuse `rex` and `rexomp term`; every limited sub can reach the core's socket, which its hooks need, and so fake a status or run a plugin's command; an agy one can write the hook files of other agy sessions.

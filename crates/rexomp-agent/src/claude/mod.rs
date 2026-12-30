@@ -4,17 +4,71 @@ use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
+use crate::native::NativeAgent;
 use crate::prompt::{AgentWords, Role};
 use crate::{Agent, AgentKind, Launch, ModelArgs, ModelSettings, Start, TranscriptEntry};
 use package::ClaudePackage;
 
 pub const IMAGE_EXTENSIONS: [&str; 3] = [".png", ".jpg", ".jpeg"];
 
+const NO_NESTING: [&str; 2] = ["Agent", "Task"];
+const WRITERS: [&str; 3] = ["Write", "Edit", "NotebookEdit"];
+/// With it, every subagent runs on one model, whatever its definition says.
+const FORCE_MODEL: &str = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE";
+
 pub struct Claude;
 
 impl Claude {
+    /// The value of `--agents`.
+    fn agents_json(agents: &[NativeAgent]) -> String {
+        let types: Map<String, Value> = agents
+            .iter()
+            .map(|agent| {
+                let refused = NO_NESTING
+                    .iter()
+                    .chain(WRITERS.iter().filter(|_| !agent.write))
+                    .collect::<Vec<_>>();
+                let mut definition = json!({
+                    "description": agent.description,
+                    "prompt": agent.prompt,
+                    "disallowedTools": refused,
+                });
+                for (key, value) in [("model", &agent.model), ("effort", &agent.effort)] {
+                    if let Some(value) = value {
+                        definition[key] = json!(value);
+                    }
+                }
+                (agent.name.clone(), definition)
+            })
+            .collect();
+        Value::Object(types).to_string()
+    }
+
+    /// Set in the environment or in a settings file Claude Code reads from `cwd`.
+    fn forces_one_model(cwd: &Path) -> bool {
+        let is_on = |value: &str| !matches!(value, "" | "0" | "false" | "no" | "off");
+        let user = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".claude")));
+        std::env::var(FORCE_MODEL).is_ok_and(|value| is_on(&value))
+            || user
+                .map(|dir| dir.join("settings.json"))
+                .into_iter()
+                .chain(
+                    ["settings.json", "settings.local.json"]
+                        .map(|file| cwd.join(".claude").join(file)),
+                )
+                .filter_map(|file| std::fs::read(file).ok())
+                .filter_map(|text| serde_json::from_slice::<Value>(&text).ok())
+                .any(|settings| match &settings["env"][FORCE_MODEL] {
+                    Value::String(value) => is_on(value),
+                    Value::Number(value) => value.as_i64() != Some(0),
+                    value => value == true,
+                })
+    }
+
     /// The image files a reply names, without the Markdown or quotes around them.
     pub fn image_paths(text: &str) -> impl Iterator<Item = &str> {
         text.split(|c: char| c.is_whitespace() || matches!(c, '`' | '"'))
@@ -51,6 +105,9 @@ impl Agent for Claude {
         // With `=`: the option takes every word after it otherwise, the first message included.
         let no_nesting =
             (launch.role == Role::Sub).then(|| "--disallowedTools=Agent,Task".to_owned());
+        let natives = launch
+            .natives
+            .map(|natives| ["--agents".to_owned(), Self::agents_json(&natives.agents)]);
         let bypass = launch.unattended.then(|| {
             [
                 "--permission-mode".to_owned(),
@@ -89,6 +146,7 @@ impl Agent for Claude {
                 .into_iter()
                 .flat_map(|effort| ["--effort".to_owned(), effort.to_owned()]),
         )
+        .chain(natives.into_iter().flatten())
         .chain(no_nesting)
         .chain(bypass.into_iter().flatten())
         .chain(
@@ -116,8 +174,16 @@ impl Agent for Claude {
             wrap_doc: Cow::Owned(package.join("skills/rx-cli/wrap.md").display().to_string()),
             peer_messaging: "",
             models_help: " Claude Code's models for rexomp live in rexomp's config, never in Claude Code's own settings (`~/.claude` is refused): `agents.claude.models.<role>` takes a model alias or id and `agents.claude.effort.<role>` one of low, medium, high, xhigh, max, for the roles master, rexomp_tab, child_tab (a rexompTab spawned by another one; unset, as rexomp_tab), ask, setup, dashboard and trigger; unset, Claude Code's default applies. Ask before touching anything outside rexomp's config dir.",
+            native_call: "your `Agent` tool and the subagent's name as `subagent_type`",
             notes: Cow::Borrowed(""),
         }
+    }
+
+    fn takes(&self, agent: &NativeAgent, cwd: &Path) -> bool {
+        // `fork` copies the caller, whatever its definition says.
+        agent.name != "fork"
+            && self.kind().has_effort(agent.effort.as_deref())
+            && (agent.model.is_none() || !Self::forces_one_model(cwd))
     }
 
     fn transcript_entries(&self, line: &Value) -> Vec<TranscriptEntry> {
@@ -153,7 +219,13 @@ impl Agent for Claude {
             .filter_map(|block| block["text"].as_str())
             .find(|text| Self::image_paths(text).next().is_some())
             .map(|text| TranscriptEntry::Report(text.to_owned()));
-        [model, usage, report].into_iter().flatten().collect()
+        let effort = line["effort"]
+            .as_str()
+            .map(|effort| TranscriptEntry::Effort(effort.to_owned()));
+        [model, effort, usage, report]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 }
 
@@ -164,6 +236,8 @@ mod tests {
     use serde_json::json;
 
     use super::Claude;
+    use crate::native::NativeAgent;
+    use crate::native::testing::{HARD, agent};
     use crate::prompt::Role;
     use crate::{Agent, Launch, Start, TranscriptEntry};
 
@@ -179,6 +253,7 @@ mod tests {
                 Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
             ),
             native_subagents: role != Role::Sub,
+            natives: None,
             start,
         })
     }
@@ -268,6 +343,50 @@ mod tests {
             argv(Role::Sub, start),
             [&HEAD[..], &["--disallowedTools=Agent,Task", "task"]].concat()
         );
+    }
+
+    #[test]
+    fn a_type_keeps_every_field_and_a_read_only_one_gets_no_file_tool() {
+        let reader = NativeAgent {
+            write: false,
+            model: None,
+            effort: None,
+            ..agent("reader")
+        };
+        let types: serde_json::Value =
+            serde_json::from_str(&Claude::agents_json(&[agent("coder"), reader])).unwrap();
+        assert_eq!(
+            types,
+            json!({
+                "coder": {
+                    "description": HARD, "prompt": HARD, "model": "m/x", "effort": "high",
+                    "disallowedTools": ["Agent", "Task"],
+                },
+                "reader": {
+                    "description": HARD, "prompt": HARD,
+                    "disallowedTools": ["Agent", "Task", "Write", "Edit", "NotebookEdit"],
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn a_model_stays_a_sub_s_where_the_settings_force_one_on_every_subagent() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".claude")).unwrap();
+        let takes = |settings: &str, agent: &NativeAgent| {
+            std::fs::write(tmp.path().join(".claude/settings.local.json"), settings).unwrap();
+            Claude.takes(agent, tmp.path())
+        };
+        let forced = r#"{"env": {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"}}"#;
+        let no_model = NativeAgent {
+            model: None,
+            ..agent("a")
+        };
+        assert!(!takes(forced, &agent("a")));
+        assert!(takes(forced, &no_model));
+        assert!(takes(&forced.replace('1', "0"), &agent("a")));
+        assert!(!takes("{}", &agent("fork")));
     }
 
     #[test]

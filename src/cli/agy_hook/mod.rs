@@ -25,7 +25,7 @@ use self::escape::Escape;
 use super::agent_bridge::guard::{GuardAgent, GuardScope};
 use super::agy::shown::Shown;
 use super::hook_kit::files::SessionFiles;
-use super::hook_kit::viewers::Viewers;
+use super::hook_kit::viewers::{Viewed, Viewers};
 use super::hook_kit::{Answer, HookScope};
 use super::shared::Shared;
 
@@ -254,7 +254,9 @@ impl AgyHook {
 
     fn refusal(&self) -> Option<String> {
         let call = &self.event.tool_call;
-        if let Some(reason) = self.scope.native_refusal(&call.name, &NATIVE_SUBAGENTS) {
+        if NATIVE_SUBAGENTS.contains(&call.name.as_str())
+            && let Some(reason) = self.scope.native_refusal(None, None)
+        {
             return Some(reason);
         }
         match call.name.as_str() {
@@ -494,9 +496,13 @@ impl AgyHook {
         }
         .start(
             &self.scope.bin,
-            id,
-            &self.event.transcript_path,
-            name.as_deref().unwrap_or("agy"),
+            &Viewed {
+                id,
+                transcript: &self.event.transcript_path,
+                name: name.as_deref().unwrap_or("agy"),
+                harness: AgentKind::Agy,
+                agent_type: None,
+            },
         );
     }
 

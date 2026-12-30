@@ -5,6 +5,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::native::write_package;
+
 const FILES: &[(&str, &str)] = &[
     (
         "package.json",
@@ -92,23 +94,8 @@ impl LaunchPackage {
             return Ok(dir);
         }
         fs::create_dir_all(root)?;
-        let tmp = root.join(format!(".{}.{}", Self::name(), std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        for (path, content) in FILES {
-            let file = tmp.join(path);
-            if let Some(parent) = file.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(file, content)?;
-        }
-        match fs::rename(&tmp, &dir) {
-            // Another launch won the race with identical content.
-            Err(_) if dir.is_dir() => {
-                let _ = fs::remove_dir_all(&tmp);
-                Ok(dir)
-            }
-            other => other.map(|()| dir),
-        }
+        write_package(&dir, FILES.iter().copied())?;
+        Ok(dir)
     }
 }
 

@@ -150,6 +150,33 @@ fn codexs_own_subagents_are_refused_only_when_they_are_off_and_always_in_a_sub()
 }
 
 #[test]
+fn a_type_rexomp_gave_codex_is_allowed_starts_none_itself_and_keeps_to_its_rights() {
+    let f = fixture();
+    let judge = |mut fields: Value, caller: Option<&str>| {
+        if let Some(caller) = caller {
+            fields["agent_id"] = json!(CHILD);
+            fields["agent_type"] = json!(caller);
+        }
+        let mut hook = f.hook("rexomp_tab", "PreToolUse", fields);
+        hook.scope.native_refusal = Some("use coder".to_owned());
+        hook.scope.natives = json!({"coder": {"write": true}, "reader": {"write": false}});
+        denial(hook.answer().json)
+    };
+    let spawn = |kind: Value| json!({"tool_name": "collaborationspawn_agent", "tool_input": {"task_name": "p", "agent_type": kind}});
+    assert_eq!(judge(spawn(json!("coder")), None), None);
+    for other in [json!("explorer"), Value::Null] {
+        assert_eq!(judge(spawn(other), None).as_deref(), Some("use coder"));
+    }
+    assert_eq!(
+        judge(spawn(json!("coder")), Some("reader")).as_deref(),
+        Some(NO_NESTING)
+    );
+    let write = || patch("*** Add File: a.rs\n+x\n");
+    assert_eq!(judge(write(), Some("coder")), None);
+    assert!(judge(write(), Some("reader")).is_some_and(|reason| reason.contains("read-only")));
+}
+
+#[test]
 fn a_subs_own_turn_marks_its_callers_message_done_and_leaves_the_callers_inbox() {
     let f = fixture();
     let sub = InboxTarget::Sub("s1".to_owned());

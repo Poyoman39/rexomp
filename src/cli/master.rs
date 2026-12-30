@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rexomp_agent::agent::AgentCommand;
+use rexomp_agent::native::{NATIVES_ENV, NativeAgent, Natives};
 use rexomp_agent::prompt::{Prompt, PromptVars, Role};
 use rexomp_agent::subagents::{
-    Access, CALLER_ENV, Entry, NATIVE_REFUSAL_ENV, NO_NESTING, Rule, SUB_ENV, SubVars, Subagents,
+    Access, CALLER_ENV, Entry, NATIVE_REFUSAL_ENV, NATIVE_TEMPLATE, NO_NESTING, Rule, SUB_ENV,
+    SubVars, Subagents,
 };
 use rexomp_agent::{Agent, AgentKind, ModelArgs, Start};
 use rexomp_client::agent::{AgentChoice, ModelFlags, StartSettings};
@@ -19,7 +21,7 @@ use rexomp_client::lifecycle::master::MasterCommand;
 use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_client::setup::{Detect, DetectInput, Detected};
 use rexomp_config::scripts::ProjectScripts;
-use rexomp_config::{SetupProgress, SubagentUse};
+use rexomp_config::{SetupProgress, SubagentDef, SubagentUse};
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
@@ -51,6 +53,12 @@ pub(super) struct SubLaunch<'a> {
     /// `subagents.<name>.prompt`; empty for none.
     pub(super) instructions: &'a str,
     pub(super) rights: &'a SubRights,
+}
+
+/// An agent to become: its command line, and what its hooks and its inbox go by.
+pub(super) struct Launched {
+    pub(super) argv: Vec<String>,
+    pub(super) vars: Vec<(&'static str, String)>,
 }
 
 pub(super) struct Launch;
@@ -138,13 +146,14 @@ impl Launch {
             .map_or_else(|| "rexomp".into(), |n| n.to_string_lossy().into_owned())
     }
 
-    /// The subagents a `role` agent sees, `child` being a rexompTab another one spawned; `None`
-    /// when it sees none, and for a subagent.
-    fn subagents(
-        config: &rexomp_config::Subagents,
+    /// The subagents a `role` agent sees, `child` being a rexompTab another one spawned and
+    /// `natives` those its own tool runs; `None` when it sees none, and for a subagent.
+    fn subagents<'a>(
+        config: &'a rexomp_config::Subagents,
         role: Role,
         child: bool,
-    ) -> Option<Subagents<'_>> {
+        natives: &[NativeAgent],
+    ) -> Option<Subagents<'a>> {
         let settings = role.settings(child);
         let rule = match config.usage_for(settings) {
             SubagentUse::Prefer => Rule::Prefer,
@@ -160,6 +169,7 @@ impl Launch {
                 description: &def.description,
                 write: def.write,
                 explicit: def.explicit,
+                native: natives.iter().any(|native| native.name == name),
             })
             .collect();
         (role != Role::Sub && !entries.is_empty()).then_some(Subagents {
@@ -168,6 +178,82 @@ impl Launch {
             // As `SubRights::of` decides it from the records.
             read_only: role != Role::RexompTab,
         })
+    }
+
+    /// The definitions that name `agent` itself and that its own subagent tool can run as they are.
+    fn natives(
+        session: &Session,
+        ctx: &Ctx<'_>,
+        agent: &dyn Agent,
+        package: &Path,
+        role: Role,
+        child: bool,
+        slug: &str,
+    ) -> Result<Vec<NativeAgent>, Failure> {
+        let config = session.config.subagents();
+        let own: Vec<(&str, &SubagentDef)> = config
+            .visible(role.settings(child))
+            .filter(|(_, def)| def.agent == agent.kind().name())
+            .collect();
+        if own.is_empty() {
+            return Ok(Vec::new());
+        }
+        // As `SubRights::of` decides it from the records.
+        let access = match role {
+            Role::RexompTab if ctx.rexomp_tab(&ctx.state()?, slug)?.in_place => Access::Checkout,
+            Role::RexompTab => Access::Worktree,
+            _ => Access::ReadOnly,
+        };
+        let cwd = Self::cwd();
+        let user = session.config.user();
+        let deadline = session.config.timeouts().omp_config;
+        let bin = Self::bin(ctx);
+        let words = agent.words(Role::Sub, package);
+        let natives = own.into_iter().filter_map(|(name, def)| {
+            let access = if def.write { access } else { Access::ReadOnly };
+            let vars = PromptVars {
+                user_name: &user.name,
+                language: &user.language,
+                project: &ctx.project,
+                root: &ctx.root.display().to_string(),
+                memory: &ctx.dir.memory().display().to_string(),
+                bin: &bin,
+                slug: "",
+                parent: "",
+                delivery: "",
+                instructions: "",
+                in_place: false,
+                subagents: None,
+                sub: Some(SubVars {
+                    name,
+                    access,
+                    instructions: def.prompt.as_deref().unwrap_or_default(),
+                }),
+            };
+            let flags = ModelFlags {
+                model: def.model.as_deref(),
+                effort: def.effort.as_deref(),
+            };
+            let started = StartSettings::named(agent.kind(), flags, deadline).resolve(ctx, &cwd);
+            let native = NativeAgent {
+                name: name.to_owned(),
+                description: def.description.clone(),
+                model: started.model,
+                effort: started.effort,
+                write: access != Access::ReadOnly,
+                prompt: Prompt::render(
+                    Role::Sub,
+                    NATIVE_TEMPLATE,
+                    &vars,
+                    &words,
+                    &session.config_home.join("rexomp"),
+                ),
+            };
+            // An omp `@role` that omp does not know is no model.
+            let keeps_model = def.model.is_some() == native.model.is_some();
+            (keeps_model && agent.takes(&native, &cwd)).then_some(native)
+        });
+        Ok(natives.collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -179,6 +265,7 @@ impl Launch {
         role: Role,
         slug: &str,
         extra: &str,
+        subagents: Option<&Subagents<'_>>,
         sub: Option<&SubLaunch<'_>>,
     ) -> Result<PathBuf, Failure> {
         let bin = Self::bin(ctx);
@@ -192,8 +279,6 @@ impl Launch {
             Role::Master => (None, !session.config.spawn_worktree()),
             _ => (None, false),
         };
-        let config = session.config.subagents();
-        let subagents = Self::subagents(&config, role, parent.is_some());
         let vars = PromptVars {
             user_name: &user.name,
             language: &user.language,
@@ -206,7 +291,7 @@ impl Launch {
             delivery: &wrap.delivery,
             instructions: &wrap.instructions,
             in_place,
-            subagents: subagents.as_ref(),
+            subagents,
             sub: sub.map(|sub| SubVars {
                 name: sub.name,
                 access: if sub.rights.is_read_only() {
@@ -277,10 +362,10 @@ impl Launch {
         AgentChoice::resolve(&session.config, role.name(), flag)
     }
 
-    /// `kind`'s argv for `role`, with the model and effort `started`; `child`: a rexompTab another
+    /// `kind` as a `role` agent, with the model and effort `started`; `child`: a rexompTab another
     /// one spawned.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn argv(
+    pub(super) fn start(
         session: &Session,
         ctx: &Ctx<'_>,
         kind: AgentKind,
@@ -290,14 +375,38 @@ impl Launch {
         started: &ModelArgs,
         extra: &str,
         start: Start<'_>,
-    ) -> Result<Vec<String>, Failure> {
+    ) -> Result<Launched, Failure> {
         let agent = kind.agent();
         let package = Self::package(session, agent)?;
-        let prompt = Self::prompt(session, ctx, agent, &package, role, slug, extra, None)?;
         let config = session.config.subagents();
-        let native_off = Self::subagents(&config, role, child)
-            .is_some_and(|subagents| subagents.native_refusal(&Self::bin(ctx)).is_some());
-        Ok(agent.argv(&rexomp_agent::Launch {
+        let natives = Self::natives(session, ctx, agent, &package, role, child, slug)?;
+        let subagents = Self::subagents(&config, role, child, &natives);
+        let prompt = Self::prompt(
+            session,
+            ctx,
+            agent,
+            &package,
+            role,
+            slug,
+            extra,
+            subagents.as_ref(),
+            None,
+        )?;
+        let natives = Self::write_natives(ctx, agent, natives)?;
+        let refusal = subagents
+            .as_ref()
+            .and_then(|subagents| subagents.native_refusal(&Self::bin(ctx)));
+        let is_caller = subagents.as_ref().is_some_and(Subagents::has_sub)
+            || (subagents.is_some() && Self::has_subs(ctx)?);
+        let vars = [
+            is_caller.then(|| (CALLER_ENV, "1".to_owned())),
+            natives.as_ref().map(|natives| (NATIVES_ENV, natives.env())),
+            refusal.clone().map(|refusal| (NATIVE_REFUSAL_ENV, refusal)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let argv = agent.argv(&rexomp_agent::Launch {
             role,
             package: &package,
             prompt: &prompt,
@@ -307,9 +416,42 @@ impl Launch {
                 role,
                 Role::Ask | Role::Setup | Role::Dashboard | Role::Trigger
             ),
-            native_subagents: !native_off,
+            native_subagents: refusal.is_none() || natives.is_some(),
+            natives: natives.as_ref(),
             start,
-        }))
+        });
+        Ok(Launched { argv, vars })
+    }
+
+    fn write_natives(
+        ctx: &Ctx<'_>,
+        agent: &dyn Agent,
+        agents: Vec<NativeAgent>,
+    ) -> Result<Option<Natives>, Failure> {
+        if agents.is_empty() {
+            return Ok(None);
+        }
+        let root = ctx.dir.path().join("native");
+        let files = agent.native_files(&agents);
+        let dir = if files.is_empty() {
+            root
+        } else {
+            Natives::write(&root, agent.kind().name(), &files)
+                .map_err(|e| Failure::new(1, format!("writing the subagents: {e}")))?
+        };
+        Ok(Some(Natives { agents, dir }))
+    }
+
+    /// Whether this pane's agent has subs, from before its definitions changed or its restart.
+    fn has_subs(ctx: &Ctx<'_>) -> Result<bool, Failure> {
+        let Some(block) = &ctx.env.rex_block else {
+            return Ok(false);
+        };
+        Ok(ctx
+            .state()?
+            .subs
+            .values()
+            .any(|sub| sub.caller.block == *block))
     }
 
     /// Where this process runs, and so the agent it becomes looks up its settings.
@@ -327,7 +469,17 @@ impl Launch {
     ) -> Result<Vec<String>, Failure> {
         let agent = sub.agent.agent();
         let package = Self::package(session, agent)?;
-        let prompt = Self::prompt(session, ctx, agent, &package, Role::Sub, "", "", Some(sub))?;
+        let prompt = Self::prompt(
+            session,
+            ctx,
+            agent,
+            &package,
+            Role::Sub,
+            "",
+            "",
+            None,
+            Some(sub),
+        )?;
         let flags = ModelFlags {
             model: sub.model,
             effort: sub.effort,
@@ -344,6 +496,7 @@ impl Launch {
             // hold what leaves by the network.
             unattended: sub.rights.is_read_only(),
             native_subagents: false,
+            natives: None,
             start,
         }))
     }
@@ -356,26 +509,6 @@ impl Launch {
             // A follow-up may be what reopened it: nobody else starts its turn.
             ("REXOMP_INBOX_ON_OPEN", "deliver".to_owned()),
         ]
-    }
-
-    /// The environment of an agent told of subagents; empty for every other one.
-    pub(super) fn caller_vars(
-        session: &Session,
-        ctx: &Ctx<'_>,
-        role: Role,
-        child: bool,
-    ) -> Vec<(&'static str, String)> {
-        let config = session.config.subagents();
-        let Some(subagents) = Self::subagents(&config, role, child) else {
-            return Vec::new();
-        };
-        std::iter::once((CALLER_ENV, "1".to_owned()))
-            .chain(
-                subagents
-                    .native_refusal(&Self::bin(ctx))
-                    .map(|refusal| (NATIVE_REFUSAL_ENV, refusal)),
-            )
-            .collect()
     }
 
     /// Becomes the agent (omp, or the test hook) with the role's environment; returns only on error.
@@ -569,7 +702,7 @@ impl MasterCli {
             },
             None => Start::New { message: None },
         };
-        let argv = Launch::argv(
+        let Launched { argv, mut vars } = Launch::start(
             session,
             ctx,
             settings.kind,
@@ -634,7 +767,6 @@ impl MasterCli {
             let _ = super::onboard::save_seen(session)
                 .map_err(|error| eprintln!("rexomp: warning: {error}"));
         }
-        let mut vars = Launch::caller_vars(session, ctx, Role::Master, false);
         vars.extend([
             ("REXOMP_INBOX_ON_OPEN", on_open),
             ("REXOMP_NOTICES", notices),
@@ -948,7 +1080,7 @@ impl MasterCli {
             effort: None,
         };
         let settings = StartSettings::choose(&session.config, role.name(), agent, flags)?;
-        let argv = Launch::argv(
+        let Launched { argv, mut vars } = Launch::start(
             session,
             ctx,
             settings.kind,
@@ -967,7 +1099,6 @@ impl MasterCli {
             Role::Setup => std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default(),
             _ => ctx.env.rex_block.clone().unwrap_or_default(),
         };
-        let mut vars = Launch::caller_vars(session, ctx, role, false);
         vars.push(("REXOMP_ANCHOR_BLOCK", anchor));
         // `rexomp report` names the ask by its request id, so the master can read the request.
         if let (Role::Ask, Some(id)) = (role, file.file_stem()) {
