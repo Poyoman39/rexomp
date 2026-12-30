@@ -431,6 +431,12 @@ impl Server {
                 file: file.clone(),
             });
         }
+        if let (None, None, Some(file)) = (&report.slug, &report.sub, &report.transcript) {
+            self.queue(Op::SideAgentTranscript {
+                block: report.block.clone(),
+                file: file.clone(),
+            });
+        }
         if let (Some(id), Some(transcript)) = (&report.sub, &report.transcript) {
             self.queue(Op::SubTranscript {
                 id: id.clone(),

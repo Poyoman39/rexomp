@@ -139,11 +139,16 @@ impl Claim {
     pub fn record(ctx: &Ctx<'_>, slug: &str, pid: u32) -> Result<(), Failure> {
         ctx.queue(Op::RexompTabAgent {
             slug: slug.to_owned(),
-            process: AgentProcess {
-                pid,
-                started: Process::started(pid),
-            },
+            process: Self::process(pid),
         })
+    }
+
+    /// The running process `pid`, as it is recorded.
+    pub fn process(pid: u32) -> AgentProcess {
+        AgentProcess {
+            pid,
+            started: Process::started(pid),
+        }
     }
 
     /// Refuses a tab whose agent has no folder left to work in.

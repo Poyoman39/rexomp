@@ -24,6 +24,7 @@ mod review_attention;
 mod review_hunks;
 pub mod sandbox;
 mod shared;
+mod side_agent;
 pub mod sub;
 pub mod trigger;
 pub mod trust;

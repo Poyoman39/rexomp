@@ -88,14 +88,20 @@ impl Cli {
     /// What Rex runs to bring this process's pane back after its server restarted; `None` leaves
     /// a shell there.
     fn resume_command(&self) -> Option<&'static str> {
-        use cli::lifecycle::LifecycleCommand::{Master, Resume, Run};
+        use cli::lifecycle::LifecycleCommand::{Master, Resume, Run, RunAgent};
         match &self.command {
             None
             | Some(Command::Restore)
             | Some(Command::Lifecycle(Master { .. } | Resume { .. } | Run { .. })) => {
                 Some(ResumeToken::AGENT)
             }
-            Some(Command::SubRun { .. } | Command::Panes(cli::panes::PaneCommand::Host { .. })) => {
+            Some(
+                Command::SubRun { .. }
+                | Command::RestorePane
+                | Command::Panes(cli::panes::PaneCommand::Host { .. }),
+            ) => Some(ResumeToken::PANE),
+            // The other agents it runs are in a pane with a host, but an ask one.
+            Some(Command::Lifecycle(RunAgent { role, .. })) if role == "dashboard" => {
                 Some(ResumeToken::PANE)
             }
             _ => None,

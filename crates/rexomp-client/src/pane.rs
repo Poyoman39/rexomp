@@ -347,7 +347,7 @@ impl Host {
     }
 
     /// `_layout equalize <anchor>` 1 s later, detached so it outlives this pane (Spec lesson 15).
-    fn equalize_later(ctx: &Ctx<'_>, anchor: &str) {
+    pub fn equalize_later(ctx: &Ctx<'_>, anchor: &str) {
         let delay = Layout::EQUALIZE_DELAY_MS.to_string();
         let _ = fs::create_dir_all(ctx.dir.logs());
         let _ = Detached::spawn(

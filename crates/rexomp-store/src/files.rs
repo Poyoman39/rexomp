@@ -148,6 +148,12 @@ impl StateFiles {
             Doc::Subs => {
                 fields.insert("subs".to_owned(), serde_json::to_value(&state.subs)?);
             }
+            Doc::SideAgents => {
+                fields.insert(
+                    "side_agents".to_owned(),
+                    serde_json::to_value(&state.side_agents)?,
+                );
+            }
         }
         let mut bytes = serde_json::to_vec_pretty(&Value::Object(fields))?;
         bytes.push(b'\n');
@@ -200,6 +206,7 @@ impl StateFiles {
                     state.subs = serde_json::from_value(subs)?;
                 }
             }
+            Doc::SideAgents => state.side_agents = Self::list(take("side_agents"))?,
         }
         Ok(())
     }

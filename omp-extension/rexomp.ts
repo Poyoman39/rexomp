@@ -78,6 +78,8 @@ interface Api {
 
 const env = process.env;
 const ROLE = env.REXOMP_ROLE ?? "";
+/** Like the masters, these are reopened on their session after a restart of Rex. */
+const REOPENED = ["rexomp_tab", "setup", "dashboard", "trigger"];
 const STATE = env.REXOMP_STATE ?? "";
 const BLOCK = env.REX_BLOCK ?? "";
 const BIN = env.REXOMP_BIN || "rexomp";
@@ -493,7 +495,7 @@ export default function rexomp(pi: Api) {
 		if (ctx.agent?.kind !== "main") return;
 		if (ROLE === "master") startMaster(pi, ctx);
 		const file = ctx.sessionManager?.getSessionFile?.();
-		if (ROLE === "rexomp_tab" && file) report({ transcript: file }, true);
+		if (REOPENED.includes(ROLE) && file) report({ transcript: file }, true);
 		// A reopened rexompTab resumes silently: the note is context for its next turn.
 		if (ROLE === "rexomp_tab" && respawnNote) {
 			try {

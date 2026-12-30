@@ -27,7 +27,7 @@ use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
 use rexomp_domain::state::{AgentDefaults, Master, RexompTabStatus, State};
 use rexomp_exec::atomic::Atomic;
-use rexomp_exec::{Process, System};
+use rexomp_exec::{Attached, Process, System};
 use rexomp_memory::Kit;
 use rexomp_proto::rpc::{AgentReport, MasterRegister, method};
 use rexomp_rex::RexCli;
@@ -36,6 +36,7 @@ use rexomp_store::triggers::TriggerRecord;
 use super::lifecycle::MasterArgs;
 use super::sandbox::SubRights;
 use super::shared::Shared;
+use super::side_agent::SideAgentCli;
 use super::update::UpdateCli;
 use rexomp_core::session::Session;
 
@@ -391,9 +392,8 @@ impl Launch {
         started: impl FnOnce(u32),
     ) -> Result<ExitCode, Failure> {
         let (program, mut command) = Self::command(ctx, agent, cwd, role, vars);
-        let status = rexomp_exec::Attached::status(&mut command, started)
+        let code = Attached::run(&mut command, started)
             .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
-        let code = rexomp_exec::exit_code(status);
         Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
     }
 
@@ -493,7 +493,16 @@ impl MasterCli {
         opening: Opening<'_>,
         console: &mut dyn Console,
     ) -> Result<ExitCode, Failure> {
-        if ctx.env.rex_block.is_some() {
+        if let Some(block) = &ctx.env.rex_block {
+            if let Opening::Resume { flags } = opening {
+                let state = ctx.state()?;
+                // A master in the pane of a side agent started there since.
+                if MasterCommand::restored(&state, block).is_none()
+                    && state.side_agent_in(block).is_some()
+                {
+                    return SideAgentCli::reopen(session, ctx, block, flags);
+                }
+            }
             return Self::master(session, ctx, opening);
         }
         let opened = Self::open(session, &ctx.state()?, opening, "")?;
@@ -686,7 +695,10 @@ impl MasterCli {
         let code = Launch::run(ctx, argv, &ctx.root, Role::Master, &vars, |pid| {
             let _ = MasterCommand::record_agent(ctx, &master, pid);
         })?;
-        if let Ok(state) = ctx.state() {
+        // Not when Rex stops: what is beside it comes back too.
+        if code != ExitCode::from(Attached::HUNG_UP)
+            && let Ok(state) = ctx.state()
+        {
             for pane in state.panes.iter().filter(|pane| pane.anchor == block) {
                 let _ = ctx.rex.block_close(&pane.block);
             }
@@ -928,6 +940,10 @@ impl MasterCli {
         let agent = Launch::choose(session, role, agent)?.args();
         let file = AgentPane::request(ctx, text)?.display().to_string();
         let mut args = vec!["_run-agent", role.name(), &file];
+        // Every master that starts opens it, for as long as there is something to upgrade.
+        if !focus {
+            args.push("--transient");
+        }
         if let Some(model) = model {
             args.extend(["--model", model]);
         }
@@ -951,82 +967,6 @@ impl MasterCli {
             .chain(agent.args())
             .collect();
         AgentPane::open(ctx, block, Role::Setup.name(), label, text, &args)
-    }
-
-    /// An ask, setup, dashboard or trigger agent's process: omp with that role and its guard, on
-    /// the main checkout unless `cwd` names another directory.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn run_agent(
-        session: &Session,
-        ctx: &Ctx<'_>,
-        role: &str,
-        file: &Path,
-        model: Option<&str>,
-        agent: Option<&str>,
-        cwd: Option<&Path>,
-        trigger: Option<&str>,
-    ) -> Result<ExitCode, Failure> {
-        let role = match role {
-            "ask" => Role::Ask,
-            "setup" => Role::Setup,
-            "dashboard" => Role::Dashboard,
-            "trigger" => Role::Trigger,
-            other => return Err(Failure::new(1, format!("unknown agent role {other}"))),
-        };
-        let text = std::fs::read_to_string(file)
-            .map_err(|e| Failure::new(1, format!("{}: {e}", file.display())))?;
-        let text = match (role, text.trim().is_empty()) {
-            (Role::Setup, true) => {
-                "No request: detect what can be set up and propose it.".to_owned()
-            }
-            (Role::Dashboard, true) => {
-                "No request: look at the dashboard and its sources, and propose three useful changes.".to_owned()
-            }
-            _ => text,
-        };
-        let extra = if role == Role::Dashboard {
-            super::dashboard::agent_context(session)
-        } else {
-            String::new()
-        };
-        let flags = ModelFlags {
-            model,
-            effort: None,
-        };
-        let settings = StartSettings::choose(&session.config, role.name(), agent, flags)?;
-        let argv = Launch::argv(
-            session,
-            ctx,
-            settings.kind,
-            role,
-            false,
-            "",
-            &settings.resolve(ctx, &Launch::cwd()),
-            &extra,
-            Start::New {
-                message: Some(text.as_str()),
-            },
-        )?;
-        // The setup agent's subagents and services open in the master's grid; an ask or
-        // dashboard agent's in its own tab.
-        let anchor = match role {
-            Role::Setup => std::env::var("REXOMP_MASTER_BLOCK").unwrap_or_default(),
-            _ => ctx.env.rex_block.clone().unwrap_or_default(),
-        };
-        let mut vars = Launch::caller_vars(session, ctx, role, false);
-        vars.push(("REXOMP_ANCHOR_BLOCK", anchor));
-        // `rexomp report` names the ask by its request id, so the master can read the request.
-        if let (Role::Ask, Some(id)) = (role, file.file_stem()) {
-            vars.push(("REXOMP_ASK", id.to_string_lossy().into_owned()));
-        }
-        vars.extend(trigger.map(|id| ("REXOMP_TRIGGER", id.to_owned())));
-        Err(Launch::exec(
-            ctx,
-            argv,
-            cwd.unwrap_or(&ctx.root),
-            role,
-            &vars,
-        ))
     }
 
     /// `setup detect`: what the setup agent can offer, as JSON or a summary.
@@ -1127,6 +1067,12 @@ impl MasterCli {
                     }
                     (None, Some(slug), Some(file)) => {
                         ctx.queue(Op::RexompTabTranscript { slug, file })?;
+                    }
+                    (None, None, Some(file)) => {
+                        ctx.queue(Op::SideAgentTranscript {
+                            block: report.block,
+                            file,
+                        })?;
                     }
                     _ => {}
                 }

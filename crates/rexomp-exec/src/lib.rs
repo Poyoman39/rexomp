@@ -182,11 +182,13 @@ impl Foreground {
 pub struct Attached;
 
 impl Attached {
+    /// The exit code of a program that ended with its terminal.
+    pub const HUNG_UP: u8 = 128 + libc::SIGHUP as u8;
+
     /// Runs `command` on this process's terminal, leaving Ctrl-C to it; `started` gets its pid.
-    pub fn status(
-        command: &mut Command,
-        started: impl FnOnce(u32),
-    ) -> io::Result<std::process::ExitStatus> {
+    /// Its exit code, or that of a hangup when the terminal went away: the program may then read
+    /// the end of its input, and exit as if the user had quit it.
+    pub fn run(command: &mut Command, started: impl FnOnce(u32)) -> io::Result<i32> {
         let mut child = command.spawn()?;
         // SAFETY: plain signal(2) calls on this process's own dispositions.
         let (int, quit) = unsafe {
@@ -202,7 +204,28 @@ impl Attached {
             libc::signal(libc::SIGINT, int);
             libc::signal(libc::SIGQUIT, quit);
         }
-        status
+        let code = exit_code(status?);
+        Ok(if Self::is_hung_up() {
+            i32::from(Self::HUNG_UP)
+        } else {
+            code
+        })
+    }
+
+    /// Whether this process's input is a terminal whose other end is closed: on macOS it still says
+    /// that it is one, on Linux it fails with an I/O error. A pipe that closed is none.
+    fn is_hung_up() -> bool {
+        // SAFETY: isatty(3) only asks about this process's own input.
+        let was_terminal = unsafe { libc::isatty(0) == 1 }
+            || io::Error::last_os_error().raw_os_error() == Some(libc::EIO);
+        let mut input = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll(2) fills the one entry it is given.
+        let polled = unsafe { libc::poll(&mut input, 1, 0) };
+        was_terminal && polled > 0 && input.revents & libc::POLLHUP != 0
     }
 }
 
@@ -307,6 +330,60 @@ mod tests {
             unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
         assert_eq!(status, -1, "the grandchild belongs to init, not to us");
         let _ = std::fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn a_program_that_ends_with_its_terminal_was_not_quit() {
+        use std::io::{BufRead, Write};
+        use std::os::fd::{FromRawFd, OwnedFd};
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        const CHILD: &str = "REXOMP_TEST_ATTACHED";
+        if std::env::var_os(CHILD).is_some() {
+            let ready = |_| std::io::stdout().write_all(b"\nready\n").unwrap();
+            let mut cat = Command::new("cat");
+            let code = super::Attached::run(cat.stdout(Stdio::null()), ready).unwrap();
+            std::process::exit(code);
+        }
+        for (hangs_up, expected) in [(true, 129), (false, 0)] {
+            let (mut master, mut slave) = (0, 0);
+            let none = std::ptr::null_mut();
+            // SAFETY: openpty fills two new descriptors, which this test owns from then on.
+            let (master, slave) = unsafe {
+                assert_eq!(
+                    libc::openpty(&mut master, &mut slave, none, none.cast(), none.cast()),
+                    0
+                );
+                libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+                (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
+            };
+            let name = "tests::a_program_that_ends_with_its_terminal_was_not_quit";
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", name])
+                .env(CHILD, "1")
+                .stdin(slave)
+                .stdout(Stdio::piped());
+            // SAFETY: signal(2) is async-signal-safe. A pane host keeps the hangup from its agent.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                    Ok(())
+                });
+            }
+            let mut child = command.spawn().unwrap();
+            drop(command);
+            let mut said = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+            assert!(said.any(|line| line.unwrap() == "ready"));
+            let mut master = std::fs::File::from(master);
+            if !hangs_up {
+                master.write_all(b"\x04").unwrap();
+            } else {
+                drop(master);
+            }
+            assert_eq!(child.wait().unwrap().code(), Some(expected));
+        }
     }
 
     #[test]

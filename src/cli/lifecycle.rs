@@ -27,6 +27,7 @@ use rexomp_domain::wrap::WrapResult;
 
 use super::master::{Launch, MasterCli, Opening};
 use super::shared::Shared;
+use super::side_agent::{Request, SideAgentCli};
 
 // No doc comment: clap would show it as the description of `rexomp` itself.
 #[derive(clap::Args)]
@@ -155,6 +156,7 @@ pub enum LifecycleCommand {
     },
     /// Start a master resuming the session this pane had, else the latest one no other master has
     /// open (a new Rex session outside Rex), with the agent, model and effort it was started with.
+    /// In the pane of a dashboard, trigger or setup agent that Rex stopped, that agent instead.
     Resume {
         /// Another model of that agent, from now on.
         #[arg(long)]
@@ -237,6 +239,9 @@ pub enum LifecycleCommand {
         cwd: Option<PathBuf>,
         #[arg(long)]
         trigger: Option<String>,
+        /// Not recorded: a new master opens another one as long as it is needed.
+        #[arg(long)]
+        transient: bool,
     },
     #[command(name = "_ext", hide = true)]
     Ext { method: String, params: String },
@@ -502,15 +507,19 @@ pub fn run(command: LifecycleCommand) -> ExitCode {
             agent,
             cwd,
             trigger,
-        } => MasterCli::run_agent(
+            transient,
+        } => SideAgentCli::run(
             &session,
             &ctx,
-            &role,
-            &file,
-            model.as_deref(),
-            agent.as_deref(),
-            cwd.as_deref(),
-            trigger.as_deref(),
+            &Request {
+                role: &role,
+                file: &file,
+                model: model.as_deref(),
+                agent: agent.as_deref(),
+                cwd: cwd.as_deref(),
+                trigger: trigger.as_deref(),
+                is_transient: transient,
+            },
         ),
         LifecycleCommand::Ext { method, params } => MasterCli::ext(&ctx, &method, &params),
         LifecycleCommand::PrRefresh => pr_refresh(&ctx),

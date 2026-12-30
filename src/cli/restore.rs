@@ -19,17 +19,22 @@ use rexomp_rex::resume::{RexConfig, Trust};
 use super::lifecycle::run_rexomp_tab;
 use super::master::{MasterCli, Opening};
 use super::shared::Shared;
+use super::side_agent::SideAgentCli;
 
 pub struct RestoreCli;
 
 impl RestoreCli {
-    /// `_restore`: reopens the master or the active rexompTab this pane belongs to. The pane of any
-    /// other stays the shell Rex gave it.
+    /// `_restore`: reopens the master, the active rexompTab or the side agent this pane belongs to.
+    /// The pane of any other stays the shell Rex gave it.
     pub fn agent() -> ExitCode {
         let result = Shared::session().and_then(|session| {
             let ctx = session.ctx()?;
             Self::reopen(&session, &ctx)
         });
+        Self::code(result)
+    }
+
+    fn code(result: Result<ExitCode, Failure>) -> ExitCode {
         result.unwrap_or_else(|failure| {
             eprintln!("rexomp: not restored: {failure}");
             ExitCode::from(failure.code)
@@ -47,8 +52,14 @@ impl RestoreCli {
             .rexomp_tabs
             .iter()
             .filter(|tab| tab.status == RexompTabStatus::Active)
-            .find(|tab| tab.block.as_ref() == Some(&block))
-            .ok_or_else(|| Failure::new(1, "no master or active rexompTab belongs to this pane"))?;
+            .find(|tab| tab.block.as_ref() == Some(&block));
+        let Some(tab) = tab else {
+            if state.side_agent_in(&block).is_some() {
+                return SideAgentCli::reopen(session, ctx, &block, ModelFlags::default());
+            }
+            let message = "no master, active rexompTab or other agent belongs to this pane";
+            return Err(Failure::new(1, message));
+        };
         let place = ctx.rex.block_inspect(&block)?;
         let flags = ModelFlags {
             model: tab.model.as_deref(),
@@ -63,9 +74,19 @@ impl RestoreCli {
         Ok(code)
     }
 
-    /// `_restore-pane`: what the pane showed belonged to an agent that Rex stopped too. The agent
-    /// opens its own again.
+    /// `_restore-pane`: reopens the side agent this pane had. What any other showed belonged to an
+    /// agent that Rex stopped too, which opens its own again: that pane closes.
     pub fn pane() -> ExitCode {
+        let session = Shared::session().ok();
+        let ctx = session.as_ref().and_then(|session| session.ctx().ok());
+        if let (Some(session), Some(ctx), Ok(block)) = (&session, &ctx, Self::block())
+            && ctx
+                .state()
+                .is_ok_and(|state| state.side_agent_in(&block).is_some())
+        {
+            let flags = ModelFlags::default();
+            return Self::code(SideAgentCli::reopen(session, ctx, &block, flags));
+        }
         let closed = Self::block().and_then(|block| {
             RexCli::new(RexCli::DEADLINE)
                 .block_close(&block)
@@ -113,7 +134,7 @@ impl RestoreCli {
             Trust::Missing => {}
         }
         println!(
-            "After its server restarts, Rex reopens your masters and rexompTabs on their conversations if this line is in {path}:\n\n  {line}\n\nIt lets Rex run these two rexomp commands by itself, and nothing else.\n"
+            "After its server restarts, Rex reopens your masters, your rexompTabs and rexomp's other agents (but the ask ones) on their conversations if this line is in {path}:\n\n  {line}\n\nIt lets Rex run these two rexomp commands by itself, and nothing else.\n"
         );
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(

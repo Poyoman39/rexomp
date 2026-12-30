@@ -319,6 +319,9 @@ async function startInbox($: Dollar, s: Scope, transcript: string) {
 	});
 }
 
+/** Like the masters, these are reopened on their session after a restart of Rex. */
+const REOPENED = ["rexomp_tab", "setup", "dashboard", "trigger"];
+
 async function startSession($: Dollar, s: Scope) {
 	const { transcriptPath } = await $.session.info();
 	if (s.role === "master") {
@@ -329,7 +332,7 @@ async function startSession($: Dollar, s: Scope) {
 			$.ui.log(s.notices);
 		}
 	}
-	if (s.role === "rexomp_tab" && transcriptPath) await report($, s, { transcript: transcriptPath }, true);
+	if (REOPENED.includes(s.role) && transcriptPath) await report($, s, { transcript: transcriptPath }, true);
 	if (s.role === "rexomp_tab" && s.respawnNote && !respawnNoted) {
 		respawnNoted = true;
 		await appendNote($, s.respawnNote);
