@@ -1,0 +1,14 @@
+# Sessions come back after a Rex restart
+
+Decided (2026-12-30, `docs/architecture.md` §9.1): Rex relaunches each master and active rexompTab through `rexomp _restore`, with its Program Resume protocol, on the conversation recorded for that pane.
+
+- **The trust rule** goes into the user's `init.lua` through `rexomp rex-trust`, which shows the line and asks first. The user chose this over a command that only prints it, and over documentation alone.
+- **Ask, dashboard and trigger agents** are not restored: their tab comes back as a shell. rexomp records nothing about them, and the answer stays readable above the prompt.
+- **Running subagents** end and their caller is told; it can reopen them with their conversation.
+- **An agent interrupted in its work** waits for the user, as after a respawn: restoring every tab must not start every agent at once. `rexomp_tab.respawn_note = "message"` changes that for rexompTabs.
+
+Why rexomp reports, and not the agent: an agent relaunched alone has neither rexomp's extension nor its environment. Rex trusts a report only from the program that the command starts, so rexomp stays the parent of the agents it wants restored, instead of becoming them by exec. The cost is one idle rexomp process per tab.
+
+Why a lock and a process identity: after a restart, `_restore`, `resume` and `respawn` can reach the same conversation at the same moment, and an old pid can name another process.
+
+Why the panes beside an agent are closed and opened again, and not relaunched in place: what they showed (a service, a subagent's transcript) died with the agent, and the dashboard already opens with it. A size the user gave to a dashboard pane is lost.

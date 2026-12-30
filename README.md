@@ -51,6 +51,8 @@ Settings, project scripts, plugins, the dashboard and where the memory lives: [C
 
 - **Code review with dinoculus.** `rexomp review` opens a rexompTab, a worktree or a GitHub PR URL in [dinoculus](https://github.com/Poyoman39/dinoculus); on a rexompTab with a PR, you pick at submit where your comments go: its agent, a GitHub review on the PR, or both; a PR URL review goes to the PR's threads.
 
+- **Back where you were.** Run `rexomp rex-trust` once, and after a restart of Rex every master and rexompTab reopens in its own tab, on its own conversation. → [After a Rex restart](docs/configuration.md#after-a-rex-restart)
+
 - **Create a tab from your tickets.** The Issues panel lists your Notion tickets, the repository's GitHub issues and the pull requests awaiting your review; `Create tab` asks the master for a rexompTab.
 
 - **Triggers.** Opt in to new reviews and comments on your pull requests, or new Notion tickets, and the master tells you about each one, or rexomp opens a rexompTab for it right away. → [Triggers](docs/configuration.md#triggers)
