@@ -63,6 +63,7 @@ fn report(
         plugins,
         log: Vec::new(),
         config,
+        rex_trust: Some(true),
         terminal,
         paths: Paths::default(),
     }

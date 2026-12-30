@@ -2658,6 +2658,7 @@ version = "1.63.3"
 dependencies = [
  "fastrand",
  "libc",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -2730,10 +2731,12 @@ dependencies = [
 name = "rexomp-rex"
 version = "1.63.3"
 dependencies = [
+ "base64 0.23.1",
  "rexomp-domain",
  "rexomp-exec",
  "serde",
  "serde_json",
+ "sha2",
  "tracing",
 ]
 

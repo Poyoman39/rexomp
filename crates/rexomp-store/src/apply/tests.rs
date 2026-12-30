@@ -76,6 +76,7 @@ fn rexomp_tab() -> Box<RexompTab> {
         links: Vec::new(),
         session_file: None,
         agent: None,
+        agent_process: None,
         created_at: 1,
         wrapped_at: None,
         result: None,

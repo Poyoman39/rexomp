@@ -1,6 +1,7 @@
 use rexomp_agent::AgentKind;
 use rexomp_domain::state::{AgentDefaults, Master};
 use rexomp_store::apply::Applier;
+use rexomp_store::clock::{Millis, SystemClock};
 
 use super::super::fakes::Lines;
 use super::super::fakes::{CLOCK, MASTER, Scratch};
@@ -51,11 +52,12 @@ fn resumes_the_latest_master_session_no_live_process_holds() {
         s.base.join("gone.jsonl").display().to_string(),
     );
     let me = std::process::id();
+    let now = SystemClock.millis();
     let state = rexomp_domain::state::State {
         masters: vec![
             master("m1", DEAD, 10, Some(&old)),
-            master("m2", me, 50, Some(&held)),
-            master("m3", DEAD, 90, Some(&gone)),
+            master("m2", me, now, Some(&held)),
+            master("m3", DEAD, now + 90, Some(&gone)),
         ],
         ..Default::default()
     };
@@ -68,6 +70,33 @@ fn resumes_the_latest_master_session_no_live_process_holds() {
         MasterCommand::resume_from(&state, "m2").and_then(|m| m.session_file.as_deref()),
         Some(held.as_str())
     );
+}
+
+#[test]
+fn a_session_resumed_in_another_pane_is_held_for_every_pane_that_had_it() {
+    let s = Scratch::new();
+    let file = s.base.join("t.jsonl");
+    std::fs::write(&file, "{}").unwrap();
+    let file = file.display().to_string();
+    let now = SystemClock.millis();
+    let state = |holder: u32| rexomp_domain::state::State {
+        masters: vec![
+            master("old", DEAD, now, Some(&file)),
+            master("new", holder, now, Some(&file)),
+        ],
+        ..Default::default()
+    };
+    let resumed = |state, block| MasterCommand::resume_from(state, block).is_some();
+    let (held, free) = (state(std::process::id()), state(DEAD));
+    assert!(!resumed(&held, "old") && !resumed(&held, "third") && resumed(&held, "new"));
+    assert!(resumed(&free, "old") && resumed(&free, "third"));
+    // What a pane that Rex restores waits for.
+    let pids = |state, block| -> Vec<u32> {
+        let agents = MasterCommand::agents_of(state, block);
+        agents.iter().map(|agent| agent.pid).collect()
+    };
+    assert_eq!(pids(&held, "old"), [DEAD, std::process::id()]);
+    assert!(pids(&held, "third").is_empty());
 }
 
 #[test]

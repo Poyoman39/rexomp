@@ -13,6 +13,8 @@ use rexomp_plugin::catalog::Catalog;
 use rexomp_plugin::manifest::Manifest;
 use rexomp_proto::rpc::method;
 use rexomp_pty::tty::Tty;
+use rexomp_rex::RexCli;
+use rexomp_rex::resume::Trust;
 use rexomp_store::paths::{Project, StateDir};
 use serde_json::Value;
 
@@ -44,10 +46,14 @@ impl Doctor {
             root: project.root,
             name: project.name,
         }));
-        let (omp, rex, dinoculus, core, plugin_status, receipt, loaded) =
+        let (omp, rex, rex_trust, dinoculus, core, plugin_status, receipt, loaded) =
             std::thread::scope(|scope| {
                 let omp = scope.spawn(|| Self::omp(&System));
                 let rex = scope.spawn(|| Self::rex(&System));
+                let rex_trust = scope.spawn(|| {
+                    let config = RexCli::new(TOOL_DEADLINE).config().ok()?;
+                    Some(config.trust == Trust::On)
+                });
                 let dinoculus = scope.spawn(|| Self::dinoculus(&System));
                 let core = scope.spawn(|| dir.as_ref().map(CoreSection::read));
                 let plugins = scope.spawn(|| {
@@ -64,6 +70,7 @@ impl Doctor {
                 (
                     join(omp),
                     join(rex),
+                    rex_trust.join().ok().flatten(),
                     join(dinoculus),
                     core.join().ok().flatten(),
                     plugins.join().ok().flatten(),
@@ -119,6 +126,7 @@ impl Doctor {
             plugins,
             log,
             config: loaded.as_ref().map(Self::config).unwrap_or_default(),
+            rex_trust,
             terminal,
             paths,
         }

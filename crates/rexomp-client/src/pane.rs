@@ -278,9 +278,13 @@ impl Host {
                 None => break,
             }
         }
-        let _ = ctx.queue(Op::PaneClosed {
-            pane_id: pane_id.to_owned(),
-        });
+        // Hung up, the pane is closed or Rex stops, and then it comes back with this block: whoever
+        // reads the layout next sees which. An agent that Rex restores closes what is left there.
+        if !hangup.load(Ordering::Relaxed) {
+            let _ = ctx.queue(Op::PaneClosed {
+                pane_id: pane_id.to_owned(),
+            });
+        }
         Self::equalize_later(ctx, &anchor);
         Ok(())
     }

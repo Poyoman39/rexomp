@@ -9,8 +9,8 @@ use crate::ids::OpId;
 use crate::memory::{MemoryConflict, MemoryKit};
 use crate::naming::ROLE_SUB;
 use crate::state::{
-    Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, Sub, SubStatus,
-    TabPr, WrapProgress,
+    AgentProcess, Doc, Master, Pane, PaneState, Project, RexompTab, RexompTabStatus, State, Sub,
+    SubStatus, TabPr, WrapProgress,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -87,6 +87,11 @@ pub enum Op {
     RexompTabTranscript {
         slug: String,
         file: String,
+    },
+    /// The process its agent runs in, until its pane is another one.
+    RexompTabAgent {
+        slug: String,
+        process: AgentProcess,
     },
     RexompTabPr {
         slug: String,
@@ -198,6 +203,7 @@ impl Op {
             | Op::RexompTabRenamed { .. }
             | Op::RexompTabRexTabClosed { .. }
             | Op::RexompTabTranscript { .. }
+            | Op::RexompTabAgent { .. }
             | Op::RexompTabPr { .. }
             | Op::WrapStarted { .. }
             | Op::WrapCommitted { .. }
@@ -229,6 +235,7 @@ impl Op {
             Op::RexompTabRenamed { .. } => "RexompTabRenamed",
             Op::RexompTabRexTabClosed { .. } => "RexompTabRexTabClosed",
             Op::RexompTabTranscript { .. } => "RexompTabTranscript",
+            Op::RexompTabAgent { .. } => "RexompTabAgent",
             Op::RexompTabPr { .. } => "RexompTabPr",
             Op::WrapStarted { .. } => "WrapStarted",
             Op::WrapCommitted { .. } => "WrapCommitted",
@@ -395,6 +402,9 @@ impl Reducer {
                 {
                     return Ok(Effect::Unchanged);
                 }
+                if rexomp_tab.block.as_ref() != Some(block) {
+                    rexomp_tab.agent_process = None;
+                }
                 rexomp_tab.rex_session = Some(rex_session.clone());
                 rexomp_tab.block = Some(block.clone());
                 rexomp_tab.window = Some(window.clone());
@@ -429,6 +439,10 @@ impl Reducer {
             Op::RexompTabTranscript { slug, file } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;
                 Ok(Self::set(&mut rexomp_tab.session_file, Some(file.clone())))
+            }
+            Op::RexompTabAgent { slug, process } => {
+                let rexomp_tab = Self::rexomp_tab(state, slug)?;
+                Ok(Self::set(&mut rexomp_tab.agent_process, Some(*process)))
             }
             Op::RexompTabPr { slug, pr } => {
                 let rexomp_tab = Self::rexomp_tab(state, slug)?;

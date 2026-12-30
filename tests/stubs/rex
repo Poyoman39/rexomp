@@ -1,5 +1,11 @@
 #!/bin/sh
 echo "rex $*" >> "$CALLS"
+# The subcommand is $3, whether or not --autostart=false comes before it.
+if [ "$3" = --autostart=false ]; then
+	deadline=$2
+	shift 3
+	set -- --timeout "$deadline" "$@"
+fi
 case "$3 $4" in
 "block inspect")
 	[ "$5" = "$GONE" ] && exit 1

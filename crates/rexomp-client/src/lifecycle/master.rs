@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use rexomp_domain::ops::Op;
-use rexomp_domain::state::{AgentDefaults, Master, State};
-use rexomp_exec::Process;
+use rexomp_domain::state::{AgentDefaults, AgentProcess, Master, State};
 
+use super::claim::Claim;
 use super::{Ctx, Failure};
 use crate::agent::StartSettings;
 
@@ -17,21 +17,52 @@ impl MasterCommand {
     pub const DEFAULTS: &str = "--defaults";
 
     /// The master session to resume in `block`: the most recently active master whose file still
-    /// exists and that no live process holds (omp moves a second writer to a sibling file anyway).
+    /// exists and that no live process holds, whichever pane it was resumed in.
     pub fn resume_from<'a>(state: &'a State, block: &str) -> Option<&'a Master> {
         let mut masters: Vec<&Master> = state.masters.iter().collect();
         masters.sort_by_key(|m| std::cmp::Reverse(m.last_active_at));
+        let held: Vec<&Option<String>> = masters
+            .iter()
+            .filter(|m| m.block != block && Self::process(m).as_ref().is_some_and(Claim::runs))
+            .map(|m| &m.session_file)
+            .collect();
         masters
             .into_iter()
-            .filter(|m| m.block == block || !m.pid.is_some_and(Process::alive))
-            .find(|m| {
-                m.session_file
-                    .as_deref()
-                    .is_some_and(|file| Path::new(file).is_file())
-            })
+            .find(|m| !held.contains(&&m.session_file) && Self::session(m).is_some())
     }
 
-    /// Records this pane as a master. The pid is this process's, which becomes omp by exec.
+    /// The master Rex brings back in `block`, whether it had a session yet or not.
+    pub fn restored<'a>(state: &'a State, block: &str) -> Option<&'a Master> {
+        state.masters.iter().find(|m| m.block == block)
+    }
+
+    /// The masters recorded in `block` or on its conversation, which may have moved to another pane.
+    pub fn agents_of(state: &State, block: &str) -> Vec<AgentProcess> {
+        let file = Self::restored(state, block).and_then(|m| m.session_file.as_ref());
+        state
+            .masters
+            .iter()
+            .filter(|m| m.block == block || file.is_some() && m.session_file.as_ref() == file)
+            .filter_map(Self::process)
+            .collect()
+    }
+
+    /// Its session file, while it exists.
+    pub fn session(master: &Master) -> Option<&str> {
+        master
+            .session_file
+            .as_deref()
+            .filter(|file| Path::new(file).is_file())
+    }
+
+    fn process(master: &Master) -> Option<AgentProcess> {
+        master.pid.map(|pid| AgentProcess {
+            pid,
+            seen_at: master.last_active_at,
+        })
+    }
+
+    /// Records this pane as a master. The pid is this process's until the agent reports its own.
     pub fn register(
         ctx: &Ctx<'_>,
         block: &str,

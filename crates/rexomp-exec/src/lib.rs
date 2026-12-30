@@ -62,6 +62,28 @@ impl Process {
         result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 
+    /// Whether `pid` still names the process it named at `seen_at` (Unix ms), and not a later one
+    /// that got the same number, as after a reboot.
+    pub fn is_same(pid: u32, seen_at: u64) -> bool {
+        const CLOCK_SLACK: u64 = 5;
+        if !Self::alive(pid) {
+            return false;
+        }
+        let Ok(mut system) = sysinfo::System::new() else {
+            return true;
+        };
+        let pid = sysinfo::Pid::from_u32(pid);
+        system.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::Some(&[pid]),
+            true,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        system.process(pid).is_some_and(|process| {
+            process.status() != sysinfo::ProcessStatus::Zombie
+                && process.start_time() <= seen_at / 1000 + CLOCK_SLACK
+        })
+    }
+
     /// Whether any process of group `pgid` is alive.
     pub fn group_alive(pgid: u32) -> bool {
         let Ok(pgid) = libc::pid_t::try_from(pgid) else {
@@ -139,7 +161,11 @@ impl Foreground {
 pub struct Attached;
 
 impl Attached {
-    pub fn status(command: &mut Command) -> io::Result<std::process::ExitStatus> {
+    /// Runs `command` on this process's terminal, leaving Ctrl-C to it; `started` gets its pid.
+    pub fn status(
+        command: &mut Command,
+        started: impl FnOnce(u32),
+    ) -> io::Result<std::process::ExitStatus> {
         let mut child = command.spawn()?;
         // SAFETY: plain signal(2) calls on this process's own dispositions.
         let (int, quit) = unsafe {
@@ -148,6 +174,7 @@ impl Attached {
                 libc::signal(libc::SIGQUIT, libc::SIG_IGN),
             )
         };
+        started(child.id());
         let status = child.wait();
         // SAFETY: restores the dispositions saved above.
         unsafe {
@@ -282,5 +309,17 @@ mod tests {
     fn this_process_is_alive_and_a_huge_pid_is_not() {
         assert!(Process::alive(std::process::id()));
         assert!(!Process::alive(u32::MAX));
+    }
+
+    #[test]
+    fn a_process_is_not_the_one_seen_before_it_started() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let me = std::process::id();
+        assert!(Process::is_same(me, now));
+        assert!(!Process::is_same(me, now - 24 * 3_600_000));
+        assert!(!Process::is_same(u32::MAX, now));
     }
 }

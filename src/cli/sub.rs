@@ -93,15 +93,13 @@ pub fn run(args: Args) -> ExitCode {
     })
 }
 
-/// `_sub <id>`: becomes the subagent.
+/// `_sub <id>`: runs the subagent.
 pub fn launch(id: &str) -> ExitCode {
     with_session(|session, ctx| {
-        let failure = match SubCli::launch(session, ctx, id) {
-            Err(failure) | Ok(failure) => failure,
-        };
-        // Its block closes with it, and what it printed too.
-        mailbox::log(ctx.dir, LOG, &format!("{id}: {failure}"));
-        Err(failure)
+        SubCli::launch(session, ctx, id).inspect_err(|failure| {
+            // Its block closes with it, and what it printed too.
+            mailbox::log(ctx.dir, LOG, &format!("{id}: {failure}"));
+        })
     })
 }
 
@@ -418,7 +416,7 @@ impl SubCli {
         }
     }
 
-    fn launch(session: &Session, ctx: &Ctx<'_>, id: &str) -> Result<Failure, Failure> {
+    fn launch(session: &Session, ctx: &Ctx<'_>, id: &str) -> Result<ExitCode, Failure> {
         let state = Self::state(ctx)?;
         let sub = Self::find(&state, id)?;
         let kind = AgentKind::parse(&sub.agent).map_err(|error| Failure::new(1, error))?;
@@ -465,13 +463,7 @@ impl SubCli {
         if rights.is_limited() {
             vars.push((RIGHTS_ENV, LIMITED.to_owned()));
         }
-        Ok(Launch::exec(
-            ctx,
-            argv,
-            Path::new(&sub.cwd),
-            Role::Sub,
-            &vars,
-        ))
+        Launch::run(ctx, argv, Path::new(&sub.cwd), Role::Sub, &vars, |_| {})
     }
 
     /// The session to resume; none before its first turn is written.

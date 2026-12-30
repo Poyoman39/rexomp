@@ -39,6 +39,8 @@ pub struct Report {
     /// The last warn and error lines of `core.log`, oldest first.
     pub log: Vec<String>,
     pub config: ConfigSection,
+    /// Whether Rex reopens rexomp's agents after its server restarts; `None` when it did not say.
+    pub rex_trust: Option<bool>,
     pub terminal: Terminal,
     pub paths: Paths,
 }

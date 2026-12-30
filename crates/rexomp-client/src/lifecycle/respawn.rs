@@ -1,4 +1,4 @@
-//! `respawn <slug>…` (§9, E-W7): reopen a rexompTab's tab in its worktree, resuming its omp session.
+//! `respawn <slug>…` (§9, E-W7): reopen a rexompTab's tab in its worktree, resuming its session.
 
 use std::path::Path;
 
@@ -7,9 +7,11 @@ use rexomp_domain::naming::Naming;
 use rexomp_domain::ops::Op;
 use rexomp_domain::state::RexompTabStatus;
 
+use super::claim::Claim;
 use super::spawn::SpawnCommand;
 use super::{Console, Ctx, Failure};
 use crate::agent::ModelFlags;
+use crate::layout::LayoutExec;
 
 pub struct RespawnCommand;
 
@@ -41,12 +43,11 @@ impl RespawnCommand {
         if !Naming::slug_valid(slug) {
             return Err(Failure::new(1, "invalid slug"));
         }
-        let state = ctx.state()?;
-        let mut rexomp_tab = ctx.rexomp_tab(&state, slug)?;
-        if rexomp_tab.status != RexompTabStatus::Active {
+        let shown = ctx.rexomp_tab(&ctx.state()?, slug)?;
+        if shown.status != RexompTabStatus::Active {
             return Err(Failure::new(1, "not active"));
         }
-        let kind = AgentKind::recorded(rexomp_tab.agent.as_deref()).map_err(|error| {
+        let kind = AgentKind::recorded(shown.agent.as_deref()).map_err(|error| {
             Failure::new(
                 1,
                 format!(
@@ -55,10 +56,17 @@ impl RespawnCommand {
             )
         })?;
         flags.check(kind, None)?;
-        if let Some(block) = rexomp_tab.block.as_deref()
+        // Once its agent ended, an open pane is the shell that a restart of Rex left in its place.
+        if let Some(block) = shown.block.as_deref()
+            && shown.agent_process.as_ref().is_none_or(Claim::runs)
             && ctx.rex.block_inspect(block).is_ok()
         {
             return Err(Failure::new(1, format!("its pane {block} is still open")));
+        }
+        let (claim, state) = Claim::once_ended(ctx, |state| Claim::agent_of(state, slug))?;
+        let mut rexomp_tab = ctx.rexomp_tab(&state, slug)?;
+        if rexomp_tab.block != shown.block || rexomp_tab.status != shown.status {
+            return Err(Failure::new(1, "it changed meanwhile: try again"));
         }
         if !rexomp_tab.in_place && !Path::new(&rexomp_tab.worktree).is_dir() {
             return Err(Failure::new(
@@ -82,13 +90,14 @@ impl RespawnCommand {
         if let Some(effort) = flags.effort {
             rexomp_tab.effort = Some(effort.to_owned());
         }
-        let old = rexomp_tab.block.clone();
-        SpawnCommand::open_tab(ctx, &rexomp_tab, &session, true)?;
-        for pane in state
-            .panes
-            .iter()
-            .filter(|pane| Some(&pane.anchor) == old.as_ref())
-        {
+        SpawnCommand::open_tab(ctx, &claim, &rexomp_tab, &session, true)?;
+        drop(claim);
+        let old = rexomp_tab.block.as_deref().unwrap_or_default();
+        if ctx.rex.block_inspect(old).is_ok() {
+            LayoutExec::close_left(ctx, old, |_| true)?;
+            let _ = ctx.rex.block_close(old);
+        }
+        for pane in state.panes.iter().filter(|pane| pane.anchor == old) {
             ctx.queue(Op::PaneClosed {
                 pane_id: pane.pane_id.clone(),
             })?;

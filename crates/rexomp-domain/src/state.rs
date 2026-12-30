@@ -209,6 +209,9 @@ pub struct RexompTab {
     pub session_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// `None` before rexomp recorded it, and while its pane starts: not known to have ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_process: Option<AgentProcess>,
     pub created_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_at: Option<u64>,
@@ -230,6 +233,13 @@ pub struct RexompTab {
     /// Spawned with `spawn.worktree = false`: no worktree, branch or PR; it works in the main checkout.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_place: bool,
+}
+
+/// A process, and when `pid` was seen to name it (Unix ms): a later one may get the same number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct AgentProcess {
+    pub pid: u32,
+    pub seen_at: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

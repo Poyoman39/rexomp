@@ -265,6 +265,22 @@ impl LayoutExec {
         Ok(())
     }
 
+    /// Closes the panes that an agent which ended left beside `anchor`: those `is_left` names.
+    pub fn close_left(
+        ctx: &Ctx<'_>,
+        anchor: &str,
+        is_left: impl Fn(&Pane) -> bool,
+    ) -> Result<(), Failure> {
+        let panes = ctx.state()?.panes;
+        for pane in panes.iter().filter(|p| p.anchor == anchor && is_left(p)) {
+            let _ = ctx.rex.block_close(&pane.block);
+            ctx.queue(Op::PaneClosed {
+                pane_id: pane.pane_id.clone(),
+            })?;
+        }
+        Ok(())
+    }
+
     /// The planner's view of the tab holding `anchor`: what opening each kind would do, and the
     /// pending resizes (`debug layout plan`).
     pub fn plan(ctx: &Ctx<'_>, anchor: &str) -> Result<Vec<(String, Vec<LayoutOp>)>, Failure> {

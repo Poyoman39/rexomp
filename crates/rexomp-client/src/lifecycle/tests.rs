@@ -4,16 +4,19 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rexomp_agent::AgentKind;
+use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{Git, PrState, Rex};
-use rexomp_domain::state::{Link, PaneKind, RexompTabStatus, State};
+use rexomp_domain::state::{AgentProcess, Link, PaneKind, RexompTabStatus, State};
 use rexomp_domain::wrap::{WrapResult, WrapStep};
 use rexomp_memory::Kit;
 use rexomp_store::apply::Applier;
+use rexomp_store::clock::{Millis, SystemClock};
 use rexomp_store::intents::Intents;
 use rexomp_store::overlay::Overlay;
 
 use super::agent_tab::AgentTab;
-use super::fakes::{CLOCK, FakeGh, Lines, Scratch};
+use super::claim::Claim;
+use super::fakes::{CLOCK, FakeGh, Lines, MASTER, Scratch};
 use super::init::{Init, InitFiles};
 use super::ls::LsCommand;
 use super::rename::RenameCommand;
@@ -24,6 +27,8 @@ use super::sync_main::SyncMainCommand;
 use super::wrap::{WrapArgs, WrapCommand, WrapOutcome};
 use super::{Ctx, Failure, TabFiles};
 use crate::agent::{ModelFlags, StartSettings};
+use crate::layout::LayoutExec;
+use crate::pane::PaneSpec;
 
 const SUMMARY: &str = "Result: success\n\nAdded the export.\n\nomp session: abc\n";
 

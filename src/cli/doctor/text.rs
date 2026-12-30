@@ -12,6 +12,7 @@ impl Report {
         self.push_plugins(&mut line);
         self.push_log(&mut line);
         self.push_config(&mut line);
+        self.push_rex(&mut line);
         self.push_terminal(&mut line);
         self.push_paths(&mut line);
         self.push_verdict(&mut line);
@@ -128,6 +129,18 @@ impl Report {
                 self.config.ignored
             ));
         }
+    }
+
+    fn push_rex(&self, line: &mut dyn FnMut(String)) {
+        let restores = match self.rex_trust {
+            Some(true) => "reopens rexomp's agents after its server restarts",
+            Some(false) => {
+                "leaves empty shells after its server restarts: `rexomp rex-trust` lets it reopen the agents"
+            }
+            None => "did not say whether it reopens rexomp's agents after its server restarts",
+        };
+        line("rex".to_owned());
+        line(format!("  {restores}"));
     }
 
     fn push_terminal(&self, line: &mut dyn FnMut(String)) {

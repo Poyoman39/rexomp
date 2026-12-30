@@ -6,8 +6,8 @@ use super::{ClientInfo, ClientKind, Effect, Intent, Op, Reducer};
 use crate::ids::OpId;
 use crate::memory::MemoryKit;
 use crate::state::{
-    AgentDefaults, Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab, RexompTabStatus,
-    State, Sub, SubCaller, SubStatus, TabPr,
+    AgentDefaults, AgentProcess, Doc, Master, Pane, PaneKind, PaneState, Project, RexompTab,
+    RexompTabStatus, State, Sub, SubCaller, SubStatus, TabPr,
 };
 use crate::wrap::{WrapResult, WrapStep};
 
@@ -105,6 +105,7 @@ fn rexomp_tab(slug: &str, status: RexompTabStatus) -> Box<RexompTab> {
         links: Vec::new(),
         session_file: None,
         agent: None,
+        agent_process: None,
         created_at: 0,
         wrapped_at: None,
         result: None,
@@ -569,6 +570,10 @@ fn wrap_op() -> impl Strategy<Value = Op> {
         (key(), step).prop_map(|(slug, step)| Op::WrapStepDone { slug, step }),
         (key(), key()).prop_map(|(slug, block)| Op::RexompTabRexTabClosed { slug, block }),
         (key(), key()).prop_map(|(slug, file)| Op::RexompTabTranscript { slug, file }),
+        (key(), 1..3u32, 0..4u64).prop_map(|(slug, pid, seen_at)| Op::RexompTabAgent {
+            slug,
+            process: AgentProcess { pid, seen_at }
+        }),
         (key(), key(), 0..4u64).prop_map(|(slug, url, number)| Op::RexompTabPr {
             slug,
             pr: TabPr { number, url }

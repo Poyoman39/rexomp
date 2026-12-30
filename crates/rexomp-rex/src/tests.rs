@@ -102,12 +102,12 @@ fn creates_windows_and_splits_with_the_terminal_after_a_separator() {
     let seen = runner.seen.lock().unwrap();
     assert_eq!(
         seen[0],
-        "rex --timeout 3000ms window new -s session:s1 [Feat] Add export -c /wt/x --focus=false \
+        "rex --timeout 3000ms --autostart=false window new -s session:s1 [Feat] Add export -c /wt/x --focus=false \
          --json -- rexomp _run rexomp_tab x"
     );
     assert_eq!(
         seen[1],
-        "rex --timeout 3000ms split -s session:s1 -b block:b1 --split right --ratio 40 --label \
+        "rex --timeout 3000ms --autostart=false split -s session:s1 -b block:b1 --split right --ratio 40 --label \
          [Feat] Add export -c /wt/x --focus=false --json"
     );
 }
@@ -154,7 +154,9 @@ fn reads_the_session_view_and_drives_new_split_and_resize_through_the_api() {
     cli.resize_pane("session:s1", "block:r1", "block:r2", Dir::Vertical, 0.5)
         .unwrap();
     let seen = runner.seen.lock().unwrap();
-    assert!(seen[0].starts_with("rex --timeout 3000ms api call -s session:s1 session.view "));
+    assert!(seen[0].starts_with(
+        "rex --timeout 3000ms --autostart=false api call -s session:s1 session.view "
+    ));
     let payload = |line: &str| -> serde_json::Value {
         serde_json::from_str(&line[line.find('{').unwrap()..]).unwrap()
     };
@@ -195,20 +197,20 @@ fn a_detached_block_takes_the_place_of_a_stand_in_to_become_a_tab() {
     let seen = runner.seen.lock().unwrap();
     assert_eq!(
         seen[0],
-        "rex --timeout 3000ms api call -s session:s1 session.new_block \
+        "rex --timeout 3000ms --autostart=false api call -s session:s1 session.new_block \
          {\"flavor\":\"com.superlogical.terminal.shell\",\"label\":\"coder\",\"options\":\
          {\"command\":[\"rexomp\",\"_sub\"],\"cwd\":\"/wt/x\",\"env\":{\"A\":\"1\"}},\
          \"session_id\":\"session:s1\"}"
     );
     assert_eq!(
         seen[3],
-        "rex --timeout 3000ms api call -s session:s1 session.move_block \
+        "rex --timeout 3000ms --autostart=false api call -s session:s1 session.move_block \
          {\"anchor_block_id\":\"block:cat\",\"block_id\":\"block:n1\",\
          \"direction\":\"horizontal\",\"session_id\":\"session:s1\",\"side\":\"after\"}"
     );
     assert_eq!(
         seen[4],
-        "rex --timeout 3000ms block close block:cat -s block:cat"
+        "rex --timeout 3000ms --autostart=false block close block:cat -s block:cat"
     );
 }
 
@@ -245,8 +247,8 @@ fn a_failed_submit_key_after_the_text_is_an_error() {
     assert_eq!(
         *runner.seen.lock().unwrap(),
         [
-            "rex --timeout 3000ms block send -b block:b1 run tests",
-            "rex --timeout 3000ms block send-key -b block:b1 Enter",
+            "rex --timeout 3000ms --autostart=false block send -b block:b1 run tests",
+            "rex --timeout 3000ms --autostart=false block send-key -b block:b1 Enter",
         ]
     );
 }
@@ -257,7 +259,7 @@ fn selects_a_session_window_in_an_app() {
     cli.select("client:app", "session:s1", "window:w1").unwrap();
     assert_eq!(
         runner.seen.lock().unwrap()[0],
-        "rex --timeout 3000ms -C client:app do session.select session_id=session:s1 window_id=window:w1"
+        "rex --timeout 3000ms --autostart=false -C client:app do session.select session_id=session:s1 window_id=window:w1"
     );
 }
 
@@ -292,7 +294,7 @@ fn reads_a_block_size_in_cells() {
     );
     assert_eq!(
         runner.seen.lock().unwrap()[0],
-        "rex --timeout 3000ms block call -b block:b1 size"
+        "rex --timeout 3000ms --autostart=false block call -b block:b1 size"
     );
 }
 

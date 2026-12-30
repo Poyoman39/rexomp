@@ -163,6 +163,7 @@ mod tests {
             links: Vec::new(),
             session_file: None,
             agent: None,
+            agent_process: None,
             created_at: 0,
             wrapped_at: None,
             result: None,

@@ -13,8 +13,10 @@ use rexomp_agent::subagents::{
 };
 use rexomp_agent::{Agent, AgentKind, ModelArgs, Start};
 use rexomp_client::agent::{AgentChoice, ModelFlags, StartSettings};
+use rexomp_client::layout::LayoutExec;
 use rexomp_client::lifecycle::agent_pane::AgentPane;
 use rexomp_client::lifecycle::agent_tab::AgentTab;
+use rexomp_client::lifecycle::claim::Claim;
 use rexomp_client::lifecycle::master::MasterCommand;
 use rexomp_client::lifecycle::{Console, Ctx, Failure, TabFiles};
 use rexomp_client::setup::{Detect, DetectInput, Detected};
@@ -23,7 +25,7 @@ use rexomp_config::{SetupProgress, SubagentUse};
 use rexomp_domain::memory::MemoryKit;
 use rexomp_domain::ops::Op;
 use rexomp_domain::ports::{PortError, Rex};
-use rexomp_domain::state::{AgentDefaults, Master, RexompTabStatus, State};
+use rexomp_domain::state::{AgentDefaults, Master, PaneKind, RexompTabStatus, State};
 use rexomp_exec::System;
 use rexomp_exec::atomic::Atomic;
 use rexomp_memory::Kit;
@@ -377,6 +379,24 @@ impl Launch {
             .collect()
     }
 
+    /// Runs the agent (omp, or the test hook) with the role's environment until it ends, and
+    /// returns its exit code. This process stays: Rex restores a pane from the program it started,
+    /// and an agent restored alone would lack its environment. `started` gets the agent's pid.
+    pub(super) fn run(
+        ctx: &Ctx<'_>,
+        agent: Vec<String>,
+        cwd: &Path,
+        role: Role,
+        vars: &[(&str, String)],
+        started: impl FnOnce(u32),
+    ) -> Result<ExitCode, Failure> {
+        let (program, mut command) = Self::command(ctx, agent, cwd, role, vars);
+        let status = rexomp_exec::Attached::status(&mut command, started)
+            .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
+        let code = rexomp_exec::exit_code(status);
+        Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+    }
+
     /// Becomes the agent (omp, or the test hook) with the role's environment; returns only on error.
     pub(super) fn exec(
         ctx: &Ctx<'_>,
@@ -435,6 +455,8 @@ pub(super) enum Opening<'a> {
     Resume {
         flags: ModelFlags<'a>,
     },
+    /// The master this pane had when Rex stopped, on its own conversation.
+    Restore,
 }
 
 impl<'a> Opening<'a> {
@@ -478,6 +500,7 @@ impl MasterCli {
         let (command, agent, flags) = match opening {
             Opening::Fresh { flags, .. } => ("master", opened.agent_args, flags),
             Opening::Resume { flags } => ("resume", Vec::new(), flags),
+            Opening::Restore => return Err(Failure::new(1, "restore runs in a Rex pane")),
         };
         let args = std::iter::once(command.to_owned())
             .chain(agent)
@@ -538,17 +561,39 @@ impl MasterCli {
             .rex_block
             .clone()
             .ok_or_else(|| Failure::new(1, "run the master inside a Rex pane"))?;
-        let state = ctx.state()?;
+        let is_restored = matches!(opening, Opening::Restore);
+        let (claim, state) = if is_restored {
+            Claim::once_ended(ctx, |state| MasterCommand::agents_of(state, &block))?
+        } else {
+            (Claim::take(ctx.dir)?, ctx.state()?)
+        };
         let Opened {
             session_file,
             start: settings,
             recorded,
             ..
         } = Self::open(session, &state, opening, &block)?;
+        let register = |defaults| {
+            MasterCommand::register(ctx, &block, session_file.clone(), &settings, defaults)
+        };
+        // Nobody else can resume a new conversation: only a recorded one needs the claim.
+        let reopened = recorded.map(register).transpose()?;
+        drop(claim);
         let started = settings.resolve(ctx, &Launch::cwd());
-        let defaults = recorded.unwrap_or_else(|| Some(settings.defaults_of(&started)));
-        let master =
-            MasterCommand::register(ctx, &block, session_file.clone(), &settings, defaults)?;
+        let master = match reopened {
+            Some(master) => master,
+            None => register(Some(settings.defaults_of(&started)))?,
+        };
+        // A master that ended closes its panes: those still here came back as shells when Rex
+        // restarted. A plain shell may have opened the others for this master.
+        LayoutExec::close_left(ctx, &block, |pane| {
+            is_restored
+                || pane.kind == PaneKind::Panel
+                || pane
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with(&format!("band-{block}")))
+        })?;
         match super::trigger::TriggerCli::files(session).clear_temp() {
             Ok(ids) => ids
                 .iter()
@@ -638,17 +683,14 @@ impl MasterCli {
             ("REXOMP_INBOX_ON_OPEN", on_open),
             ("REXOMP_NOTICES", notices),
         ]);
-        let (program, mut command) = Launch::command(ctx, argv, &ctx.root, Role::Master, &vars);
-        let status = rexomp_exec::Attached::status(&mut command)
-            .map_err(|error| Failure::new(1, format!("cannot run {program}: {error}")))?;
+        let code = Launch::run(ctx, argv, &ctx.root, Role::Master, &vars, |_| {})?;
         if let Ok(state) = ctx.state() {
             for pane in state.panes.iter().filter(|pane| pane.anchor == block) {
                 let _ = ctx.rex.block_close(&pane.block);
             }
         }
         println!("rexomp: run `rexomp resume` to resume this session");
-        let code = rexomp_exec::exit_code(status);
-        Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+        Ok(code)
     }
 
     /// A resumed session keeps the agent, model and effort it was started with, unless a flag
@@ -668,6 +710,11 @@ impl MasterCli {
             } => (None, agent, flags, defaults),
             Opening::Resume { flags } => {
                 (MasterCommand::resume_from(state, block), None, flags, None)
+            }
+            Opening::Restore => {
+                let master = MasterCommand::restored(state, block)
+                    .ok_or_else(|| Failure::new(1, "no master ran in this pane"))?;
+                (Some(master), None, ModelFlags::default(), None)
             }
         };
         let Some(master) = resumed else {
@@ -690,7 +737,7 @@ impl MasterCli {
         })?;
         flags.check(kind, None)?;
         Ok(Opened {
-            session_file: master.session_file.clone(),
+            session_file: MasterCommand::session(master).map(str::to_owned),
             start: StartSettings::recorded(
                 &session.config,
                 kind,

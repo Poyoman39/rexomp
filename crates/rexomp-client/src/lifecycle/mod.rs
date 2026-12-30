@@ -6,6 +6,7 @@
 
 pub mod agent_pane;
 pub mod agent_tab;
+pub mod claim;
 pub mod init;
 pub mod ls;
 pub mod master;
