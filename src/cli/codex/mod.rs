@@ -5,13 +5,16 @@
 mod flags;
 mod queue;
 pub mod relay;
+pub(super) mod rollout;
 pub(super) mod rpc;
 mod server;
+mod threads;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::thread;
+use std::time::SystemTime;
 
 use rexomp_agent::codex::Codex;
 use rexomp_agent::subagents::SUB_ENV;
@@ -24,7 +27,9 @@ use self::flags::{Access, Tui};
 use self::queue::CodexQueue;
 use self::relay::Relay;
 use self::server::Server;
-use super::codex_hook::CodexHook;
+use self::threads::Threads;
+use super::codex_hook::{CodexHook, LAUNCHED_ENV};
+use super::current_session::CurrentSession;
 use super::delivery;
 use super::mailbox::{self, Pane, SWEEP};
 use super::sandbox::SubRights;
@@ -105,6 +110,7 @@ fn start(args: &Args) -> Result<ExitCode, String> {
         }
         .argv(),
     );
+    command.env(LAUNCHED_ENV, &opened.id);
     if access != Access::Full {
         keep_core(session.dir.clone(), bin.clone());
     }
@@ -124,18 +130,52 @@ fn start(args: &Args) -> Result<ExitCode, String> {
         pane.register(&session, &opened.id, &opened.rollout, log);
     }
     let queue = CodexQueue {
-        codex,
-        cwd,
+        codex: codex.clone(),
+        cwd: cwd.clone(),
         thread: opened.id.clone(),
+        dir: session.dir.clone(),
+        opened: SystemTime::now(),
+        threads: Threads::beside(&opened.rollout),
     };
-    let result = delivery::attend(&mut command, pane.as_ref(), opened.rollout, queue, log);
-    CodexHook::end_viewers(&session.dir, &opened.id);
+    let first = CurrentSession {
+        id: opened.id,
+        transcript: opened.rollout,
+    };
+    let launched = first.id.clone();
+    let switched = |old: &CurrentSession, new: &CurrentSession| {
+        if let Some(pane) = &pane {
+            pane.record_session(&session, new, log);
+        }
+        if new.id == old.id {
+            return;
+        }
+        CodexHook::end_viewers(&session.dir, &old.id);
+        // Ids sort by creation: an older session keeps the name it has, or its lack of one.
+        if new.id > launched
+            && let Err(error) = name_new(&codex, &cwd, &new.id, &name(args, &session.project))
+        {
+            log(&format!("naming session {}: {error}", new.id));
+        }
+    };
+    let result = delivery::attend(&mut command, pane.as_ref(), first, queue, switched, log);
+    if let Ok((_, last)) = &result {
+        CodexHook::end_viewers(&session.dir, &last.id);
+    }
     if let Some(pane) = &pane {
         pane.report_idle();
     }
     result
-        .map(|code| ExitCode::from(u8::try_from(code).unwrap_or(1)))
+        .map(|(code, _)| ExitCode::from(u8::try_from(code).unwrap_or(1)))
         .map_err(|error| format!("cannot run Codex: {error}"))
+}
+
+/// A session the user opened in the TUI, unless Codex named it (a fork has its origin's name).
+fn name_new(codex: &Path, cwd: &Path, id: &str, name: &str) -> Result<(), String> {
+    let mut server = Server::launch(codex, &[], cwd)?;
+    match server.read_thread(id)?.name {
+        Some(_) => Ok(()),
+        None => server.name_thread(id, name),
+    }
 }
 
 /// From the subagent's own record; one without a record is read-only.

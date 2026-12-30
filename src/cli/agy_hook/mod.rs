@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 
 use self::escape::Escape;
 use super::agent_bridge::guard::{GuardAgent, GuardScope};
+use super::agy::shown::Shown;
 use super::hook_kit::files::SessionFiles;
 use super::hook_kit::viewers::Viewers;
 use super::hook_kit::{Answer, HookScope};
@@ -136,6 +137,7 @@ pub fn run() -> ExitCode {
             .filter(|package| !package.is_empty())
             .map(PathBuf::from),
         unsandboxed: std::env::var_os("REXOMP_AGY_SANDBOX").is_some_and(|value| value == "off"),
+        shown: std::env::var_os("REXOMP_AGY_LOG").and_then(|log| Shown::read(log.as_ref())),
         event,
     };
     let answer = hook.answer();
@@ -158,6 +160,8 @@ pub struct AgyHook {
     package: Option<PathBuf>,
     /// The runner started agy without its sandbox.
     unsandboxed: bool,
+    /// The conversation agy's TUI shows, when its log says it.
+    shown: Option<String>,
     event: Event,
 }
 
@@ -169,6 +173,15 @@ impl AgyHook {
         }
     }
 
+    /// The TUI went to another conversation: before a first turn, that one is the just started one.
+    pub fn switched(dir: &StateDir, old: &str, new: &str) {
+        let waits = SessionFiles::new(dir, AgentKind::Agy, old)
+            .is_some_and(|files| fs::remove_file(files.path(OPENING)).is_ok());
+        if waits {
+            Self::opening(dir, new);
+        }
+    }
+
     /// Marks done the subagent panes still open when agy exits.
     pub fn end_viewers(dir: &StateDir, session_id: &str) {
         if let Some(files) = SessionFiles::new(dir, AgentKind::Agy, session_id) {
@@ -177,21 +190,42 @@ impl AgyHook {
     }
 
     fn answer(&self) -> Answer {
-        let main = !self.is_subagent();
+        let subagent = self.is_subagent();
+        let main = !subagent && !self.is_hidden();
         match self.event.hook_event_name.as_str() {
             "PreToolUse" => return self.pre_tool_use(main).into(),
             "PostToolUse" => self.post_tool_use(main),
+            // Without agy's log, this event alone is never a hidden turn's.
+            "SessionStart" if main && self.shown.is_none() => self.follow(),
             "PreInvocation" if self.event.invocation_num == 0 => {
                 if main {
+                    if self.shown.is_some() {
+                        self.follow();
+                    }
                     return self.turn_started();
                 }
-                self.subagent_started();
+                if subagent {
+                    self.subagent_started();
+                }
             }
             "Stop" if main => return self.stopped().into(),
-            "Stop" => self.subagent_stopped(),
+            "Stop" if subagent => self.subagent_stopped(),
             _ => {}
         }
         Answer::default()
+    }
+
+    /// Tells the runner which conversation the user is in.
+    fn follow(&self) {
+        self.scope
+            .show_session(&self.event.conversation_id, &self.event.transcript_path);
+    }
+
+    /// A turn the user does not see: a `/btw` question, or a conversation they left.
+    fn is_hidden(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| *shown != self.event.conversation_id)
     }
 
     fn is_subagent(&self) -> bool {

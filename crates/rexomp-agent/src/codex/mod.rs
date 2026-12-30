@@ -22,9 +22,11 @@ impl Codex {
             .or_else(|| Some(PathBuf::from(APP_BINARY)).filter(|path| path.is_file()))
     }
 
-    /// The session id in a rollout's name, `rollout-<time>-<uuid>.jsonl`.
+    /// The session id in a rollout's name, `rollout-<time>-<uuid>.jsonl`. Going back in a session
+    /// moves it to `rollout-<time>-<uuid>_<revision>.jsonl`.
     pub fn session_id(rollout: &str) -> Option<&str> {
         let stem = Path::new(rollout).file_stem()?.to_str()?;
+        let stem = stem.split_once('_').map_or(stem, |(session, _)| session);
         stem.get(stem.len().checked_sub(UUID_LEN)?..)
     }
 }
@@ -172,6 +174,8 @@ mod tests {
             ),
             [&HEAD[..], &["--resume", UUID, "--message", "note"]].concat()
         );
+        let rewound = rollout.replace(".jsonl", "_01a2c624-398b-7850-a2fc-becb072756ca.jsonl");
+        assert_eq!(Codex::session_id(&rewound), Some(UUID));
         assert_eq!(Codex::session_id("/s.jsonl"), None);
     }
 }

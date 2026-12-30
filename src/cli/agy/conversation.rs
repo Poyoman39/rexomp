@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::cli::current_session::CurrentSession;
+
 /// One agy session and the files agy keeps of it.
 #[derive(Clone)]
 pub(super) struct Conversation {
@@ -27,6 +29,13 @@ impl Conversation {
     }
 
     pub(super) const TRANSCRIPT: &'static str = "transcript_full.jsonl";
+
+    pub(super) fn session(&self) -> CurrentSession {
+        CurrentSession {
+            id: self.id.clone(),
+            transcript: self.transcript(),
+        }
+    }
 
     pub(super) fn messages(&self) -> PathBuf {
         self.dir().join(".system_generated/messages")

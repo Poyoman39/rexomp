@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use super::super::hook_kit::Answer;
 use super::super::hook_kit::testing::{BLOCK, Fixture, fixture, received};
 use super::CodexHook;
+use crate::cli::codex::rollout::Rollout;
+use crate::cli::current_session::CurrentSession;
 
 const SESSION: &str = "01a2bd82-28d6-7be1-a996-e9932279bebc";
 const CHILD: &str = "01a2bd82-8ddb-7fd1-babe-5b4216f36abf";
@@ -30,6 +32,7 @@ impl Fixture {
         }
         CodexHook {
             scope: self.scope(role),
+            launched: None,
             event: serde_json::from_value(payload).unwrap(),
         }
     }
@@ -324,6 +327,90 @@ fn a_resumed_session_gets_only_the_changed_lines_of_its_role_prompt_once() {
 }
 
 #[test]
+fn a_session_opened_inside_codex_has_the_role_prompt_and_a_users_own_gets_it() {
+    let f = fixture();
+    CodexHook::record_prompt(&f.dir, SESSION, "# ask\n- rule", true);
+    let start = |id: &str, source: &str| {
+        let mut hook = f.hook(
+            "ask",
+            "SessionStart",
+            json!({"session_id": id, "source": source}),
+        );
+        hook.launched = Some(SESSION.to_owned());
+        hook.answer().json
+    };
+    for source in ["startup", "clear", "fork"] {
+        assert_eq!(start(source, source), None);
+        assert_eq!(start(source, "resume"), None, "it had it from the start");
+    }
+    let told = start("theirs", "resume");
+    assert!(context(&told).unwrap().ends_with("\n\n# ask\n- rule"));
+    assert_eq!(start("theirs", "resume"), None);
+}
+
+#[test]
+fn the_runner_learns_the_session_the_user_writes_in_and_no_other() {
+    let f = fixture();
+    let rollout = |name: &str, meta: Value| {
+        let file = f.root.join(name);
+        fs::write(&file, format!("{}\n", json!({"payload": meta}))).unwrap();
+        file
+    };
+    let user = |id: &str| json!({"id": id, "source": "cli", "thread_source": "user"});
+    let shown = |event: &str, fields: Value| {
+        f.answer("master", event, fields);
+        CurrentSession::read(&f.dir, BLOCK).map(|current| (current.id, current.transcript))
+    };
+    let new = rollout("new", user("new"));
+    let started = json!({"session_id": "new", "transcript_path": new, "source": "startup"});
+    let expected = Some(("new".to_owned(), new.clone()));
+    assert_eq!(shown("SessionStart", started), expected);
+
+    let submit = |id: &str, file: &Path, text: &str| json!({"session_id": id, "transcript_path": file, "prompt": text});
+    let old = rollout("old", user("old"));
+    let ping = submit("old", &old, "REXOMP-PING m1 item: x");
+    assert_eq!(
+        shown("UserPromptSubmit", ping),
+        expected,
+        "the user left it"
+    );
+    assert_eq!(CodexHook::last_turn(&f.dir, "old"), None);
+    let compacted = json!({"session_id": "old", "transcript_path": old, "source": "compact"});
+    assert_eq!(shown("SessionStart", compacted), expected);
+
+    let review = rollout(
+        "review",
+        json!({"id": "r", "source": {"subagent": "review"}, "thread_source": "subagent"}),
+    );
+    assert_eq!(
+        shown("UserPromptSubmit", submit("new", &review, "Review")),
+        expected
+    );
+    let side = rollout(
+        "side",
+        json!({"id": "side", "source": "cli", "thread_source": "tui_side_chat", "attached_thread": true}),
+    );
+    assert_eq!(
+        shown("UserPromptSubmit", submit("side", &side, "hi")),
+        expected
+    );
+    let mut child = submit("old", &old, "hi");
+    child["agent_id"] = json!(CHILD);
+    assert_eq!(shown("UserPromptSubmit", child), expected);
+
+    let rewound = rollout("new_2", user("new"));
+    assert_eq!(
+        shown("UserPromptSubmit", submit("new", &rewound, "hi")),
+        Some(("new".to_owned(), rewound))
+    );
+    assert_eq!(
+        shown("UserPromptSubmit", submit("old", &old, "back")),
+        Some(("old".to_owned(), old))
+    );
+    assert!(CodexHook::last_turn(&f.dir, "old").is_some());
+}
+
+#[test]
 fn a_reopened_tab_gets_the_respawn_note_when_it_opens() {
     let f = fixture();
     let start = |role: &str, source: &str| f.json(role, "SessionStart", json!({"source": source}));
@@ -383,7 +470,10 @@ fn a_subagent_pane_is_named_after_the_task_then_the_nickname() {
     let file = tmp.path().join("child.jsonl");
     let name = |meta: &str| {
         fs::write(&file, format!("{meta}\n{{}}\n")).unwrap();
-        CodexHook::subagent_name(&file)
+        Rollout::read(&file)
+            .unwrap()
+            .subagent_name()
+            .map(str::to_owned)
     };
     assert_eq!(
         name(r#"{"type":"session_meta","payload":{"agent_path":"/root/probe","agent_nickname":"Ada"}}"#).as_deref(),
@@ -394,5 +484,5 @@ fn a_subagent_pane_is_named_after_the_task_then_the_nickname() {
         Some("Ada")
     );
     assert_eq!(name(r#"{"type":"session_meta","payload":{}}"#), None);
-    assert_eq!(CodexHook::subagent_name(Path::new("/none")), None);
+    assert!(Rollout::read(Path::new("/none")).is_none());
 }

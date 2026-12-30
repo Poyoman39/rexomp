@@ -20,6 +20,7 @@ use serde_json::Value;
 use self::diff::DiffCheck;
 use self::files::SessionFiles;
 use super::agent_bridge::guard::{GuardAgent, GuardScope};
+use super::current_session::CurrentSession;
 use super::mailbox::{Mailbox, Pane, Reader};
 use super::shared::Shared;
 
@@ -84,6 +85,15 @@ impl HookScope {
             respawn_note: var("REXOMP_RESPAWN_NOTE"),
             notices: var("REXOMP_NOTICES"),
         })
+    }
+
+    /// Tells the runner which conversation the TUI shows.
+    pub fn show_session(&self, id: &str, transcript: impl Into<PathBuf>) {
+        let current = CurrentSession {
+            id: id.to_owned(),
+            transcript: transcript.into(),
+        };
+        let _ = current.record(&self.dir, &self.block);
     }
 
     /// `None` for an agent without an inbox.

@@ -18,6 +18,8 @@ interface World {
 	agents?: readonly Pick<AgentInfo, "id" | "description" | "type">[];
 	/** Answers a run of the rexomp binary; undefined is an empty success. */
 	run?: (args: readonly string[]) => Answer | Promise<Answer> | undefined;
+	/** The files of a directory. */
+	list?: (path: string) => readonly string[];
 	/** Whether Claude Code takes a submitted prompt. */
 	accepts?: () => boolean;
 }
@@ -28,6 +30,8 @@ export function stubWorld(on: On, world: World = {}) {
 	const calls: Record<string, unknown>[] = [];
 	const prompts: string[] = [];
 	const commands: string[] = [];
+	const notes: string[] = [];
+	const session = { transcript: TRANSCRIPT };
 	const files = new Map<string, { status: string; mtimeMs: number }>();
 	const clock = mock.clock(on);
 	mock.env(on, world.env ?? { ...ENV, REXOMP_ROLE: world.role ?? "rexomp_tab" });
@@ -54,7 +58,14 @@ export function stubWorld(on: On, world: World = {}) {
 		const file = files.get(e.path.slice(ROOT.length + 1));
 		return file ? { value: { kind: "file", size: 1, mtimeMs: file.mtimeMs, isLink: false } } : { deny: "ENOENT" };
 	});
-	on("session.info", () => ({ value: { transcriptPath: TRANSCRIPT } as never }));
+	on("session.info", () => ({ value: { transcriptPath: session.transcript } as never }));
+	on("fs.exists", () => ({ value: false }));
+	on("fs.list", ($, e) => ({ value: (world.list?.(e.path) ?? []).map(name => ({ name })) as never }));
+	on("session.append", ($, e, next) => {
+		notes.push(JSON.stringify(e.message));
+		return next(e);
+	});
+	on("ui.log", () => ({ value: undefined }));
 	on("agent.list", () => ({ value: (world.agents ?? []) as never }));
 	on("command.register", ($, e) => {
 		commands.push(e.name);
@@ -80,11 +91,16 @@ export function stubWorld(on: On, world: World = {}) {
 		runs,
 		calls,
 		prompts,
+		notes,
+		session,
 		commands,
 		files,
 		panes: () => runs.filter(([command]) => command === "pane"),
 	};
 }
+
+export const typed = (name: string, args = "") =>
+	({ command: name, args, origin: { kind: "composer" }, presentation: { isFullscreen: false, columns: 80 } }) as const;
 
 export const SESSION = { surface: "terminal", isInteractive: true, cwd: ROOT } as const;
 

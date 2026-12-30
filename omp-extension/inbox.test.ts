@@ -59,7 +59,35 @@ describe("master inbox", () => {
 			["REXOMP-PING 01C wrap: 01C wrapped", true],
 			["REXOMP-PING 01D wrap: 01D wrapped", false],
 		]);
-		expect(files(root, "done")).toEqual(["01C.json", "01D.json"]);
+		// omp may drop what it queued: only a ping the conversation shows is done.
+		expect(files(root, "claimed", "block:m")).toEqual(["01C.json", "01D.json"]);
+		inbox.shown("REXOMP-PING 01C wrap: 01C wrapped");
+		expect(files(root, "done")).toEqual(["01C.json"]);
+		expect(files(root, "claimed", "block:m")).toEqual(["01D.json"]);
+	});
+
+	test("a change of conversation puts back what the new one lacks, unless omp kept its queue", () => {
+		const { root, inbox } = setup("01A", "01B");
+		inbox.hold(recorder().sink);
+		post(root, "01C");
+		inbox.deliver(recorder().sink, false);
+		inbox.follow(() => "REXOMP-PING 01A wrap", true);
+		expect(files(root, "held", "block:m")).toEqual(["01A.json"]);
+		expect(files(root, "claimed", "block:m")).toEqual(["01C.json"]);
+		expect(files(root, "new")).toEqual(["01B.json"]);
+		inbox.follow(() => "", false);
+		expect(files(root, "new")).toEqual(["01A.json", "01B.json", "01C.json"]);
+		// omp was still sending it: it is not sent twice.
+		inbox.shown("REXOMP-PING 01C wrap: 01C wrapped");
+		expect(files(root, "done")).toEqual(["01C.json"]);
+	});
+
+	test("a sent ping no turn shows is told once", () => {
+		const { inbox } = setup("01A");
+		inbox.deliver(recorder().sink, true, 1000);
+		expect(inbox.unread(1000)).toEqual([]);
+		expect(inbox.unread(1001)).toEqual(["01A"]);
+		expect(inbox.unread(1001)).toEqual([]);
 	});
 
 	test("a failed send puts the ping back for the next try", () => {
@@ -156,7 +184,8 @@ describe("rexompTab inbox", () => {
 				false,
 			],
 		]);
-		expect(files(root, "done")).toEqual(["01R.json", "01W.json"]);
+		inbox.shown(sent[0][0]);
+		expect(files(root, "done")).toEqual(["01R.json"]);
 		// The masters' inbox is not this tab's.
 		expect(files(state, "inbox", "new")).toEqual(["01M.json"]);
 	});

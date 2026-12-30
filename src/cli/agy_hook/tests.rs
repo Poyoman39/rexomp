@@ -6,6 +6,7 @@ use rexomp_agent::subagents::NO_NESTING;
 use rexomp_store::inbox::{Inbox, InboxTarget};
 use serde_json::{Value, json};
 
+use super::super::current_session::CurrentSession;
 use super::super::hook_kit::testing::{BLOCK, Fixture, fixture, received};
 use super::super::hook_kit::{Answer, files::SessionFiles};
 use super::{AgentKind, AgyHook};
@@ -35,6 +36,7 @@ impl Fixture {
             scope: self.scope(role),
             package: Some(PathBuf::from(PACKAGE)),
             unsandboxed: false,
+            shown: Some(SESSION.to_owned()),
             event: serde_json::from_value(payload).unwrap(),
         }
     }
@@ -465,6 +467,68 @@ fn a_turn_gets_the_held_pings_then_releases_them() {
     let next = hook.answer();
     assert_eq!(next.json, None);
     assert!(!next.holds_pings);
+}
+
+#[test]
+fn only_a_turn_of_the_conversation_on_screen_counts_as_the_sessions() {
+    let f = fixture();
+    let tab = InboxTarget::Tab("w1".to_owned());
+    f.post(&tab, "m1");
+    Inbox::claim_in(&f.dir, &tab, BLOCK, "m1").unwrap();
+    Inbox::hold_in(&f.dir, &tab, BLOCK, "m1").unwrap();
+    let core = f.listen();
+    let run = |shown: Option<&str>, event: &str, fields: Value| {
+        AgyHook {
+            shown: shown.map(str::to_owned),
+            ..f.agy("rexomp_tab", event, fields)
+        }
+        .answer()
+    };
+    let current = || CurrentSession::read(&f.dir, BLOCK).map(|session| session.id);
+
+    // `/btw`, or a message sent to a conversation the user left.
+    assert!(!run(Some("other"), "PreInvocation", turn()).holds_pings);
+    run(Some("other"), "PreToolUse", run_command("ls"));
+    run(Some("other"), "Stop", stop(false));
+    assert_eq!(received(&core), None);
+    assert_eq!(current(), None);
+    let write = write("/state/agy/pkg/x");
+    assert!(
+        denial(run(Some("other"), "PreToolUse", write).json).is_some(),
+        "still guarded"
+    );
+
+    run(Some(SESSION), "PreInvocation", child(turn()));
+    assert_eq!(current(), None, "a subagent's");
+    assert!(run(Some(SESSION), "PreInvocation", turn()).holds_pings);
+    assert_eq!(current().as_deref(), Some(SESSION));
+}
+
+#[test]
+fn without_agys_log_only_a_new_conversation_is_followed() {
+    let f = fixture();
+    let run = |event: &str, fields: Value| {
+        AgyHook {
+            shown: None,
+            ..f.agy("ask", event, fields)
+        }
+        .answer();
+        CurrentSession::read(&f.dir, BLOCK).map(|session| session.id)
+    };
+    assert_eq!(run("SessionStart", child(json!({}))), None);
+    assert_eq!(run("PreInvocation", turn()), None);
+    assert_eq!(run("SessionStart", json!({})).as_deref(), Some(SESSION));
+}
+
+#[test]
+fn a_conversation_opened_before_the_first_turn_is_the_just_started_one() {
+    let f = fixture();
+    AgyHook::opening(&f.dir, "first");
+    AgyHook::switched(&f.dir, "first", SESSION);
+    let given = f.agy_json("rexomp_tab", "PreInvocation", turn());
+    assert_eq!(steps(&given), ["reopened"]);
+    AgyHook::switched(&f.dir, "first", SESSION);
+    assert_eq!(f.agy_json("rexomp_tab", "PreInvocation", turn()), None);
 }
 
 #[test]

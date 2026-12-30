@@ -47,6 +47,8 @@ interface Scope {
 	/** The answer to a call of Claude Code's own subagent tool, when it is off. */
 	nativeRefusal?: string;
 	pid?: number;
+	/** `/background` moves the session out of the block to Claude Code's daemon, with the block's environment. */
+	isBackground: boolean;
 	pluginRoot: string;
 	onOpen?: string;
 	notices?: string;
@@ -63,6 +65,7 @@ const READ_ONLY_ROLES: readonly string[] = ["ask", "trigger", "setup", "dashboar
 const SWEEP_MS = 15_000;
 const QUEUE_MAX = 100;
 const RETRY_MS = 1000;
+const UNREAD_MS = 120_000;
 const GUARD_FAILED = "rexomp: the write guard could not run; refused.";
 const HAND_OVER = "Handle the rexomp messages above (REXOMP-PING).";
 
@@ -76,6 +79,11 @@ let sweeping = false;
 let noticesShown = false;
 let respawnNoted = false;
 let retry: readonly Ping[] = [];
+/** When each ping not yet in a turn was claimed, by id. */
+const claimedAt = new Map<string, number>();
+let idleSince = Date.now();
+/** The transcript recorded for this session. */
+let transcript = "";
 let delivering: Promise<void> = Promise.resolve();
 let lastIndex = "";
 let tasks: readonly Task[] = [];
@@ -114,6 +122,7 @@ async function readScope($: Dollar): Promise<Scope | undefined> {
 		heldDirs: inboxes.map(inbox => `${inbox}/held/${block}`),
 		nativeRefusal: await $.env.get("REXOMP_NATIVE_REFUSAL"),
 		pid: Number.isInteger(pid) ? pid : undefined,
+		isBackground: (await $.env.get("CLAUDE_CODE_SESSION_KIND")) === "bg",
 		pluginRoot: hookEnv?.CLAUDE_PLUGIN_ROOT || $.plugin.root,
 		onOpen: await $.env.get("REXOMP_INBOX_ON_OPEN"),
 		notices: await $.env.get("REXOMP_NOTICES"),
@@ -124,6 +133,12 @@ async function readScope($: Dollar): Promise<Scope | undefined> {
 function loadScope($: Dollar): Promise<Scope | undefined> {
 	scoping ??= readScope($);
 	return scoping;
+}
+
+/** The scope of the block's own session: a background one only keeps the guards. */
+async function loadOwnScope($: Dollar): Promise<Scope | undefined> {
+	const s = await loadScope($);
+	return s?.isBackground ? undefined : s;
 }
 
 function runExt($: Dollar, s: Scope, method: string, params: unknown): Promise<void> {
@@ -242,7 +257,9 @@ function appendNote($: Dollar, text: string): Promise<boolean> {
 
 async function claimPings($: Dollar, s: Scope): Promise<Ping[]> {
 	const claimed = await runInbox($, s, ["claim"]);
-	return claimed.exitCode === 0 ? parsePings(claimed.stdout) : [];
+	const pings = claimed.exitCode === 0 ? parsePings(claimed.stdout) : [];
+	for (const ping of pings) claimedAt.set(ping.id, Date.now());
+	return pings;
 }
 
 function enqueue($: Dollar, step: () => Promise<void>) {
@@ -258,18 +275,23 @@ function scheduleDelivery($: Dollar, s: Scope) {
 async function submitPings($: Dollar, s: Scope, pings: readonly Ping[]) {
 	for (const ping of pings) {
 		const entered = await $.prompt.submit({ text: ping.text, asUser: true }).catch(() => undefined);
-		if (entered && !entered.drop) await runInbox($, s, ["done", ping.id]);
-		else retry = [...retry, ping];
+		if (entered && !entered.drop) {
+			claimedAt.delete(ping.id);
+			await runInbox($, s, ["done", ping.id]);
+		} else retry = [...retry, ping];
 	}
+}
+
+async function hasHeld($: Dollar, s: Scope): Promise<boolean> {
+	const entries = await Promise.all(s.heldDirs.map(dir => $.fs.list(dir).catch(() => [])));
+	return entries.flat().some(entry => entry.name.endsWith(".json"));
 }
 
 async function handOver($: Dollar, s: Scope) {
 	const asked = await Promise.all(s.heldDirs.map(dir => $.fs.exists(`${dir}/.deliver`)));
 	if (!asked.includes(true)) return;
 	const requested = await runInbox($, s, ["requested"]);
-	if (requested.exitCode !== 0) return;
-	const entries = await Promise.all(s.heldDirs.map(dir => $.fs.list(dir).catch(() => [])));
-	if (!entries.flat().some(entry => entry.name.endsWith(".json"))) return;
+	if (requested.exitCode !== 0 || !(await hasHeld($, s))) return;
 	await $.prompt.submit({ text: HAND_OVER, asUser: true }).catch(() => undefined);
 }
 
@@ -288,8 +310,10 @@ async function holdPings($: Dollar, s: Scope) {
 	const pings = await claimPings($, s);
 	let held: readonly string[] = [];
 	for (const ping of pings) {
-		if (await appendNote($, ping.text)) held = [...held, ping.id];
-		else retry = [...retry, ping];
+		if (await appendNote($, ping.text)) {
+			claimedAt.delete(ping.id);
+			held = [...held, ping.id];
+		} else retry = [...retry, ping];
 	}
 	if (held.length === 0) return;
 	await runInbox($, s, ["hold", ...held]);
@@ -305,7 +329,62 @@ async function reinjectIndex($: Dollar, s: Scope) {
 	await appendNote($, `rexomp memory index, updated:\n\n${index}`);
 }
 
-async function startInbox($: Dollar, s: Scope, transcript: string) {
+/** A ping Claude Code took and no turn showed is logged once. */
+async function logUnread($: Dollar, s: Scope) {
+	const before = Date.now() - UNREAD_MS;
+	if (idleSince > before) return;
+	const ids = [...claimedAt].filter(([, at]) => at < before).map(([id]) => id);
+	if (ids.length === 0) return;
+	for (const id of ids) claimedAt.delete(id);
+	await runInbox($, s, ["unread", ...ids]);
+}
+
+/** Records the conversation's transcript, for resume and the dashboard. */
+async function recordSession($: Dollar, s: Scope) {
+	if (s.role === "master") {
+		await notify($, s, "master.register", { id: s.block, block: s.block, pid: s.pid, session_file: transcript || undefined }, true);
+	}
+	if (!transcript) return;
+	if (s.role === "rexomp_tab") await report($, s, { transcript }, true);
+	if (s.role === "sub") {
+		const session = transcript.split("/").at(-1)?.replace(/\.jsonl$/, "");
+		await report($, s, { transcript, session, sub: s.sub }, true);
+	}
+}
+
+/** The pings the new conversation lacks reach it: those held are held again, the others are delivered. */
+async function movePings($: Dollar, s: Scope) {
+	const held = await hasHeld($, s);
+	retry = [];
+	await runInbox($, s, ["recover", "--transcript", transcript]);
+	if (held) await holdPings($, s);
+	if (lastIndex) {
+		lastIndex = "";
+		await reinjectIndex($, s);
+	}
+	await deliverPings($, s);
+}
+
+/** `/clear`, `/resume` and `/branch` change the conversation without a `session.start`, and only
+ * `session.info` tells when it is done. Returns whether it changed. */
+async function followSession($: Dollar, s: Scope): Promise<boolean> {
+	if (!transcript) return false;
+	const { transcriptPath } = await $.session.info();
+	if (!transcriptPath || transcriptPath === transcript) return false;
+	transcript = transcriptPath;
+	tasks = [];
+	if (inboxStarted) enqueue($, () => movePings($, s));
+	await recordSession($, s);
+	return true;
+}
+
+function scheduleFollow($: Dollar, s: Scope) {
+	$.clock.after(1, () => {
+		void followSession($, s).catch(() => undefined);
+	});
+}
+
+async function startInbox($: Dollar, s: Scope) {
 	if (transcript) await runInbox($, s, ["recover", "--transcript", transcript]);
 	if (s.onOpen !== "deliver") await holdPings($, s);
 	inboxStarted = true;
@@ -314,31 +393,28 @@ async function startInbox($: Dollar, s: Scope, transcript: string) {
 	if (sweeping) return;
 	sweeping = true;
 	$.clock.every(SWEEP_MS, () => {
+		scheduleFollow($, s);
 		scheduleDelivery($, s);
+		void logUnread($, s).catch(() => undefined);
 		if (!link) void subscribe($, s).catch(() => undefined);
 	});
 }
 
 async function startSession($: Dollar, s: Scope) {
-	const { transcriptPath } = await $.session.info();
+	transcript = (await $.session.info()).transcriptPath ?? "";
+	await recordSession($, s);
 	if (s.role === "master") {
-		await notify($, s, "master.register", { id: s.block, block: s.block, pid: s.pid, session_file: transcriptPath }, true);
-		await startInbox($, s, transcriptPath);
+		await startInbox($, s);
 		if (s.notices && !noticesShown) {
 			noticesShown = true;
 			$.ui.log(s.notices);
 		}
 	}
-	if (s.role === "rexomp_tab" && transcriptPath) await report($, s, { transcript: transcriptPath }, true);
 	if (s.role === "rexomp_tab" && s.respawnNote && !respawnNoted) {
 		respawnNoted = true;
 		await appendNote($, s.respawnNote);
 	}
-	if (s.role === "sub" && transcriptPath) {
-		const session = transcriptPath.split("/").at(-1)?.replace(/\.jsonl$/, "");
-		await report($, s, { transcript: transcriptPath, session, sub: s.sub }, true);
-	}
-	if (s.role !== "master" && s.owners.length > 0) await startInbox($, s, transcriptPath);
+	if (s.role !== "master" && s.owners.length > 0) await startInbox($, s);
 }
 
 function readCommand($: Dollar, name: string) {
@@ -453,7 +529,7 @@ export function register(on: On) {
 	}).catch(($, e, next) => (next.called ? next(e) : { deny: GUARD_FAILED }));
 
 	on("tool.call", async ($, e, next) => {
-		const s = await loadScope($);
+		const s = await loadOwnScope($);
 		if (!s) return next(e);
 		if (e.agentId === undefined) {
 			void report($, s, { activity: e.tool === "Bash" && e.description ? e.description : e.tool });
@@ -495,15 +571,17 @@ export function register(on: On) {
 
 	on("classic.SessionStart", async ($, e, next) => {
 		const started = await next(e);
-		const s = await loadScope($);
-		if (!s || s.owners.length === 0) return started;
+		const s = await loadOwnScope($);
+		if (!s) return started;
+		if (e.source !== "startup") scheduleFollow($, s);
+		if (s.owners.length === 0) return started;
 		const dirs = [...s.newDirs, ...s.heldDirs];
 		await $.process.run(["mkdir", "-p", ...dirs]).catch(() => undefined);
 		return { ...(started ?? {}), watchPaths: [...(started?.watchPaths ?? []), ...dirs] };
 	});
 
 	on("classic.FileChanged", async ($, e, next) => {
-		const s = await loadScope($);
+		const s = await loadOwnScope($);
 		const inbox =
 			s?.newDirs.some(dir => e.file_path.startsWith(`${dir}/`)) ||
 			s?.heldDirs.some(dir => e.file_path === `${dir}/.deliver`);
@@ -513,7 +591,7 @@ export function register(on: On) {
 
 	on("session.start", async ($, e, next) => {
 		const started = await next(e);
-		const s = await loadScope($);
+		const s = await loadOwnScope($);
 		if (!s) return started;
 		if (s.watchedRoot) baseline = readRepoState($, s.watchedRoot).catch(() => undefined);
 		await registerCommands($).catch(() => undefined);
@@ -525,7 +603,7 @@ export function register(on: On) {
 	});
 
 	on("session.end", async ($, e, next) => {
-		const s = await loadScope($);
+		const s = await loadOwnScope($);
 		if (s) await Promise.all([...viewers].map(agentId => endViewer($, s, agentId)));
 		return next(e);
 	});
@@ -533,8 +611,13 @@ export function register(on: On) {
 	on("command.run", async ($, e, next) => {
 		const name = COMMANDS.find(command => command === e.command);
 		const plugin = name ? undefined : pluginCommands.get(e.command);
-		const s = (name || plugin) && (await loadScope($));
+		const s = await loadOwnScope($);
 		if (!s) return next(e);
+		if (!name && !plugin) {
+			const ran = await next(e);
+			scheduleFollow($, s);
+			return ran;
+		}
 		const text = plugin
 			? buildPluginPrompt(plugin.template, e.args)
 			: fillArguments(adaptCommand((await readCommand($, e.command)).body, s.pluginRoot), e.args);
@@ -545,9 +628,15 @@ export function register(on: On) {
 	});
 
 	on("turn.start", async ($, e, next) => {
-		const s = await loadScope($);
+		const s = await loadOwnScope($);
 		if (s && e.agentId === undefined) {
-			if (inboxStarted) void runInbox($, s, ["release"]).catch(() => undefined);
+			idleSince = Number.POSITIVE_INFINITY;
+			if (inboxStarted) {
+				// The turn of a new conversation has none of the pings held in the old one.
+				void followSession($, s)
+					.then(moved => (moved ? undefined : runInbox($, s, ["release"])))
+					.catch(() => undefined);
+			}
 			void report($, s, { state: "working" });
 		}
 		if (s && e.agentId !== undefined) startViewer($, s, e.agentId);
@@ -555,8 +644,9 @@ export function register(on: On) {
 	});
 
 	on("turn.complete", async ($, e, next) => {
-		const s = await loadScope($);
+		const s = await loadOwnScope($);
 		if (s && e.agentId === undefined) {
+			idleSince = Date.now();
 			void report($, s, { state: "idle", activity: "" });
 			if (retry.length > 0) enqueue($, () => retryPings($, s));
 			scheduleDiffCheck($, s);

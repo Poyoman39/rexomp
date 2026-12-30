@@ -382,7 +382,7 @@ The summary format comes from eclips `/wrap` (Spec §1.2):
 
 - Line 1: `Result: success|cancelled|error`.
 - Then at most 5 paragraphs: goal, done, decisions, where the work landed, remains.
-- Last line: `omp session: <id>`.
+- Last line: `omp session: <id>`, the current session of the agent, whichever it is: `ANTIGRAVITY_ROOT_CONVERSATION_ID`, `CODEX_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `PI_SESSION_ID`.
 - `wrap` validates it before the PONR (§8.2).
 
 ### 6.2 Location
@@ -414,7 +414,7 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
 3. Each master's extension that sees a message tries `rename(new/X, claimed/<master-id>/X)`. Exactly one rename succeeds. Losers do nothing.
    - The same claim runs from `fs.watch(new/)` and from a 15 s `ctx.setInterval` sweep, so delivery works with the core down (Spec §5.2).
 4. The winner calls `pi.sendUserMessage("REXOMP-PING <id> <text>", …)`. Options follow eclips: if `ctx.isIdle()` the first message starts a turn with `attribution: "agent"`; the rest use `deliverAs: "followUp"`.
-   - On success: rename `claimed/<m>/X` → `done/X`.
+   - Once the conversation shows the message: rename `claimed/<m>/X` → `done/X`. omp drops what it queued when the conversation changes, so an accepted send is not a delivery.
    - On a send error: rename back into `new/`.
 5. **Recovery**: if a claim sits in `claimed/<m>/` and master `m` is dead (pid gone or block closed), the core or any live master's sweep searches that master's transcript (`session_file`) for `REXOMP-PING <id>`.
    - Found → `done/`. Not found → back to `new/`.
@@ -423,7 +423,14 @@ The inbox is generic. Messages are `inbox/new/<ulid>.json` holding `{id, kind: "
    - This closes eclips' gap, where a crash between claim and send lost the ping. The result is effectively exactly-once **[INFERENCE: the user message text is persisted verbatim in the jsonl; verify in phase 4]**.
 6. With no master alive, messages wait in `new/` until the next master opens.
 7. **Opening starts no turn** (`inbox.on_open = "hold"`, the default): the messages waiting at open are claimed into `held/<m>/` and appended to the context with `sendMessage(…, { deliverAs: "nextTurn" })`, which adds them without a turn; a one-line notice (excluded from the context) says how many. They move to `done/` when the next turn starts. The dashboard header shows `N pending · i deliver`; `i` (`dashboard deliver-inbox`) drops `held/<m>/.deliver`, and the master starts a turn for them. Recovery keeps a held message held when the resumed transcript has it, else returns it to `new/`. Messages arriving after open are delivered live as above. `"deliver"` restores live delivery at open.
-8. A respawned rexompTab resumes its session with no first message: the respawn note joins its context silently (`rexomp_tab.respawn_note = "silent"`; `"message"` sends it, starting a turn).
+8. **A ping follows the conversation the user sees.** `/new`, `/resume` and the like change it inside the agent's TUI. omp and Claude Code handle it in their extension (§14.3, §14.5). For Codex and agy (§14.7, §14.8) the runner follows `sessions/<block>.json`, `{"id", "transcript"}`:
+   - The runner writes it at launch and removes it at exit. The hook writes it when the user takes a turn in another main conversation; for agy the runner also writes it from agy's log. It is written tmp then rename, and only when it differs. It needs no core.
+   - The runner watches it, and reads it again at each sweep and when the agent exits. On a new id: pings the old transcript shows go to `done/`; those still queued in the old conversation are taken back into `new/`; the new transcript is reported as at launch, so resume, restart, model, tokens and todo use it; then delivery goes on in the new conversation. If taking back fails, every claim goes back to `new/`: a ping twice rather than never.
+   - On a new transcript with the same id, only the transcript is reported: the queue belongs to the conversation.
+   - A ping a turn took but that the old transcript does not show yet stays claimed, and that transcript is still searched.
+   - A subagent's conversation is never followed.
+9. **An unread ping is logged.** A ping that stays claimed while the agent is idle for 2 minutes is logged once, in `logs/codex.log`, `logs/agy.log` or `logs/inbox.log` (omp, Claude Code). For Codex and agy, idle comes from the core: without it, no warning.
+10. A respawned rexompTab resumes its session with no first message: the respawn note joins its context silently (`rexomp_tab.respawn_note = "silent"`; `"message"` sends it, starting a turn).
 
 **What the master does on `REXOMP-PING <id> wrap …`** (prompt rule, kept from eclips Spec §2.5 and adapted to the tree):
 
@@ -1334,6 +1341,7 @@ A reader that needs no memory, such as the dashboard's state sources, reads the 
 | `subs/<id>/` | `task.md`, `instructions.md` (the definition's `prompt` when it started), `prompt.md`, `answer.md` | `rexomp sub`, `_sub`; the core for `answer.md` | `_sub`, the caller |
 | `views/<key>.json`, `views/<key>.done` | a native subagent the panel lists, `{key,anchor,name,transcript,started_at,ended_at?}` (§14.10), and the done mark of a view (§15.4) | `rexomp pane open`, `pane done` | the panel, `rexomp view` |
 | `inbox/subs/<id>/…`, `inbox/agents/<block>/…` | as a rexompTab's: what a sub gets, and what its caller gets when it is no rexompTab (§14.10) | caller, core / ext | ext, core |
+| `sessions/<block>.json` | `{id,transcript}`: the conversation a Codex or agy TUI shows (§6.4) | `_codex`, `_agy`, their hooks | `_codex`, `_agy` |
 | `terms/<id>/` | `meta.json {label,cmd,cwd,owner_pid,slug?,pane_id}`, `log`, `exit` | term, runner | term, wrap |
 | `inits/<slug>/` | `meta.json`, `log`, `log.1`, `exit` | runner, reinit | init-wait, dashboard |
 | `asks/<id>.md`, `prompts/<role>.md`, `prompts/rexomp_tab/<slug>.md` | text; a rexompTab's prompt goes at its wrap | ask, launcher | the agent |
@@ -1548,6 +1556,9 @@ All core-bound messages are fire-and-forget (§5.1 rule 7).
 |---|---|---|
 | `session_start` | main, master | `master.register{block,pid,session_file: ctx.sessionManager.getSessionFile()}`; start the inbox watch and the 15 s sweep with `ctx.setInterval`; deliver pending messages |
 | `session_start` | main, rexompTab | `agent.report{transcript}` → `rexomp_tabs[].session_file`; start the tab's own inbox (§7.7) as a master does: recover, hold, subscribe with `{topics:["inbox"], tab: slug}`, watch and 15 s sweep |
+| `session_switch`, `session_branch`, `session_tree`, `session_clear` | main | `/new`, `/resume`, `/fork`, `/branch`, `/tree` and `/clear` send no `session_start`: record the transcript again, put back in `new/` the claimed and held pings the new context lacks, then, 1 s later (omp still restores the model and the context after the event), hold again those that were held and deliver the others. `session_before_switch` and `session_before_branch` stop delivery until then |
+| `message_start` | main, user message | Each `REXOMP-PING <id>` in it is delivered: `claimed/` → `done/` (§6.4) |
+| 15 s sweep | main, idle for 2 min | A ping sent over 2 min ago that no turn showed is logged once in `logs/inbox.log` (`rexomp _inbox unread`) |
 | `agent_start` / `agent_end` | main | `agent.report{state: working\|idle}` |
 | `tool_execution_start` / `_end` | main | `agent.report{activity: input.i ?? intent ?? name}` (Spec §7.2 activity rules) |
 | `tool_approval_requested` / `_resolved` | main | `agent.report{state: waiting}` |
@@ -1587,6 +1598,9 @@ The `claude` agent, chosen as in §14.9 (automatically when omp is not installed
 - **Launch**: `claude --plugin-dir <pkg> --append-system-prompt-file <prompt> [--model m] [--effort e] [--permission-mode bypassPermissions] [--resume <uuid>] [<first message>]`. The ask, setup, dashboard and trigger roles get `bypassPermissions`. The model and effort come from `agents.claude.models.<role>` and `agents.claude.effort.<role>` (or `--model` and `--effort`, or the record, §14.9); unset, no flag. `[models]` stays omp's.
 - **Package**: `$XDG_DATA_HOME/rexomp/claude/<version>-<hash8>/`, written like omp's (§14.1) from `claude-mod/` plus the shared `commands/*.md` bodies and `skills/`.
 - **Session**: the mod reports the transcript path as `session_file`; `--resume` takes its file stem.
+- **Change of conversation**: `/clear`, `/resume` and `/branch` send no `session.start`, and during `classic.SessionStart` `session.info` can still name the old transcript. The mod compares `session.info` with the transcript it recorded after each `classic.SessionStart` and command, at each turn's start and in the sweep. When it differs, it records the new one and runs `_inbox recover` on it: the held pings are held again, the refused ones are submitted again. A prompt Claude Code has queued moves to the new conversation by itself.
+- **Background**: `/background` moves the session to Claude Code's daemon with the block's environment (`CLAUDE_CODE_SESSION_KIND=bg`). There the mod only keeps the write guards and the native subagents' refusal: it neither records itself as the block's session nor takes its pings. `/fork` is refused by Claude Code, because of the appended system prompt.
+- **Unread pings**: as with omp, a ping claimed over 2 minutes ago while the agent is idle is logged once in `logs/inbox.log`.
 - **Prompts**: the same templates as omp; `{{agent_session}}`, `{{ask_with}}`, `{{ask_forms}}`, `{{wrap_doc}}`, `{{peer_messaging}}` and `{{models_help}}` are filled by the adapter, so omp's rendered prompts are unchanged. Claude's prompts name the `AskUserQuestion` tool and the plugin's `skills/rx-cli/wrap.md`, and point model settings to `agents.claude.*`.
 - **Mod**: a thin module that leans on the CLI: inbox through `rexomp _inbox claim|done|hold|release|recover|requested`, write guards through `rexomp _guard` (§14.4 rules, path-based; any failure of `_guard` refuses the call), the core link through `rexomp _link` with `rexomp _ext` as fallback. Commands `/rx-spawn`, `/rx-wrap`, … are registered by the mod and send the omp commands' bodies. Status comes from Claude's OSC 7501 through Rex, plus `agent.report` (working, idle, activity, todo rebuilt from `TaskCreate`/`TaskUpdate`, transcript).
 - **Subagent panes**: on a `turn.start` with an `agentId`, the mod runs `rexomp pane open --kind agent --label "Subagent: <name>" --key <agentId> -- <bin> view <transcript> --done-key <agentId>`, then `rexomp pane done <agentId>` on that agent's `turn.complete` (or on `session.end`). The transcript is `<main transcript path without .jsonl>/subagents/agent-<agentId>.jsonl`; `rexomp view` waits for it to exist (§15.4).
@@ -1611,6 +1625,20 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
 - **Version**: read from the app-server's answer and compared on major.minor.patch, so the 0.180.0 pre-releases the ChatGPT app ships are accepted. An older one is refused with the version found.
 - **Package**: none of its own; it reuses Claude's package dir (§14.5) for the command files and skills.
 - **Session**: Codex has no flag to choose a session id, and an idle TUI writes no transcript, so the runner creates the session first. One short `codex app-server` call runs `hooks/list` (below), `thread/start` and `thread/name/set`: naming the thread is what writes its rollout (`<codex home>/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl`), without which `codex resume` finds nothing. With `--resume`, the same call runs `hooks/list` and reads the thread (`thread/read`) instead of creating one. A session with Codex's older history format still opens, with a warning that its model, tokens and todo cannot be shown. The rollout path is reported as `session_file` (`master.register`, or `agent.report {transcript}` for a rexompTab, with the CLI fallback of §14.3 when the core is down).
+- **Change of conversation** (§6.4): Codex runs no hook at the switch, only at the next turn.
+
+  | Action | Session | Rollout |
+  |---|---|---|
+  | `/new`, `/clear` | new id | written at its first turn |
+  | `/resume` | the id resumed | its own |
+  | Esc Esc (go back) | same id | a new file, `rollout-<time>-<uuid>_<revision>.jsonl`; the session id is the first uuid |
+  | `/compact`, `/review` | same id | same; a review's events carry the session's id with the review's own rollout |
+
+  - **Hook**: `SessionStart` (except after a compaction) and `UserPromptSubmit` write the session file when the first line of the rollout describes a main conversation with the event's id. The rollouts of subagents and reviews (`thread_source: "subagent"`) and of side chats (`attached_thread`) do not count.
+  - **Hidden turns**: for about a minute after the user leaves a thread, Codex still runs what is queued on it, out of sight, and its hooks look like the main conversation's. So a turn that starts with rexomp's own message never changes the session file.
+  - **Pause**: `thread-writer-locks/<uuid>.lock` in Codex's home appears as soon as Codex opens a thread, before its first turn. The runner watches that folder and asks `lsof` whether its own Codex holds the new lock, so another Codex in the same folder is never taken for it. If so, and the thread is not a subagent's or a side chat's, the runner takes queued pings back into `new/`, sends nothing and logs one line. Delivery resumes with the user's first message, in the new conversation or in the one they came back to (dated by `codex-hooks/<uuid>/turn`). The runner does not deliver earlier: a thread without a rollout refuses `codex queue`.
+  - **A session opened inside the TUI** gets the role prompt, the sandbox and the hooks from the command line. The hook gives it the memory index, and the whole role prompt to a session rexomp did not create. The runner names it like the first one unless it has a name; the running TUI's footer does not show that name.
+  - **Limits**: Codex 0.180.0 refuses `/fork` and `/side` ("Cannot verify custom launch rules on a saved fork") when its permission profile comes from the command line, as for a master (see Sandbox). With `-s workspace-write`, as in a rexompTab, `/fork` works: a new id, whose rollout is written at once. A ping Codex takes between `/new` and the withdrawal runs in the old thread. Without `lsof`, or when `codex` is a wrapper that starts Codex as another process, there is no pause: only the hook tells, at the first turn.
 - **Child**: `codex resume --no-daemon <flags> <uuid> [<message>]`, on the pane's own tty: rexomp types nothing into it. Its exit code is forwarded. Ctrl-C is left to it; a closed pane (SIGHUP, SIGTERM) is passed on, then Codex is killed if it has not left after 5 s. The runner's problems go to `logs/codex.log`, since Codex owns the screen.
   - **`--no-daemon`**: plain `codex` shares one background server between terminals, and the commands of one tab then see the environment of another. `rexomp` calls would act as the wrong pane.
   - **Flags**: `-c developer_instructions=…` (the role prompt), `-c hooks=…`, `-c tools.update_plan.enabled=true`, `-c tui.disable_paste_burst=true` (else Codex takes a dashboard button's text and its Enter for a paste, and sends nothing), `-c projects={"<cwd>"={trust_level="trusted"}}` (no trust dialog), `-m`, `-c model_reasoning_effort=…`, the sandbox flags below, `-a never`. Values are TOML with raw UTF-8, not JSON: Codex reads JSON's surrogate escapes and a raw DEL wrongly, without an error. The role prompt is visible in `ps`.
@@ -1619,8 +1647,8 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
 
   | Event | Action |
   |---|---|
-  | `SessionStart` | fires at the first turn, not when the TUI opens; a new session reads `source: "resume"` too. Adds the lines of the role prompt that changed since the session got it (Codex keeps a resumed session's first `developer_instructions`), the master's memory index or a rexompTab's respawn note to the context, and shows the master's notices |
-  | `UserPromptSubmit` | working; marks a delivered ping done; adds the body of `rx-<name>`, the held pings and a changed memory index (`additionalContextLimit = 0`, or Codex cuts them to a preview) |
+  | `SessionStart` | fires at the first turn, not when the TUI opens; a new session reads `source: "resume"` too. Writes the session file. Adds the lines of the role prompt that changed since the session got it (Codex keeps a resumed session's first `developer_instructions`), the master's memory index or a rexompTab's respawn note to the context, and shows the master's notices |
+  | `UserPromptSubmit` | writes the session file; working; marks a delivered ping done; adds the body of `rx-<name>`, the held pings and a changed memory index (`additionalContextLimit = 0`, or Codex cuts them to a preview) |
   | `PreToolUse` | write guards (§14.4); activity (a Bash call shows the start of its command) |
   | `PostToolUse` | todo, from `update_plan`; `_pr-refresh` after `gh pr create` |
   | `SubagentStart`, `SubagentStop` | subagent pane opened, then done |
@@ -1663,7 +1691,15 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
 
 - **Launch**: every role runs `rexomp _agy --role <role> --prompt <file> --package <dir> [--model m] [--effort e] [--resume <uuid>] [--message <text>]`. `Agy::argv` only builds that line; the runner (`src/cli/agy/`) does the rest. The model and effort come from `agents.agy.models.<role>` and `agents.agy.effort.<role>` (or `--model` and `--effort`, or the record, §14.9); unset, no flag.
 - **Session**: agy cannot be told the id of a new session, and an unknown id in `--conversation` silently opens another session. The runner therefore creates the session first, with a short `agy acp` call (`initialize`, `session/new`), which runs no turn. The version is read first with `agy --version`; an older one is refused, as is an agy that is not signed in. A resume is refused when the session has neither a transcript nor a conversation file. The transcript, `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`, is reported as `session_file`, as with Codex.
-- **Child**: `agy --no-server --csrf_token=<random> --add-dir <pkg> --settings <json> --dangerously-skip-permissions [--sandbox] [--model m] [--effort e] --conversation <uuid> [-i <message>]`, on the pane's own tty: rexomp types nothing into it. Exit code, Ctrl-C and a closed pane are handled as with Codex (§14.7). The runner's problems go to `logs/agy.log`. `PI_SESSION_ID` is set to the session's id, which `wrap.md` asks for in the summary.
+- **Change of conversation** (§6.4): `/new`, `/clear`, `/fork`, `/resume` and opening a conversation in the Agent View change it. `/rewind`, `/compact`, `/btw` and viewing a subagent do not.
+  - **Hooks alone cannot tell**: a message sent to a conversation the user left starts a hidden turn there, and `/btw` runs under an id of its own; the hooks of both look like a main conversation's.
+  - **Log**: agy writes `conversation_manager.go:…] Streaming conversation <id>` at each switch, before any turn. The runner gives it `--log-file agy-hooks/<session>/cli.log`, new at each launch, and writes the session file from the last such line at every wake, before it sends anything.
+  - **Wake**: macOS reports no write to a file that stays open, so the runner watches two files of agy's `cache/` folder, `last_conversations.json` and `agent_view_working_set.json`, which agy writes after most switches. A `/resume` may write neither: the next turn or the 15 s sweep catches it. A pane without an inbox has no sweep.
+  - **Hook**: it records only the conversation the log names. In a hidden turn it takes no held ping and reports no status, activity or todo; the write guards still apply.
+  - **Before the first turn** of the new conversation, pings stay in `new/`, a fork's too: agy has no transcript of it yet. The respawn note and the notices the old one did not show yet move to it.
+  - **If agy's log format changes**: only `SessionStart` is followed. `/new` and `/clear` work after one turn; `/fork` and `/resume` are not followed.
+  - **Limits**: a `/new` between the check and the send can leave a ping in the old conversation. A resume after a switch to a conversation that never had a turn reopens the last one that had.
+- **Child**: `agy --no-server --csrf_token=<random> --add-dir <pkg> --settings <json> --dangerously-skip-permissions --log-file <file> [--sandbox] [--model m] [--effort e] --conversation <uuid> [-i <message>]`, on the pane's own tty: rexomp types nothing into it. Exit code, Ctrl-C and a closed pane are handled as with Codex (§14.7). The runner's problems go to `logs/agy.log`. `PI_SESSION_ID` is set to the launched session's id; after a switch, `wrap.md` reads agy's own `ANTIGRAVITY_ROOT_CONVERSATION_ID` instead.
   - **`--no-server`**: agy otherwise attaches to a server shared between terminals. Its own process loads the package's hooks and gives them the pane's `REXOMP_*` and `REX_BLOCK`.
   - **`--settings`** holds for this session only and is never saved. It sets `trustedWorkspaces` (the cwd and the package, so no trust dialog) and `permissions`. A key given here replaces the user's whole key for the session, so the runner reads the `permissions` of `~/.gemini/antigravity-cli/settings.json` and adds its deny rules to them, `write_file(<path>)`: the package for every role, the main checkout for the sandboxed ones. The sandboxed ones also get `read_file(<path>)` allow rules for the folders of the user's git config, `~/.config/git` and `$XDG_CONFIG_HOME/git`, since agy's sandbox hides `~/.config` and git fails on a file there that `~/.gitconfig` includes; the `credentials` file in each is denied, and a deny wins. A git include that leads elsewhere under `~/.config` still fails. A settings file that is not valid JSON refuses the launch, rather than drop the user's rules. `statusLine` is not passed: it would replace the user's. Nothing is written in the user's agy or Gemini settings.
 - **Package**: one per session, `agy-hooks/<session>/package/` in the state dir (§12.5), rewritten at each launch. agy ignores links that leave the folder, so it holds real files, made from Claude's package dir (§14.5):
@@ -1674,8 +1710,8 @@ The `command` adapter (`agent.kind = "command"`, any terminal agent behind a pty
 
   | Event | Action |
   |---|---|
-  | `SessionStart` | nothing: it does not fire again on resume |
-  | `PreInvocation`, first of a turn | adds to the context, one system message each: a rexompTab's respawn note and the master's notices (first turn after a launch), the master's memory index when it changed, the held pings. For a subagent (`conversationId` differs from `rootConversationId`), opens its pane |
+  | `SessionStart` | only when agy's log names no conversation: writes the session file. It does not fire again on resume |
+  | `PreInvocation`, first of a turn | writes the session file; adds to the context, one system message each: a rexompTab's respawn note and the master's notices (first turn after a launch), the master's memory index when it changed, the held pings. For a subagent (`conversationId` differs from `rootConversationId`), opens its pane |
   | `PreToolUse` | write guards (§14.4), sandbox escape, service pane and subagent type rewrites, activity |
   | `PostToolUse` | todo, from `update_steps`; `_pr-refresh` after `gh pr create`; a subagent's name, from `invoke_subagent` |
   | `Stop` | idle; diff warning; for a subagent, ends its pane |

@@ -23,6 +23,7 @@ const NAMES: Names = Names {
 pub(super) struct Thread {
     pub(super) id: String,
     pub(super) rollout: PathBuf,
+    pub(super) name: Option<String>,
     /// Whether the rollout has the format rexomp's transcript readers know.
     pub(super) paginated: bool,
 }
@@ -102,11 +103,14 @@ impl Server {
     pub(super) fn start_thread(&mut self, cwd: &Path, name: &str) -> Result<Thread, String> {
         let started = self.rpc.call("thread/start", json!({"cwd": cwd}))?;
         let thread = Self::thread("thread/start", &started)?;
-        self.rpc.call(
-            "thread/name/set",
-            json!({"threadId": thread.id, "name": name}),
-        )?;
+        self.name_thread(&thread.id, name)?;
         Ok(thread)
+    }
+
+    pub(super) fn name_thread(&mut self, id: &str, name: &str) -> Result<(), String> {
+        self.rpc
+            .call("thread/name/set", json!({"threadId": id, "name": name}))
+            .map(drop)
     }
 
     pub(super) fn read_thread(&mut self, id: &str) -> Result<Thread, String> {
@@ -120,6 +124,7 @@ impl Server {
             (Some(id), Some(path)) => Ok(Thread {
                 id: id.to_owned(),
                 rollout: path.into(),
+                name: thread["name"].as_str().map(str::to_owned),
                 paginated: thread["historyMode"] == "paginated",
             }),
             _ => Err(format!("Codex answered {method} without a session file")),

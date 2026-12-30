@@ -31,6 +31,9 @@ export function owners(env: Record<string, string | undefined>): Owner[] {
 }
 
 export class Inbox {
+	/** When each ping was sent, by id. */
+	private readonly sent = new Map<string, number>();
+
 	constructor(
 		private readonly root: string,
 		private readonly block: string,
@@ -75,7 +78,7 @@ export class Inbox {
 	}
 
 	/** Claims each new message by rename and hands its text to `put`; a failure puts it back. */
-	private take(put: (text: string) => void, to: "done" | "held"): number {
+	private take(put: (text: string) => void, taken: (name: string) => void): number {
 		let count = 0;
 		for (const name of this.names("new")) {
 			if (!this.move("new", "claimed", name)) continue;
@@ -87,24 +90,48 @@ export class Inbox {
 				this.move("claimed", "new", name);
 				continue;
 			}
-			this.move("claimed", to, name);
+			taken(name);
 			count++;
 		}
 		return count;
 	}
 
-	/** Live delivery: when idle, the first ping starts a turn and the rest queue behind it. */
-	deliver(sink: PingSink, idle: boolean): number {
+	/** Live delivery: when idle, the first ping starts a turn and the rest queue behind it. Each stays
+	 * claimed until the conversation shows it: omp can drop what it queued. */
+	deliver(sink: PingSink, idle: boolean, now = Date.now()): number {
 		let start = idle;
-		return this.take(text => {
-			sink.send(text, start);
-			start = false;
-		}, "done");
+		return this.take(
+			text => {
+				sink.send(text, start);
+				start = false;
+			},
+			name => this.sent.set(name, now),
+		);
+	}
+
+	/** A user message entered the conversation: the pings in it are delivered. */
+	shown(text: string) {
+		for (const [, id] of text.matchAll(/REXOMP-PING (\S+)/g)) {
+			const name = `${id}.json`;
+			const sent = this.sent.delete(name);
+			// Put back by `follow` while omp was still sending it.
+			if (!this.move("claimed", "done", name) && sent) this.move("new", "done", name);
+		}
+	}
+
+	/** Ids of the pings sent before `time` and never shown, each returned once. */
+	unread(time: number): string[] {
+		return this.names("claimed")
+			.filter(name => (this.sent.get(name) ?? Number.POSITIVE_INFINITY) < time && this.sent.delete(name))
+			.map(name => name.slice(0, -".json".length));
 	}
 
 	/** At open: pending pings go into the context without a turn and wait in `held/` until one starts. */
 	hold(sink: PingSink): number {
-		return this.take(text => sink.hold(text), "held");
+		return this.take(
+			text => sink.hold(text),
+			name => this.move("claimed", "held", name),
+		);
 	}
 
 	/** A turn started: the held pings are in it. */
@@ -132,8 +159,16 @@ export class Inbox {
 	 * `transcript(false)` is its tail, read first; the whole of it is read only when an id is missing.
 	 */
 	recover(transcript: (full: boolean) => string) {
-		const claimed = this.names("claimed");
-		const held = this.names("held");
+		this.settle(this.names("claimed"), this.names("held"), transcript);
+	}
+
+	/** The conversation changed to one whose context is `context()`: the pings it lacks are new again,
+	 * except the sent ones when omp's queue moved along (`queued`). */
+	follow(context: () => string, queued: boolean) {
+		this.settle(queued ? [] : this.names("claimed"), this.names("held"), context);
+	}
+
+	private settle(claimed: string[], held: string[], transcript: (full: boolean) => string) {
 		if (!claimed.length && !held.length) return;
 		const ping = (name: string) => `REXOMP-PING ${name.slice(0, -".json".length)}`;
 		let text = transcript(false);
